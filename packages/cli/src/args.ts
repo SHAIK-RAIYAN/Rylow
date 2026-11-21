@@ -58,6 +58,18 @@ export function parseArgs(rawArgs: string[]): ParsedArgs {
           flags[key] = true;
         }
       }
+    } else if (arg === "-p" || arg.startsWith("-p=")) {
+      if (arg.startsWith("-p=")) {
+        flags.p = arg.slice(3);
+      } else {
+        const nextArg = rawArgs[i + 1];
+        if (nextArg && !nextArg.startsWith("-")) {
+          flags.p = nextArg;
+          i++;
+        } else {
+          flags.p = true;
+        }
+      }
     } else if (arg.startsWith("-")) {
       for (const char of arg.slice(1)) {
         if (char === "v") flags.version = true;

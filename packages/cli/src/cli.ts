@@ -102,6 +102,29 @@ export async function runCli(
     return runProviderCommand(parsed, io);
   }
 
+  // Headless runner: rylow run "prompt" or rylow -p "prompt"
+  if (parsed.command === "run" || parsed.flags.p !== undefined) {
+    const prompt =
+      typeof parsed.flags.p === "string"
+        ? parsed.flags.p
+        : [parsed.command === "run" ? "" : parsed.command, ...parsed.positionals]
+            .filter(Boolean)
+            .join(" ");
+    const { runHeadless } = await import("./headless/runner.js");
+    const res = await runHeadless({
+      prompt,
+      json: parsed.flags.json,
+      yes: Boolean(parsed.flags.yes),
+      mode:
+        typeof parsed.flags.mode === "string"
+          ? (parsed.flags.mode as import("@rylow/protocol").ApprovalMode)
+          : undefined,
+      model: typeof parsed.flags.model === "string" ? parsed.flags.model : undefined,
+      io,
+    });
+    return res.exitCode;
+  }
+
   // If command is not a known subcommand but TTY is active, treat as initial prompt: rylow "prompt"
   if (parsed.command && !KNOWN_COMMANDS.has(parsed.command)) {
     if (isTTY) {

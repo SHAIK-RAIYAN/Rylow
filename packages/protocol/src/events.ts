@@ -442,6 +442,7 @@ export const runResultEventSchema = z.object({
     totalUsage: z.record(z.string(), z.number()).optional(),
   }),
 });
+export type RunResultEvent = z.infer<typeof runResultEventSchema>;
 
 // Union of all events
 export const rylowEventSchema = z.discriminatedUnion("type", [
