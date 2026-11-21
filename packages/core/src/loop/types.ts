@@ -1,0 +1,52 @@
+import type { ModelClient } from "@rylow/ai";
+import type { ApprovalMode, RiskLevel, RylowEvent } from "@rylow/protocol";
+import type { SessionStore } from "../session/store.js";
+import type { ToolRegistry } from "../tools/registry.js";
+
+export type RunStatus =
+  | "done"
+  | "error"
+  | "needs_input"
+  | "blocked_loop"
+  | "budget_exceeded"
+  | "cancelled"
+  | "policy_denied";
+
+export interface ToolApprovalPrompt {
+  callId: string;
+  name: string;
+  args: Record<string, unknown>;
+  risk: RiskLevel;
+}
+
+export interface ToolApprovalResponse {
+  decision: "approve_once" | "approve_session" | "approve_always" | "deny" | "edit";
+  reason?: string | undefined;
+}
+
+export interface RunInput {
+  prompt: string;
+  projectRoot: string;
+  session?: SessionStore | undefined;
+  model?: string | undefined;
+  mode?: ApprovalMode | undefined;
+  maxTurns?: number | undefined;
+  systemPrompt?: string | undefined;
+  signal?: AbortSignal | undefined;
+  onEvent?: ((event: RylowEvent) => void) | undefined;
+  onApprovalRequest?: ((prompt: ToolApprovalPrompt) => Promise<ToolApprovalResponse>) | undefined;
+}
+
+export interface RunOutcome {
+  status: RunStatus;
+  exitCode: number;
+  finalAnswer?: string | undefined;
+  turns: number;
+  events: RylowEvent[];
+}
+
+export interface RunnerDeps {
+  modelClient: ModelClient;
+  toolRegistry: ToolRegistry;
+  sessionStore?: SessionStore | undefined;
+}

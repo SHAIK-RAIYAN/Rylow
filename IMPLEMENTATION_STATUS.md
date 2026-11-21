@@ -1,9 +1,9 @@
 # Implementation Status — Rylow
 
 **Current Milestone:** M1 — Usable Local Agent  
-**Active Task:** M1-T05 — Agent loop v1 (single agent, no compaction) (`packages/core/src/loop/*`, `packages/core/src/tools/{registry,executor}.ts`)  
-**Last Verified Test Run:** 2026-11-21 (`npm run lint; npm run check:deps; npm run typecheck; npm test` — 209/209 passed across 35 test files, 0 lint errors, 0 type errors)  
-**Next Task:** M1-T05 — Agent loop v1 (single agent, no compaction) (`packages/core/src/loop/*`)  
+**Active Task:** M1-T06 — Policy engine: modes × risk table, deny rules, workspace trust (`packages/core/src/policy/*`)  
+**Last Verified Test Run:** 2026-11-21 (`npm run lint; npm run check:deps; npm run typecheck; npm test` — 215/215 passed across 36 test files, 0 lint errors, 0 type errors)  
+**Next Task:** M1-T06 — Policy engine: modes × risk table, deny rules, workspace trust (`packages/core/src/policy/*`)  
 
 ---
 
@@ -45,8 +45,8 @@
 | M1-T02 | openai-chat codec | L | done | M1-T01, M0-T09 | Canonical <-> wire round-trip, parallel tool calls, repairJson, usage & error mapping |
 | M1-T03 | Provider registry + retry | M | done | M1-T02 | Ollama, OpenAI, OpenRouter, Custom defs, full-jitter backoff, retry-after cap, rylow provider list |
 | M1-T04 | Session store: JSONL append/fold | M | done | M0-T05 | Pure fold LS-1, crash resilience PS-2, fsync policy, P21/P22 measured |
-| M1-T05 | Agent loop v1 | L | in_progress | M1-T03, M1-T04, M0-T06 | Single agent turn state machine, tool executor |
-| M1-T06 | Policy engine | M | todo | M1-T05 | Modes x risk table, deny rules, workspace trust |
+| M1-T05 | Agent loop v1 | L | done | M1-T03, M1-T04, M0-T06 | Single agent turn state machine, tool executor, R0 parallel / R1+ barrier, doom-loop guard |
+| M1-T06 | Policy engine | M | in_progress | M1-T05 | Modes x risk table, deny rules, workspace trust |
 | M1-T07 | Path jail | M | todo | None | Traversal, symlink, junction safety (SEC-PATH-*) |
 | M1-T08 | Read tools: read_file, read_many, list_dir, glob, batch | M | todo | M1-T06, M1-T07 | Canonical R0 read tools with truncation markers |
 | M1-T09 | grep (rg + JS fallback) | M | todo | M1-T08 | Parity between rg and JS walker on fixtures |
