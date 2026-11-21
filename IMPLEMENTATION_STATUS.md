@@ -1,9 +1,9 @@
 # Implementation Status — Rylow
 
 **Current Milestone:** M1 — Usable Local Agent  
-**Active Task:** M1-T08 — Read tools: read_file, read_many, list_dir, glob, batch (`packages/tools/src/fs/*`, `packages/tools/src/meta/batch.ts`)  
-**Last Verified Test Run:** 2026-11-21 (`npm run lint; npm run check:deps; npm run typecheck; npm test` — 257/257 passed across 38 test files, 0 lint errors, 0 type errors)  
-**Next Task:** M1-T08 — Read tools: read_file, read_many, list_dir, glob, batch (`packages/tools/src/fs/*`)  
+**Active Task:** M1-T09 — grep (rg + JS fallback) (`packages/tools/src/search/grep.ts`)  
+**Last Verified Test Run:** 2026-11-21 (`npm run lint; npm run check:deps; npm run typecheck; npm test` — 272/272 passed across 39 test files, 0 lint errors, 0 type errors)  
+**Next Task:** M1-T09 — grep (rg + JS fallback) (`packages/tools/src/search/grep.ts`)  
 
 ---
 
@@ -48,8 +48,8 @@
 | M1-T05 | Agent loop v1 | L | done | M1-T03, M1-T04, M0-T06 | Single agent turn state machine, tool executor, R0 parallel / R1+ barrier, doom-loop guard |
 | M1-T06 | Policy engine | M | done | M1-T05 | Full modes x risk decision table, deny-always-wins, workspace trust boundary |
 | M1-T07 | Path jail | M | done | None | Traversal, symlink, junction safety, NTFS ADS, null byte, TOCTOU defense (SEC-PATH-*) |
-| M1-T08 | Read tools: read_file, read_many, list_dir, glob, batch | M | in_progress | M1-T06, M1-T07 | Canonical R0 read tools with truncation markers |
-| M1-T09 | grep (rg + JS fallback) | M | todo | M1-T08 | Parity between rg and JS walker on fixtures |
+| M1-T08 | Read tools: read_file, read_many, list_dir, glob, batch | M | done | M1-T06, M1-T07 | Canonical R0 read tools with truncation markers, cat -n formatting, batch concurrency |
+| M1-T09 | grep (rg + JS fallback) | M | in_progress | M1-T08 | Parity between rg and JS walker on fixtures |
 | M1-T10 | Checkpoints (shadow git) + /undo | M | todo | M1-T04 | Shadow git restore without touching repo history |
 | M1-T11 | Edit tools: write_file, edit_file, apply_patch | L | todo | M1-T08, M1-T10 | Atomic editing & edit corpus tests |
 | M1-T12 | Command classifier | L | todo | None | POSIX, PowerShell, cmd risk classification (SEC-SHELL-*) |
