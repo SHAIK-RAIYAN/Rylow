@@ -72,6 +72,8 @@ export const canonicalMessageSchema = z.object({
   ts: z.string().datetime().optional(),
 });
 export type CanonicalMessage = z.infer<typeof canonicalMessageSchema>;
+export type Message = CanonicalMessage;
+export const messageSchema = canonicalMessageSchema;
 
 // Helper functions to construct canonical messages
 export function createTextMessage(role: MessageRole, text: string, id?: string): CanonicalMessage {

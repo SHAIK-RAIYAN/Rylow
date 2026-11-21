@@ -1,6 +1,6 @@
 # @rylow/testkit
 
-Offline testing harness for Rylow. Provides deterministic fake clocks, reproducible ID generators, and isolated synthetic fixture repositories.
+Offline testing harness for Rylow. Provides deterministic fake clocks, reproducible ID generators, isolated synthetic fixture repositories, and a scripted mock LLM provider (`mock/scripted`).
 
 ---
 
@@ -37,6 +37,31 @@ console.log(fixture.root); // path to temp directory
 console.log(fixture.commitSha); // deterministic commit SHA
 fixture.cleanup(); // removes temp directory
 ```
+
+### 4. Scripted Mock Provider (`src/mock-provider/`)
+Replays multi-turn LLM interactions from scenario files or objects with strict turn-by-turn verification and fault injection.
+
+```ts
+import { createScriptedModelClient, loadScenario } from "@rylow/testkit";
+
+const scenario = loadScenario("packages/testkit/scenarios/edit-and-verify-basic.yaml");
+const client = createScriptedModelClient(scenario);
+
+for await (const event of client.stream(request)) {
+  console.log(event.type);
+}
+```
+
+#### Fault Injection
+Supported fault kinds:
+- `http429`: Rate limit error with optional `retryAfterMs`.
+- `http500`: Server error retryable.
+- `http401`: Invalid credentials.
+- `http400`: Bad request.
+- `contextOverflow`: Context length exceeded.
+- `disconnectMidStream`: Drops stream abruptly after emitting partial events.
+- `malformedToolArgs`: Emits invalid JSON arguments to test agent tool argument repair.
+- `emptyResponse`: Emits empty assistant response.
 
 ---
 

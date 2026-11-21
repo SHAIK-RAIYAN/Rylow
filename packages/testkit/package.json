@@ -6,8 +6,9 @@
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "dependencies": {
-    "@rylow/protocol": "*",
     "@rylow/ai": "*",
-    "@rylow/core": "*"
+    "@rylow/core": "*",
+    "@rylow/protocol": "*",
+    "yaml": "^2.9.1"
   }
 }

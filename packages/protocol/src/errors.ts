@@ -50,8 +50,10 @@ export type RylowErrorData = z.infer<typeof rylowErrorDataSchema>;
 export const ErrorCode = {
   // Provider
   PROVIDER_RETRYABLE: "PROVIDER_RETRYABLE",
+  PROVIDER_RETRYABLE_MID_STREAM: "PROVIDER_RETRYABLE/mid_stream",
   PROVIDER_AUTH: "PROVIDER_AUTH",
   PROVIDER_REQUEST: "PROVIDER_REQUEST",
+  PROVIDER_REQUEST_PARAM: "PROVIDER_REQUEST/param",
   PROVIDER_QUOTA: "PROVIDER_QUOTA",
   PROVIDER_MODEL_NOT_FOUND: "PROVIDER_MODEL_NOT_FOUND",
   PROVIDER_REFUSAL: "PROVIDER_REFUSAL",
@@ -217,4 +219,28 @@ export class RylowError extends Error {
       ...(this.eventId ? { eventId: this.eventId } : {}),
     };
   }
+}
+
+export function createRylowError(data: {
+  code: string;
+  class: ErrorClass;
+  userMessage: string;
+  retryable?: boolean | undefined;
+  audience?: ErrorAudience | undefined;
+  detail?: string | undefined;
+  hint?: string | undefined;
+  cause?: ErrorCause | undefined;
+  eventId?: string | undefined;
+}): RylowError {
+  return new RylowError({
+    code: data.code,
+    class: data.class,
+    userMessage: data.userMessage,
+    retryable: data.retryable ?? false,
+    audience: data.audience ?? "user",
+    detail: data.detail,
+    hint: data.hint,
+    cause: data.cause,
+    eventId: data.eventId,
+  });
 }

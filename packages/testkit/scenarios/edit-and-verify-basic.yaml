@@ -1,0 +1,45 @@
+id: edit-and-verify-basic
+description: Model reads a file, edits it, runs tests, sees failure, fixes, passes.
+fixtureRepo: ts-small
+model:
+  contextWindow: 32000
+  caps:
+    tools: true
+    parallelTools: true
+    reasoning: null
+turns:
+  - expect:
+      lastUserMessageContains: "fix the add function"
+      toolsOffered: [read_file, edit_file, run_check]
+    respond:
+      text: "Let me look at the file."
+      toolCalls:
+        - name: read_file
+          args: { path: "src/math.ts" }
+  - expect:
+      lastToolResult:
+        name: read_file
+        ok: true
+        contains: "export function add"
+    respond:
+      toolCalls:
+        - name: edit_file
+          args:
+            path: "src/math.ts"
+            edits:
+              - old: "a - b"
+                new: "a + b"
+  - respond:
+      toolCalls:
+        - name: run_check
+          args: { kind: "test" }
+  - expect:
+      lastToolResult:
+        name: run_check
+        ok: true
+    respond:
+      text: "Fixed: add() now returns a + b; tests pass."
+usage:
+  perTurn:
+    input: 1000
+    output: 50

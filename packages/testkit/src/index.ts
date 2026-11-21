@@ -3,3 +3,4 @@ export const TESTKIT_LAYER = "testkit";
 export * from "./clock.js";
 export * from "./fixtures.js";
 export * from "./ids.js";
+export * from "./mock-provider/index.js";

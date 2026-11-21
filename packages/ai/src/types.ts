@@ -1,0 +1,121 @@
+import type { ContentBlock, Message, RylowError } from "@rylow/protocol";
+
+export type { ContentBlock, Message, RylowError };
+
+export type ProtocolFamily =
+  | "openai-chat"
+  | "openai-responses"
+  | "anthropic-messages"
+  | "google-genai"
+  | "bedrock-converse";
+
+export interface ModelCaps {
+  tools: boolean;
+  parallelTools: boolean;
+  reasoning: boolean | null;
+  toolChoice?: boolean | undefined;
+  samplingParams?: boolean | undefined;
+  prefill?: boolean | undefined;
+  thinkingDisable?: boolean | undefined;
+  streaming?: boolean | undefined;
+  forcedToolChoice?: boolean | undefined;
+}
+
+export interface ModelCost {
+  inputPerMillionUsd: number;
+  outputPerMillionUsd: number;
+  cacheReadPerMillionUsd?: number | undefined;
+  cacheWritePerMillionUsd?: number | undefined;
+}
+
+export interface ModelInfo {
+  id: string;
+  name: string;
+  provider: string;
+  family: ProtocolFamily;
+  contextWindow: number;
+  maxOutput: number;
+  caps: ModelCaps;
+  cost?: ModelCost | undefined;
+  tier?: "free" | "paid" | undefined;
+}
+
+export interface SystemPart {
+  text: string;
+  cacheHint?: boolean | undefined;
+}
+
+export interface ToolSpec {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  strict?: boolean | undefined;
+}
+
+export type ToolChoice = "auto" | "none" | { required: true } | { name: string };
+
+export type Effort = "minimal" | "low" | "medium" | "high" | "max";
+
+export type ModelRole = "main" | "subagent" | "verifier" | "compact" | "router";
+
+export interface RequestMetadata {
+  sessionId: string;
+  agentId: string;
+  role: ModelRole;
+}
+
+export interface NormalizedRequest {
+  model: ModelInfo;
+  system: SystemPart[];
+  messages: Message[];
+  tools: ToolSpec[];
+  toolChoice: ToolChoice;
+  effort?: Effort | undefined;
+  maxOutputTokens: number;
+  responseFormat?:
+    | { type: "json_schema"; schema: Record<string, unknown>; name: string }
+    | undefined;
+  temperature?: number | undefined;
+  metadata: RequestMetadata;
+  providerOptions?: Record<string, unknown> | undefined;
+}
+
+export type StopReason =
+  | "end_turn"
+  | "tool_use"
+  | "max_tokens"
+  | "content_filter"
+  | "refusal"
+  | "pause"
+  | "stop_sequence"
+  | "cancelled"
+  | "error";
+
+export interface Usage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens?: number | undefined;
+  cacheWriteTokens?: number | undefined;
+  reasoningTokens?: number | undefined;
+  costUsd?: number | undefined;
+  costSource?: "catalog" | "provider-reported" | "unknown" | undefined;
+  estimated?: boolean | undefined;
+}
+
+export type StreamEvent =
+  | { type: "start"; requestId?: string | undefined; model: string }
+  | { type: "text.delta"; text: string }
+  | { type: "reasoning.delta"; text?: string | undefined }
+  | { type: "reasoning.done"; block: Extract<ContentBlock, { type: "reasoning" }> }
+  | { type: "tool_call.start"; index: number; id: string; name: string }
+  | { type: "tool_call.args.delta"; index: number; json: string }
+  | { type: "tool_call.end"; index: number; args: unknown; argsRaw: string; valid: boolean }
+  | { type: "compaction"; block: Extract<ContentBlock, { type: "compaction_item" }> }
+  | { type: "usage"; usage: Usage }
+  | { type: "end"; stopReason: StopReason; message: Message }
+  | { type: "error"; error: RylowError };
+
+export interface ModelClient {
+  stream(req: NormalizedRequest, signal?: AbortSignal): AsyncIterable<StreamEvent>;
+  countTokens?(req: NormalizedRequest): Promise<number>;
+}
