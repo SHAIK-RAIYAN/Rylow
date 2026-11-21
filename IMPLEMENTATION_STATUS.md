@@ -63,5 +63,5 @@
 | M1-T20 | Headless: rylow run, --json NDJSON | M | done | M0-T05 | Headless runner, NDJSON stream, final run.result event, exit codes 0-6 / 130, Scenario 13 tests |
 | M1-T21 | Resume + interrupted-tool handling | M | done | M1-T04, M1-T05 | Crash recovery & resumption, findInterruptedToolCalls, synthetic tool.failed (TOOL_INTERRUPTED), rylow resume command, Scenario 7 tests |
 | M1-T22 | Git read tools + /git panel | S | done | None | Canonical R0 git tools: git_status, git_diff, git_log, /git slash command, porcelain v2 parsing, path jail enforcement |
-| M1-T23 | Settings merge | M | todo | None | Precedence matrix merge & validation |
+| M1-T23 | Settings merge | M | done | None | Precedence matrix merge (Defaults -> User -> Project -> Local -> Session -> Env -> Flags -> Managed), JSONC parser, tighten-only P↓, untrusted workspace isolation |
 | M1-T24 | Release workflow + 0.1.0-alpha.1 | S | todo | All M1 | GitHub Actions release pipeline |
