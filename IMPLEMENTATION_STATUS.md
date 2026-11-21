@@ -56,7 +56,7 @@
 | M1-T13 | ProcessRunner + shell tool | M | done | M1-T12 | Safe process execution with env allowlist, secret redaction, 30KB output caps, timeouts |
 | M1-T14 | Secret redaction + canary tests | M | done | M1-T05, M1-T13 | Two-layer redaction (exact, base64, url-enc, heuristic patterns), zero canary leak across sinks |
 | M1-T15 | Credentials: keyring + fallback + env | M | done | None | Resolution order (flag -> env -> keychain -> file), rylow auth status/login/logout, atomic 0600 file store |
-| M1-T16 | TUI: theme tokens + downsampling | L | todo | M0-T12 | Themes, color depth degradation, NO_COLOR, ASCII |
+| M1-T16 | TUI: theme tokens + downsampling | L | done | M0-T12 | Semantic tokens, rylow-dark/light/mono themes, 24/8/4/0-bit downsampling, ASCII mode, golden frames |
 | M1-T17 | TUI components | L | todo | M1-T16 | Message, tool card, composer, statusline |
 | M1-T18 | Approval UI with diff | M | todo | M1-T06, M1-T17 | Interactive approval dialogs |
 | M1-T19 | Interactive app wiring + slash commands | L | todo | M1-T17, M1-T18 | /help /model /platform /mode /new /quit /undo /sessions |

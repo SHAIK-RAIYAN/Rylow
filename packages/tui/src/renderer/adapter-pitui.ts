@@ -1,17 +1,7 @@
 import process from "node:process";
 import type { TerminalCaps } from "../caps/types.js";
-import type {
-  Frame,
-  InputEvent,
-  Line,
-  Renderer,
-  RendererCaps,
-  RendererOptions,
-} from "./interface.js";
-
-function lineToString(line: Line): string {
-  return line.map((span) => span.text).join("");
-}
+import { ThemeResolver } from "../theme/resolver.js";
+import type { Frame, InputEvent, Renderer, RendererCaps, RendererOptions } from "./interface.js";
 
 /**
  * PiTuiRenderer: High-performance inline differential terminal renderer
@@ -21,6 +11,7 @@ export class PiTuiRenderer implements Renderer {
   readonly caps: RendererCaps;
   readonly size: { cols: number; rows: number };
   private stdout: NodeJS.WritableStream;
+  private resolver: ThemeResolver;
   private lastLiveLines: string[] = [];
   private committedRenderedCount = 0;
   private isStarted = false;
@@ -37,10 +28,19 @@ export class PiTuiRenderer implements Renderer {
       unicode: caps.unicode,
     };
     this.stdout = options.stdout ?? process.stdout;
+    this.resolver = new ThemeResolver({
+      theme: options.theme,
+      colorDepth: this.caps.colorDepth,
+      unicode: this.caps.unicode,
+    });
     this.size = {
       cols: options.cols ?? (process.stdout?.columns || 80),
       rows: options.rows ?? (process.stdout?.rows || 24),
     };
+  }
+
+  getResolver(): ThemeResolver {
+    return this.resolver;
   }
 
   async start(_opts: { mode: "inline" | "fullscreen" } = { mode: "inline" }): Promise<void> {
@@ -65,14 +65,14 @@ export class PiTuiRenderer implements Renderer {
         buffer += `\x1b[${this.lastLiveLines.length}A\r\x1b[0J`;
       }
       for (const line of newCommittedLines) {
-        buffer += `${lineToString(line)}\r\n`;
+        buffer += `${this.resolver.formatLine(line)}\r\n`;
       }
       this.committedRenderedCount = frame.committed.length;
       this.lastLiveLines = [];
     }
 
     // 2. Differential live region rendering
-    const newLiveLines = frame.live.map(lineToString);
+    const newLiveLines = frame.live.map((line) => this.resolver.formatLine(line));
 
     if (this.lastLiveLines.length === 0) {
       // Fresh live draw

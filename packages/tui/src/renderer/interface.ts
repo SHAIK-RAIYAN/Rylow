@@ -57,6 +57,7 @@ export interface RendererOptions {
   stdin?: NodeJS.ReadableStream | undefined;
   cols?: number | undefined;
   rows?: number | undefined;
+  theme?: string | undefined;
 }
 
 export interface Renderer {
