@@ -1,3 +1,4 @@
+export * from "./approval.js";
 export * from "./composer.js";
 export * from "./diff-view.js";
 export * from "./markdown.js";
