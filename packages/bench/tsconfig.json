@@ -4,6 +4,11 @@
     "rootDir": "src",
     "outDir": "dist"
   },
-  "references": [{ "path": "../testkit" }, { "path": "../core" }],
+  "references": [
+    { "path": "../testkit" },
+    { "path": "../core" },
+    { "path": "../tui" },
+    { "path": "../protocol" }
+  ],
   "include": ["src/**/*"]
 }

@@ -6,6 +6,8 @@
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "dependencies": {
+    "@rylow/protocol": "*",
+    "@rylow/tui": "*",
     "@rylow/testkit": "*",
     "@rylow/core": "*"
   }

@@ -1,1 +1,3 @@
 export const BENCH_LAYER = "bench";
+
+export * from "./suites/tui-s1/index.js";

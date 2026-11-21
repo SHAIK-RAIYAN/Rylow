@@ -11,7 +11,7 @@ export const ALLOWED_DEPENDENCIES = {
   integrations: ["@rylow/protocol", "@rylow/core"],
   tui: ["@rylow/protocol"],
   testkit: ["@rylow/protocol", "@rylow/ai", "@rylow/core"],
-  bench: ["@rylow/testkit", "@rylow/core"],
+  bench: ["@rylow/testkit", "@rylow/core", "@rylow/tui", "@rylow/protocol"],
   cli: [
     "@rylow/protocol",
     "@rylow/ai",

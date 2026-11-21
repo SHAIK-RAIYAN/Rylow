@@ -1,0 +1,160 @@
+import process from "node:process";
+import type { TerminalCaps } from "../caps/types.js";
+import type {
+  Frame,
+  InputEvent,
+  Line,
+  Renderer,
+  RendererCaps,
+  RendererOptions,
+} from "./interface.js";
+
+function lineToString(line: Line): string {
+  return line.map((span) => span.text).join("");
+}
+
+/**
+ * PiTuiRenderer: High-performance inline differential terminal renderer
+ * Uses append-only committed scrollback and DEC 2026 synchronized output
+ */
+export class PiTuiRenderer implements Renderer {
+  readonly caps: RendererCaps;
+  readonly size: { cols: number; rows: number };
+  private stdout: NodeJS.WritableStream;
+  private lastLiveLines: string[] = [];
+  private committedRenderedCount = 0;
+  private isStarted = false;
+  private resizeListeners = new Set<(size: { cols: number; rows: number }) => void>();
+  private inputListeners = new Set<(ev: InputEvent) => void>();
+
+  constructor(caps: TerminalCaps, options: RendererOptions = {}) {
+    this.caps = {
+      synchronizedOutput: caps.synchronizedOutput,
+      kittyKeyboard: caps.kittyKeyboard,
+      bracketedPaste: caps.bracketedPaste,
+      hyperlinks: caps.hyperlinks,
+      colorDepth: caps.colorDepth,
+      unicode: caps.unicode,
+    };
+    this.stdout = options.stdout ?? process.stdout;
+    this.size = {
+      cols: options.cols ?? (process.stdout?.columns || 80),
+      rows: options.rows ?? (process.stdout?.rows || 24),
+    };
+  }
+
+  async start(_opts: { mode: "inline" | "fullscreen" } = { mode: "inline" }): Promise<void> {
+    if (this.isStarted) return;
+    this.isStarted = true;
+    this.lastLiveLines = [];
+    this.committedRenderedCount = 0;
+    // Hide cursor during initial frame setup
+    this.write("\x1b[?25l");
+  }
+
+  render(frame: Frame): void {
+    if (!this.isStarted) return;
+
+    let buffer = "";
+
+    // 1. Check for newly committed lines
+    const newCommittedLines = frame.committed.slice(this.committedRenderedCount);
+    if (newCommittedLines.length > 0) {
+      // Erase existing live lines first to commit above them
+      if (this.lastLiveLines.length > 0) {
+        buffer += `\x1b[${this.lastLiveLines.length}A\r\x1b[0J`;
+      }
+      for (const line of newCommittedLines) {
+        buffer += `${lineToString(line)}\r\n`;
+      }
+      this.committedRenderedCount = frame.committed.length;
+      this.lastLiveLines = [];
+    }
+
+    // 2. Differential live region rendering
+    const newLiveLines = frame.live.map(lineToString);
+
+    if (this.lastLiveLines.length === 0) {
+      // Fresh live draw
+      for (let i = 0; i < newLiveLines.length; i++) {
+        buffer += `\x1b[2K${newLiveLines[i]}${i < newLiveLines.length - 1 ? "\r\n" : ""}`;
+      }
+    } else {
+      // Line-by-line diff
+      const count = Math.max(newLiveLines.length, this.lastLiveLines.length);
+      let firstDiff = -1;
+
+      for (let i = 0; i < count; i++) {
+        if (newLiveLines[i] !== this.lastLiveLines[i]) {
+          if (firstDiff === -1) firstDiff = i;
+        }
+      }
+
+      // If unchanged, zero writes!
+      if (firstDiff === -1) {
+        if (buffer.length > 0) {
+          this.write(this.wrapSync(buffer));
+        }
+        return;
+      }
+
+      // Move up to the start of previous live region
+      buffer += `\x1b[${this.lastLiveLines.length}A\r`;
+      // Redraw live region
+      for (let i = 0; i < newLiveLines.length; i++) {
+        buffer += `\x1b[2K${newLiveLines[i]}${i < newLiveLines.length - 1 ? "\r\n" : ""}`;
+      }
+      // If previous live region was taller, clear remaining lines
+      if (this.lastLiveLines.length > newLiveLines.length) {
+        buffer += "\r\n\x1b[0J";
+        buffer += `\x1b[${this.lastLiveLines.length - newLiveLines.length}A`;
+      }
+    }
+
+    this.lastLiveLines = newLiveLines;
+
+    if (buffer.length > 0) {
+      this.write(this.wrapSync(buffer));
+    }
+  }
+
+  private wrapSync(payload: string): string {
+    if (this.caps.synchronizedOutput) {
+      return `\x1b[?2026h${payload}\x1b[?2026l`;
+    }
+    return payload;
+  }
+
+  private write(data: string): void {
+    try {
+      this.stdout.write(data);
+    } catch {
+      // stream closed
+    }
+  }
+
+  enterOverlay(_id: string): void {
+    this.write("\x1b[?1049h\x1b[H"); // Alt screen
+  }
+
+  exitOverlay(_id: string): void {
+    this.write("\x1b[?1049l"); // Normal screen
+  }
+
+  onResize(cb: (size: { cols: number; rows: number }) => void): () => void {
+    this.resizeListeners.add(cb);
+    return () => this.resizeListeners.delete(cb);
+  }
+
+  onInput(cb: (ev: InputEvent) => void): () => void {
+    this.inputListeners.add(cb);
+    return () => this.inputListeners.delete(cb);
+  }
+
+  async stop(_reason?: "exit" | "crash" | "suspend"): Promise<void> {
+    if (!this.isStarted) return;
+    this.isStarted = false;
+    // Restore cursor and newline
+    this.write("\x1b[?25h\r\n");
+  }
+}
