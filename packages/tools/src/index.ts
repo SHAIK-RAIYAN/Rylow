@@ -18,4 +18,5 @@ export * from "./meta/batch.js";
 export * from "./meta/todo-write.js";
 export * from "./search/grep.js";
 export * from "./search/recall.js";
+export * from "./search/repo-map.js";
 export * from "./shell/shell.js";

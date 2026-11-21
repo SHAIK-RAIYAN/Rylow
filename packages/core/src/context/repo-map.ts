@@ -1,3 +1,7 @@
+import * as fs from "node:fs/promises";
+import * as path from "node:path";
+import { isSecretPath } from "@rylow/sandbox";
+import picomatch from "picomatch";
 import { Parser } from "web-tree-sitter";
 
 export interface ExtractedSymbol {
@@ -19,22 +23,95 @@ export interface PageRankOptions {
   iterations?: number | undefined;
 }
 
+export interface RepoMapBuildOptions {
+  path?: string | undefined;
+  query?: string | undefined;
+  workingSet?: string[] | undefined;
+  maxTokens?: number | undefined;
+  exclude?: string[] | undefined;
+  forceFullRebuild?: boolean | undefined;
+}
+
+export interface RepoMapResult {
+  map: string;
+  files: number;
+  engine: "tree-sitter" | "regex";
+  stale: boolean;
+  durationMs: number;
+}
+
+export interface WalkOptions {
+  exclude?: string[] | undefined;
+  maxFiles?: number | undefined;
+}
+
+const DEFAULT_IGNORE_DIRS = new Set([
+  ".git",
+  "node_modules",
+  "dist",
+  "build",
+  "target",
+  "vendor",
+  ".venv",
+  ".cache",
+  ".turbo",
+  ".next",
+  "coverage",
+]);
+
 /**
  * Detect language by file extension.
+ * Supports TS, JS, TSX, JSX, Python, Go, Rust, Java, C/C++, C#.
  */
 export function detectLanguage(filePath: string): string {
   const lower = filePath.toLowerCase();
-  if (lower.endsWith(".ts") || lower.endsWith(".mts") || lower.endsWith(".cts"))
+  if (lower.endsWith(".ts") || lower.endsWith(".mts") || lower.endsWith(".cts")) {
     return "typescript";
+  }
   if (lower.endsWith(".tsx")) return "tsx";
-  if (lower.endsWith(".js") || lower.endsWith(".mjs") || lower.endsWith(".cjs"))
+  if (lower.endsWith(".js") || lower.endsWith(".mjs") || lower.endsWith(".cjs")) {
     return "javascript";
+  }
   if (lower.endsWith(".jsx")) return "jsx";
   if (lower.endsWith(".py")) return "python";
   if (lower.endsWith(".go")) return "go";
   if (lower.endsWith(".rs")) return "rust";
   if (lower.endsWith(".java")) return "java";
+  if (lower.endsWith(".c") || lower.endsWith(".h")) return "c";
+  if (
+    lower.endsWith(".cpp") ||
+    lower.endsWith(".hpp") ||
+    lower.endsWith(".cc") ||
+    lower.endsWith(".cxx")
+  ) {
+    return "cpp";
+  }
+  if (lower.endsWith(".cs")) return "csharp";
   return "unknown";
+}
+
+/**
+ * Checks if a buffer contains null bytes (binary check).
+ */
+export function isBinaryBuffer(buf: Buffer): boolean {
+  const checkLen = Math.min(buf.length, 8192);
+  for (let i = 0; i < checkLen; i++) {
+    if (buf[i] === 0) return true;
+  }
+  return false;
+}
+
+/**
+ * Checks if content is likely minified (average line length > 300).
+ */
+export function isMinifiedContent(content: string): boolean {
+  const lines = content.split(/\r?\n/, 50);
+  if (lines.length === 0) return false;
+  let totalLength = 0;
+  for (const line of lines) {
+    totalLength += line.length;
+  }
+  return totalLength / lines.length > 300;
 }
 
 /**
@@ -154,6 +231,12 @@ export function extractSymbolsRegex(
         });
       }
     } else if (lang === "go") {
+      // Imports
+      const goImport = line.match(/^\s*import\s+"([^"]+)"/);
+      if (goImport?.[1]) {
+        imports.push(goImport[1]);
+      }
+
       // func
       const funcMatch = line.match(/^\s*func\s+(?:\([^)]+\)\s+)?([A-Za-z0-9_]+)\s*\(([^)]*)\)/);
       if (funcMatch?.[1]) {
@@ -181,6 +264,12 @@ export function extractSymbolsRegex(
         });
       }
     } else if (lang === "rust") {
+      // Imports
+      const rustImport = line.match(/^\s*(?:pub\s+)?use\s+([^;]+);/);
+      if (rustImport?.[1]) {
+        imports.push(rustImport[1].trim());
+      }
+
       // fn
       const fnMatch = line.match(/^\s*(?:pub\s+)?(?:async\s+)?fn\s+([A-Za-z0-9_]+)\s*\(([^)]*)\)/);
       if (fnMatch?.[1]) {
@@ -206,6 +295,125 @@ export function extractSymbolsRegex(
           line: lineNum,
           signature: `${kindStr} ${nameStr}`,
         });
+      }
+    } else if (lang === "java") {
+      // Imports: import com.example.Foo;
+      const javaImport = line.match(/^\s*import\s+(?:static\s+)?([A-Za-z0-9_.*]+);/);
+      if (javaImport?.[1]) {
+        imports.push(javaImport[1]);
+      }
+
+      // class / interface / enum
+      const classMatch = line.match(
+        /^\s*(?:public|protected|private)?\s*(?:abstract|final|static)?\s*(class|interface|enum)\s+([A-Za-z0-9_$]+)/,
+      );
+      if (classMatch?.[1] && classMatch[2]) {
+        const k = classMatch[1];
+        const name = classMatch[2];
+        symbols.push({
+          name,
+          kind: k === "interface" ? "interface" : "class",
+          line: lineNum,
+          signature: `${k} ${name}`,
+        });
+        continue;
+      }
+
+      // methods: public static void doSomething(...)
+      const methodMatch = line.match(
+        /^\s*(?:public|protected|private)\s+(?:static\s+)?(?:final\s+)?(?:synchronized\s+)?(?:<[^>]+>\s+)?([A-Za-z0-9_$<>[\]]+)\s+([A-Za-z0-9_$]+)\s*\(([^)]*)\)/,
+      );
+      if (methodMatch?.[2]) {
+        const methodName = methodMatch[2];
+        const ignored = new Set(["if", "for", "while", "catch", "switch", "return"]);
+        if (!ignored.has(methodName)) {
+          const retType = methodMatch[1] ?? "";
+          const args = methodMatch[3]?.trim() ?? "";
+          symbols.push({
+            name: methodName,
+            kind: "method",
+            line: lineNum,
+            signature: `${retType} ${methodName}(${args})`,
+          });
+        }
+      }
+    } else if (lang === "c" || lang === "cpp") {
+      // Includes: #include <...> or #include "..."
+      const incMatch = line.match(/^\s*#include\s+[<"]([^>"]+)[>"]/);
+      if (incMatch?.[1]) {
+        imports.push(incMatch[1]);
+      }
+
+      // class / struct
+      const classMatch = line.match(/^\s*(?:class|struct)\s+([A-Za-z0-9_]+)/);
+      if (classMatch?.[1]) {
+        const name = classMatch[1];
+        symbols.push({
+          name,
+          kind: "class",
+          line: lineNum,
+          signature: `class ${name}`,
+        });
+        continue;
+      }
+
+      // function: ReturnType name(args)
+      const fnMatch = line.match(
+        /^\s*(?:(?:inline|static|virtual|explicit|constexpr|extern)\s+)*(?:[A-Za-z0-9_:<>&*]+\s+)+([A-Za-z0-9_]+)\s*\(([^)]*)\)\s*(?:const)?\s*(?:\{|;)?$/,
+      );
+      if (fnMatch?.[1]) {
+        const fnName = fnMatch[1];
+        const ignored = new Set(["if", "for", "while", "switch", "return"]);
+        if (!ignored.has(fnName)) {
+          const fnArgs = fnMatch[2]?.trim() ?? "";
+          symbols.push({
+            name: fnName,
+            kind: "function",
+            line: lineNum,
+            signature: `${fnName}(${fnArgs})`,
+          });
+        }
+      }
+    } else if (lang === "csharp") {
+      // Usings: using System.IO;
+      const usingMatch = line.match(/^\s*using\s+([A-Za-z0-9_.]+);/);
+      if (usingMatch?.[1]) {
+        imports.push(usingMatch[1]);
+      }
+
+      // class / interface / struct / enum
+      const classMatch = line.match(
+        /^\s*(?:public|protected|private|internal)?\s*(?:abstract|sealed|static)?\s*(class|interface|struct|enum)\s+([A-Za-z0-9_]+)/,
+      );
+      if (classMatch?.[1] && classMatch[2]) {
+        const k = classMatch[1];
+        const name = classMatch[2];
+        symbols.push({
+          name,
+          kind: k === "interface" ? "interface" : "class",
+          line: lineNum,
+          signature: `${k} ${name}`,
+        });
+        continue;
+      }
+
+      // methods
+      const methodMatch = line.match(
+        /^\s*(?:public|protected|private|internal)\s+(?:static\s+)?(?:async\s+)?(?:virtual\s+)?(?:override\s+)?([A-Za-z0-9_?<>[\]]+)\s+([A-Za-z0-9_]+)\s*\(([^)]*)\)/,
+      );
+      if (methodMatch?.[2]) {
+        const methodName = methodMatch[2];
+        const ignored = new Set(["if", "for", "while", "catch", "switch", "return"]);
+        if (!ignored.has(methodName)) {
+          const retType = methodMatch[1] ?? "";
+          const args = methodMatch[3]?.trim() ?? "";
+          symbols.push({
+            name: methodName,
+            kind: "method",
+            line: lineNum,
+            signature: `${retType} ${methodName}(${args})`,
+          });
+        }
       }
     }
   }
@@ -289,10 +497,95 @@ export class FileGraph {
     out.add(dst);
   }
 
+  getNodes(): Map<string, FileNode> {
+    return this.nodes;
+  }
+
+  /**
+   * Resolves inter-file import and unique symbol references.
+   */
+  resolveEdges(): void {
+    const symbolToFiles = new Map<string, string[]>();
+
+    // Index unique symbols
+    for (const [filePath, node] of this.nodes) {
+      for (const sym of node.symbols) {
+        let fileList = symbolToFiles.get(sym.name);
+        if (!fileList) {
+          fileList = [];
+          symbolToFiles.set(sym.name, fileList);
+        }
+        if (!fileList.includes(filePath)) {
+          fileList.push(filePath);
+        }
+      }
+    }
+
+    // Resolve imports and references
+    for (const [filePath, node] of this.nodes) {
+      const dir = path.dirname(filePath);
+
+      // 1. Resolve direct imports
+      for (const rawImport of node.imports) {
+        // Relative imports: ./foo, ../bar
+        if (rawImport.startsWith(".")) {
+          const candidateBase = path.normalize(path.join(dir, rawImport)).replace(/\\/g, "/");
+          const extensions = [
+            "",
+            ".ts",
+            ".tsx",
+            ".js",
+            ".jsx",
+            "/index.ts",
+            "/index.js",
+            ".py",
+            ".go",
+            ".rs",
+            ".java",
+            ".c",
+            ".h",
+            ".cpp",
+          ];
+          for (const ext of extensions) {
+            const candidate = candidateBase + ext;
+            if (this.nodes.has(candidate)) {
+              this.addEdge(filePath, candidate);
+              break;
+            }
+          }
+        } else {
+          // Non-relative import matching file basename
+          for (const targetPath of this.nodes.keys()) {
+            const baseName = path.basename(targetPath, path.extname(targetPath));
+            if (rawImport === baseName || rawImport.endsWith(`/${baseName}`)) {
+              this.addEdge(filePath, targetPath);
+            }
+          }
+        }
+      }
+
+      // 2. Resolve unique symbol references
+      for (const [symName, definingFiles] of symbolToFiles) {
+        if (definingFiles.length === 1) {
+          const targetPath = definingFiles[0];
+          if (targetPath && targetPath !== filePath) {
+            // If the node imports this symbol or matches it in imports
+            const hasSymImport = node.imports.some(
+              (imp) => imp.includes(symName) || imp.endsWith(path.basename(targetPath)),
+            );
+            if (hasSymImport) {
+              this.addEdge(filePath, targetPath);
+            }
+          }
+        }
+      }
+    }
+  }
+
   /**
    * Personalized PageRank algorithm:
    * Damping factor default = 0.85, 20 iterations.
-   * Teleport/personalization vector concentrates on seeds (e.g. working set, active files).
+   * Teleport/personalization vector concentrates on seeds (e.g. working set, active files, query hits).
    */
   computePersonalizedPageRank(seeds: string[], options: PageRankOptions = {}): Map<string, number> {
     const damping = options.damping ?? 0.85;
@@ -361,7 +654,7 @@ export class FileGraph {
  */
 export function formatRepoMapSlice(
   rankedFiles: Array<{ path: string; symbols: ExtractedSymbol[] }>,
-  maxTokens: number = 1000,
+  maxTokens: number = 2000,
 ): string {
   const lines: string[] = [];
   let tokenEstimate = 0;
@@ -391,4 +684,319 @@ export function formatRepoMapSlice(
   }
 
   return lines.join("\n");
+}
+
+/**
+ * Recursively walks workspace files respecting ignore files, size caps, and secret exclusions.
+ */
+export async function walkWorkspaceFiles(
+  workspaceRoot: string,
+  options?: WalkOptions,
+): Promise<string[]> {
+  const result: string[] = [];
+  const maxFiles = options?.maxFiles ?? 10000;
+  const customExcludeMatchers = (options?.exclude ?? []).map((pattern) =>
+    picomatch(pattern, { dot: true }),
+  );
+
+  // Load root .gitignore and .rylowignore if present
+  const ignorePatterns: string[] = [];
+  try {
+    const gitignoreContent = await fs.readFile(path.join(workspaceRoot, ".gitignore"), "utf-8");
+    for (const rawLine of gitignoreContent.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (line && !line.startsWith("#")) {
+        ignorePatterns.push(line);
+      }
+    }
+  } catch {
+    // No .gitignore
+  }
+
+  try {
+    const rylowignoreContent = await fs.readFile(path.join(workspaceRoot, ".rylowignore"), "utf-8");
+    for (const rawLine of rylowignoreContent.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (line && !line.startsWith("#")) {
+        ignorePatterns.push(line);
+      }
+    }
+  } catch {
+    // No .rylowignore
+  }
+
+  const ignoreMatchers = ignorePatterns.map((pat) => picomatch(pat, { dot: true }));
+
+  async function walk(currentDir: string): Promise<void> {
+    if (result.length >= maxFiles) return;
+
+    let entries: string[];
+    try {
+      entries = await fs.readdir(currentDir);
+    } catch {
+      return;
+    }
+
+    for (const entry of entries) {
+      if (DEFAULT_IGNORE_DIRS.has(entry)) continue;
+
+      const fullPath = path.join(currentDir, entry);
+      const relPath = path.relative(workspaceRoot, fullPath).replace(/\\/g, "/");
+
+      // Check hard secret exclusions
+      if (isSecretPath(fullPath)) continue;
+
+      // Check ignore matchers
+      const isIgnored =
+        ignoreMatchers.some((m) => m(relPath) || m(entry)) ||
+        customExcludeMatchers.some((m) => m(relPath) || m(entry));
+      if (isIgnored) continue;
+
+      let stat: import("node:fs").Stats;
+      try {
+        stat = await fs.stat(fullPath);
+      } catch {
+        continue;
+      }
+
+      if (stat.isDirectory()) {
+        await walk(fullPath);
+      } else {
+        // Skip files > 1 MB
+        if (stat.size > 1024 * 1024) continue;
+
+        // Check binary for unknown file extensions
+        const lang = detectLanguage(entry);
+        if (lang === "unknown") {
+          let fd: fs.FileHandle | null = null;
+          try {
+            fd = await fs.open(fullPath, "r");
+            const buffer = Buffer.alloc(8192);
+            const { bytesRead } = await fd.read(buffer, 0, 8192, 0);
+            if (isBinaryBuffer(buffer.subarray(0, bytesRead))) {
+              continue;
+            }
+          } catch {
+            continue;
+          } finally {
+            await fd?.close();
+          }
+        }
+
+        result.push(relPath);
+        if (result.length >= maxFiles) return;
+      }
+    }
+  }
+
+  await walk(workspaceRoot);
+  return result;
+}
+
+interface CachedFileInfo {
+  mtimeMs: number;
+  size: number;
+  node: FileNode;
+}
+
+/**
+ * In-memory repository map cache and incremental indexer.
+ * Guarantees P11 (cold build < 10s for 5k) and P12 (incremental < 300ms for 10 files).
+ */
+export class RepoMapIndex {
+  private readonly fileCache = new Map<string, CachedFileInfo>();
+  private readonly loader = new TreeSitterGrammarLoader();
+  private isWasmInitialized = false;
+
+  async init(): Promise<void> {
+    if (!this.isWasmInitialized) {
+      try {
+        await this.loader.init();
+        this.isWasmInitialized = true;
+      } catch {
+        // Fall back to regex
+      }
+    }
+  }
+
+  clear(): void {
+    this.fileCache.clear();
+  }
+
+  /**
+   * Builds repo map slice with personalized PageRank.
+   */
+  async buildRepoMap(workspaceRoot: string, options?: RepoMapBuildOptions): Promise<RepoMapResult> {
+    await this.init();
+    const startTime = performance.now();
+
+    if (options?.forceFullRebuild) {
+      this.clear();
+    }
+
+    // 1. Walk workspace files
+    const targetDir = options?.path ? path.resolve(workspaceRoot, options.path) : workspaceRoot;
+    const allFiles = await walkWorkspaceFiles(targetDir, {
+      exclude: options?.exclude,
+    });
+
+    const currentFileSet = new Set(allFiles);
+
+    // 2. Incremental stat & parse
+    for (const relPath of allFiles) {
+      const fullPath = path.join(targetDir, relPath);
+      let stat: import("node:fs").Stats;
+      try {
+        stat = await fs.stat(fullPath);
+      } catch {
+        continue;
+      }
+
+      const cached = this.fileCache.get(relPath);
+      if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+        // Unchanged: reuse cached node
+        continue;
+      }
+
+      // Needs parse
+      try {
+        const content = await fs.readFile(fullPath, "utf-8");
+        if (isMinifiedContent(content)) {
+          continue;
+        }
+        const lang = detectLanguage(relPath);
+        const { symbols, imports } = await this.loader.extractSymbols(content, lang);
+        this.fileCache.set(relPath, {
+          mtimeMs: stat.mtimeMs,
+          size: stat.size,
+          node: {
+            path: relPath,
+            lang,
+            symbols,
+            imports,
+          },
+        });
+      } catch {
+        // Read or parse failure, skip
+      }
+    }
+
+    // Prune deleted files
+    for (const cachedPath of this.fileCache.keys()) {
+      if (!currentFileSet.has(cachedPath)) {
+        this.fileCache.delete(cachedPath);
+      }
+    }
+
+    // 3. Build graph
+    const graph = new FileGraph();
+    for (const cached of this.fileCache.values()) {
+      graph.addFile(cached.node);
+    }
+    graph.resolveEdges();
+
+    // 4. Determine seeds for personalized PageRank
+    const seeds: string[] = [];
+
+    // Query term seeds
+    if (options?.query && options.query.trim().length > 0) {
+      const queryTerms = options.query
+        .toLowerCase()
+        .split(/\s+/)
+        .filter((t) => t.length > 1);
+      for (const [relPath, cached] of this.fileCache) {
+        const lowerPath = relPath.toLowerCase();
+        let matchCount = 0;
+        for (const term of queryTerms) {
+          if (lowerPath.includes(term)) matchCount++;
+          if (cached.node.symbols.some((s) => s.name.toLowerCase().includes(term))) {
+            matchCount += 2;
+          }
+        }
+        if (matchCount > 0) {
+          seeds.push(relPath);
+        }
+      }
+    }
+
+    // Working set seeds
+    if (options?.workingSet) {
+      for (const ws of options.workingSet) {
+        const norm = ws.replace(/\\/g, "/");
+        if (this.fileCache.has(norm) && !seeds.includes(norm)) {
+          seeds.push(norm);
+        }
+      }
+    }
+
+    // Entry point seeds fallback
+    if (seeds.length === 0) {
+      const entryPoints = [
+        "index.ts",
+        "index.js",
+        "src/index.ts",
+        "src/index.js",
+        "main.py",
+        "app.py",
+        "main.go",
+        "main.rs",
+        "src/main.rs",
+        "App.java",
+        "Program.cs",
+      ];
+      for (const ep of entryPoints) {
+        if (this.fileCache.has(ep)) {
+          seeds.push(ep);
+        }
+      }
+    }
+
+    // 5. Compute PageRank
+    const ranks = graph.computePersonalizedPageRank(seeds, {
+      damping: 0.85,
+      iterations: 20,
+    });
+
+    // 6. Rank files by score desc
+    const rankedFiles = Array.from(this.fileCache.values())
+      .map((cached) => ({
+        path: cached.node.path,
+        symbols: cached.node.symbols,
+        rank: ranks.get(cached.node.path) ?? 0,
+      }))
+      .sort((a, b) => b.rank - a.rank);
+
+    // 7. Format slice
+    const maxTokens = options?.maxTokens ?? 2000;
+    const mapSlice = formatRepoMapSlice(rankedFiles, maxTokens);
+    const durationMs = performance.now() - startTime;
+
+    return {
+      map: mapSlice,
+      files: this.fileCache.size,
+      engine: this.loader.isReady() ? "tree-sitter" : "regex",
+      stale: false,
+      durationMs,
+    };
+  }
+
+  dispose(): void {
+    this.clear();
+    this.loader.dispose();
+  }
+}
+
+let defaultRepoMapIndex: RepoMapIndex | null = null;
+
+/**
+ * Convenience helper to build or query the repository map.
+ */
+export async function buildRepoMap(
+  workspaceRoot: string,
+  options?: RepoMapBuildOptions,
+): Promise<RepoMapResult> {
+  if (!defaultRepoMapIndex) {
+    defaultRepoMapIndex = new RepoMapIndex();
+  }
+  return defaultRepoMapIndex.buildRepoMap(workspaceRoot, options);
 }

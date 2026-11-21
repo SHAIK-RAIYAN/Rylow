@@ -75,7 +75,13 @@ export function isSecretPath(resolvedPath: string): boolean {
   }
 
   // Credential config files
-  if (basename === ".npmrc" || basename === ".pypirc" || basename === ".netrc") {
+  if (
+    basename === ".npmrc" ||
+    basename === ".pypirc" ||
+    basename === ".netrc" ||
+    (basename.startsWith("credentials") && basename.endsWith(".json")) ||
+    basename.endsWith(".kdbx")
+  ) {
     return true;
   }
 

@@ -1,4 +1,5 @@
-import { ToolRegistry } from "@rylow/core";
+import * as path from "node:path";
+import { RepoMapIndex, ToolRegistry } from "@rylow/core";
 import {
   applyPatchContract,
   batchContract,
@@ -18,6 +19,7 @@ import {
   executeReadFile,
   executeReadMany,
   executeRecall,
+  executeRepoMap,
   executeRunCheck,
   executeShell,
   executeTodoWrite,
@@ -32,6 +34,7 @@ import {
   readFileContract,
   readManyContract,
   recallContract,
+  repoMapContract,
   runCheckContract,
   shellContract,
   todoWriteContract,
@@ -173,6 +176,23 @@ export function createDefaultToolRegistry(): ToolRegistry {
     execute: (input, ctx) =>
       executeRunCheck(input, ctx.projectRoot, {
         signal: ctx.signal,
+      }),
+  });
+
+  const repoMapIndex = new RepoMapIndex();
+
+  registry.register({
+    contract: repoMapContract,
+    execute: (input, ctx) =>
+      executeRepoMap(input, ctx.projectRoot, {
+        buildRepoMap: async (opts) => {
+          const relPath = path.relative(ctx.projectRoot, opts.targetPath);
+          return repoMapIndex.buildRepoMap(ctx.projectRoot, {
+            path: relPath === "" ? "." : relPath,
+            query: opts.query,
+            maxTokens: opts.maxTokens,
+          });
+        },
       }),
   });
 
