@@ -8,7 +8,7 @@ coverage/
 .DS_Store
 Thumbs.db
 
-# Exclude blueprints, docs, and context per user request
-rylow-blueprint/
-docs/
-context/
+# Exclude root blueprints, docs, and context per user request
+/rylow-blueprint/
+/docs/
+/context/

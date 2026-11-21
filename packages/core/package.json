@@ -6,8 +6,9 @@
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "dependencies": {
-    "@rylow/protocol": "*",
     "@rylow/ai": "*",
-    "@rylow/sandbox": "*"
+    "@rylow/protocol": "*",
+    "@rylow/sandbox": "*",
+    "web-tree-sitter": "0.27.2"
   }
 }

@@ -1,9 +1,9 @@
 # Implementation Status — Rylow
 
 **Current Milestone:** M0 — Foundations & Spikes  
-**Active Task:** M0-T07 — Protocol: Settings schema skeleton  
-**Last Verified Test Run:** 2026-11-21 (`npm run lint; npm run check:deps; npm run gen:schema; npm test` — 86/86 passed across 18 test files, 0 lint errors, 0 type errors)  
-**Next Task:** M0-T08 — Testkit: Clock, IDs, fixture builder (`packages/testkit/src/{clock,ids,fixtures}.ts`, `scripts/gen-fixtures.mjs`)  
+**Active Task:** M0-T14b — Reference & fast-changing-fact re-check  
+**Last Verified Test Run:** 2026-11-21 (`npm run lint; npm run check:deps; npm run typecheck; npm test` — 158/158 passed across 27 test files, 0 lint errors, 0 type errors)  
+**Next Task:** M0-T14b — Reference & fast-changing-fact re-check (`docs/REFERENCE_CHECK.md`, `DECISIONS.md`)  
 
 ---
 
@@ -18,13 +18,13 @@
 | M0-T05 | Protocol: Event envelope + event types | M | done | M0-T04 | All CANONICAL_SPEC §8 event schemas, union, and JSON schema export for NDJSON |
 | M0-T06 | Protocol: Tool contract + risk levels | S | done | M0-T04 | ToolContract<I, O>, risk R0-R3, approval modes, canonical tools list |
 | M0-T07 | Protocol: Settings schema skeleton | M | done | M0-T04 | Settings zod schema, defaults, v0->v1 migrations, scripts/gen-schema.mjs |
-| M0-T08 | Testkit: Clock, IDs, fixture builder | M | todo | M0-T04 | Synthetic test harness & ts-small |
-| M0-T09 | AI: ModelClient & mock/scripted | M | todo | M0-T05, M0-T08 | Scenario playback mock |
-| M0-T10 | CLI stub + --version + doctor | M | todo | M0-T01 | Terminal caps probe |
-| M0-T11 | Spike S2: Pack & install smoke | M | todo | M0-T10 | Tarball smoke test |
-| M0-T12 | Spike S1: TUI renderer comparison | L | todo | M0-T10 | pi-tui vs Ink 8 benchmark |
-| M0-T13 | Spike S3: Sandbox runtime | M | todo | M0-T01 | srt on macOS & Ubuntu |
-| M0-T14 | Spikes S4 + S5: SQLite FTS5 & tree-sitter | M | todo | M0-T01 | node:sqlite FTS5 & WASM grammars |
+| M0-T08 | Testkit: Clock, IDs, fixture builder | M | done | M0-T04 | Synthetic test harness & ts-small fixture repo |
+| M0-T09 | AI: ModelClient & mock/scripted | M | done | M0-T05, M0-T08 | Scenario playback mock & fault injection |
+| M0-T10 | CLI stub + --version + doctor | M | done | M0-T01 | Terminal caps probe & diagnostics |
+| M0-T11 | Spike S2: Pack & install smoke | M | done | M0-T10 | tsdown standalone bundle & tarball smoke test |
+| M0-T12 | Spike S1: TUI renderer comparison | L | done | M0-T10 | PiTuiRenderer selected (<15ms first frame, DEC 2026 sync output); Ink deleted |
+| M0-T13 | Spike S3: Sandbox runtime | M | done | M0-T01 | Seatbelt (macOS), Bwrap (Linux), None (Windows passthrough) |
+| M0-T14 | Spikes S4 + S5: SQLite FTS5 & tree-sitter | M | done | M0-T01 | node:sqlite FTS5 verified, tree-sitter WASM init ~7.3ms & repo-map PageRank |
 | M0-T14b | Reference & fact re-check | S | todo | None | Fast-changing facts check |
 | M0-T15 | M0 exit review | S | todo | All M0 | Milestone verification |
 
@@ -45,6 +45,6 @@
 - [x] M0-T11: Spike S2: Pack + install smoke
 - [x] M0-T12: Spike S1: TUI renderer comparison
 - [x] M0-T13: Spike S3: Sandbox runtime
-- [ ] M0-T14: Spikes S4 + S5: SQLite FTS5, tree-sitter
+- [x] M0-T14: Spikes S4 + S5: SQLite FTS5, tree-sitter
 - [ ] M0-T14b: Reference & fact re-check
 - [ ] M0-T15: M0 exit review
