@@ -16,6 +16,7 @@ export interface ToolContract<TInput = unknown, TOutput = unknown> {
   outputSchema: z.ZodType<TOutput>;
   risk: RiskLevel;
   concurrencySafe: boolean; // true for R0 tools that can run concurrently in parallel batches
+  riskOf?: ((input: TInput) => RiskLevel) | undefined;
 }
 
 export const toolDescriptorSchema = z.object({

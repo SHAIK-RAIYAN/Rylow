@@ -1,0 +1,351 @@
+import { exec, spawn } from "node:child_process";
+import * as path from "node:path";
+import { promisify } from "node:util";
+import { resolveInJail } from "./path-jail.js";
+
+const execAsync = promisify(exec);
+
+export interface ProcessRunOptions {
+  command: string | string[];
+  cwd?: string | undefined;
+  workspaceRoot: string;
+  timeoutMs?: number | undefined;
+  env?: Record<string, string> | undefined;
+  envPassthrough?: string[] | undefined;
+  maxOutputBytes?: number | undefined; // default 30KB
+  sandboxed?: boolean | undefined;
+  signal?: AbortSignal | undefined;
+}
+
+export interface ProcessRunResult {
+  ok: boolean;
+  exitCode: number | null;
+  signal: string | null;
+  timedOut: boolean;
+  stdout: string;
+  stderr: string;
+  truncated: boolean;
+  fullOutput?: string | undefined;
+  durationMs: number;
+  sandboxed: boolean;
+  hint?: string | undefined;
+  error?: string | undefined;
+  code?: string | undefined;
+}
+
+const DEFAULT_ENV_ALLOWLIST = new Set([
+  "PATH",
+  "HOME",
+  "USERPROFILE",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "TEMP",
+  "TMP",
+  "TMPDIR",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "LC_MESSAGES",
+  "TERM",
+  "SHELL",
+  "COMSPEC",
+  "SystemRoot",
+  "PATHEXT",
+  "NODE_ENV",
+  "CI",
+]);
+
+const SECRET_ENV_PATTERNS = [
+  /api[_-]?key/i,
+  /token/i,
+  /secret/i,
+  /^aws_/i,
+  /^github_token$/i,
+  /^openai_/i,
+  /^anthropic_/i,
+  /^gemini_/i,
+  /^deepseek_/i,
+  /^xai_/i,
+  /^grok_/i,
+];
+
+/**
+ * Checks if an environment variable key is considered a secret.
+ */
+export function isSecretEnvVar(key: string): boolean {
+  for (const pat of SECRET_ENV_PATTERNS) {
+    if (pat.test(key)) return true;
+  }
+  return false;
+}
+
+/**
+ * Builds safe child environment conforming to allowlist and redaction rules.
+ */
+export function buildChildEnvironment(
+  customEnv?: Record<string, string>,
+  envPassthrough?: string[],
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  const passthroughSet = new Set(envPassthrough ?? []);
+
+  for (const [key, val] of Object.entries(process.env)) {
+    if (val === undefined) continue;
+
+    const isAllowed = DEFAULT_ENV_ALLOWLIST.has(key) || passthroughSet.has(key);
+    const isSecret = isSecretEnvVar(key);
+
+    if (isAllowed) {
+      if (isSecret && !passthroughSet.has(key)) {
+        continue; // Never pass secret variables unless explicitly in passthrough
+      }
+      result[key] = val;
+    }
+  }
+
+  // Merge custom caller environment (excluding secrets unless allowed)
+  if (customEnv) {
+    for (const [k, v] of Object.entries(customEnv)) {
+      if (isSecretEnvVar(k) && !passthroughSet.has(k)) {
+        continue;
+      }
+      result[k] = v;
+    }
+  }
+
+  return result;
+}
+
+const ANSI_REGEX =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: standard ANSI escape sequence regex
+  /[\u001b\u009b][[()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]/g;
+
+export function stripAnsi(text: string): string {
+  return text.replace(ANSI_REGEX, "");
+}
+
+/**
+ * Truncates output preserving the first 30% and last 70% of maxOutputBytes.
+ */
+export function truncateOutput(
+  raw: string,
+  maxBytes: number,
+): { text: string; truncated: boolean } {
+  const buf = Buffer.from(raw, "utf8");
+  if (buf.length <= maxBytes) {
+    return { text: raw, truncated: false };
+  }
+
+  const headBytes = Math.floor(maxBytes * 0.3);
+  const tailBytes = Math.floor(maxBytes * 0.7);
+
+  const head = buf.subarray(0, headBytes).toString("utf8");
+  const tail = buf.subarray(buf.length - tailBytes).toString("utf8");
+
+  const truncatedBytes = buf.length - (headBytes + tailBytes);
+  const text = `${head}\n[... truncated ${truncatedBytes} bytes ...]\n${tail}`;
+  return { text, truncated: true };
+}
+
+/**
+ * Kills a process and all its child processes across platforms.
+ */
+export async function killProcessTree(pid: number): Promise<void> {
+  if (process.platform === "win32") {
+    try {
+      await execAsync(`taskkill /pid ${pid} /T /F`);
+    } catch {
+      // process might already be dead
+    }
+  } else {
+    try {
+      // Kill process group
+      process.kill(-pid, "SIGTERM");
+      setTimeout(() => {
+        try {
+          process.kill(-pid, "SIGKILL");
+        } catch {
+          // ignore
+        }
+      }, 500);
+    } catch {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+/**
+ * Executes a shell command or direct binary with output capping, timeouts, and process confinement.
+ */
+export async function runProcess(options: ProcessRunOptions): Promise<ProcessRunResult> {
+  const start = Date.now();
+  const timeoutMs = options.timeoutMs ?? 120_000;
+  const maxOutputBytes = options.maxOutputBytes ?? 30 * 1024;
+
+  // Resolve and jail cwd
+  const targetCwd = options.cwd
+    ? path.resolve(options.workspaceRoot, options.cwd)
+    : options.workspaceRoot;
+
+  const cwdCheck = resolveInJail(targetCwd, {
+    workspaceRoot: options.workspaceRoot,
+  });
+  if (!cwdCheck.valid || !cwdCheck.inJail) {
+    return {
+      ok: false,
+      exitCode: null,
+      signal: null,
+      timedOut: false,
+      stdout: "",
+      stderr: "",
+      truncated: false,
+      durationMs: 0,
+      sandboxed: false,
+      error: `CWD_OUTSIDE_WORKSPACE: '${targetCwd}' resolves outside the allowed root`,
+      code: "CWD_OUTSIDE_WORKSPACE",
+    };
+  }
+
+  // Resolve spawn parameters
+  let file: string;
+  let args: string[];
+
+  if (Array.isArray(options.command)) {
+    file = options.command[0] ?? "";
+    args = options.command.slice(1);
+  } else {
+    const isWindows = process.platform === "win32";
+    if (isWindows) {
+      file = "powershell.exe";
+      args = ["-NoProfile", "-NonInteractive", "-Command", options.command];
+    } else {
+      file = process.env.SHELL || "/bin/sh";
+      args = ["-lc", options.command];
+    }
+  }
+
+  const childEnv = buildChildEnvironment(options.env, options.envPassthrough);
+
+  return new Promise<ProcessRunResult>((resolve) => {
+    let stdoutRaw = "";
+    let stderrRaw = "";
+    let timedOut = false;
+    let timer: NodeJS.Timeout | null = null;
+
+    let child: import("node:child_process").ChildProcess;
+    try {
+      child = spawn(file, args, {
+        cwd: cwdCheck.resolvedPath,
+        env: childEnv,
+        stdio: ["ignore", "pipe", "pipe"],
+        detached: process.platform !== "win32",
+      });
+    } catch (err: unknown) {
+      const durationMs = Date.now() - start;
+      resolve({
+        ok: false,
+        exitCode: null,
+        signal: null,
+        timedOut: false,
+        stdout: "",
+        stderr: (err as Error).message,
+        truncated: false,
+        durationMs,
+        sandboxed: options.sandboxed ?? false,
+        error: (err as Error).message,
+        code: "SPAWN_ERROR",
+      });
+      return;
+    }
+
+    if (timeoutMs > 0) {
+      timer = setTimeout(async () => {
+        timedOut = true;
+        if (child.pid) {
+          await killProcessTree(child.pid);
+        }
+      }, timeoutMs);
+    }
+
+    if (options.signal) {
+      options.signal.addEventListener(
+        "abort",
+        async () => {
+          if (child.pid) {
+            await killProcessTree(child.pid);
+          }
+        },
+        { once: true },
+      );
+    }
+
+    child.stdout?.on("data", (chunk: Buffer) => {
+      stdoutRaw += chunk.toString("utf8");
+    });
+
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderrRaw += chunk.toString("utf8");
+    });
+
+    child.on("close", (exitCode, signal) => {
+      if (timer) clearTimeout(timer);
+      const durationMs = Date.now() - start;
+
+      const cleanStdout = stripAnsi(stdoutRaw);
+      const cleanStderr = stripAnsi(stderrRaw);
+
+      const stdoutTrunc = truncateOutput(cleanStdout, maxOutputBytes);
+      const stderrTrunc = truncateOutput(cleanStderr, maxOutputBytes);
+      const isTruncated = stdoutTrunc.truncated || stderrTrunc.truncated;
+
+      let hint: string | undefined;
+      const combined = (cleanStdout + cleanStderr).trim();
+      if (
+        timedOut &&
+        (/(\?|:|>|\(y\/n\))\s*$/i.test(combined) ||
+          /password/i.test(combined) ||
+          /username/i.test(combined))
+      ) {
+        hint = "Command may be waiting for interactive input; use non-interactive flags";
+      }
+
+      resolve({
+        ok: !timedOut,
+        exitCode,
+        signal,
+        timedOut,
+        stdout: stdoutTrunc.text,
+        stderr: stderrTrunc.text,
+        truncated: isTruncated,
+        fullOutput: isTruncated ? cleanStdout + cleanStderr : undefined,
+        durationMs,
+        sandboxed: options.sandboxed ?? false,
+        hint,
+        error: timedOut ? `COMMAND_TIMEOUT: Exceeded ${timeoutMs}ms` : undefined,
+        code: timedOut ? "COMMAND_TIMEOUT" : undefined,
+      });
+    });
+
+    child.on("error", (err) => {
+      if (timer) clearTimeout(timer);
+      const durationMs = Date.now() - start;
+      resolve({
+        ok: false,
+        exitCode: null,
+        signal: null,
+        timedOut: false,
+        stdout: stdoutRaw,
+        stderr: err.message,
+        truncated: false,
+        durationMs,
+        sandboxed: options.sandboxed ?? false,
+        error: err.message,
+        code: "EXEC_ERROR",
+      });
+    });
+  });
+}

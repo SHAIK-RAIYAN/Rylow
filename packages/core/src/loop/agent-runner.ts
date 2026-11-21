@@ -247,7 +247,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
 
     for (const call of toolCallBlocks) {
       const reg = deps.toolRegistry.get(call.name);
-      const risk: RiskLevel = reg?.contract.risk ?? "R1";
+      const risk: RiskLevel = reg?.contract.riskOf?.(call.args) ?? reg?.contract.risk ?? "R1";
       const concurrencySafe = reg?.contract.concurrencySafe ?? false;
 
       // P5: Emit tool.proposed

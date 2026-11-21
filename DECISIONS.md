@@ -104,6 +104,12 @@ ADR-lite log of architectural and technical decisions made during implementation
 - **Decision:** Implemented `classifyCommand`, `tokenizeCommand`, and dialect detection in `@rylow/sandbox/src/classifier/`. The tokenizer cleanly partitions commands across separators (`;`, `&&`, `||`, `|`, `\n`) while respecting quotes, escapes, redirections, and command substitutions (`$(...)` and backticks). Each sub-command is classified against rule tables for known read-only, build/dev, package manager, network, privilege, interpreter, and destructive operations. Redirections are validated against the workspace path jail using relative-safe `isWithin`, raising any redirect outside jail to R3. The overall risk is the maximum of all subcommands. Unparseable constructs (unbalanced quotes, encoded commands, script blocks) are classified as R3 with 100% recall (0 false negatives) and ≥ 99% accuracy on the golden corpus.
 - **Consequences:** Defense-in-depth security barrier preceding shell process execution. Shell injection and destructive commands are accurately flagged and escalated to human approval.
 
+## DEC-0018: 2026-11-21 — Safe ProcessRunner Execution, Environment Allowlist & Shell Tool (M1-T13)
+- **Context:** Running arbitrary shell commands and direct binary invocations presents significant security risks: leaking LLM provider keys and environment secrets to child processes, hanging on interactive prompts, exceeding memory budgets from runaway outputs, and failing to clean up child process trees on timeouts or cancellation.
+- **Decision:** Implemented `ProcessRunner` in `@rylow/sandbox/src/runner.ts` and the canonical `shell` tool in `@rylow/tools/src/shell/shell.ts`. Enforced strict environment allowlisting (`DEFAULT_ENV_ALLOWLIST`) that automatically blocks passing `*_API_KEY`, `*_SECRET`, `*_TOKEN`, `AWS_*`, and `GITHUB_TOKEN` to child processes unless explicitly approved via `envPassthrough`. Output is capped at 30 KB with balanced head (30%) and tail (70%) retention and explicit truncation markers. ANSI escape codes are stripped for model cleanliness. Timeout management enforces process tree cleanup via `taskkill /T /F` on Windows and process group termination on POSIX. Non-zero exit codes are correctly treated as data rather than tool execution errors.
+- **Consequences:** Safe, bounded, leak-free terminal execution conforming to SEC-SH-001..007 across Windows and POSIX systems.
+
+
 
 
 
