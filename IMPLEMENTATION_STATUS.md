@@ -3,7 +3,7 @@
 **Current Milestone:** M0 — Foundations & Spikes  
 **Active Task:** M0-T02 — CI workflow  
 **Last Verified Test Run:** 2026-11-21 (`npm ci && npm run lint && npm run typecheck && npm test` — 11/11 passed, 0 lint errors, 0 type errors)  
-**Next Task:** M0-T02 — CI workflow (`.github/workflows/ci.yml`)  
+**Next Task:** M0-T03 — Dependency-direction check (`scripts/check-deps.mjs`)  
 
 ---
 
@@ -12,7 +12,7 @@
 | Task ID | Title | Size | Status | Dependents | Notes |
 |---|---|---|---|---|---|
 | M0-T01 | Monorepo skeleton | M | done | None | Workspaces, tsconfig references, Biome, Vitest, 10 packages & network guard verified |
-| M0-T02 | CI workflow | S | todo | M0-T01 | GitHub Actions 9-cell matrix + Bun |
+| M0-T02 | CI workflow | S | done | M0-T01 | GitHub Actions 9-cell matrix (Ubuntu, macOS, Windows x Node 22, 24, 26) + Bun |
 | M0-T03 | Dependency-direction check | S | todo | M0-T01 | Layering check script |
 | M0-T04 | Protocol: IDs, errors, content blocks | M | todo | M0-T01 | @rylow/protocol base types |
 | M0-T05 | Protocol: Event envelope + event types | M | todo | M0-T04 | CANONICAL_SPEC §8 events |
@@ -33,7 +33,7 @@
 ## Milestone Checklist — M0
 
 - [x] M0-T01: Monorepo skeleton
-- [ ] M0-T02: CI workflow
+- [x] M0-T02: CI workflow
 - [ ] M0-T03: Dependency-direction check
 - [ ] M0-T04: Protocol: IDs, errors, content blocks
 - [ ] M0-T05: Protocol: Event envelope + all event types
