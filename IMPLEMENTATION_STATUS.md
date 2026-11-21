@@ -1,9 +1,9 @@
 # Implementation Status — Rylow
 
 **Current Milestone:** M1 — Usable Local Agent  
-**Active Task:** M1-T01 — SSE parser (`packages/ai/src/sse.ts`)  
-**Last Verified Test Run:** 2026-11-21 (`npm run lint; npm run check:deps; npm run typecheck; npm test` — 158/158 passed across 27 test files, 0 lint errors, 0 type errors)  
-**Next Task:** M1-T01 — SSE parser (`packages/ai/src/sse.ts`, `packages/ai/test/sse.test.ts`)  
+**Active Task:** M1-T02 — openai-chat codec (`packages/ai/src/codecs/openai-chat.ts`)  
+**Last Verified Test Run:** 2026-11-21 (`npm run lint; npm run check:deps; npm run typecheck; npm test` — 171/171 passed across 28 test files, 0 lint errors, 0 type errors)  
+**Next Task:** M1-T02 — openai-chat codec (`packages/ai/src/codecs/openai-chat.ts`, `packages/ai/test/codecs/openai-chat.test.ts`)  
 
 ---
 
@@ -41,8 +41,8 @@
 
 | Task ID | Title | Size | Status | Dependents | Notes |
 |---|---|---|---|---|---|
-| M1-T01 | SSE parser | S | in_progress | None | Chunk-split fuzz over byte offsets, CRLF, comments, `[DONE]` |
-| M1-T02 | openai-chat codec | L | todo | M1-T01, M0-T09 | Text, tool calls, parallel calls, usage round-trip |
+| M1-T01 | SSE parser | S | done | None | Spec-compliant line parser, byte-split fuzzing, CRLF/LF/CR, comments, [DONE] |
+| M1-T02 | openai-chat codec | L | in_progress | M1-T01, M0-T09 | Text, tool calls, parallel calls, usage round-trip |
 | M1-T03 | Provider registry + retry | M | todo | M1-T02 | Ollama, OpenAI, OpenRouter, Custom defs |
 | M1-T04 | Session store: JSONL append/fold | M | todo | M0-T05 | Crash simulation & fold correctness |
 | M1-T05 | Agent loop v1 | L | todo | M1-T03, M1-T04, M0-T06 | Single agent turn state machine, tool executor |

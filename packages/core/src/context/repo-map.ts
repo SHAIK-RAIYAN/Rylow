@@ -24,9 +24,11 @@ export interface PageRankOptions {
  */
 export function detectLanguage(filePath: string): string {
   const lower = filePath.toLowerCase();
-  if (lower.endsWith(".ts") || lower.endsWith(".mts") || lower.endsWith(".cts")) return "typescript";
+  if (lower.endsWith(".ts") || lower.endsWith(".mts") || lower.endsWith(".cts"))
+    return "typescript";
   if (lower.endsWith(".tsx")) return "tsx";
-  if (lower.endsWith(".js") || lower.endsWith(".mjs") || lower.endsWith(".cjs")) return "javascript";
+  if (lower.endsWith(".js") || lower.endsWith(".mjs") || lower.endsWith(".cjs"))
+    return "javascript";
   if (lower.endsWith(".jsx")) return "jsx";
   if (lower.endsWith(".py")) return "python";
   if (lower.endsWith(".go")) return "go";
@@ -61,7 +63,9 @@ export function extractSymbolsRegex(
       }
 
       // Functions: (export)? (async)? function name(...)
-      const fnMatch = line.match(/^\s*(?:export\s+)?(?:async\s+)?function\s+([A-Za-z0-9_$]+)\s*\(([^)]*)\)/);
+      const fnMatch = line.match(
+        /^\s*(?:export\s+)?(?:async\s+)?function\s+([A-Za-z0-9_$]+)\s*\(([^)]*)\)/,
+      );
       if (fnMatch?.[1]) {
         const fnName = fnMatch[1];
         const fnArgs = fnMatch[2]?.trim() ?? "";
@@ -114,7 +118,9 @@ export function extractSymbolsRegex(
       }
     } else if (lang === "python") {
       // Imports
-      const pyImport = line.match(/^\s*(?:from\s+([A-Za-z0-9_.]+)\s+import|import\s+([A-Za-z0-9_.]+))/);
+      const pyImport = line.match(
+        /^\s*(?:from\s+([A-Za-z0-9_.]+)\s+import|import\s+([A-Za-z0-9_.]+))/,
+      );
       if (pyImport) {
         const pyMod = pyImport[1] ?? pyImport[2];
         if (pyMod) {
@@ -288,10 +294,7 @@ export class FileGraph {
    * Damping factor default = 0.85, 20 iterations.
    * Teleport/personalization vector concentrates on seeds (e.g. working set, active files).
    */
-  computePersonalizedPageRank(
-    seeds: string[],
-    options: PageRankOptions = {},
-  ): Map<string, number> {
+  computePersonalizedPageRank(seeds: string[], options: PageRankOptions = {}): Map<string, number> {
     const damping = options.damping ?? 0.85;
     const iterations = options.iterations ?? 20;
 
