@@ -1,4 +1,5 @@
 import { parseArgs } from "./args.js";
+import { runAuthCommand } from "./commands/auth.js";
 import { type DoctorIO, runDoctor } from "./commands/doctor.js";
 import { runProviderCommand } from "./commands/provider.js";
 
@@ -17,15 +18,16 @@ Usage:
   rylow [command] [flags]
 
 Commands:
-  doctor              Probe and report terminal capabilities and system diagnostics
-  provider [list]     Inspect and list configured AI LLM providers and endpoints
-  run [prompt]        Run coding agent in headless or interactive mode
+  auth [status|login|logout] Manage API keys, credentials, and OS keychain storage
+  doctor                     Probe and report terminal capabilities and system diagnostics
+  provider [list]            Inspect and list configured AI LLM providers and endpoints
+  run [prompt]               Run coding agent in headless or interactive mode
 
 Flags:
-  -v, --version       Show Rylow version
-  -h, --help          Show command help
-  --json              Output responses or diagnostics in JSON format
-  --plain             Disable colors, animations, and alternate screen
+  -v, --version              Show Rylow version
+  -h, --help                 Show command help
+  --json                     Output responses or diagnostics in JSON format
+  --plain                    Disable colors, animations, and alternate screen
 `;
 }
 
@@ -51,6 +53,10 @@ export async function runCli(
 
   if (parsed.command === "doctor") {
     return runDoctor(parsed, io);
+  }
+
+  if (parsed.command === "auth") {
+    return runAuthCommand(parsed, io);
   }
 
   if (parsed.command === "provider") {

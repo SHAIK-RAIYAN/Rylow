@@ -1,0 +1,174 @@
+import { execFile } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { promisify } from "node:util";
+import type { CredentialEntry, CredentialsFile } from "./types.js";
+
+const execFileAsync = promisify(execFile);
+
+export class InsecureCredentialsFileError extends Error {
+  constructor(
+    public readonly filePath: string,
+    public readonly mode: number,
+  ) {
+    super(
+      `Insecure permissions on credentials file: '${filePath}' (mode: 0${(mode & 0o777).toString(8)}). File must not be accessible by group or others. Fix with: chmod 600 "${filePath}"`,
+    );
+    this.name = "InsecureCredentialsFileError";
+  }
+}
+
+export function getRylowHome(): string {
+  if (process.env.RYLOW_HOME) {
+    return path.resolve(process.env.RYLOW_HOME);
+  }
+  return path.join(os.homedir(), ".rylow");
+}
+
+export class CredentialsFileStore {
+  private readonly filePath: string;
+  private readonly dirPath: string;
+
+  constructor(customPath?: string) {
+    if (customPath) {
+      this.filePath = path.resolve(customPath);
+      this.dirPath = path.dirname(this.filePath);
+    } else {
+      this.dirPath = getRylowHome();
+      this.filePath = path.join(this.dirPath, "credentials.json");
+    }
+  }
+
+  getFilePath(): string {
+    return this.filePath;
+  }
+
+  getDirPath(): string {
+    return this.dirPath;
+  }
+
+  /**
+   * Reads credentials file, verifying strict permissions on POSIX systems.
+   */
+  async read(): Promise<CredentialsFile> {
+    if (!fs.existsSync(this.filePath)) {
+      return { v: 1, entries: {} };
+    }
+
+    // Check permissions on POSIX
+    if (process.platform !== "win32") {
+      const stat = await fs.promises.stat(this.filePath);
+      if ((stat.mode & 0o077) !== 0) {
+        throw new InsecureCredentialsFileError(this.filePath, stat.mode);
+      }
+    }
+
+    try {
+      const content = await fs.promises.readFile(this.filePath, "utf8");
+      const parsed = JSON.parse(content) as CredentialsFile;
+      if (parsed && parsed.v === 1 && typeof parsed.entries === "object") {
+        return parsed;
+      }
+      return { v: 1, entries: {} };
+    } catch (err: unknown) {
+      if (err instanceof InsecureCredentialsFileError) throw err;
+      return { v: 1, entries: {} };
+    }
+  }
+
+  /**
+   * Writes credentials file atomically: write to temp file, fsync, rename,
+   * setting 0600 permissions on POSIX and executing icacls on Windows.
+   */
+  async write(data: CredentialsFile): Promise<void> {
+    await fs.promises.mkdir(this.dirPath, { recursive: true, mode: 0o700 });
+
+    const tmpPath = path.join(
+      this.dirPath,
+      `.credentials.json.tmp.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`,
+    );
+
+    const json = JSON.stringify(data, null, 2);
+
+    // Write temp file with restricted mode
+    const fd = await fs.promises.open(tmpPath, "w", 0o600);
+    try {
+      await fd.writeFile(json, "utf8");
+      await fd.sync();
+    } finally {
+      await fd.close();
+    }
+
+    // Atomically rename over destination
+    await fs.promises.rename(tmpPath, this.filePath);
+
+    // Apply strict permissions
+    if (process.platform !== "win32") {
+      await fs.promises.chmod(this.filePath, 0o600);
+    } else {
+      await this.restrictWindowsAcl(this.filePath);
+    }
+  }
+
+  private async restrictWindowsAcl(targetPath: string): Promise<void> {
+    const username = process.env.USERNAME || process.env.USER;
+    if (!username) return;
+
+    const userAccount = process.env.USERDOMAIN
+      ? `${process.env.USERDOMAIN}\\${username}`
+      : username;
+
+    try {
+      // icacls "<file>" /inheritance:r /grant:r "<account>:(F)"
+      await execFileAsync("icacls.exe", [
+        targetPath,
+        "/inheritance:r",
+        "/grant:r",
+        `${userAccount}:(F)`,
+      ]);
+    } catch {
+      // Non-fatal if icacls is unavailable in restricted or mock environments
+    }
+  }
+
+  async getEntry(account: string): Promise<CredentialEntry | null> {
+    const data = await this.read();
+    return data.entries[account] ?? null;
+  }
+
+  async setEntry(account: string, entry: CredentialEntry): Promise<void> {
+    const data = await this.read();
+    data.entries[account] = entry;
+    await this.write(data);
+  }
+
+  async deleteEntry(account: string): Promise<boolean> {
+    const data = await this.read();
+    if (data.entries[account]) {
+      delete data.entries[account];
+      await this.write(data);
+      return true;
+    }
+    return false;
+  }
+
+  async clear(): Promise<void> {
+    if (fs.existsSync(this.filePath)) {
+      try {
+        await fs.promises.unlink(this.filePath);
+      } catch (err: unknown) {
+        if (process.platform === "win32") {
+          try {
+            await fs.promises.chmod(this.filePath, 0o666);
+            await fs.promises.unlink(this.filePath);
+          } catch {
+            // ignore
+          }
+        } else {
+          throw err;
+        }
+      }
+    }
+  }
+}

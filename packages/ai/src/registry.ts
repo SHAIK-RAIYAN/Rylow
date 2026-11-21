@@ -1,3 +1,4 @@
+import { type CredentialManager, defaultCredentialManager } from "./auth/credentials.js";
 import type { ProviderDef } from "./providers/index.js";
 import { ollamaProvider, openaiProvider, openrouterProvider } from "./providers/index.js";
 
@@ -13,11 +14,17 @@ export interface ResolvedProvider {
  */
 export class ProviderRegistry {
   private readonly providers = new Map<string, ProviderDef>();
+  private readonly credentialManager: CredentialManager;
 
-  constructor() {
+  constructor(options?: { credentialManager?: CredentialManager }) {
+    this.credentialManager = options?.credentialManager ?? defaultCredentialManager;
     this.register(ollamaProvider);
     this.register(openaiProvider);
     this.register(openrouterProvider);
+  }
+
+  getCredentialManager(): CredentialManager {
+    return this.credentialManager;
   }
 
   register(provider: ProviderDef): void {
@@ -37,10 +44,14 @@ export class ProviderRegistry {
   }
 
   /**
-   * Resolve effective API key from explicit config or environment variables.
+   * Resolve effective API key from explicit config or environment variables (synchronous).
    */
-  resolveApiKey(providerId: string, explicitKey?: string): string | undefined {
-    if (explicitKey) return explicitKey;
+  resolveApiKey(providerId: string, explicitKey?: string, profile = "default"): string | undefined {
+    const cred = this.credentialManager.resolveSync(providerId, {
+      flagKey: explicitKey,
+      profile,
+    });
+    if (cred) return cred.value;
 
     const def = this.get(providerId);
     if (!def?.apiKeyEnv) return undefined;
@@ -49,13 +60,66 @@ export class ProviderRegistry {
   }
 
   /**
-   * Resolve provider configuration and build request headers.
+   * Resolve effective API key following full resolution order:
+   * flag -> env -> keychain -> file store.
+   */
+  async resolveApiKeyAsync(
+    providerId: string,
+    explicitKey?: string,
+    profile = "default",
+  ): Promise<string | undefined> {
+    const cred = await this.credentialManager.resolve(providerId, {
+      flagKey: explicitKey,
+      profile,
+    });
+    if (cred) return cred.value;
+
+    const def = this.get(providerId);
+    if (!def?.apiKeyEnv) return undefined;
+
+    return process.env[def.apiKeyEnv];
+  }
+
+  /**
+   * Resolve provider configuration and build request headers (synchronous).
    */
   resolveProvider(providerId: string, explicitKey?: string): ResolvedProvider | undefined {
     const def = this.get(providerId);
     if (!def) return undefined;
 
     const apiKey = this.resolveApiKey(providerId, explicitKey);
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      "User-Agent": `rylow/0.0.0 (${process.platform}; node/${process.version})`,
+    };
+
+    if (apiKey) {
+      if (def.authType === "bearer") {
+        headers.Authorization = `Bearer ${apiKey}`;
+      } else if (def.authType === "header" && def.authHeader) {
+        headers[def.authHeader] = apiKey;
+      }
+    }
+
+    return {
+      def,
+      apiKey,
+      headers,
+    };
+  }
+
+  /**
+   * Asynchronously resolve provider configuration and build request headers.
+   */
+  async resolveProviderAsync(
+    providerId: string,
+    explicitKey?: string,
+    profile = "default",
+  ): Promise<ResolvedProvider | undefined> {
+    const def = this.get(providerId);
+    if (!def) return undefined;
+
+    const apiKey = await this.resolveApiKeyAsync(providerId, explicitKey, profile);
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       "User-Agent": `rylow/0.0.0 (${process.platform}; node/${process.version})`,
