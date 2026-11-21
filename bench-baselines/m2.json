@@ -1,0 +1,24 @@
+{
+  "suite": "longctx",
+  "config": "C",
+  "seed": 42,
+  "cycles": 4,
+  "metrics": {
+    "filesChangedExactness": 1,
+    "taskStateRetention": 1,
+    "recallAt10": 1,
+    "noEventLost": true,
+    "totalEventsEmitted": 193,
+    "totalEventsPersisted": 193,
+    "plantedFactsCount": 60,
+    "retentionPerCycle": [
+      0.16666666666666666,
+      0.16666666666666666,
+      0.16666666666666666,
+      0.16666666666666666
+    ],
+    "durationMs": 3512
+  },
+  "passed": true,
+  "timestamp": "2026-11-21T23:50:24.640Z"
+}

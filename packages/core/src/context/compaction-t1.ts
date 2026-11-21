@@ -431,7 +431,7 @@ export function buildDeterministicFallbackSummary(options: {
     .filter((p) => p.status === "done")
     .map((p) => ({
       text: p.title,
-      refs: p.evidence.length > 0 ? p.evidence : [spanRef],
+      refs: p.evidence && p.evidence.length > 0 ? p.evidence : [spanRef],
     }));
 
   if (completed.length === 0) {
@@ -441,7 +441,7 @@ export function buildDeterministicFallbackSummary(options: {
   const decisions = ledger.decisions.map((d) => ({
     text: d.text,
     rationale: d.rationale,
-    refs: d.source.length > 0 ? d.source : [spanRef],
+    refs: d.source && d.source.length > 0 ? d.source : [spanRef],
   }));
   if (decisions.length === 0) {
     decisions.push({

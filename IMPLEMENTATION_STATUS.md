@@ -83,11 +83,12 @@
 | M2-T11 | SandboxProvider + srt adapters + auto mode unlock | L | done | M1-T07 | S3 tests promoted to CI, SEC-SB-001–007, auto mode unlock, failClosed, doctor sandbox probe |
 | M2-T12 | Project memory + AGENTS.md chain + /memory + /init | M | done | None | Memory precedence, approval for untrusted memory, secret rejection, /memory and /init slash commands |
 | M2-T13 | Error taxonomy wiring + fallback chain + 400-repair | M | done | None | Scenario 10 passing, error classification, backoff retry, 400 parameter auto-repair, allowed provider fallback |
+| M2-T14 | longctx bench (config C) + baselines m2 | L | done | M2-T04, M2-T05, M2-T06 | BENCHMARKS §5.6 gates pass (files 100%, tasks 100%, recall@10 100%, 0 lost), bench-baselines/m2.json |
 
 ---
 
 ## Milestone Summary
 - **Milestone 0 (Foundation & Architecture):** 15/15 tasks complete (100%).
 - **Milestone 1 (Vertical Slices & Core CLI):** 24/24 tasks complete (100%).
-- **Milestone 2 (Reliable Harness & Context):** 13/13 core tasks complete (100%).
-- **All 580 offline tests passing cleanly across 79 test files with zero lint and zero typecheck errors.**
+- **Milestone 2 (Reliable Harness & Context):** 14/15 core tasks complete (93%).
+- **All 583 offline tests passing cleanly across 80 test files with zero lint and zero typecheck errors.**

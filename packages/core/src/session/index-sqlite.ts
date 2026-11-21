@@ -753,9 +753,23 @@ export function extractEventBody(event: RylowEvent): string {
     case "user.message": {
       return event.data.text || ((event.data as Record<string, unknown>).message as string) || "";
     }
+    case "assistant.message": {
+      if (Array.isArray(event.data.content)) {
+        return event.data.content
+          .map((c: Record<string, unknown>) =>
+            typeof c.text === "string" ? c.text : JSON.stringify(c),
+          )
+          .filter(Boolean)
+          .join(" ");
+      }
+      return typeof event.data.content === "string"
+        ? event.data.content
+        : (JSON.stringify(event.data.content) ?? "");
+    }
     case "tool.completed": {
-      const content = event.data.content;
-      return typeof content === "string" ? content : JSON.stringify(content);
+      const anyData = event.data as Record<string, unknown>;
+      const content = anyData.content ?? anyData.output;
+      return typeof content === "string" ? content : (JSON.stringify(content) ?? "");
     }
     case "tool.failed": {
       return `${event.data.name} failed: ${event.data.error}`;
@@ -767,16 +781,16 @@ export function extractEventBody(event: RylowEvent): string {
       return `Turn ${event.data.turnId} completed: ${event.data.status}`;
     }
     case "agent.completed": {
-      return event.data.summary;
+      return event.data.summary ?? "";
     }
     case "context.compacted": {
       return `Compacted tier ${event.data.tier}: tokens before ${event.data.beforeTokens}, after ${event.data.afterTokens}. ${event.data.summaryArtifactId ?? ""}`;
     }
     case "plan.updated": {
-      return JSON.stringify(event.data);
+      return JSON.stringify(event.data) ?? "";
     }
     default: {
-      return JSON.stringify(event.data ?? {});
+      return JSON.stringify(event.data ?? {}) ?? "";
     }
   }
 }
