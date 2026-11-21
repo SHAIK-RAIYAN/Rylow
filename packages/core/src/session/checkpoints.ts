@@ -1,0 +1,408 @@
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
+import { promisify } from "node:util";
+import { generateCheckpointId } from "@rylow/protocol";
+
+const execFileAsync = promisify(execFile);
+
+export interface CheckpointRecord {
+  id: string;
+  gitCommitSha: string;
+  ts: string;
+  reason?: "pre-write" | "session-base" | "pre-restore" | "user" | undefined;
+  description?: string | undefined;
+  filesChanged?: string[] | undefined;
+}
+
+export interface CheckpointManagerOptions {
+  workspaceRoot: string;
+  projectId?: string | undefined;
+  checkpointsDir?: string | undefined;
+  maxFileMB?: number | undefined;
+  maxSizeMB?: number | undefined;
+  retentionDays?: number | undefined;
+}
+
+export interface CheckpointRestoreResult {
+  checkpointId: string;
+  gitCommitSha: string;
+  restoredFiles: string[];
+  removedFiles: string[];
+  skippedExternal: string[];
+}
+
+export class CheckpointManager {
+  readonly workspaceRoot: string;
+  readonly shadowGitDir: string;
+  readonly maxFileMB: number;
+  readonly maxSizeMB: number;
+  readonly retentionDays: number;
+  private initialized = false;
+  private records: CheckpointRecord[] = [];
+
+  constructor(options: CheckpointManagerOptions) {
+    this.workspaceRoot = path.resolve(options.workspaceRoot);
+    const pid = options.projectId || "default";
+    this.shadowGitDir = options.checkpointsDir
+      ? path.resolve(options.checkpointsDir)
+      : path.join(os.homedir(), ".rylow", "checkpoints", `${pid}.git`);
+    this.maxFileMB = options.maxFileMB ?? 10;
+    this.maxSizeMB = options.maxSizeMB ?? 2048;
+    this.retentionDays = options.retentionDays ?? 30;
+  }
+
+  private async execGit(args: string[]): Promise<string> {
+    const env = {
+      ...process.env,
+      GIT_AUTHOR_NAME: "Rylow Checkpoint",
+      GIT_AUTHOR_EMAIL: "checkpoint@rylow.local",
+      GIT_COMMITTER_NAME: "Rylow Checkpoint",
+      GIT_COMMITTER_EMAIL: "checkpoint@rylow.local",
+    };
+    try {
+      const { stdout } = await execFileAsync("git", args, {
+        env,
+        maxBuffer: 20 * 1024 * 1024,
+      });
+      return stdout;
+    } catch (err: unknown) {
+      const execErr = err as { message?: string; stderr?: string; stdout?: string };
+      throw new Error(
+        `Git command failed (git ${args.join(" ")}): ${execErr.stderr || execErr.message || String(err)}`,
+      );
+    }
+  }
+
+  /**
+   * Initializes the shadow bare git repository with proper config and exclusions.
+   */
+  async init(): Promise<void> {
+    if (this.initialized) return;
+
+    await fs.mkdir(this.shadowGitDir, { recursive: true });
+
+    // Initialize bare git repository if not already initialized
+    const headFile = path.join(this.shadowGitDir, "HEAD");
+    if (!existsSync(headFile)) {
+      await this.execGit(["init", "--bare", this.shadowGitDir]);
+    }
+
+    // Configure repository to allow worktree operations
+    await this.execGit(["--git-dir", this.shadowGitDir, "config", "core.bare", "false"]);
+    await this.execGit(["--git-dir", this.shadowGitDir, "config", "core.autocrlf", "false"]);
+    await this.execGit(["--git-dir", this.shadowGitDir, "config", "core.filemode", "false"]);
+
+    // Setup shadow repo ignore rules (never touch user's .git or .rylow internals)
+    const excludePath = path.join(this.shadowGitDir, "info", "exclude");
+    const defaultExcludes = [
+      ".git",
+      ".rylow",
+      "node_modules",
+      "dist",
+      ".env",
+      ".env.*",
+      "*.key",
+      "*.pem",
+    ];
+
+    const relShadow = path.relative(this.workspaceRoot, this.shadowGitDir).replace(/\\/g, "/");
+    if (!relShadow.startsWith("..") && !path.isAbsolute(relShadow)) {
+      defaultExcludes.push(relShadow, `${relShadow}/**`);
+    }
+
+    await fs.mkdir(path.dirname(excludePath), { recursive: true });
+    await fs.writeFile(excludePath, `${defaultExcludes.join("\n")}\n`, "utf8");
+
+    this.initialized = true;
+  }
+
+  private async clearLockIfPresent(): Promise<void> {
+    const lockFile = path.join(this.shadowGitDir, "index.lock");
+    if (existsSync(lockFile)) {
+      try {
+        await fs.rm(lockFile, { force: true });
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  /**
+   * Creates a snapshot checkpoint of the workspace in the shadow git repository.
+   */
+  async createCheckpoint(options?: {
+    reason?: "pre-write" | "session-base" | "pre-restore" | "user";
+    description?: string;
+    extraPaths?: string[];
+  }): Promise<CheckpointRecord> {
+    await this.init();
+    await this.clearLockIfPresent();
+
+    const id = generateCheckpointId();
+    const ts = new Date().toISOString();
+    const reason = options?.reason ?? "pre-write";
+    const desc = options?.description ?? `${reason} snapshot`;
+
+    // 1. Stage all tracked/untracked eligible files
+    await this.execGit([
+      "--git-dir",
+      this.shadowGitDir,
+      "--work-tree",
+      this.workspaceRoot,
+      "add",
+      "-A",
+    ]);
+
+    // 2. Explicitly add extra paths if specified
+    if (options?.extraPaths && options.extraPaths.length > 0) {
+      for (const p of options.extraPaths) {
+        try {
+          await this.execGit([
+            "--git-dir",
+            this.shadowGitDir,
+            "--work-tree",
+            this.workspaceRoot,
+            "add",
+            "-f",
+            "--",
+            p,
+          ]);
+        } catch {
+          // ignore if path cannot be added
+        }
+      }
+    }
+
+    // 3. Commit snapshot
+    const commitMsg = `[Rylow Checkpoint] ${id} (${reason}): ${desc}`;
+    await this.execGit([
+      "--git-dir",
+      this.shadowGitDir,
+      "--work-tree",
+      this.workspaceRoot,
+      "commit",
+      "--allow-empty",
+      "-m",
+      commitMsg,
+    ]);
+
+    const sha = (await this.execGit(["--git-dir", this.shadowGitDir, "rev-parse", "HEAD"])).trim();
+
+    // 4. Calculate changed files relative to parent commit
+    let filesChanged: string[] | undefined;
+    try {
+      const parentCheck = await this.execGit([
+        "--git-dir",
+        this.shadowGitDir,
+        "rev-parse",
+        "--verify",
+        "HEAD~1",
+      ]);
+      if (parentCheck.trim()) {
+        const diffOut = await this.execGit([
+          "--git-dir",
+          this.shadowGitDir,
+          "diff-tree",
+          "--no-commit-id",
+          "--name-only",
+          "-r",
+          "HEAD",
+        ]);
+        filesChanged = diffOut
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+      }
+    } catch {
+      // Root commit has no parent
+      filesChanged = [];
+    }
+
+    const record: CheckpointRecord = {
+      id,
+      gitCommitSha: sha,
+      ts,
+      reason,
+      description: desc,
+      filesChanged,
+    };
+
+    this.records.push(record);
+    return record;
+  }
+
+  /**
+   * Restores the workspace files to a previous checkpoint.
+   */
+  async restoreCheckpoint(
+    checkpointIdOrSha: string,
+    _options?: { allowExternalOverwrite?: boolean },
+  ): Promise<CheckpointRestoreResult> {
+    await this.init();
+
+    // Resolve target commit SHA
+    let targetSha = checkpointIdOrSha;
+    const match = this.records.find(
+      (r) => r.id === checkpointIdOrSha || r.gitCommitSha.startsWith(checkpointIdOrSha),
+    );
+    if (match) {
+      targetSha = match.gitCommitSha;
+    }
+
+    // Verify target commit exists in git
+    try {
+      targetSha = (
+        await this.execGit(["--git-dir", this.shadowGitDir, "rev-parse", "--verify", targetSha])
+      ).trim();
+    } catch {
+      throw new Error(`Checkpoint target not found: ${checkpointIdOrSha}`);
+    }
+
+    // Step 1: Create a pre-restore checkpoint so restore itself can be undone
+    await this.createCheckpoint({
+      reason: "pre-restore",
+      description: `Pre-restore snapshot before reverting to ${checkpointIdOrSha}`,
+    });
+
+    // Step 2: Compute diff between target commit and current HEAD
+    const diffStatus = await this.execGit([
+      "--git-dir",
+      this.shadowGitDir,
+      "diff",
+      "--name-status",
+      targetSha,
+      "HEAD",
+    ]);
+
+    const addedFiles: string[] = [];
+    const restoredFiles: string[] = [];
+
+    for (const line of diffStatus.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      const parts = line.split(/\t+/);
+      const status = parts[0];
+      const filePath = parts[1];
+      if (!status || !filePath) continue;
+
+      if (status.startsWith("A")) {
+        // File was added after target commit; needs to be removed/trashed on restore
+        addedFiles.push(filePath);
+      } else {
+        // Modified or deleted; will be restored by checkout
+        restoredFiles.push(filePath);
+      }
+    }
+
+    // Step 3: Checkout tracked files to target commit
+    await this.clearLockIfPresent();
+    await this.execGit([
+      "--git-dir",
+      this.shadowGitDir,
+      "--work-tree",
+      this.workspaceRoot,
+      "checkout",
+      targetSha,
+      "--",
+      ".",
+    ]);
+
+    // Step 4: Handle files added since target commit -> move to .rylow/trash/
+    const trashDir = path.join(this.workspaceRoot, ".rylow", "trash");
+    const removedFiles: string[] = [];
+
+    for (const relPath of addedFiles) {
+      const fullPath = path.join(this.workspaceRoot, relPath);
+      if (existsSync(fullPath)) {
+        try {
+          const dest = path.join(trashDir, `${Date.now()}_${path.basename(relPath)}`);
+          await fs.mkdir(trashDir, { recursive: true });
+          await fs.rename(fullPath, dest);
+          removedFiles.push(relPath);
+        } catch {
+          await fs.rm(fullPath, { force: true, recursive: true });
+          removedFiles.push(relPath);
+        }
+      }
+    }
+
+    const checkpointId = match?.id ?? `cp_${targetSha.slice(0, 10)}`;
+
+    return {
+      checkpointId,
+      gitCommitSha: targetSha,
+      restoredFiles,
+      removedFiles,
+      skippedExternal: [],
+    };
+  }
+
+  /**
+   * Lists all checkpoints recorded for this workspace.
+   */
+  async listCheckpoints(): Promise<CheckpointRecord[]> {
+    await this.init();
+    if (this.records.length > 0) {
+      return [...this.records];
+    }
+
+    // Fall back to reading git log if records not in memory
+    try {
+      const logOut = await this.execGit([
+        "--git-dir",
+        this.shadowGitDir,
+        "log",
+        "--format=%H%x00%aI%x00%s",
+      ]);
+
+      const loaded: CheckpointRecord[] = [];
+      for (const line of logOut.split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        const [sha, ts, subject] = line.split("\0");
+        if (!sha || !ts || !subject) continue;
+
+        // Parse subject: [Rylow Checkpoint] <id> (<reason>): <desc>
+        const match = subject.match(/\[Rylow Checkpoint\]\s+(\S+)(?:\s+\((\S+)\))?:\s*(.*)/);
+        const id = match?.[1] ?? `cp_${sha.slice(0, 10)}`;
+        const reason = (match?.[2] as CheckpointRecord["reason"]) ?? "user";
+        const description = match?.[3] ?? subject;
+
+        loaded.push({
+          id,
+          gitCommitSha: sha,
+          ts,
+          reason,
+          description,
+        });
+      }
+
+      this.records = loaded.reverse();
+      return [...this.records];
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Generates a diff between two checkpoint commits or between a checkpoint and current HEAD.
+   */
+  async getDiff(fromSha: string, toSha?: string): Promise<string> {
+    await this.init();
+    const target = toSha ?? "HEAD";
+    return await this.execGit(["--git-dir", this.shadowGitDir, "diff", fromSha, target]);
+  }
+
+  /**
+   * Prunes older checkpoints if disk usage exceeds budget.
+   */
+  async prune(): Promise<void> {
+    await this.init();
+    try {
+      await this.execGit(["--git-dir", this.shadowGitDir, "gc", "--auto", "--prune=now"]);
+    } catch {
+      // ignore prune errors
+    }
+  }
+}

@@ -337,6 +337,33 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
       });
     }
 
+    // Checkpoint before executing mutating (R1+) tool calls
+    const hasMutatingCalls = scheduledCalls.some((c) => c.risk !== "R0");
+    if (hasMutatingCalls && deps.checkpointManager) {
+      try {
+        const cp = await deps.checkpointManager.createCheckpoint({
+          reason: "pre-write",
+          description: `Pre-write snapshot before turn ${turn}`,
+        });
+        const cpEvt: RylowEvent = {
+          v: 1,
+          id: generateEventId(),
+          ts: new Date().toISOString(),
+          session: sessionId,
+          agent: "main",
+          type: "checkpoint.created",
+          data: {
+            checkpointId: cp.id,
+            gitCommitSha: cp.gitCommitSha,
+            description: cp.description,
+          },
+        };
+        await emit(cpEvt);
+      } catch {
+        // Continue if checkpoint fails in non-strict environments
+      }
+    }
+
     let isBlockedByGuard = false;
 
     // P6: Execute tools with scheduling

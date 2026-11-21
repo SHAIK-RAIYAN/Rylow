@@ -1,5 +1,6 @@
 import type { ModelClient } from "@rylow/ai";
 import type { ApprovalMode, RiskLevel, RylowEvent } from "@rylow/protocol";
+import type { CheckpointManager } from "../session/checkpoints.js";
 import type { SessionStore } from "../session/store.js";
 import type { ToolRegistry } from "../tools/registry.js";
 
@@ -49,4 +50,5 @@ export interface RunnerDeps {
   modelClient: ModelClient;
   toolRegistry: ToolRegistry;
   sessionStore?: SessionStore | undefined;
+  checkpointManager?: CheckpointManager | undefined;
 }

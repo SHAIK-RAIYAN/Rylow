@@ -56,6 +56,10 @@ export function generateTurnId(seedTime?: number): string {
   return generateId("turn", seedTime);
 }
 
+export function generateCheckpointId(seedTime?: number): string {
+  return generateId("cp", seedTime);
+}
+
 // Zod schemas for IDs
 export const ulidSchema = z.string().length(26).regex(ULID_REGEX, "Invalid ULID");
 
@@ -97,6 +101,13 @@ export const turnIdSchema = z
     "Invalid turn ID format (must be turn_<ulid>)",
   );
 
+export const checkpointIdSchema = z
+  .string()
+  .regex(
+    /^cp_[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{26}$/i,
+    "Invalid checkpoint ID format (must be cp_<ulid>)",
+  );
+
 export const toolCallIdSchema = z.string().min(1, "Tool call ID cannot be empty");
 
 export type EventId = z.infer<typeof eventIdSchema>;
@@ -104,4 +115,5 @@ export type SessionId = z.infer<typeof sessionIdSchema>;
 export type AgentId = z.infer<typeof agentIdSchema>;
 export type ArtifactId = z.infer<typeof artifactIdSchema>;
 export type TurnId = z.infer<typeof turnIdSchema>;
+export type CheckpointId = z.infer<typeof checkpointIdSchema>;
 export type ToolCallId = z.infer<typeof toolCallIdSchema>;
