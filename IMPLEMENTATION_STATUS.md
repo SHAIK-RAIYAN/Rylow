@@ -66,10 +66,28 @@
 | M1-T23 | Settings merge | M | done | None | Precedence matrix merge (Defaults -> User -> Project -> Local -> Session -> Env -> Flags -> Managed), JSONC parser, tighten-only P↓, untrusted workspace isolation |
 | M1-T24 | Release workflow + 0.1.0-alpha.1 | S | done | All M1 | GitHub Actions release pipeline (.github/workflows/release.yml), OIDC trusted publishing, npm pack dry-run <= 10MB budget, 0.1.0-alpha.1 prep |
 
+## Milestone 2 — Reliable harness & context
+
+| Task ID | Name | Size | Status | Depends | Notes |
+|---|---|---|---|---|---|
+| M2-T01 | Task ledger projections + todo_write + /tasks | M | done | M1-T05 | Deterministic ledger folding, filesChanged == git diff --name-only, todo_write tool, /tasks slash command |
+| M2-T02 | Token estimator + budgeter + context manifest + /context | L | todo | M2-T01 | P15 budget, stable prefix, context.manifest |
+| M2-T03 | Compaction T0 (tool-output stubs) | S | todo | M2-T02 | Stubs reference event IDs, compactAt trigger |
+| M2-T04 | Structured summary schema + mock/summarizer + T1 + /compact | L | todo | M2-T03 | Summary schema validation, ledger cross-check, 4 consecutive compactions |
+| M2-T05 | T2 working-set re-attach (fresh reads) | S | todo | M2-T04 | Fresh reads re-attached |
+| M2-T06 | SQLite FTS5 index + recall tool + /recall | M | todo | M2-T04 | Recall@10 on planted facts, rebuild from JSONL |
+| M2-T07 | run_check + detect commands | M | todo | None | Detect test/lint commands, structured results |
+| M2-T08 | Verify-after-edit, retry budget, doom-loop guard, Blocked report | M | todo | M2-T07 | Scenarios 2, 3, 12; false-done = 0 |
+| M2-T09 | Repo map (tree-sitter + regex fallback) + repo_map tool | L | todo | None | Symbol extraction, ranking, P11/P12 budgets |
+| M2-T10 | Model switch mid-session | M | todo | None | Scenario 9, reasoning drop note, pair integrity |
+| M2-T11 | SandboxProvider + srt adapters + auto mode unlock | L | todo | M1-T07 | S3 tests promoted to CI, sandbox check |
+| M2-T12 | Project memory + AGENTS.md chain + /memory + /init | M | todo | None | Memory precedence, approval for untrusted memory |
+| M2-T13 | Error taxonomy wiring + fallback chain + 400-repair | M | todo | None | Scenario 10, error repair |
+
 ---
 
 ## Milestone Summary
 - **Milestone 0 (Foundation & Architecture):** 15/15 tasks complete (100%).
 - **Milestone 1 (Vertical Slices & Core CLI):** 24/24 tasks complete (100%).
-- **Milestone 2 (Reliable Harness & Context):** 0/13 tasks complete.
-- **All 423 offline tests passing cleanly across 57 test files with zero lint and zero typecheck errors.**
+- **Milestone 2 (Reliable Harness & Context):** 1/13 tasks complete (8%).
+- **All 429 offline tests passing cleanly across 58 test files with zero lint and zero typecheck errors.**

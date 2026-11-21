@@ -269,6 +269,46 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
       }
     });
 
+    it("/tasks displays task ledger objective and plan items", async () => {
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-tasks-test-"));
+      try {
+        const { io } = createMockIo();
+        const app = new InteractiveApp({ workspaceRoot: tmpDir, io, plain: true });
+        await app.init();
+
+        // 1. Initial state without tasks
+        const resEmpty = await executeSlashCommand("/tasks", app.getState());
+        expect(resEmpty.handled).toBe(true);
+        expect(resEmpty.message).toContain("No tasks or objective in session ledger yet.");
+
+        // 2. Set plan items and objective via session
+        const sessionState = app.getState().session.getState();
+        sessionState.ledger.objective = "Migrate database schema";
+        sessionState.ledger.plan = [
+          {
+            id: "t1",
+            title: "Create migration scripts",
+            status: "done",
+            evidence: ["evt_01"],
+          },
+          {
+            id: "t2",
+            title: "Run integration checks",
+            status: "in_progress",
+          },
+        ];
+
+        const resPopulated = await executeSlashCommand("/tasks", app.getState());
+        expect(resPopulated.handled).toBe(true);
+        expect(resPopulated.message).toContain("Task Ledger");
+        expect(resPopulated.message).toContain("Migrate database schema");
+        expect(resPopulated.message).toContain("[✓] t1: Create migration scripts");
+        expect(resPopulated.message).toContain("[◐] t2: Run integration checks");
+      } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
+      }
+    });
+
     it("/undo restores workspace to previous checkpoint", async () => {
       const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-undo-test-"));
       try {

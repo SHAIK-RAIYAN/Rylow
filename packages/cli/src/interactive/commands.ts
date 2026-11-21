@@ -34,6 +34,7 @@ export async function executeSlashCommand(
         "  /model [id]          Show or switch the active LLM model",
         "  /platform, /provider List configured AI providers and endpoints",
         "  /mode [mode]         Show or switch approval mode (plan | ask | auto-edit | auto | yolo)",
+        "  /tasks, /todo        Show current task ledger plan, status, and changed files",
         "  /git                 Show workspace git status, diff summary, and recent log",
         "  /undo                Restore workspace files to previous checkpoint",
         "  /sessions            Show current and recent session info",
@@ -124,6 +125,46 @@ export async function executeSlashCommand(
       return {
         handled: true,
         message: `Current Session: ${state.sessionId}\nWorkspace: ${state.workspaceRoot}\nTurns: ${state.status.subagents ?? 0}`,
+      };
+    }
+
+    case "/tasks":
+    case "/todo": {
+      const stateState = state.session.getState();
+      const ledger = stateState.ledger;
+      if (!ledger.plan || ledger.plan.length === 0) {
+        return {
+          handled: true,
+          message: ledger.objective
+            ? `Objective: ${ledger.objective}\nNo plan items registered yet. Use todo_write to update the plan.`
+            : "No tasks or objective in session ledger yet.",
+        };
+      }
+      const taskLines = ledger.plan.map((item) => {
+        const glyph =
+          item.status === "done"
+            ? "[✓]"
+            : item.status === "in_progress"
+              ? "[◐]"
+              : item.status === "blocked"
+                ? "[!]"
+                : item.status === "dropped"
+                  ? "[⊘]"
+                  : "[ ]";
+        let s = `  ${glyph} ${item.id}: ${item.title}`;
+        if (item.acceptance) s += ` (acceptance: ${item.acceptance})`;
+        if (item.evidence && item.evidence.length > 0)
+          s += ` [evidence: ${item.evidence.join(", ")}]`;
+        return s;
+      });
+      const filesCount = ledger.filesChanged.length;
+      const filesInfo =
+        filesCount > 0
+          ? `\nFiles changed (${filesCount}): ${ledger.filesChanged.map((f) => f.path).join(", ")}`
+          : "";
+      return {
+        handled: true,
+        message: `Task Ledger (v${ledger.version}):\nObjective: ${ledger.objective || "(none)"}\n\nPlan:\n${taskLines.join("\n")}${filesInfo}`,
       };
     }
 

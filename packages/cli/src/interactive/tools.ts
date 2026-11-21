@@ -18,6 +18,7 @@ import {
   executeReadFile,
   executeReadMany,
   executeShell,
+  executeTodoWrite,
   executeWriteFile,
   gitDiffContract,
   gitLogContract,
@@ -29,6 +30,7 @@ import {
   readFileContract,
   readManyContract,
   shellContract,
+  todoWriteContract,
   writeFileContract,
 } from "@rylow/tools";
 
@@ -106,6 +108,11 @@ export function createDefaultToolRegistry(): ToolRegistry {
   registry.register({
     contract: gitLogContract,
     execute: (input, ctx) => executeGitLog(input, ctx.projectRoot),
+  });
+
+  registry.register({
+    contract: todoWriteContract,
+    execute: (input) => executeTodoWrite(input),
   });
 
   registry.register({

@@ -6,6 +6,7 @@ import type {
   TaskLedger,
 } from "@rylow/protocol";
 import { createEmptyTaskLedger } from "@rylow/protocol";
+import { applyEventToLedger } from "../context/ledger.js";
 
 export type SessionStatus = "active" | "ended" | "interrupted" | "waiting_approval";
 
@@ -116,6 +117,9 @@ export function applyEvent(state: SessionState, event: RylowEvent): void {
     state.meta.id = event.session;
   }
 
+  // 1. Delegate ledger update to pure ledger projector
+  applyEventToLedger(state.ledger, event, state.meta.projectRoot);
+
   switch (event.type) {
     case "session.started": {
       state.meta.id = event.session;
@@ -146,10 +150,6 @@ export function applyEvent(state: SessionState, event: RylowEvent): void {
         content: [{ type: "text", text: event.data.text }],
         ts: event.ts,
       });
-
-      if (!state.ledger.objective) {
-        state.ledger.objective = event.data.text.slice(0, 2000);
-      }
       break;
     }
 
@@ -210,59 +210,6 @@ export function applyEvent(state: SessionState, event: RylowEvent): void {
         ],
         ts: event.ts,
       });
-
-      // Update deterministic ledger fields
-      if (event.data.name === "shell") {
-        state.ledger.commands.push({
-          cmd: "shell",
-          exitCode: 0,
-          durationMs: 0,
-          event: event.id,
-          outputDigest: outputText.slice(0, 100),
-        });
-        if (state.ledger.commands.length > 50) {
-          state.ledger.commands = state.ledger.commands.slice(-50);
-        }
-      }
-
-      if (
-        event.data.name === "write_file" ||
-        event.data.name === "edit_file" ||
-        event.data.name === "apply_patch"
-      ) {
-        const op =
-          event.data.name === "write_file"
-            ? "create"
-            : event.data.name === "apply_patch"
-              ? "patch"
-              : "edit";
-
-        let pathVal = "unknown";
-        try {
-          const parsed = JSON.parse(outputText);
-          if (parsed && typeof parsed.path === "string") {
-            pathVal = parsed.path;
-          }
-        } catch {
-          pathVal = outputText.slice(0, 80);
-        }
-
-        const existingFile = state.ledger.filesChanged.find((f) => f.path === pathVal);
-        if (existingFile) {
-          if (!existingFile.ops.includes(op)) {
-            existingFile.ops.push(op);
-          }
-          existingFile.lastEvent = event.id;
-        } else {
-          state.ledger.filesChanged.push({
-            path: pathVal,
-            ops: [op],
-            lastEvent: event.id,
-            checkpoint: state.ledger.checkpoints.at(-1)?.id ?? "cp_0",
-            symbols: [],
-          });
-        }
-      }
       break;
     }
 
@@ -305,34 +252,14 @@ export function applyEvent(state: SessionState, event: RylowEvent): void {
     }
 
     case "plan.updated": {
-      state.ledger.version = event.data.version;
       break;
     }
 
     case "task.updated": {
-      const existing = state.ledger.plan.find((p) => p.id === event.data.taskId);
-      if (existing) {
-        existing.title = event.data.title;
-        existing.status = event.data.status;
-        existing.evidence = event.data.evidence ?? [];
-      } else {
-        state.ledger.plan.push({
-          id: event.data.taskId,
-          title: event.data.title,
-          status: event.data.status,
-          evidence: event.data.evidence ?? [],
-        });
-      }
-      state.ledger.version += 1;
       break;
     }
 
     case "checkpoint.created": {
-      state.ledger.checkpoints.push({
-        id: event.data.checkpointId,
-        event: event.id,
-        label: event.data.description ?? event.data.gitCommitSha,
-      });
       break;
     }
 
@@ -342,11 +269,6 @@ export function applyEvent(state: SessionState, event: RylowEvent): void {
         role: event.data.role,
         status: "running",
       };
-      state.ledger.subagents.push({
-        id: event.data.agentId,
-        role: event.data.role,
-        status: "running",
-      });
       break;
     }
 
@@ -356,27 +278,18 @@ export function applyEvent(state: SessionState, event: RylowEvent): void {
         agt.status = "completed";
         agt.resultEventId = event.id;
       }
-      const sub = state.ledger.subagents.find((s) => s.id === event.data.agentId);
-      if (sub) {
-        sub.status = "completed";
-        sub.resultEvent = event.id;
-      }
       break;
     }
 
     case "agent.failed": {
       const agt = state.agents[event.data.agentId];
       if (agt) agt.status = "failed";
-      const sub = state.ledger.subagents.find((s) => s.id === event.data.agentId);
-      if (sub) sub.status = "failed";
       break;
     }
 
     case "agent.cancelled": {
       const agt = state.agents[event.data.agentId];
       if (agt) agt.status = "cancelled";
-      const sub = state.ledger.subagents.find((s) => s.id === event.data.agentId);
-      if (sub) sub.status = "cancelled";
       break;
     }
 

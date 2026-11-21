@@ -9,21 +9,20 @@ export const ledgerItemStatusSchema = z.enum([
 ]);
 export type LedgerItemStatus = z.infer<typeof ledgerItemStatusSchema>;
 
+export const planItemSchema = z.object({
+  id: z.string(),
+  title: z.string().max(200),
+  status: ledgerItemStatusSchema,
+  acceptance: z.string().optional(),
+  evidence: z.array(z.string()).default([]),
+});
+export type PlanItem = z.infer<typeof planItemSchema>;
+
 export const taskLedgerSchema = z.object({
   // Model-maintained
   objective: z.string().max(2000),
   constraints: z.array(z.object({ text: z.string(), source: z.string() })).default([]),
-  plan: z
-    .array(
-      z.object({
-        id: z.string(),
-        title: z.string().max(200),
-        status: ledgerItemStatusSchema,
-        acceptance: z.string().optional(),
-        evidence: z.array(z.string()).default([]),
-      }),
-    )
-    .default([]),
+  plan: z.array(planItemSchema).default([]),
   decisions: z
     .array(
       z.object({
