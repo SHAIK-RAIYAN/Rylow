@@ -1,9 +1,9 @@
 # Implementation Status — Rylow
 
 **Current Milestone:** M1 — Usable Local Agent  
-**Active Task:** M1-T02 — openai-chat codec (`packages/ai/src/codecs/openai-chat.ts`)  
-**Last Verified Test Run:** 2026-11-21 (`npm run lint; npm run check:deps; npm run typecheck; npm test` — 171/171 passed across 28 test files, 0 lint errors, 0 type errors)  
-**Next Task:** M1-T02 — openai-chat codec (`packages/ai/src/codecs/openai-chat.ts`, `packages/ai/test/codecs/openai-chat.test.ts`)  
+**Active Task:** M1-T03 — Provider registry + ollama/openai/openrouter/custom defs + retry (`packages/ai/src/{registry,retry}.ts`, `packages/ai/src/providers/*`)  
+**Last Verified Test Run:** 2026-11-21 (`npm run lint; npm run check:deps; npm run typecheck; npm test` — 180/180 passed across 29 test files, 0 lint errors, 0 type errors)  
+**Next Task:** M1-T03 — Provider registry + ollama/openai/openrouter/custom defs + retry (`packages/ai/src/{registry,retry}.ts`)  
 
 ---
 
@@ -42,8 +42,8 @@
 | Task ID | Title | Size | Status | Dependents | Notes |
 |---|---|---|---|---|---|
 | M1-T01 | SSE parser | S | done | None | Spec-compliant line parser, byte-split fuzzing, CRLF/LF/CR, comments, [DONE] |
-| M1-T02 | openai-chat codec | L | in_progress | M1-T01, M0-T09 | Text, tool calls, parallel calls, usage round-trip |
-| M1-T03 | Provider registry + retry | M | todo | M1-T02 | Ollama, OpenAI, OpenRouter, Custom defs |
+| M1-T02 | openai-chat codec | L | done | M1-T01, M0-T09 | Canonical <-> wire round-trip, parallel tool calls, repairJson, usage & error mapping |
+| M1-T03 | Provider registry + retry | M | in_progress | M1-T02 | Ollama, OpenAI, OpenRouter, Custom defs |
 | M1-T04 | Session store: JSONL append/fold | M | todo | M0-T05 | Crash simulation & fold correctness |
 | M1-T05 | Agent loop v1 | L | todo | M1-T03, M1-T04, M0-T06 | Single agent turn state machine, tool executor |
 | M1-T06 | Policy engine | M | todo | M1-T05 | Modes x risk table, deny rules, workspace trust |
