@@ -77,7 +77,7 @@
 | M2-T05 | T2 working-set re-attach (fresh reads) | S | done | M2-T04 | Fresh reads re-attached, stale copies dropped, anchor-window truncation |
 | M2-T06 | SQLite FTS5 index + recall tool + /recall | M | done | M2-T04 | Recall@10 on planted facts (100% precision), rebuild from JSONL, /recall command |
 | M2-T07 | run_check + detect commands | M | done | None | Detect test/lint commands across 9 ecosystems, structured summaries & failures |
-| M2-T08 | Verify-after-edit, retry budget, doom-loop guard, Blocked report | M | todo | M2-T07 | Scenarios 2, 3, 12; false-done = 0 |
+| M2-T08 | Verify-after-edit, retry budget, doom-loop guard, Blocked report | M | done | M2-T07 | Scenarios 2, 3, 12 passing; false-done = 0; loop cycle detection |
 | M2-T09 | Repo map (tree-sitter + regex fallback) + repo_map tool | L | todo | None | Symbol extraction, ranking, P11/P12 budgets |
 | M2-T10 | Model switch mid-session | M | todo | None | Scenario 9, reasoning drop note, pair integrity |
 | M2-T11 | SandboxProvider + srt adapters + auto mode unlock | L | todo | M1-T07 | S3 tests promoted to CI, sandbox check |
@@ -89,5 +89,5 @@
 ## Milestone Summary
 - **Milestone 0 (Foundation & Architecture):** 15/15 tasks complete (100%).
 - **Milestone 1 (Vertical Slices & Core CLI):** 24/24 tasks complete (100%).
-- **Milestone 2 (Reliable Harness & Context):** 7/13 tasks complete (54%).
-- **All 494 offline tests passing cleanly across 65 test files with zero lint and zero typecheck errors.**
+- **Milestone 2 (Reliable Harness & Context):** 8/13 tasks complete (62%).
+- **All 499 offline tests passing cleanly across 68 test files with zero lint and zero typecheck errors.**

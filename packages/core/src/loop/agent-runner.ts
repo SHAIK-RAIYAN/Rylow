@@ -51,6 +51,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
   await emit(userEvent);
 
   let turn = 1;
+  let fixAttempts = 0;
   let finalAnswer: string | undefined;
 
   while (turn <= maxTurns) {
@@ -120,7 +121,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
     };
 
     let assistantContent: ContentBlock[] = [];
-    let stopReason = "end_turn";
+    let _stopReason = "end_turn";
 
     try {
       const stream = deps.modelClient.stream(normalizedReq, input.signal);
@@ -155,7 +156,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
           await emit(usageEvt);
         } else if (streamEvt.type === "end") {
           assistantContent = streamEvt.message.content;
-          stopReason = streamEvt.stopReason;
+          _stopReason = streamEvt.stopReason;
         }
       }
     } catch (err: unknown) {
@@ -213,33 +214,181 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
     );
 
     // P8 / P9: Final answer (no tool calls)
-    if (toolCallBlocks.length === 0 || stopReason === "end_turn") {
+    if (toolCallBlocks.length === 0) {
       finalAnswer = assistantContent
         .filter((b): b is Extract<ContentBlock, { type: "text" }> => b.type === "text")
         .map((b) => b.text)
         .join("\n");
 
-      if (toolCallBlocks.length === 0) {
-        const turnDoneEvt: RylowEvent = {
-          v: 1,
-          id: generateEventId(),
-          ts: new Date().toISOString(),
-          session: sessionId,
-          agent: "main",
-          type: "turn.completed",
-          data: { turnId: `turn_${turn}`, status: "success" },
-        };
-        await emit(turnDoneEvt);
-        await session.fsync();
+      // Verify-after-edit phase (CANONICAL_SPEC §8 & AGENT_LOOP §3 P8)
+      const verifyOnFinish = input.checks?.verifyOnFinish ?? true;
+      const ledger = session.getState().ledger;
+      const hasChangedFiles = (ledger?.filesChanged?.length ?? 0) > 0;
 
-        return {
-          status: "done",
-          exitCode: 0,
-          finalAnswer,
-          turns: turn,
-          events: collectedEvents,
-        };
+      if (verifyOnFinish && hasChangedFiles && deps.toolRegistry.has("run_check")) {
+        let failingCheck: {
+          kind: string;
+          summary?: { failed?: number | undefined; errors?: number | undefined } | undefined;
+          failures?:
+            | Array<{ file?: string | undefined; line?: number | undefined; message: string }>
+            | undefined;
+          message: string;
+        } | null = null;
+        const checkTool = deps.toolRegistry.get("run_check");
+
+        if (checkTool) {
+          const kindsToCheck = ["typecheck", "lint", "test", "build"];
+          for (const kind of kindsToCheck) {
+            const checkExec = await checkTool.execute(
+              { kind },
+              {
+                session,
+                signal: input.signal ?? new AbortController().signal,
+                callId: generateEventId(),
+                projectRoot: input.projectRoot,
+              },
+            );
+
+            if (checkExec.ok && checkExec.data) {
+              const data = checkExec.data as {
+                status: string;
+                failures?: { file?: string; line?: number; message: string }[];
+                summary?: { failed?: number; errors?: number };
+              };
+              if (data.status === "not_configured") continue;
+              if (
+                data.status === "failed" ||
+                data.status === "error" ||
+                data.status === "timeout"
+              ) {
+                failingCheck = {
+                  kind,
+                  summary: data.summary,
+                  failures: data.failures,
+                  message:
+                    data.failures?.[0]?.message ?? `${kind} failed with status ${data.status}`,
+                };
+                break; // cheapest failure halts sequence
+              }
+            }
+          }
+        }
+
+        if (failingCheck) {
+          const maxFixAttempts = input.checks?.maxFixAttempts ?? 3;
+          fixAttempts += 1;
+
+          if (fixAttempts <= maxFixAttempts) {
+            // Emit structured failure feedback as system-originated user turn
+            const failureLines =
+              (
+                failingCheck.failures as
+                  | Array<{ file?: string; line?: number; message: string }>
+                  | undefined
+              )
+                ?.slice(0, 5)
+                .map((f) => `  ${f.file ? `${f.file}:${f.line ?? 1} ` : ""}${f.message}`)
+                .join("\n") ?? `  ${failingCheck.message}`;
+
+            const feedbackText = `Verification failed (attempt ${fixAttempts}/${maxFixAttempts}).\n- ${failingCheck.kind}: FAILED\n${failureLines}\nFix the root cause; do not weaken or skip tests.`;
+            const feedbackEvt: RylowEvent = {
+              v: 1,
+              id: generateEventId(),
+              ts: new Date().toISOString(),
+              session: sessionId,
+              agent: "main",
+              type: "user.message",
+              data: { text: feedbackText },
+            };
+            await emit(feedbackEvt);
+
+            const turnVerificationFailedEvt: RylowEvent = {
+              v: 1,
+              id: generateEventId(),
+              ts: new Date().toISOString(),
+              session: sessionId,
+              agent: "main",
+              type: "turn.completed",
+              data: { turnId: `turn_${turn}`, status: "error" },
+            };
+            await emit(turnVerificationFailedEvt);
+
+            turn += 1;
+            continue; // Continue loop for self-correction
+          }
+
+          // Max fix attempts exhausted -> Stop with Blocked report (exit code 4)
+          const agentFailedEvt: RylowEvent = {
+            v: 1,
+            id: generateEventId(),
+            ts: new Date().toISOString(),
+            session: sessionId,
+            agent: "main",
+            type: "agent.failed",
+            data: {
+              agentId: "main",
+              error: `Verification failed after ${maxFixAttempts} attempts: ${failingCheck.kind} failed`,
+            },
+          };
+          await emit(agentFailedEvt);
+
+          const turnBlockedEvt: RylowEvent = {
+            v: 1,
+            id: generateEventId(),
+            ts: new Date().toISOString(),
+            session: sessionId,
+            agent: "main",
+            type: "turn.completed",
+            data: { turnId: `turn_${turn}`, status: "error" },
+          };
+          await emit(turnBlockedEvt);
+          await session.fsync();
+
+          return {
+            status: "blocked_checks",
+            exitCode: 4,
+            finalAnswer: `Verification failed (${failingCheck.kind}): ${failingCheck.message}`,
+            turns: turn,
+            events: collectedEvents,
+          };
+        }
       }
+
+      // Verified or no checks required -> emit agent.completed success
+      const agentCompletedEvt: RylowEvent = {
+        v: 1,
+        id: generateEventId(),
+        ts: new Date().toISOString(),
+        session: sessionId,
+        agent: "main",
+        type: "agent.completed",
+        data: {
+          agentId: "main",
+          status: "success",
+          summary: finalAnswer || "Task completed",
+        },
+      };
+      await emit(agentCompletedEvt);
+
+      const turnDoneEvt: RylowEvent = {
+        v: 1,
+        id: generateEventId(),
+        ts: new Date().toISOString(),
+        session: sessionId,
+        agent: "main",
+        type: "turn.completed",
+        data: { turnId: `turn_${turn}`, status: "success" },
+      };
+      await emit(turnDoneEvt);
+      await session.fsync();
+
+      return {
+        status: "done",
+        exitCode: 0,
+        finalAnswer,
+        turns: turn,
+        events: collectedEvents,
+      };
     }
 
     // P5 / P6: Tool execution phase
@@ -390,11 +539,32 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
       },
       async (result) => {
         // P7: Record & guard
+        if (
+          result.ok &&
+          (result.name === "write_file" ||
+            result.name === "edit_file" ||
+            result.name === "apply_patch")
+        ) {
+          guard.recordFileModified();
+        }
+
         const guardCheck = guard.recordCall(
           result.name,
           scheduledCalls.find((c) => c.callId === result.callId)?.args,
           result.ok,
         );
+        if (guardCheck.systemNotice) {
+          const noticeEvt: RylowEvent = {
+            v: 1,
+            id: generateEventId(),
+            ts: new Date().toISOString(),
+            session: sessionId,
+            agent: "main",
+            type: "user.message",
+            data: { text: guardCheck.systemNotice },
+          };
+          await emit(noticeEvt);
+        }
         if (guardCheck.blocked) {
           isBlockedByGuard = true;
         }
@@ -466,6 +636,19 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
     await emit(turnCompletedEvt);
 
     if (isBlockedByGuard) {
+      const agentFailedEvt: RylowEvent = {
+        v: 1,
+        id: generateEventId(),
+        ts: new Date().toISOString(),
+        session: sessionId,
+        agent: "main",
+        type: "agent.failed",
+        data: {
+          agentId: "main",
+          error: "Doom-loop guard triggered after repeated action or failure pattern",
+        },
+      };
+      await emit(agentFailedEvt);
       await session.fsync();
       return {
         status: "blocked_loop",

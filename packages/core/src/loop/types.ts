@@ -9,6 +9,7 @@ export type RunStatus =
   | "error"
   | "needs_input"
   | "blocked_loop"
+  | "blocked_checks"
   | "budget_exceeded"
   | "cancelled"
   | "policy_denied";
@@ -34,6 +35,12 @@ export interface RunInput {
   maxTurns?: number | undefined;
   systemPrompt?: string | undefined;
   signal?: AbortSignal | undefined;
+  checks?:
+    | {
+        verifyOnFinish?: boolean | undefined;
+        maxFixAttempts?: number | undefined;
+      }
+    | undefined;
   onEvent?: ((event: RylowEvent) => void) | undefined;
   onApprovalRequest?: ((prompt: ToolApprovalPrompt) => Promise<ToolApprovalResponse>) | undefined;
 }

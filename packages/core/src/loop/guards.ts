@@ -15,53 +15,128 @@ function canonicalJson(obj: unknown): string {
   return `{${entries.join(",")}}`;
 }
 
+const EXEMPT_TOOLS = new Set(["process_wait", "process_status"]);
+
 export interface GuardCheckResult {
   triggered: boolean;
   blocked: boolean;
+  reason?:
+    | "repeated_action"
+    | "consecutive_failures"
+    | "repeating_cycle"
+    | "failing_check_loop"
+    | undefined;
   systemNotice?: string | undefined;
+}
+
+/**
+ * Checks if the signature history contains an A/B or A/B/C repeating cycle.
+ */
+function detectRepeatingCycle(history: string[]): boolean {
+  if (history.length >= 6) {
+    // Check period 2: A, B, A, B, A, B (3 cycles)
+    const n = history.length;
+    if (
+      history[n - 1] === history[n - 3] &&
+      history[n - 3] === history[n - 5] &&
+      history[n - 2] === history[n - 4] &&
+      history[n - 4] === history[n - 6] &&
+      history[n - 1] !== history[n - 2]
+    ) {
+      return true;
+    }
+  }
+  if (history.length >= 6) {
+    // Check period 3: A, B, C, A, B, C (2 cycles)
+    const n = history.length;
+    if (
+      history[n - 1] === history[n - 4] &&
+      history[n - 2] === history[n - 5] &&
+      history[n - 3] === history[n - 6] &&
+      (history[n - 1] !== history[n - 2] || history[n - 2] !== history[n - 3])
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export class DoomLoopGuard {
   private lastCallSignature: string | null = null;
   private identicalCallCount = 0;
   private consecutiveFailures = 0;
+  private failingCheckCount = 0;
+  private callHistory: string[] = [];
   private warningInjected = false;
+
+  /**
+   * Resets check count when files are modified so verification retry budget applies fairly.
+   */
+  recordFileModified(): void {
+    this.failingCheckCount = 0;
+  }
 
   /**
    * Evaluates a completed tool call for repetitive patterns or cascading failures.
    */
   recordCall(toolName: string, args: unknown, ok: boolean): GuardCheckResult {
+    const isExempt = EXEMPT_TOOLS.has(toolName);
     const signature = `${toolName}:${canonicalJson(args)}`;
 
-    if (signature === this.lastCallSignature) {
-      this.identicalCallCount += 1;
-    } else {
-      this.lastCallSignature = signature;
-      this.identicalCallCount = 1;
+    if (!isExempt) {
+      if (signature === this.lastCallSignature) {
+        this.identicalCallCount += 1;
+      } else {
+        this.lastCallSignature = signature;
+        this.identicalCallCount = 1;
+      }
+
+      this.callHistory.push(signature);
+      if (this.callHistory.length > 10) {
+        this.callHistory.shift();
+      }
     }
 
     if (!ok) {
       this.consecutiveFailures += 1;
+      if (toolName === "run_check") {
+        this.failingCheckCount += 1;
+      }
     } else {
       this.consecutiveFailures = 0;
+      if (toolName === "run_check") {
+        this.failingCheckCount = 0;
+      }
     }
 
-    const isRepeated3x = this.identicalCallCount >= 3;
+    const isRepeated3x = !isExempt && this.identicalCallCount >= 3;
     const isConsecutiveFailures5x = this.consecutiveFailures >= 5;
+    const isCycle = !isExempt && detectRepeatingCycle(this.callHistory);
+    const isCheckLoop = this.failingCheckCount >= 3;
 
-    if (isRepeated3x || isConsecutiveFailures5x) {
+    if (isRepeated3x || isConsecutiveFailures5x || isCycle || isCheckLoop) {
+      const reason = isRepeated3x
+        ? "repeated_action"
+        : isConsecutiveFailures5x
+          ? "consecutive_failures"
+          : isCheckLoop
+            ? "failing_check_loop"
+            : "repeating_cycle";
+
       if (!this.warningInjected) {
         this.warningInjected = true;
         return {
           triggered: true,
           blocked: false,
+          reason,
           systemNotice:
-            "Repeated identical action detected. Stop, summarise what you have learned, and choose a different approach or ask the user.",
+            "Repeated identical action or failure pattern detected. Stop, summarise what you have learned, and choose a different approach or ask the user.",
         };
       }
       return {
         triggered: true,
         blocked: true,
+        reason,
       };
     }
 
@@ -75,6 +150,8 @@ export class DoomLoopGuard {
     this.lastCallSignature = null;
     this.identicalCallCount = 0;
     this.consecutiveFailures = 0;
+    this.failingCheckCount = 0;
+    this.callHistory = [];
     this.warningInjected = false;
   }
 }
