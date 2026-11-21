@@ -49,7 +49,7 @@
 | M1-T06 | Policy engine | M | done | M1-T05 | Full modes x risk decision table, deny-always-wins, workspace trust boundary |
 | M1-T07 | Path jail | M | done | None | Traversal, symlink, junction safety, NTFS ADS, null byte, TOCTOU defense (SEC-PATH-*) |
 | M1-T08 | Read tools: read_file, read_many, list_dir, glob, batch | M | done | M1-T06, M1-T07 | Canonical R0 read tools with truncation markers, cat -n formatting, batch concurrency |
-| M1-T09 | grep (rg + JS fallback) | M | in_progress | M1-T08 | Parity between rg and JS walker on fixtures |
+| M1-T09 | grep (rg + JS fallback) | M | done | M1-T08 | Parity between rg and JS walker on fixtures, secret filtering, P13/P14 budgets |
 | M1-T10 | Checkpoints (shadow git) + /undo | M | todo | M1-T04 | Shadow git restore without touching repo history |
 | M1-T11 | Edit tools: write_file, edit_file, apply_patch | L | todo | M1-T08, M1-T10 | Atomic editing & edit corpus tests |
 | M1-T12 | Command classifier | L | todo | None | POSIX, PowerShell, cmd risk classification (SEC-SHELL-*) |

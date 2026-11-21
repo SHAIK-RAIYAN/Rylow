@@ -3,6 +3,7 @@ declare module "picomatch" {
     dot?: boolean;
     nocase?: boolean;
     basename?: boolean;
+    matchBase?: boolean;
   }
   function picomatch(
     glob: string | string[],
