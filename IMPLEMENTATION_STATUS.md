@@ -42,7 +42,7 @@
 - [x] M0-T08: Testkit: Clock, IDs, fixture builder
 - [x] M0-T09: AI: ModelClient + mock/scripted
 - [x] M0-T10: CLI stub + --version + doctor
-- [ ] M0-T11: Spike S2: Pack + install smoke
+- [x] M0-T11: Spike S2: Pack + install smoke
 - [ ] M0-T12: Spike S1: TUI renderer comparison
 - [ ] M0-T13: Spike S3: Sandbox runtime
 - [ ] M0-T14: Spikes S4 + S5: SQLite FTS5, tree-sitter

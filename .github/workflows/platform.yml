@@ -1,0 +1,72 @@
+name: Platform & Packaging Matrix
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  pack-smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        node-version: [22, 24, 26]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Pack & Install Smoke Test
+        run: node scripts/pack-smoke.mjs
+
+  bun-smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build @rylow/cli
+        run: npm run build -w @rylow/cli
+
+      - name: Pack tarball
+        id: pack
+        shell: bash
+        run: |
+          cd packages/cli
+          TARBALL=$(npm pack)
+          echo "tarball=packages/cli/${TARBALL}" >> $GITHUB_OUTPUT
+
+      - name: Test execution under Bun
+        shell: bash
+        run: |
+          bun run packages/cli/dist/cli.mjs --version
+          bun run packages/cli/dist/cli.mjs doctor --json

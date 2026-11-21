@@ -39,7 +39,7 @@ export function checkPackageDependencies(packagesDir) {
     if (!fs.existsSync(pkgJsonPath)) continue;
 
     const pkgJson = JSON.parse(fs.readFileSync(pkgJsonPath, "utf-8"));
-    const deps = { ...pkgJson.dependencies };
+    const deps = { ...pkgJson.dependencies, ...pkgJson.devDependencies };
 
     // 1. Check package.json dependencies
     for (const dep of Object.keys(deps)) {

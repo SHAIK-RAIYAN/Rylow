@@ -54,3 +54,16 @@ export async function runCli(
   stdout.write(`Unknown command: ${parsed.command}\nRun 'rylow --help' for usage.\n`);
   return 1;
 }
+
+// Auto-run if executed as CLI entry point
+const isMain =
+  Boolean(process.argv[1]) &&
+  (process.argv[1]?.endsWith("cli.mjs") ||
+    process.argv[1]?.endsWith("cli.js") ||
+    process.argv[1]?.endsWith("rylow"));
+
+if (isMain) {
+  runCli().then((code) => {
+    if (code !== 0) process.exit(code);
+  });
+}

@@ -15,3 +15,9 @@ ADR-lite log of architectural and technical decisions made during implementation
 - **Decision:** Set up npm workspaces (`packages/*`) with TypeScript composite project references, Biome 2.6 for formatting and linting, and strict ESM.
 - **Alternatives Considered:** pnpm / Turborepo (rejected to avoid external package manager requirements; standard npm workspaces used).
 - **Consequences:** Zero-overhead installation with native Node.js 22/24 npm.
+
+## DEC-0003: 2026-11-21 — Spike S2: Standalone ESM Bundle Packaging with tsdown
+- **Context:** `@rylow/cli` must install cleanly via `npm i -g @rylow/cli`, `npx -y @rylow/cli`, and `bunx @rylow/cli` on Windows, macOS, and Linux without publishing internal workspace packages to the public npm registry.
+- **Decision:** Use `tsdown` (rolldown-powered) with `deps: { alwaysBundle: [/^@rylow\//] }` and `dts: false` for the executable binary bundle. Internal packages are declared in `devDependencies` of `packages/cli/package.json` so `npm pack` produces a completely self-contained tarball.
+- **Alternatives Considered:** Publishing all 10 monorepo packages separately to npm (rejected: unnecessary supply-chain complexity and risk of version mismatch).
+- **Consequences:** `@rylow/cli` builds in <50ms with a ~10 kB bundled ESM output (`dist/cli.mjs`) containing zero external runtime dependencies. `scripts/pack-smoke.mjs` verifies tarball execution, and `.github/workflows/platform.yml` tests cross-platform installation on Windows, macOS, and Linux across Node 22/24/26 and Bun.

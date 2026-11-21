@@ -3,6 +3,7 @@ dist/
 coverage/
 .rylow/
 *.log
+*.tgz
 *.tsbuildinfo
 .DS_Store
 Thumbs.db
