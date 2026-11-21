@@ -1,50 +1,67 @@
 # Implementation Status — Rylow
 
-**Current Milestone:** M0 — Foundations & Spikes  
-**Active Task:** M0-T15 — M0 exit review  
+**Current Milestone:** M1 — Usable Local Agent  
+**Active Task:** M1-T01 — SSE parser (`packages/ai/src/sse.ts`)  
 **Last Verified Test Run:** 2026-11-21 (`npm run lint; npm run check:deps; npm run typecheck; npm test` — 158/158 passed across 27 test files, 0 lint errors, 0 type errors)  
-**Next Task:** M0-T15 — M0 exit review (`IMPLEMENTATION_STATUS.md`, `DECISIONS.md`, `KNOWN_ISSUES.md`)  
+**Next Task:** M1-T01 — SSE parser (`packages/ai/src/sse.ts`, `packages/ai/test/sse.test.ts`)  
 
 ---
 
-## Task Table — Milestone M0
+## Milestone M0 — Foundations & Spikes (Completed)
+
+| Task ID | Title | Size | Status | Notes |
+|---|---|---|---|---|
+| M0-T01 | Monorepo skeleton | M | done | Workspaces, tsconfig references, Biome, Vitest, 10 packages & network guard verified |
+| M0-T02 | CI workflow | S | done | GitHub Actions 9-cell matrix (Ubuntu, macOS, Windows x Node 22, 24, 26) + Bun |
+| M0-T03 | Dependency-direction check | S | done | Layering check script (scripts/check-deps.mjs) & tests |
+| M0-T04 | Protocol: IDs, errors, content blocks | M | done | @rylow/protocol base types (ids, errors, messages) with 100% test coverage |
+| M0-T05 | Protocol: Event envelope + event types | M | done | All CANONICAL_SPEC §8 event schemas, union, and JSON schema export for NDJSON |
+| M0-T06 | Protocol: Tool contract + risk levels | S | done | ToolContract<I, O>, risk R0-R3, approval modes, canonical tools list |
+| M0-T07 | Protocol: Settings schema skeleton | M | done | Settings zod schema, defaults, v0->v1 migrations, scripts/gen-schema.mjs |
+| M0-T08 | Testkit: Clock, IDs, fixture builder | M | done | Synthetic test harness & ts-small fixture repo |
+| M0-T09 | AI: ModelClient & mock/scripted | M | done | Scenario playback mock & fault injection |
+| M0-T10 | CLI stub + --version + doctor | M | done | Terminal caps probe & diagnostics |
+| M0-T11 | Spike S2: Pack & install smoke | M | done | tsdown standalone bundle & tarball smoke test |
+| M0-T12 | Spike S1: TUI renderer comparison | L | done | PiTuiRenderer selected (<15ms first frame, DEC 2026 sync output); Ink deleted |
+| M0-T13 | Spike S3: Sandbox runtime | M | done | Seatbelt (macOS), Bwrap (Linux), None (Windows passthrough) |
+| M0-T14 | Spikes S4 + S5: SQLite FTS5 & tree-sitter | M | done | node:sqlite FTS5 verified, tree-sitter WASM init ~7.3ms & repo-map PageRank |
+| M0-T14b | Reference & fact re-check | S | done | Fast-changing facts and primary sources re-verified in docs/REFERENCE_CHECK.md |
+| M0-T15 | M0 exit review | S | done | Milestone M0 exit review complete; all exit gates passed |
+
+### Milestone M0 Exit Checklist
+- [x] All 15 M0 tasks completed with offline tests passing.
+- [x] Zero dependency violations across all 10 packages (`npm run check:deps`).
+- [x] Spikes S1–S5 results and benchmark metrics recorded in `DECISIONS.md`.
+- [x] Standalone `@rylow/cli` binary bundled in <50ms, tarball pack-smoke test passing.
+- [x] Offline network guard verified in test runner.
+
+---
+
+## Milestone M1 — Usable Local Agent (In Progress)
 
 | Task ID | Title | Size | Status | Dependents | Notes |
 |---|---|---|---|---|---|
-| M0-T01 | Monorepo skeleton | M | done | None | Workspaces, tsconfig references, Biome, Vitest, 10 packages & network guard verified |
-| M0-T02 | CI workflow | S | done | M0-T01 | GitHub Actions 9-cell matrix (Ubuntu, macOS, Windows x Node 22, 24, 26) + Bun |
-| M0-T03 | Dependency-direction check | S | done | M0-T01 | Layering check script (scripts/check-deps.mjs) & tests |
-| M0-T04 | Protocol: IDs, errors, content blocks | M | done | M0-T01 | @rylow/protocol base types (ids, errors, messages) with 100% test coverage |
-| M0-T05 | Protocol: Event envelope + event types | M | done | M0-T04 | All CANONICAL_SPEC §8 event schemas, union, and JSON schema export for NDJSON |
-| M0-T06 | Protocol: Tool contract + risk levels | S | done | M0-T04 | ToolContract<I, O>, risk R0-R3, approval modes, canonical tools list |
-| M0-T07 | Protocol: Settings schema skeleton | M | done | M0-T04 | Settings zod schema, defaults, v0->v1 migrations, scripts/gen-schema.mjs |
-| M0-T08 | Testkit: Clock, IDs, fixture builder | M | done | M0-T04 | Synthetic test harness & ts-small fixture repo |
-| M0-T09 | AI: ModelClient & mock/scripted | M | done | M0-T05, M0-T08 | Scenario playback mock & fault injection |
-| M0-T10 | CLI stub + --version + doctor | M | done | M0-T01 | Terminal caps probe & diagnostics |
-| M0-T11 | Spike S2: Pack & install smoke | M | done | M0-T10 | tsdown standalone bundle & tarball smoke test |
-| M0-T12 | Spike S1: TUI renderer comparison | L | done | M0-T10 | PiTuiRenderer selected (<15ms first frame, DEC 2026 sync output); Ink deleted |
-| M0-T13 | Spike S3: Sandbox runtime | M | done | M0-T01 | Seatbelt (macOS), Bwrap (Linux), None (Windows passthrough) |
-| M0-T14 | Spikes S4 + S5: SQLite FTS5 & tree-sitter | M | done | M0-T01 | node:sqlite FTS5 verified, tree-sitter WASM init ~7.3ms & repo-map PageRank |
-| M0-T14b | Reference & fact re-check | S | done | None | Fast-changing facts and primary sources re-verified in docs/REFERENCE_CHECK.md |
-| M0-T15 | M0 exit review | S | in_progress | All M0 | Milestone verification |
-
----
-
-## Milestone Checklist — M0
-
-- [x] M0-T01: Monorepo skeleton
-- [x] M0-T02: CI workflow
-- [x] M0-T03: Dependency-direction check
-- [x] M0-T04: Protocol: IDs, errors, content blocks
-- [x] M0-T05: Protocol: Event envelope + all event types
-- [x] M0-T06: Protocol: Tool contract + risk levels
-- [x] M0-T07: Protocol: Settings schema skeleton
-- [x] M0-T08: Testkit: Clock, IDs, fixture builder
-- [x] M0-T09: AI: ModelClient + mock/scripted
-- [x] M0-T10: CLI stub + --version + doctor
-- [x] M0-T11: Spike S2: Pack + install smoke
-- [x] M0-T12: Spike S1: TUI renderer comparison
-- [x] M0-T13: Spike S3: Sandbox runtime
-- [x] M0-T14: Spikes S4 + S5: SQLite FTS5, tree-sitter
-- [x] M0-T14b: Reference & fact re-check
-- [ ] M0-T15: M0 exit review
+| M1-T01 | SSE parser | S | in_progress | None | Chunk-split fuzz over byte offsets, CRLF, comments, `[DONE]` |
+| M1-T02 | openai-chat codec | L | todo | M1-T01, M0-T09 | Text, tool calls, parallel calls, usage round-trip |
+| M1-T03 | Provider registry + retry | M | todo | M1-T02 | Ollama, OpenAI, OpenRouter, Custom defs |
+| M1-T04 | Session store: JSONL append/fold | M | todo | M0-T05 | Crash simulation & fold correctness |
+| M1-T05 | Agent loop v1 | L | todo | M1-T03, M1-T04, M0-T06 | Single agent turn state machine, tool executor |
+| M1-T06 | Policy engine | M | todo | M1-T05 | Modes x risk table, deny rules, workspace trust |
+| M1-T07 | Path jail | M | todo | None | Traversal, symlink, junction safety (SEC-PATH-*) |
+| M1-T08 | Read tools: read_file, read_many, list_dir, glob, batch | M | todo | M1-T06, M1-T07 | Canonical R0 read tools with truncation markers |
+| M1-T09 | grep (rg + JS fallback) | M | todo | M1-T08 | Parity between rg and JS walker on fixtures |
+| M1-T10 | Checkpoints (shadow git) + /undo | M | todo | M1-T04 | Shadow git restore without touching repo history |
+| M1-T11 | Edit tools: write_file, edit_file, apply_patch | L | todo | M1-T08, M1-T10 | Atomic editing & edit corpus tests |
+| M1-T12 | Command classifier | L | todo | None | POSIX, PowerShell, cmd risk classification (SEC-SHELL-*) |
+| M1-T13 | ProcessRunner + shell tool | M | todo | M1-T12 | Safe process execution with env allowlist & caps |
+| M1-T14 | Secret redaction + canary tests | M | todo | M1-T05, M1-T13 | Zero canary leak verification |
+| M1-T15 | Credentials: keyring + fallback + env | M | todo | None | rylow auth login/logout/status |
+| M1-T16 | TUI: theme tokens + downsampling | L | todo | M0-T12 | Themes, color depth degradation, NO_COLOR, ASCII |
+| M1-T17 | TUI components | L | todo | M1-T16 | Message, tool card, composer, statusline |
+| M1-T18 | Approval UI with diff | M | todo | M1-T06, M1-T17 | Interactive approval dialogs |
+| M1-T19 | Interactive app wiring + slash commands | L | todo | M1-T17, M1-T18 | /help /model /platform /mode /new /quit /undo /sessions |
+| M1-T20 | Headless: rylow run, --json NDJSON | M | todo | M0-T05 | Headless automation runner |
+| M1-T21 | Resume + interrupted-tool handling | M | todo | M1-T04, M1-T05 | Crash recovery & resumption |
+| M1-T22 | Git read tools + /git panel | S | todo | None | R0 git tools |
+| M1-T23 | Settings merge | M | todo | None | Precedence matrix merge & validation |
+| M1-T24 | Release workflow + 0.1.0-alpha.1 | S | todo | All M1 | GitHub Actions release pipeline |

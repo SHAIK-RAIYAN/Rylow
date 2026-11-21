@@ -6,4 +6,5 @@ Track bugs, flaky tests, blueprint deviations, and temporary workarounds.
 
 | Issue ID | Description | Severity | Owner | Target Milestone | Status |
 |---|---|---|---|---|---|
-| (None currently) | Fresh monorepo initialization | - | - | M0 | Open |
+| KI-001 | Node.js `node:sqlite` emits experimental warning on process startup; silenced in production/test logs | Low | Core | M1 | Documented / Tracked |
+| KI-002 | Windows sandbox falls back to approval-gated mode `off` pending upstream `srt-windows` GA | Low | Sandbox | M2 | Expected behavior per DEC-0005 |
