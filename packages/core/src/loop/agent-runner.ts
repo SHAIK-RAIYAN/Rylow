@@ -1,4 +1,4 @@
-import type { ModelInfo, NormalizedRequest } from "@rylow/ai";
+import { convertHistory, type ModelInfo, type NormalizedRequest } from "@rylow/ai";
 import {
   type ContentBlock,
   ErrorCode,
@@ -87,19 +87,49 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
 
     // P3 / P4: Assemble context & call model
     const state = session.getState();
-    const modelName = state.model.main || "default";
+    const currentModel = state.model.main || "default";
+    const requestedModel = input.model || currentModel;
+
+    const provider = requestedModel.includes("/") ? requestedModel.split("/")[0] : "openai";
+    const family = provider === "anthropic" ? "anthropic-messages" : "openai-chat";
 
     const modelInfo: ModelInfo = {
-      id: modelName,
-      name: modelName,
-      provider: "openai",
-      family: "openai-chat",
+      id: requestedModel,
+      name: requestedModel,
+      provider: provider ?? "openai",
+      family,
       contextWindow: 128000,
       maxOutput: 4096,
-      caps: { tools: true, parallelTools: true, reasoning: false },
+      caps: { tools: true, parallelTools: true, reasoning: provider === "anthropic" },
     };
 
     const toolSpecs = deps.toolRegistry.toToolSpecs();
+
+    const historyConversion = convertHistory(state.messages, {
+      sourceModel: currentModel,
+      targetModel: modelInfo.id,
+      targetProvider: modelInfo.provider,
+      targetFamily: modelInfo.family,
+      targetCaps: modelInfo.caps,
+    });
+
+    if (currentModel !== "default" && currentModel !== modelInfo.id) {
+      const switchEvt: RylowEvent = {
+        v: 1,
+        id: generateEventId(),
+        ts: new Date().toISOString(),
+        session: sessionId,
+        agent: "main",
+        type: "model.switched",
+        data: {
+          previousModel: currentModel,
+          newModel: modelInfo.id,
+          droppedBlocks: historyConversion.droppedBlocks,
+          mappedNames: historyConversion.mappedNames,
+        },
+      };
+      await emit(switchEvt);
+    }
 
     const normalizedReq: NormalizedRequest = {
       model: modelInfo,
@@ -109,7 +139,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
             input.systemPrompt ?? "You are Rylow, an expert autonomous terminal AI coding agent.",
         },
       ],
-      messages: state.messages,
+      messages: historyConversion.messages,
       tools: toolSpecs,
       toolChoice: toolSpecs.length > 0 ? "auto" : "none",
       maxOutputTokens: 4096,

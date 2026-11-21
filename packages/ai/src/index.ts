@@ -2,6 +2,7 @@ export const AI_LAYER = "ai";
 
 export * from "./auth/index.js";
 export * from "./codecs/openai-chat.js";
+export * from "./convert.js";
 export * from "./providers/index.js";
 export * from "./quirks.js";
 export * from "./registry.js";

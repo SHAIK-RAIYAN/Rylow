@@ -326,6 +326,8 @@ export const modelSwitchedEventSchema = z.object({
     previousModel: z.string(),
     newModel: z.string(),
     role: z.string().optional(),
+    droppedBlocks: z.number().int().optional(),
+    mappedNames: z.record(z.string(), z.string()).optional(),
   }),
 });
 

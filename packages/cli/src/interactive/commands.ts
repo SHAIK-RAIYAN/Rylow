@@ -57,8 +57,25 @@ export async function executeSlashCommand(
     case "/model": {
       const modelArg = args[0];
       if (modelArg) {
+        const previousModel = state.model;
         state.model = modelArg;
         state.status.model = modelArg;
+
+        if (state.session) {
+          await state.session.append({
+            v: 1,
+            id: generateEventId(),
+            ts: new Date().toISOString(),
+            session: state.session.sessionId,
+            agent: "main",
+            type: "model.switched",
+            data: {
+              previousModel,
+              newModel: modelArg,
+            },
+          });
+        }
+
         return { handled: true, message: `Active model switched to: ${modelArg}` };
       }
       return { handled: true, message: `Current model: ${state.model}` };
