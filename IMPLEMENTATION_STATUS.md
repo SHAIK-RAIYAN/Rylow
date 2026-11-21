@@ -57,7 +57,7 @@
 | M1-T14 | Secret redaction + canary tests | M | done | M1-T05, M1-T13 | Two-layer redaction (exact, base64, url-enc, heuristic patterns), zero canary leak across sinks |
 | M1-T15 | Credentials: keyring + fallback + env | M | done | None | Resolution order (flag -> env -> keychain -> file), rylow auth status/login/logout, atomic 0600 file store |
 | M1-T16 | TUI: theme tokens + downsampling | L | done | M0-T12 | Semantic tokens, rylow-dark/light/mono themes, 24/8/4/0-bit downsampling, ASCII mode, golden frames |
-| M1-T17 | TUI components | L | todo | M1-T16 | Message, tool card, composer, statusline |
+| M1-T17 | TUI components | L | done | M1-T16 | User/assistant messages, markdown, tool card (6 states), diff view, composer with history, statusline |
 | M1-T18 | Approval UI with diff | M | todo | M1-T06, M1-T17 | Interactive approval dialogs |
 | M1-T19 | Interactive app wiring + slash commands | L | todo | M1-T17, M1-T18 | /help /model /platform /mode /new /quit /undo /sessions |
 | M1-T20 | Headless: rylow run, --json NDJSON | M | todo | M0-T05 | Headless automation runner |
