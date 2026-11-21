@@ -5,3 +5,8 @@ coverage/
 *.log
 .DS_Store
 Thumbs.db
+
+# Exclude blueprints, docs, and context per user request
+rylow-blueprint/
+docs/
+context/
