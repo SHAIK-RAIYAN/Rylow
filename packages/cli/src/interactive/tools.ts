@@ -17,6 +17,8 @@ import {
   executeMovePath,
   executeReadFile,
   executeReadMany,
+  executeRecall,
+  executeRunCheck,
   executeShell,
   executeTodoWrite,
   executeWriteFile,
@@ -29,6 +31,8 @@ import {
   movePathContract,
   readFileContract,
   readManyContract,
+  recallContract,
+  runCheckContract,
   shellContract,
   todoWriteContract,
   writeFileContract,
@@ -134,6 +138,41 @@ export function createDefaultToolRegistry(): ToolRegistry {
             concurrencySafe: tool.contract.concurrencySafe ?? false,
           };
         },
+      }),
+  });
+
+  registry.register({
+    contract: recallContract,
+    execute: (input, ctx) => {
+      const recallCtx = ctx.sessionIndex
+        ? {
+            searchRecall: (opts: {
+              query: string;
+              kinds?: string[] | undefined;
+              limit?: number | undefined;
+              around?: string | undefined;
+            }) => {
+              const res = ctx.sessionIndex?.searchRecall({
+                ...opts,
+                sessionId: ctx.session.sessionId,
+                resolveBody: (id) => {
+                  const ev = ctx.session.getEvents().find((e) => e.id === id);
+                  return ev ? JSON.stringify(ev.data) : undefined;
+                },
+              });
+              return res ?? { hits: [] };
+            },
+          }
+        : undefined;
+      return executeRecall(input, recallCtx);
+    },
+  });
+
+  registry.register({
+    contract: runCheckContract,
+    execute: (input, ctx) =>
+      executeRunCheck(input, ctx.projectRoot, {
+        signal: ctx.signal,
       }),
   });
 

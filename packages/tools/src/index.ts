@@ -1,5 +1,6 @@
 export const TOOLS_LAYER = "tools";
 
+export * from "./checks/index.js";
 export * from "./fs/apply-patch.js";
 export * from "./fs/atomic-write.js";
 export * from "./fs/delete-path.js";

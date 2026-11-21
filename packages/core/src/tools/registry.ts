@@ -7,6 +7,7 @@ export interface ToolExecutionContext {
   signal: AbortSignal;
   callId: string;
   projectRoot: string;
+  sessionIndex?: import("../session/index-sqlite.js").SqliteSessionIndex | undefined;
 }
 
 export interface RegisteredTool<TInput = unknown, TOutput = unknown> {
