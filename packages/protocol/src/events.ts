@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { contextManifestDataSchema } from "./context.js";
 import { rylowErrorDataSchema } from "./errors.js";
 import { agentIdSchema, eventIdSchema, sessionIdSchema } from "./ids.js";
 import { contentBlockSchema, toolResultContentBlockSchema } from "./messages.js";
@@ -223,17 +224,7 @@ export const taskUpdatedEventSchema = z.object({
 export const contextManifestEventSchema = z.object({
   ...eventEnvelopeBase,
   type: z.literal("context.manifest"),
-  data: z.object({
-    effectiveTokens: z.number(),
-    maxBudget: z.number(),
-    slices: z.array(
-      z.object({
-        name: z.string(),
-        tokens: z.number(),
-        cacheable: z.boolean(),
-      }),
-    ),
-  }),
+  data: contextManifestDataSchema,
 });
 
 export const contextCompactedEventSchema = z.object({

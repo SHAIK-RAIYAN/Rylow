@@ -1,5 +1,7 @@
 export const CORE_LAYER = "core";
 
+export * from "./context/budgeter.js";
+export * from "./context/estimator.js";
 export * from "./context/ledger.js";
 export * from "./context/repo-map.js";
 export * from "./loop/index.js";

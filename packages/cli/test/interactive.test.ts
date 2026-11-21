@@ -309,6 +309,25 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
       }
     });
 
+    it("/context displays token budget, utilization bar, and sections list", async () => {
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-context-test-"));
+      try {
+        const { io } = createMockIo();
+        const app = new InteractiveApp({ workspaceRoot: tmpDir, io, plain: true });
+        await app.init();
+
+        const res = await executeSlashCommand("/context", app.getState());
+        expect(res.handled).toBe(true);
+        expect(res.message).toContain("Context Budget & Manifest:");
+        expect(res.message).toContain("Effective Budget:");
+        expect(res.message).toContain("Utilization:");
+        expect(res.message).toContain("Sections");
+        expect(res.message).toContain("system");
+      } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
+      }
+    });
+
     it("/undo restores workspace to previous checkpoint", async () => {
       const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-undo-test-"));
       try {

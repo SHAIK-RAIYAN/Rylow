@@ -1,6 +1,6 @@
 import { defaultRegistry, type ProviderDef } from "@rylow/ai";
 import { CheckpointManager, SessionStore } from "@rylow/core";
-import type { ApprovalMode } from "@rylow/protocol";
+import type { ApprovalMode, ContextManifestData } from "@rylow/protocol";
 import type { InteractiveState } from "./types.js";
 
 export interface SlashCommandResult {
@@ -35,6 +35,7 @@ export async function executeSlashCommand(
         "  /platform, /provider List configured AI providers and endpoints",
         "  /mode [mode]         Show or switch approval mode (plan | ask | auto-edit | auto | yolo)",
         "  /tasks, /todo        Show current task ledger plan, status, and changed files",
+        "  /context             Show current token budget, context manifest, and section breakdown",
         "  /git                 Show workspace git status, diff summary, and recent log",
         "  /undo                Restore workspace files to previous checkpoint",
         "  /sessions            Show current and recent session info",
@@ -125,6 +126,68 @@ export async function executeSlashCommand(
       return {
         handled: true,
         message: `Current Session: ${state.sessionId}\nWorkspace: ${state.workspaceRoot}\nTurns: ${state.status.subagents ?? 0}`,
+      };
+    }
+
+    case "/context": {
+      const session = state.session;
+      const sessionState = session.getState();
+      const events = session.getEvents();
+      const lastManifestEvt = [...events].reverse().find((e) => e.type === "context.manifest");
+
+      let manifestData: ContextManifestData | undefined;
+      if (lastManifestEvt && "data" in lastManifestEvt) {
+        manifestData = lastManifestEvt.data as ContextManifestData;
+      }
+      if (!manifestData) {
+        const { buildContextPacket } = await import("@rylow/core");
+        const packet = buildContextPacket({
+          model: { contextWindow: 200000, maxOutput: 16000 },
+          ledger: sessionState.ledger,
+          currentUserMessage: "Preview context allocation",
+        });
+        manifestData = packet.manifest;
+      }
+
+      const eff = manifestData.effectiveTokens ?? 190000;
+      const est = manifestData.estimatedInput ?? 0;
+      const pct = Math.min(100, Math.round((est / eff) * 100));
+
+      const barLen = 20;
+      const filled = Math.min(barLen, Math.round((pct / 100) * barLen));
+      const bar = "█".repeat(filled) + "░".repeat(barLen - filled);
+
+      const lines = [
+        "Context Budget & Manifest:",
+        `  Model:            ${state.model}`,
+        `  Window:           ${manifestData.maxBudget?.toLocaleString() ?? "200,000"} tokens`,
+        `  Effective Budget: ${eff.toLocaleString()} tokens`,
+        `  Estimated Input:  ${est.toLocaleString()} tokens (${pct}%)`,
+        `  Utilization:      [${bar}] ${pct}%`,
+      ];
+
+      if (manifestData.sections && manifestData.sections.length > 0) {
+        lines.push(`\nSections (${manifestData.sections.length}):`);
+        for (const s of manifestData.sections) {
+          const cacheLabel =
+            s.cache === "prefix" ? "[prefix]" : s.cache === "semi" ? "[semi]  " : "[none]  ";
+          const refStr = s.ref ? ` (${s.ref})` : s.reason ? ` (${s.reason})` : "";
+          lines.push(
+            `  ${cacheLabel} ${s.kind.padEnd(14)} ${s.tokens.toLocaleString().padStart(6)} tok${refStr}`,
+          );
+        }
+      }
+
+      if (manifestData.excluded && manifestData.excluded.length > 0) {
+        lines.push(`\nExcluded (${manifestData.excluded.length}):`);
+        for (const x of manifestData.excluded) {
+          lines.push(`  [${x.why}] ${x.kind}: ${x.tokens.toLocaleString()} tok`);
+        }
+      }
+
+      return {
+        handled: true,
+        message: lines.join("\n"),
       };
     }
 

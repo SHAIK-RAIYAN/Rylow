@@ -71,7 +71,7 @@
 | Task ID | Name | Size | Status | Depends | Notes |
 |---|---|---|---|---|---|
 | M2-T01 | Task ledger projections + todo_write + /tasks | M | done | M1-T05 | Deterministic ledger folding, filesChanged == git diff --name-only, todo_write tool, /tasks slash command |
-| M2-T02 | Token estimator + budgeter + context manifest + /context | L | todo | M2-T01 | P15 budget, stable prefix, context.manifest |
+| M2-T02 | Token estimator + budgeter + context manifest + /context | L | done | M2-T01 | L3 heuristic estimator, EMA calibration, stable prefix byte-identity, P15/P16 budgets, context.manifest, /context command |
 | M2-T03 | Compaction T0 (tool-output stubs) | S | todo | M2-T02 | Stubs reference event IDs, compactAt trigger |
 | M2-T04 | Structured summary schema + mock/summarizer + T1 + /compact | L | todo | M2-T03 | Summary schema validation, ledger cross-check, 4 consecutive compactions |
 | M2-T05 | T2 working-set re-attach (fresh reads) | S | todo | M2-T04 | Fresh reads re-attached |
@@ -89,5 +89,5 @@
 ## Milestone Summary
 - **Milestone 0 (Foundation & Architecture):** 15/15 tasks complete (100%).
 - **Milestone 1 (Vertical Slices & Core CLI):** 24/24 tasks complete (100%).
-- **Milestone 2 (Reliable Harness & Context):** 1/13 tasks complete (8%).
-- **All 429 offline tests passing cleanly across 58 test files with zero lint and zero typecheck errors.**
+- **Milestone 2 (Reliable Harness & Context):** 2/13 tasks complete (15%).
+- **All 440 offline tests passing cleanly across 59 test files with zero lint and zero typecheck errors.**
