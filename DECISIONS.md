@@ -32,3 +32,8 @@ ADR-lite log of architectural and technical decisions made during implementation
   - Scrollback preserved: Candidate A **Yes** (append-only committed lines) vs Candidate B No (full-screen clearing).
   - Visual flicker: Candidate A **None** (DEC 2026 synchronized output) vs Candidate B visible flicker during rapid streaming.
 - **Consequences:** Zero-dependency, pure TypeScript inline rendering engine that starts instantaneously, preserves terminal scrollback cleanly, and eliminates terminal rendering flicker.
+
+## DEC-0005: 2026-11-21 — Spike S3: OS Sandbox Architecture
+- **Context:** Command execution safety requires isolating untrusted process execution without requiring full Docker daemon installations by default. macOS provides Seatbelt (`sandbox-exec`), Linux provides Bubblewrap (`bwrap`), and Windows provides approval-gated passthrough (with srt-windows as future optional).
+- **Decision:** Implement `SandboxProvider` abstraction in `@rylow/sandbox` with `SeatbeltSandboxProvider` (macOS), `BwrapSandboxProvider` (Linux), and `NoneSandboxProvider` (Windows / approval-gated mode `off`). Both macOS and Linux providers generate isolated profiles with deny-by-default network, workspace-scoped writable paths, and read-protected secrets paths (`.env`, `~/.ssh`).
+- **Consequences:** Native, container-free sandbox isolation on macOS and Linux with zero external daemon requirements. Windows defaults to explicit user approval for commands (R1-R3) without permanent side effects from persistent ACLs. Tests pass offline.

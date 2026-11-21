@@ -44,7 +44,7 @@
 - [x] M0-T10: CLI stub + --version + doctor
 - [x] M0-T11: Spike S2: Pack + install smoke
 - [x] M0-T12: Spike S1: TUI renderer comparison
-- [ ] M0-T13: Spike S3: Sandbox runtime
+- [x] M0-T13: Spike S3: Sandbox runtime
 - [ ] M0-T14: Spikes S4 + S5: SQLite FTS5, tree-sitter
 - [ ] M0-T14b: Reference & fact re-check
 - [ ] M0-T15: M0 exit review

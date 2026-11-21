@@ -1,1 +1,30 @@
+import process from "node:process";
+import { BwrapSandboxProvider } from "./providers/bwrap-srt.js";
+import { NoneSandboxProvider } from "./providers/none.js";
+import { SeatbeltSandboxProvider } from "./providers/seatbelt-srt.js";
+import type { SandboxProvider } from "./types.js";
+
 export const SANDBOX_LAYER = "sandbox";
+
+export * from "./providers/bwrap-srt.js";
+export * from "./providers/none.js";
+export * from "./providers/seatbelt-srt.js";
+export * from "./types.js";
+
+/**
+ * Creates the appropriate sandbox provider based on configured kind and host platform
+ */
+export function createSandboxProvider(
+  kind: "auto" | "seatbelt" | "bwrap" | "none" = "auto",
+  platform: NodeJS.Platform = process.platform,
+): SandboxProvider {
+  if (kind === "seatbelt" || (kind === "auto" && platform === "darwin")) {
+    return new SeatbeltSandboxProvider();
+  }
+
+  if (kind === "bwrap" || (kind === "auto" && platform === "linux")) {
+    return new BwrapSandboxProvider();
+  }
+
+  return new NoneSandboxProvider();
+}
