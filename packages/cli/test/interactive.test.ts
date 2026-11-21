@@ -254,7 +254,10 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
     it("/undo restores workspace to previous checkpoint", async () => {
       const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-undo-test-"));
       try {
-        const cm = new CheckpointManager({ workspaceRoot: tmpDir });
+        const cm = new CheckpointManager({
+          workspaceRoot: tmpDir,
+          checkpointsDir: path.join(tmpDir, "checkpoints.git"),
+        });
         await cm.init();
 
         // Create test file and checkpoint

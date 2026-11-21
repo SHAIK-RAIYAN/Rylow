@@ -11,6 +11,7 @@ export interface CliStreamWriter {
 
 export interface InteractiveAppOptions {
   workspaceRoot?: string | undefined;
+  session?: SessionStore | undefined;
   model?: string | undefined;
   mode?: ApprovalMode | undefined;
   prompt?: string | undefined;

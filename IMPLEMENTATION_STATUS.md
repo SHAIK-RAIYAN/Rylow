@@ -61,7 +61,7 @@
 | M1-T18 | Approval UI with diff | M | done | M1-T06, M1-T17 | Interactive approval dialogs, once/session/always persistence, R3 protections, scenario 4 tests |
 | M1-T19 | Interactive app wiring + slash commands | L | done | M1-T17, M1-T18 | Full TUI integration, input decoding, slash commands (/help /model /platform /mode /new /quit /undo /sessions), approval workflow |
 | M1-T20 | Headless: rylow run, --json NDJSON | M | done | M0-T05 | Headless runner, NDJSON stream, final run.result event, exit codes 0-6 / 130, Scenario 13 tests |
-| M1-T21 | Resume + interrupted-tool handling | M | todo | M1-T04, M1-T05 | Crash recovery & resumption |
+| M1-T21 | Resume + interrupted-tool handling | M | done | M1-T04, M1-T05 | Crash recovery & resumption, findInterruptedToolCalls, synthetic tool.failed (TOOL_INTERRUPTED), rylow resume command, Scenario 7 tests |
 | M1-T22 | Git read tools + /git panel | S | todo | None | R0 git tools |
 | M1-T23 | Settings merge | M | todo | None | Precedence matrix merge & validation |
 | M1-T24 | Release workflow + 0.1.0-alpha.1 | S | todo | All M1 | GitHub Actions release pipeline |

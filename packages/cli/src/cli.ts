@@ -21,6 +21,7 @@ Commands:
   auth [status|login|logout] Manage API keys, credentials, and OS keychain storage
   doctor                     Probe and report terminal capabilities and system diagnostics
   provider [list]            Inspect and list configured AI LLM providers and endpoints
+  resume [session-id]        Resume previous session and recover from interrupted tool calls
   run [prompt]               Run coding agent in headless or interactive mode
 
 Flags:
@@ -100,6 +101,11 @@ export async function runCli(
 
   if (parsed.command === "provider") {
     return runProviderCommand(parsed, io);
+  }
+
+  if (parsed.command === "resume") {
+    const { runResumeCommand } = await import("./commands/resume.js");
+    return runResumeCommand(parsed, io);
   }
 
   // Headless runner: rylow run "prompt" or rylow -p "prompt"

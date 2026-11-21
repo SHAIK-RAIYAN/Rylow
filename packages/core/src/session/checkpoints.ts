@@ -46,9 +46,10 @@ export class CheckpointManager {
   constructor(options: CheckpointManagerOptions) {
     this.workspaceRoot = path.resolve(options.workspaceRoot);
     const pid = options.projectId || "default";
+    const homeRylow = process.env.RYLOW_HOME || path.join(os.homedir(), ".rylow");
     this.shadowGitDir = options.checkpointsDir
       ? path.resolve(options.checkpointsDir)
-      : path.join(os.homedir(), ".rylow", "checkpoints", `${pid}.git`);
+      : path.join(homeRylow, "checkpoints", `${pid}.git`);
     this.maxFileMB = options.maxFileMB ?? 10;
     this.maxSizeMB = options.maxSizeMB ?? 2048;
     this.retentionDays = options.retentionDays ?? 30;

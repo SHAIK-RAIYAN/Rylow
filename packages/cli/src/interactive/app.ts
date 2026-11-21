@@ -4,6 +4,7 @@ import type { ModelClient, NormalizedRequest, StreamEvent } from "@rylow/ai";
 import {
   ApprovalRuleManager,
   CheckpointManager,
+  computeProjectId,
   runAgent,
   SessionStore,
   type ToolApprovalPrompt,
@@ -74,6 +75,7 @@ export class InteractiveApp {
       options.checkpointManager ??
       new CheckpointManager({
         workspaceRoot: this.workspaceRoot,
+        projectId: computeProjectId(this.workspaceRoot),
       });
     this.toolRegistry = options.toolRegistry ?? createDefaultToolRegistry();
 
@@ -103,14 +105,17 @@ export class InteractiveApp {
       theme: this.options.theme,
     });
 
-    const initialModel = this.options.model ?? "openai/gpt-4o";
-    const initialMode: ApprovalMode = this.options.mode ?? "ask";
+    const session =
+      this.options.session ??
+      (await SessionStore.create({
+        projectRoot: this.workspaceRoot,
+        model: this.options.model ?? "openai/gpt-4o",
+        mode: this.options.mode ?? "ask",
+      }));
 
-    const session = await SessionStore.create({
-      projectRoot: this.workspaceRoot,
-      model: initialModel,
-      mode: initialMode,
-    });
+    const sessionState = session.getState();
+    const initialModel = this.options.model ?? sessionState.model.main ?? "openai/gpt-4o";
+    const initialMode: ApprovalMode = this.options.mode ?? sessionState.mode ?? "ask";
 
     this.state = {
       workspaceRoot: this.workspaceRoot,
