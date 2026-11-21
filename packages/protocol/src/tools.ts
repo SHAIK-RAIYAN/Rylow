@@ -1,0 +1,112 @@
+import { z } from "zod";
+import { type RiskLevel, riskLevelSchema } from "./events.js";
+
+export { type RiskLevel, riskLevelSchema };
+
+export const approvalModeSchema = z.enum(["plan", "ask", "auto-edit", "auto", "yolo"]);
+export type ApprovalMode = z.infer<typeof approvalModeSchema>;
+
+/**
+ * Standard contract for all tools in Rylow
+ */
+export interface ToolContract<TInput = unknown, TOutput = unknown> {
+  name: string;
+  description: string;
+  inputSchema: z.ZodType<TInput>;
+  outputSchema: z.ZodType<TOutput>;
+  risk: RiskLevel;
+  concurrencySafe: boolean; // true for R0 tools that can run concurrently in parallel batches
+}
+
+export const toolDescriptorSchema = z.object({
+  name: z.string().min(1),
+  description: z.string().min(1),
+  risk: riskLevelSchema,
+  concurrencySafe: z.boolean(),
+  inputJsonSchema: z.record(z.string(), z.unknown()).optional(),
+  outputJsonSchema: z.record(z.string(), z.unknown()).optional(),
+});
+export type ToolDescriptor = z.infer<typeof toolDescriptorSchema>;
+
+export const toolExecutionResultSchema = z.object({
+  ok: z.boolean(),
+  data: z.unknown().optional(),
+  error: z.string().optional(),
+  code: z.string().optional(),
+  artifactId: z.string().optional(),
+});
+export type ToolExecutionResult<T = unknown> = {
+  ok: boolean;
+  data?: T;
+  error?: string;
+  code?: string;
+  artifactId?: string;
+};
+
+/**
+ * Canonical tool names registered in Rylow (from CANONICAL_SPEC §7 & §14)
+ */
+export const CANONICAL_TOOL_NAMES = [
+  "read_file",
+  "read_many",
+  "list_dir",
+  "glob",
+  "grep",
+  "repo_map",
+  "semantic_search",
+  "write_file",
+  "edit_file",
+  "apply_patch",
+  "move_path",
+  "delete_path",
+  "shell",
+  "process_start",
+  "process_status",
+  "process_wait",
+  "process_stop",
+  "git_status",
+  "git_diff",
+  "git_log",
+  "git_branch",
+  "git_commit",
+  "git_worktree",
+  "checkpoint",
+  "run_check",
+  "web_search",
+  "web_fetch",
+  "todo_write",
+  "ask_user",
+  "delegate",
+  "agent_wait",
+  "agent_send",
+  "agent_cancel",
+  "skill_load",
+  "recall",
+  "memory_write",
+  "batch",
+  "file_outline",
+  "find_references",
+  "diagnostics",
+  "view_image",
+  "notebook_edit",
+  "http_request",
+] as const;
+
+export type CanonicalToolName = (typeof CANONICAL_TOOL_NAMES)[number];
+
+export function defineToolContract<TInput, TOutput>(
+  contract: ToolContract<TInput, TOutput>,
+): ToolContract<TInput, TOutput> {
+  // Validate basic shape
+  if (!contract.name || typeof contract.name !== "string") {
+    throw new Error("ToolContract requires a non-empty string name");
+  }
+  if (!contract.description || typeof contract.description !== "string") {
+    throw new Error(`ToolContract '${contract.name}' requires a non-empty string description`);
+  }
+  riskLevelSchema.parse(contract.risk);
+  if (typeof contract.concurrencySafe !== "boolean") {
+    throw new Error(`ToolContract '${contract.name}' requires a boolean concurrencySafe`);
+  }
+  return contract;
+}
