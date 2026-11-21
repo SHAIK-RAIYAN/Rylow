@@ -11,6 +11,7 @@ export * from "./path-jail.js";
 export * from "./providers/bwrap-srt.js";
 export * from "./providers/none.js";
 export * from "./providers/seatbelt-srt.js";
+export * from "./redact.js";
 export * from "./runner.js";
 export * from "./types.js";
 

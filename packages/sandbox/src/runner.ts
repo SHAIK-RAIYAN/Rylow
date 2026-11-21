@@ -2,6 +2,7 @@ import { exec, spawn } from "node:child_process";
 import * as path from "node:path";
 import { promisify } from "node:util";
 import { resolveInJail } from "./path-jail.js";
+import { redactSecrets } from "./redact.js";
 
 const execAsync = promisify(exec);
 
@@ -295,8 +296,8 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
       if (timer) clearTimeout(timer);
       const durationMs = Date.now() - start;
 
-      const cleanStdout = stripAnsi(stdoutRaw);
-      const cleanStderr = stripAnsi(stderrRaw);
+      const cleanStdout = redactSecrets(stripAnsi(stdoutRaw));
+      const cleanStderr = redactSecrets(stripAnsi(stderrRaw));
 
       const stdoutTrunc = truncateOutput(cleanStdout, maxOutputBytes);
       const stderrTrunc = truncateOutput(cleanStderr, maxOutputBytes);
