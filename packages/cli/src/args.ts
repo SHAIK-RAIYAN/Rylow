@@ -1,0 +1,81 @@
+export interface ParsedArgs {
+  command?: string | undefined;
+  flags: {
+    version: boolean;
+    help: boolean;
+    json: boolean;
+    plain: boolean;
+    verbose: boolean;
+    [key: string]: boolean | string | undefined;
+  };
+  positionals: string[];
+}
+
+/**
+ * Lightweight zero-dependency argument parser for Rylow CLI
+ */
+export function parseArgs(rawArgs: string[]): ParsedArgs {
+  const flags: ParsedArgs["flags"] = {
+    version: false,
+    help: false,
+    json: false,
+    plain: false,
+    verbose: false,
+  };
+  const positionals: string[] = [];
+
+  let i = 0;
+  while (i < rawArgs.length) {
+    const arg = rawArgs[i];
+    if (!arg) {
+      i++;
+      continue;
+    }
+
+    if (arg === "--version" || arg === "-v") {
+      flags.version = true;
+    } else if (arg === "--help" || arg === "-h") {
+      flags.help = true;
+    } else if (arg === "--json") {
+      flags.json = true;
+    } else if (arg === "--plain") {
+      flags.plain = true;
+    } else if (arg === "--verbose") {
+      flags.verbose = true;
+    } else if (arg.startsWith("--")) {
+      const eqIdx = arg.indexOf("=");
+      if (eqIdx !== -1) {
+        const key = arg.slice(2, eqIdx);
+        const val = arg.slice(eqIdx + 1);
+        flags[key] = val;
+      } else {
+        const key = arg.slice(2);
+        const nextArg = rawArgs[i + 1];
+        if (nextArg && !nextArg.startsWith("-")) {
+          flags[key] = nextArg;
+          i++;
+        } else {
+          flags[key] = true;
+        }
+      }
+    } else if (arg.startsWith("-")) {
+      for (const char of arg.slice(1)) {
+        if (char === "v") flags.version = true;
+        else if (char === "h") flags.help = true;
+        else flags[char] = true;
+      }
+    } else {
+      positionals.push(arg);
+    }
+    i++;
+  }
+
+  const command = positionals[0];
+  const commandArgs = positionals.slice(1);
+
+  return {
+    command,
+    flags,
+    positionals: commandArgs,
+  };
+}

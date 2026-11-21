@@ -41,7 +41,7 @@
 - [x] M0-T07: Protocol: Settings schema skeleton
 - [x] M0-T08: Testkit: Clock, IDs, fixture builder
 - [x] M0-T09: AI: ModelClient + mock/scripted
-- [ ] M0-T10: CLI stub + --version + doctor
+- [x] M0-T10: CLI stub + --version + doctor
 - [ ] M0-T11: Spike S2: Pack + install smoke
 - [ ] M0-T12: Spike S1: TUI renderer comparison
 - [ ] M0-T13: Spike S3: Sandbox runtime
