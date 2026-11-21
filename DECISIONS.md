@@ -53,3 +53,8 @@ ADR-lite log of architectural and technical decisions made during implementation
   - Node.js LTS lines: Node 22 (Maintenance LTS), Node 24 (Active LTS), Node 26 (Current LTS) all support `node:sqlite` FTS5.
   - Claw Code (`ultraworkers/claw-code`) maintenance status verified as dormant/archived; confirmed not to rely on upstream updates.
 - **Consequences:** All dependencies and assumptions re-confirmed. Milestone 0 assumptions remain valid.
+
+## DEC-0008: 2026-11-21 — Provider Registry Architecture & Retry Backoff Schedule (M1-T03)
+- **Context:** Rylow needs a extensible multi-provider registry supporting diverse endpoints (Ollama, OpenAI, OpenRouter, Custom HTTP endpoints) with secure credential resolution (env var fallbacks, config files) and robust error retry schedules.
+- **Decision:** Implemented `ProviderRegistry` in `@rylow/ai` with built-in provider definitions for `ollama`, `openai`, `openrouter`, and `custom`. Standardized full-jitter exponential backoff schedule (`baseMs = 500ms`, `capMs = 30000ms`, `maxRetries = 5`) honoring standard `retry-after` HTTP headers (seconds or HTTP-date) capped at 120s ceiling. Retryable errors classified by status code (408, 429, 500, 502, 503, 504) and network fault codes (`ECONNRESET`, `ETIMEDOUT`, `ENOTFOUND`, `EAI_AGAIN`). CLI command `rylow provider list` formats provider status and models to both tabular and structured JSON.
+- **Consequences:** Consistent, fault-tolerant provider resolution across all models and endpoints. Offline test suite runs completely isolated from live network.

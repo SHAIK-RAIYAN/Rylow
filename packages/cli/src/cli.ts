@@ -1,5 +1,6 @@
 import { parseArgs } from "./args.js";
 import { type DoctorIO, runDoctor } from "./commands/doctor.js";
+import { runProviderCommand } from "./commands/provider.js";
 
 export const CLI_NAME = "rylow";
 export const CLI_VERSION = "0.0.0";
@@ -17,6 +18,7 @@ Usage:
 
 Commands:
   doctor              Probe and report terminal capabilities and system diagnostics
+  provider [list]     Inspect and list configured AI LLM providers and endpoints
   run [prompt]        Run coding agent in headless or interactive mode
 
 Flags:
@@ -51,19 +53,26 @@ export async function runCli(
     return runDoctor(parsed, io);
   }
 
+  if (parsed.command === "provider") {
+    return runProviderCommand(parsed, io);
+  }
+
   stdout.write(`Unknown command: ${parsed.command}\nRun 'rylow --help' for usage.\n`);
   return 1;
 }
 
 // Auto-run if executed as CLI entry point
+const arg1 = process.argv[1];
 const isMain =
-  Boolean(process.argv[1]) &&
-  (process.argv[1]?.endsWith("cli.mjs") ||
-    process.argv[1]?.endsWith("cli.js") ||
-    process.argv[1]?.endsWith("rylow"));
+  typeof arg1 === "string" &&
+  (arg1.endsWith("cli.mjs") ||
+    arg1.endsWith("cli.js") ||
+    arg1.endsWith("cli.ts") ||
+    arg1.endsWith("bin/rylow") ||
+    arg1.endsWith("bin\\rylow"));
 
 if (isMain) {
   runCli().then((code) => {
-    if (code !== 0) process.exit(code);
+    process.exitCode = code;
   });
 }
