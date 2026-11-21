@@ -14,7 +14,8 @@
     "lint": "biome check .",
     "format": "biome format --write .",
     "test": "vitest run",
-    "test:golden": "vitest run -t golden"
+    "test:golden": "vitest run -t golden",
+    "check:deps": "node scripts/check-deps.mjs --run"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.8",
