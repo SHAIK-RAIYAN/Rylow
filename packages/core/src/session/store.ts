@@ -314,6 +314,10 @@ export class SessionStore {
     return this.state;
   }
 
+  get sessionId(): string {
+    return this.state.meta.id;
+  }
+
   /**
    * Close file handle and sync remaining data.
    */

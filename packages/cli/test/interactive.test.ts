@@ -328,6 +328,72 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
       }
     });
 
+    it("/compact handles manual T1 compaction and focus hint", async () => {
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-compact-test-"));
+      try {
+        const { io } = createMockIo();
+        const app = new InteractiveApp({ workspaceRoot: tmpDir, io, plain: true });
+        await app.init();
+
+        // 1. When session has fewer than 4 turns:
+        const resEmpty = await executeSlashCommand("/compact", app.getState());
+        expect(resEmpty.handled).toBe(true);
+        expect(resEmpty.message).toContain("requires more than 3 recent turns");
+
+        // 2. Append 5 turns to the session store
+        const session = app.getState().session;
+        for (let i = 1; i <= 5; i++) {
+          await session.append({
+            v: 1,
+            id: `evt_01JDJ5K6M7N8P9Q0R1S2T3U4V${i}`,
+            ts: new Date().toISOString(),
+            session: session.sessionId,
+            agent: "main",
+            type: "turn.started",
+            data: { turnId: `turn_${i}`, turnIndex: i, userPrompt: `Task ${i}` },
+          });
+          await session.append({
+            v: 1,
+            id: `evt_01JDJ5K6M7N8P9Q0R1S2T3U4A${i}`,
+            ts: new Date().toISOString(),
+            session: session.sessionId,
+            agent: "main",
+            type: "user.message",
+            data: { text: `Execute step ${i}` },
+          });
+          await session.append({
+            v: 1,
+            id: `evt_01JDJ5K6M7N8P9Q0R1S2T3U4B${i}`,
+            ts: new Date().toISOString(),
+            session: session.sessionId,
+            agent: "main",
+            type: "turn.completed",
+            data: { turnId: `turn_${i}`, turnIndex: i, usage: { totalTokens: 300 } },
+          });
+        }
+
+        // 3. Execute /compact with focus
+        const resCompact = await executeSlashCommand(
+          "/compact focus on database migrations",
+          app.getState(),
+        );
+        expect(resCompact.handled).toBe(true);
+        expect(resCompact.message).toContain("Compacted");
+        expect(resCompact.message).toContain("focus on database migrations");
+        expect(resCompact.message).toContain("Summary ID:");
+
+        // 4. Verify context.compacted event was recorded in session
+        const events = session.getEvents();
+        const compactEvt = events.find((e) => e.type === "context.compacted");
+        expect(compactEvt).toBeDefined();
+        if (compactEvt && "data" in compactEvt) {
+          expect(compactEvt.data.tier).toBe("T1");
+        }
+      } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
+      }
+    });
+
     it("/undo restores workspace to previous checkpoint", async () => {
       const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-undo-test-"));
       try {

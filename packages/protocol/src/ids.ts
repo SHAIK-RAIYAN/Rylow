@@ -60,6 +60,10 @@ export function generateCheckpointId(seedTime?: number): string {
   return generateId("cp", seedTime);
 }
 
+export function generateCompactionId(seedTime?: number): string {
+  return generateId("cmp", seedTime);
+}
+
 // Zod schemas for IDs
 export const ulidSchema = z.string().length(26).regex(ULID_REGEX, "Invalid ULID");
 
@@ -108,6 +112,13 @@ export const checkpointIdSchema = z
     "Invalid checkpoint ID format (must be cp_<ulid>)",
   );
 
+export const compactionIdSchema = z
+  .string()
+  .regex(
+    /^cmp_[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{26}$/i,
+    "Invalid compaction ID format (must be cmp_<ulid>)",
+  );
+
 export const toolCallIdSchema = z.string().min(1, "Tool call ID cannot be empty");
 
 export type EventId = z.infer<typeof eventIdSchema>;
@@ -116,4 +127,5 @@ export type AgentId = z.infer<typeof agentIdSchema>;
 export type ArtifactId = z.infer<typeof artifactIdSchema>;
 export type TurnId = z.infer<typeof turnIdSchema>;
 export type CheckpointId = z.infer<typeof checkpointIdSchema>;
+export type CompactionId = z.infer<typeof compactionIdSchema>;
 export type ToolCallId = z.infer<typeof toolCallIdSchema>;

@@ -1,6 +1,6 @@
 import { defaultRegistry, type ProviderDef } from "@rylow/ai";
 import { CheckpointManager, SessionStore } from "@rylow/core";
-import type { ApprovalMode, ContextManifestData } from "@rylow/protocol";
+import { type ApprovalMode, type ContextManifestData, generateEventId } from "@rylow/protocol";
 import type { InteractiveState } from "./types.js";
 
 export interface SlashCommandResult {
@@ -36,6 +36,7 @@ export async function executeSlashCommand(
         "  /mode [mode]         Show or switch approval mode (plan | ask | auto-edit | auto | yolo)",
         "  /tasks, /todo        Show current task ledger plan, status, and changed files",
         "  /context             Show current token budget, context manifest, and section breakdown",
+        "  /compact [focus]     Trigger context compaction (T1) with optional focus hint",
         "  /git                 Show workspace git status, diff summary, and recent log",
         "  /undo                Restore workspace files to previous checkpoint",
         "  /sessions            Show current and recent session info",
@@ -182,6 +183,66 @@ export async function executeSlashCommand(
         lines.push(`\nExcluded (${manifestData.excluded.length}):`);
         for (const x of manifestData.excluded) {
           lines.push(`  [${x.why}] ${x.kind}: ${x.tokens.toLocaleString()} tok`);
+        }
+      }
+
+      return {
+        handled: true,
+        message: lines.join("\n"),
+      };
+    }
+
+    case "/compact": {
+      const focus = args.length > 0 ? args.join(" ") : undefined;
+      const session = state.session;
+      const sessionState = session.getState();
+      const events = session.getEvents();
+
+      const { executeCompactionT1 } = await import("@rylow/core");
+      const { createMockSummarizer } = await import("@rylow/testkit");
+
+      const summarizer = createMockSummarizer();
+      const result = await executeCompactionT1({
+        events,
+        ledger: sessionState.ledger,
+        summarizer,
+        config: { focus, recentTurns: 3 },
+      });
+
+      if (!result) {
+        return {
+          handled: true,
+          message:
+            "No uncompacted history eligible for compaction (requires more than 3 recent turns).",
+        };
+      }
+
+      await session.append({
+        v: 1,
+        id: generateEventId(),
+        ts: new Date().toISOString(),
+        session: session.sessionId ?? session.getState().meta.id,
+        agent: "main",
+        type: "context.compacted",
+        data: {
+          tier: "T1",
+          beforeTokens: result.span.tokensBefore,
+          afterTokens: Math.max(0, result.span.tokensBefore - result.tokensSaved),
+          summaryArtifactId: result.summary.id,
+        },
+      });
+
+      const focusNote = focus ? ` with focus: "${focus}"` : "";
+      const lines = [
+        `✓ Compacted ${result.span.turns} turns (${result.span.from}..${result.span.to})${focusNote}.`,
+        `  Tokens before:          ${result.span.tokensBefore.toLocaleString()}`,
+        `  Estimated tokens saved: ${result.tokensSaved.toLocaleString()}`,
+        `  Summary ID:             ${result.summary.id} (model: ${result.summary.model})`,
+      ];
+      if (result.warnings.length > 0) {
+        lines.push(`  Warnings (${result.warnings.length}):`);
+        for (const w of result.warnings) {
+          lines.push(`    - ${w}`);
         }
       }
 

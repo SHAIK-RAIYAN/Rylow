@@ -1,9 +1,9 @@
 # Implementation Status — Rylow
 
 **Current Milestone:** M2 — Reliable Harness & Context  
-**Active Task:** M2-T04 — Structured summary schema + mock/summarizer + T1 + /compact (`packages/core/src/context/compaction-t1.ts`)  
-**Last Verified Test Run:** 2026-11-22 (`npm run lint; npm run check:deps; npm run typecheck; npm test` — 445/445 passed across 60 test files, 0 lint errors, 0 type errors)  
-**Next Task:** M2-T04 — Structured summary schema + mock/summarizer + T1 + /compact (`packages/core/src/context/compaction-t1.ts`)  
+**Active Task:** M2-T05 — T2 working-set re-attach (fresh reads) (`packages/core/src/context/compaction-t2.ts`)  
+**Last Verified Test Run:** 2026-11-22 (`npx biome check . && npm run check:deps && npm run typecheck && npm test` — 454/454 passed across 62 test files, 0 lint errors, 0 type errors)  
+**Next Task:** M2-T05 — T2 working-set re-attach (fresh reads) (`packages/core/src/context/compaction-t2.ts`)  
 
 ---
 
@@ -73,8 +73,8 @@
 | M2-T01 | Task ledger projections + todo_write + /tasks | M | done | M1-T05 | Deterministic ledger folding, filesChanged == git diff --name-only, todo_write tool, /tasks slash command |
 | M2-T02 | Token estimator + budgeter + context manifest + /context | L | done | M2-T01 | L3 heuristic estimator, EMA calibration, stable prefix byte-identity, P15/P16 budgets, context.manifest, /context command |
 | M2-T03 | Compaction T0 (tool-output stubs) | S | done | M2-T02 | Stubs reference event IDs, compactAt trigger, rolling median projection |
-| M2-T04 | Structured summary schema + mock/summarizer + T1 + /compact | L | in_progress | M2-T03 | Summary schema validation, ledger cross-check, 4 consecutive compactions |
-| M2-T05 | T2 working-set re-attach (fresh reads) | S | todo | M2-T04 | Fresh reads re-attached |
+| M2-T04 | Structured summary schema + mock/summarizer + T1 + /compact | L | done | M2-T03 | Summary schema validation, ledger cross-check, 4 consecutive compactions, /compact command |
+| M2-T05 | T2 working-set re-attach (fresh reads) | S | in_progress | M2-T04 | Fresh reads re-attached |
 | M2-T06 | SQLite FTS5 index + recall tool + /recall | M | todo | M2-T04 | Recall@10 on planted facts, rebuild from JSONL |
 | M2-T07 | run_check + detect commands | M | todo | None | Detect test/lint commands, structured results |
 | M2-T08 | Verify-after-edit, retry budget, doom-loop guard, Blocked report | M | todo | M2-T07 | Scenarios 2, 3, 12; false-done = 0 |
@@ -89,5 +89,5 @@
 ## Milestone Summary
 - **Milestone 0 (Foundation & Architecture):** 15/15 tasks complete (100%).
 - **Milestone 1 (Vertical Slices & Core CLI):** 24/24 tasks complete (100%).
-- **Milestone 2 (Reliable Harness & Context):** 2/13 tasks complete (15%).
-- **All 440 offline tests passing cleanly across 59 test files with zero lint and zero typecheck errors.**
+- **Milestone 2 (Reliable Harness & Context):** 4/13 tasks complete (31%).
+- **All 454 offline tests passing cleanly across 62 test files with zero lint and zero typecheck errors.**

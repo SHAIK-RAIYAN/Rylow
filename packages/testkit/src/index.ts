@@ -4,3 +4,4 @@ export * from "./clock.js";
 export * from "./fixtures.js";
 export * from "./ids.js";
 export * from "./mock-provider/index.js";
+export * from "./mock-summarizer.js";

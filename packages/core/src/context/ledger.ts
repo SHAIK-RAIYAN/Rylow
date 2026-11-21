@@ -104,7 +104,13 @@ export function applyEventToLedger(
   switch (event.type) {
     case "user.message": {
       if (!ledger.objective) {
-        ledger.objective = event.data.text.slice(0, 2000);
+        const text =
+          typeof event.data.text === "string"
+            ? event.data.text
+            : typeof (event.data as Record<string, unknown>).message === "string"
+              ? ((event.data as Record<string, unknown>).message as string)
+              : "";
+        ledger.objective = text.slice(0, 2000);
       }
       break;
     }
