@@ -1,9 +1,9 @@
 # Implementation Status — Rylow
 
 **Current Milestone:** M1 — Usable Local Agent  
-**Active Task:** M1-T07 — Path jail (`packages/sandbox/src/path-jail.ts`, SEC-PATH-*)  
-**Last Verified Test Run:** 2026-11-21 (`npm run lint; npm run check:deps; npm run typecheck; npm test` — 246/246 passed across 37 test files, 0 lint errors, 0 type errors)  
-**Next Task:** M1-T07 — Path jail (`packages/sandbox/src/path-jail.ts`, SEC-PATH-*)  
+**Active Task:** M1-T08 — Read tools: read_file, read_many, list_dir, glob, batch (`packages/tools/src/fs/*`, `packages/tools/src/meta/batch.ts`)  
+**Last Verified Test Run:** 2026-11-21 (`npm run lint; npm run check:deps; npm run typecheck; npm test` — 257/257 passed across 38 test files, 0 lint errors, 0 type errors)  
+**Next Task:** M1-T08 — Read tools: read_file, read_many, list_dir, glob, batch (`packages/tools/src/fs/*`)  
 
 ---
 
@@ -47,8 +47,8 @@
 | M1-T04 | Session store: JSONL append/fold | M | done | M0-T05 | Pure fold LS-1, crash resilience PS-2, fsync policy, P21/P22 measured |
 | M1-T05 | Agent loop v1 | L | done | M1-T03, M1-T04, M0-T06 | Single agent turn state machine, tool executor, R0 parallel / R1+ barrier, doom-loop guard |
 | M1-T06 | Policy engine | M | done | M1-T05 | Full modes x risk decision table, deny-always-wins, workspace trust boundary |
-| M1-T07 | Path jail | M | in_progress | None | Traversal, symlink, junction safety (SEC-PATH-*) |
-| M1-T08 | Read tools: read_file, read_many, list_dir, glob, batch | M | todo | M1-T06, M1-T07 | Canonical R0 read tools with truncation markers |
+| M1-T07 | Path jail | M | done | None | Traversal, symlink, junction safety, NTFS ADS, null byte, TOCTOU defense (SEC-PATH-*) |
+| M1-T08 | Read tools: read_file, read_many, list_dir, glob, batch | M | in_progress | M1-T06, M1-T07 | Canonical R0 read tools with truncation markers |
 | M1-T09 | grep (rg + JS fallback) | M | todo | M1-T08 | Parity between rg and JS walker on fixtures |
 | M1-T10 | Checkpoints (shadow git) + /undo | M | todo | M1-T04 | Shadow git restore without touching repo history |
 | M1-T11 | Edit tools: write_file, edit_file, apply_patch | L | todo | M1-T08, M1-T10 | Atomic editing & edit corpus tests |
