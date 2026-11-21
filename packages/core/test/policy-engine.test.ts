@@ -238,6 +238,36 @@ describe("PolicyEngine (M1-T06)", () => {
       const decision = engine.evaluate(input);
       expect(decision.effect).toBe("ask");
     });
+
+    it("evaluates failClosed in auto mode when sandbox is inactive", () => {
+      // auto mode without sandbox and failClosed = true -> deny
+      expect(PolicyEngine.evaluateMode("auto", "R2", false, true)).toBe("deny");
+
+      // auto mode without sandbox and failClosed = false -> ask
+      expect(PolicyEngine.evaluateMode("auto", "R2", false, false)).toBe("ask");
+
+      // full evaluate with failClosed returns code SANDBOX_UNAVAILABLE
+      const input: PolicyInput = {
+        tool: "shell",
+        risk: "R2",
+        mode: "auto",
+        workspace: {
+          root: "/workspace/proj",
+          trusted: true,
+        },
+        sandbox: {
+          active: false,
+          kind: "none",
+          network: "off",
+          failClosed: true,
+        },
+      };
+
+      const decision = engine.evaluate(input);
+      expect(decision.effect).toBe("deny");
+      expect(decision.code).toBe("SANDBOX_UNAVAILABLE");
+      expect(decision.reason).toContain("sandbox.failClosed");
+    });
   });
 
   describe("WorkspaceTrustStore persistence", () => {

@@ -1,10 +1,46 @@
+import { execFile } from "node:child_process";
 import process from "node:process";
+import { promisify } from "node:util";
 import type {
   SandboxPolicy,
   SandboxProbeResult,
   SandboxProvider,
   WrappedCommand,
 } from "../types.js";
+
+const execFileAsync = promisify(execFile);
+
+export type SeatbeltProbeExecResult = {
+  code: number | null;
+  error?: string | undefined;
+  stdout?: string | undefined;
+  stderr?: string | undefined;
+};
+
+export type SeatbeltProbeExec = (file: string, args: string[]) => Promise<SeatbeltProbeExecResult>;
+
+export async function defaultSeatbeltProbeExec(
+  file: string,
+  args: string[],
+): Promise<SeatbeltProbeExecResult> {
+  try {
+    const res = await execFileAsync(file, args, { timeout: 2000 });
+    return { code: 0, stdout: res.stdout, stderr: res.stderr };
+  } catch (err: unknown) {
+    const error = err as {
+      code?: number | string;
+      message?: string;
+      stdout?: string;
+      stderr?: string;
+    };
+    return {
+      code: typeof error.code === "number" ? error.code : 1,
+      error: error.message,
+      stdout: error.stdout,
+      stderr: error.stderr,
+    };
+  }
+}
 
 /**
  * Generates an Apple Seatbelt Tiny Profile string for macOS sandboxing
@@ -58,15 +94,35 @@ export function generateSeatbeltProfile(policy: SandboxPolicy): string {
  */
 export class SeatbeltSandboxProvider implements SandboxProvider {
   readonly kind = "seatbelt";
+  private execFn: SeatbeltProbeExec;
+  private platform: NodeJS.Platform;
+
+  constructor(options?: { execFn?: SeatbeltProbeExec; platform?: NodeJS.Platform }) {
+    this.execFn = options?.execFn ?? defaultSeatbeltProbeExec;
+    this.platform = options?.platform ?? process.platform;
+  }
 
   async probe(): Promise<SandboxProbeResult> {
-    const isDarwin = process.platform === "darwin";
-    if (!isDarwin) {
+    if (this.platform !== "darwin") {
       return {
         available: false,
         reason: "Seatbelt is only available on macOS (darwin)",
       };
     }
+
+    const check = await this.execFn("sandbox-exec", [
+      "-p",
+      "(version 1)(allow default)",
+      "/usr/bin/true",
+    ]);
+    if (check.code !== 0) {
+      return {
+        available: false,
+        reason: "sandbox-exec binary failed or not available",
+        fixHint: "sandbox-exec is built into macOS 13+",
+      };
+    }
+
     return {
       available: true,
       version: "macOS Seatbelt (sandbox-exec)",

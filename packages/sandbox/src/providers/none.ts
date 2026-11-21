@@ -1,3 +1,4 @@
+import process from "node:process";
 import type {
   SandboxPolicy,
   SandboxProbeResult,
@@ -10,11 +11,22 @@ import type {
  */
 export class NoneSandboxProvider implements SandboxProvider {
   readonly kind = "none";
+  private platform: NodeJS.Platform;
+
+  constructor(options?: { platform?: NodeJS.Platform }) {
+    this.platform = options?.platform ?? process.platform;
+  }
 
   async probe(): Promise<SandboxProbeResult> {
+    const isWindows = this.platform === "win32";
     return {
-      available: true,
-      reason: "No sandbox active (passthrough with approvals)",
+      available: false,
+      reason: isWindows
+        ? "No OS sandbox active on Windows (approval-gated passthrough)"
+        : "No sandbox active (passthrough with approvals)",
+      fixHint: isWindows
+        ? "Windows does not run an OS sandbox by default. Commands are approval-gated (R1-R3 ask) unless opt-in container mode is enabled."
+        : "Enable an OS sandbox or use container mode.",
     };
   }
 

@@ -23,12 +23,12 @@ export function createSandboxProvider(
   platform: NodeJS.Platform = process.platform,
 ): SandboxProvider {
   if (kind === "seatbelt" || (kind === "auto" && platform === "darwin")) {
-    return new SeatbeltSandboxProvider();
+    return new SeatbeltSandboxProvider({ platform });
   }
 
   if (kind === "bwrap" || (kind === "auto" && platform === "linux")) {
-    return new BwrapSandboxProvider();
+    return new BwrapSandboxProvider({ platform });
   }
 
-  return new NoneSandboxProvider();
+  return new NoneSandboxProvider({ platform });
 }

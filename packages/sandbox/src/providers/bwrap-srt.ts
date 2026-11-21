@@ -1,10 +1,46 @@
+import { execFile } from "node:child_process";
 import process from "node:process";
+import { promisify } from "node:util";
 import type {
   SandboxPolicy,
   SandboxProbeResult,
   SandboxProvider,
   WrappedCommand,
 } from "../types.js";
+
+const execFileAsync = promisify(execFile);
+
+export type BwrapProbeExecResult = {
+  code: number | null;
+  error?: string | undefined;
+  stdout?: string | undefined;
+  stderr?: string | undefined;
+};
+
+export type BwrapProbeExec = (file: string, args: string[]) => Promise<BwrapProbeExecResult>;
+
+export async function defaultBwrapProbeExec(
+  file: string,
+  args: string[],
+): Promise<BwrapProbeExecResult> {
+  try {
+    const res = await execFileAsync(file, args, { timeout: 2000 });
+    return { code: 0, stdout: res.stdout, stderr: res.stderr };
+  } catch (err: unknown) {
+    const error = err as {
+      code?: number | string;
+      message?: string;
+      stdout?: string;
+      stderr?: string;
+    };
+    return {
+      code: typeof error.code === "number" ? error.code : 1,
+      error: error.message,
+      stdout: error.stdout,
+      stderr: error.stderr,
+    };
+  }
+}
 
 /**
  * Builds bubblewrap (bwrap) CLI arguments from SandboxPolicy
@@ -51,18 +87,47 @@ export function buildBwrapArgs(
  */
 export class BwrapSandboxProvider implements SandboxProvider {
   readonly kind = "bwrap";
+  private execFn: BwrapProbeExec;
+  private platform: NodeJS.Platform;
+
+  constructor(options?: { execFn?: BwrapProbeExec; platform?: NodeJS.Platform }) {
+    this.execFn = options?.execFn ?? defaultBwrapProbeExec;
+    this.platform = options?.platform ?? process.platform;
+  }
 
   async probe(): Promise<SandboxProbeResult> {
-    const isLinux = process.platform === "linux";
-    if (!isLinux) {
+    if (this.platform !== "linux") {
       return {
         available: false,
         reason: "Bubblewrap is only available on Linux",
       };
     }
+
+    // 1. Check if bwrap exists
+    const versionCheck = await this.execFn("bwrap", ["--version"]);
+    if (versionCheck.code !== 0 || versionCheck.error?.includes("ENOENT")) {
+      return {
+        available: false,
+        reason: "bubblewrap binary ('bwrap') not found on PATH",
+        fixHint:
+          "Install bubblewrap: sudo apt install bubblewrap socat ripgrep (Debian/Ubuntu) or sudo dnf install bubblewrap socat ripgrep (Fedora)",
+      };
+    }
+
+    // 2. Check unprivileged user namespaces via bwrap --ro-bind / / true
+    const usernsCheck = await this.execFn("bwrap", ["--ro-bind", "/", "/", "true"]);
+    if (usernsCheck.code !== 0) {
+      return {
+        available: false,
+        reason: "Unprivileged user namespaces are disabled or restricted by kernel/AppArmor",
+        fixHint:
+          "Enable unprivileged user namespaces: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 (Ubuntu 24.04+) or configure AppArmor profile for bwrap",
+      };
+    }
+
     return {
       available: true,
-      version: "Linux Bubblewrap (bwrap)",
+      version: versionCheck.stdout?.trim() || "Linux Bubblewrap (bwrap)",
     };
   }
 

@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   BwrapSandboxProvider,
   buildBwrapArgs,
+  buildDefaultSandboxPolicy,
   createSandboxProvider,
+  DEFAULT_ALLOW_DOMAINS,
   generateSeatbeltProfile,
   NoneSandboxProvider,
   type SandboxPolicy,
@@ -120,6 +122,14 @@ describe("Sandbox Execution Framework (M0-T13 Spike S3)", () => {
   });
 
   describe("NoneSandboxProvider (Windows & Passthrough)", () => {
+    it("reports unavailable probe with approval notice", async () => {
+      const provider = new NoneSandboxProvider();
+      const probe = await provider.probe();
+
+      expect(probe.available).toBe(false);
+      expect(probe.reason).toContain("passthrough");
+    });
+
     it("passes command through unmodified", async () => {
       const provider = new NoneSandboxProvider();
       const policy = createDummyPolicy();
@@ -127,6 +137,23 @@ describe("Sandbox Execution Framework (M0-T13 Spike S3)", () => {
 
       expect(wrapped.file).toBe("node");
       expect(wrapped.argv).toEqual(["app.js"]);
+    });
+  });
+
+  describe("buildDefaultSandboxPolicy", () => {
+    it("populates default domains, secret masks, and workspace roots", () => {
+      const policy = buildDefaultSandboxPolicy("/workspace/myproject");
+
+      expect(policy.mode).toBe("workspace-write");
+      expect(policy.network.mode).toBe("allowlist");
+      expect(policy.network.allowDomains).toEqual(
+        expect.arrayContaining([...DEFAULT_ALLOW_DOMAINS]),
+      );
+      expect(policy.denyRead.some((p) => p.includes(".ssh"))).toBe(true);
+      expect(policy.denyRead.some((p) => p.includes(".env"))).toBe(true);
+      expect(policy.denyWrite.some((p) => p.includes(".git"))).toBe(true);
+      expect(policy.limits.timeoutMs).toBe(120_000);
+      expect(policy.limits.maxOutputBytes).toBe(30 * 1024);
     });
   });
 });

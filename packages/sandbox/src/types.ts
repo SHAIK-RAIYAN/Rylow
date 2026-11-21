@@ -1,3 +1,7 @@
+import * as os from "node:os";
+import * as path from "node:path";
+import process from "node:process";
+
 export type SandboxMode = "off" | "read-only" | "workspace-write" | "container";
 
 export interface SandboxNetworkPolicy {
@@ -47,4 +51,62 @@ export interface SandboxProvider {
     policy: SandboxPolicy,
   ): Promise<WrappedCommand>;
   dispose(): Promise<void>;
+}
+
+export const DEFAULT_ALLOW_DOMAINS: readonly string[] = [
+  "registry.npmjs.org",
+  "pypi.org",
+  "files.pythonhosted.org",
+  "crates.io",
+  "static.crates.io",
+  "proxy.golang.org",
+  "github.com",
+  "codeload.github.com",
+  "objects.githubusercontent.com",
+];
+
+/**
+ * Builds a default SandboxPolicy with workspace containment, secret masking, and package registry access.
+ */
+export function buildDefaultSandboxPolicy(
+  workspaceRoot: string,
+  overrides?: Partial<SandboxPolicy>,
+): SandboxPolicy {
+  const home = os.homedir();
+  const defaultReadRoots =
+    process.platform === "win32" ? [path.resolve(workspaceRoot), os.tmpdir()] : ["/"];
+  const defaultWriteRoots = [path.resolve(workspaceRoot), os.tmpdir()];
+  const defaultDenyRead = [
+    path.join(workspaceRoot, ".env"),
+    path.join(home, ".ssh"),
+    path.join(home, ".aws"),
+    path.join(home, ".gnupg"),
+    path.join(home, ".rylow"),
+  ];
+  const defaultDenyWrite = [
+    path.join(workspaceRoot, ".git"),
+    path.join(workspaceRoot, ".rylow"),
+    path.join(home, ".ssh"),
+    path.join(home, ".aws"),
+    path.join(home, ".rylow"),
+  ];
+
+  return {
+    mode: "workspace-write",
+    readRoots: defaultReadRoots,
+    denyRead: defaultDenyRead,
+    writeRoots: defaultWriteRoots,
+    denyWrite: defaultDenyWrite,
+    network: {
+      mode: "allowlist",
+      allowDomains: [...DEFAULT_ALLOW_DOMAINS],
+      denyDomains: [],
+    },
+    env: {},
+    limits: {
+      timeoutMs: 120_000,
+      maxOutputBytes: 30 * 1024,
+    },
+    ...overrides,
+  };
 }

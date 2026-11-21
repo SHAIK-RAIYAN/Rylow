@@ -1,5 +1,7 @@
 import type { ModelClient } from "@rylow/ai";
 import type { ApprovalMode, RiskLevel, RylowEvent } from "@rylow/protocol";
+import type { PolicyEngine } from "../policy/engine.js";
+import type { PolicyRule, SandboxContext } from "../policy/types.js";
 import type { CheckpointManager } from "../session/checkpoints.js";
 import type { SessionStore } from "../session/store.js";
 import type { ToolRegistry } from "../tools/registry.js";
@@ -35,6 +37,8 @@ export interface RunInput {
   maxTurns?: number | undefined;
   systemPrompt?: string | undefined;
   signal?: AbortSignal | undefined;
+  sandbox?: SandboxContext | undefined;
+  rules?: PolicyRule[] | undefined;
   checks?:
     | {
         verifyOnFinish?: boolean | undefined;
@@ -58,4 +62,5 @@ export interface RunnerDeps {
   toolRegistry: ToolRegistry;
   sessionStore?: SessionStore | undefined;
   checkpointManager?: CheckpointManager | undefined;
+  policyEngine?: PolicyEngine | undefined;
 }

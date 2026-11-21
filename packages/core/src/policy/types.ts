@@ -21,8 +21,9 @@ export interface WorkspaceContext {
 
 export interface SandboxContext {
   active: boolean;
-  kind: "seatbelt" | "bwrap" | "srt-windows" | "container" | "none";
+  kind: "seatbelt" | "bwrap" | "srt-windows" | "container" | "native-minimal" | "none";
   network: "off" | "allowlist" | "on";
+  failClosed?: boolean | undefined;
 }
 
 export interface PolicyInput {

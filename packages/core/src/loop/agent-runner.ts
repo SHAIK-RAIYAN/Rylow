@@ -7,6 +7,7 @@ import {
   type RylowEvent,
   type ToolCallBlock,
 } from "@rylow/protocol";
+import { PolicyEngine } from "../policy/engine.js";
 import { SessionStore } from "../session/store.js";
 import { type ScheduledToolCall, ToolExecutor } from "../tools/executor.js";
 import { DoomLoopGuard } from "./guards.js";
@@ -446,8 +447,77 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
       };
       await emit(proposedEvt);
 
-      // Check approval request if handler provided and risk >= R1
-      if (input.onApprovalRequest && risk !== "R0") {
+      // Policy evaluation
+      const policyEngine = deps.policyEngine ?? new PolicyEngine();
+      const effectiveMode = input.mode ?? session.getState().mode ?? "ask";
+      const policyDecision = policyEngine.evaluate({
+        tool: call.name,
+        args: call.args,
+        risk,
+        mode: effectiveMode,
+        workspace: {
+          root: input.projectRoot,
+          trusted: true,
+        },
+        sandbox: input.sandbox,
+        rules: input.rules,
+      });
+
+      if (policyDecision.effect === "deny") {
+        const errorMsg = `${policyDecision.code ?? "POLICY_DENIED"}: ${policyDecision.reason}`;
+        const deniedEvt: RylowEvent = {
+          v: 1,
+          id: generateEventId(),
+          ts: new Date().toISOString(),
+          session: sessionId,
+          agent: "main",
+          type: "tool.failed",
+          data: {
+            callId: call.id,
+            name: call.name,
+            error: errorMsg,
+            code: policyDecision.code ?? "POLICY_DENIED",
+          },
+        };
+        await emit(deniedEvt);
+
+        const agentFailedEvt: RylowEvent = {
+          v: 1,
+          id: generateEventId(),
+          ts: new Date().toISOString(),
+          session: sessionId,
+          agent: "main",
+          type: "agent.failed",
+          data: {
+            agentId: "main",
+            error: errorMsg,
+          },
+        };
+        await emit(agentFailedEvt);
+
+        const turnCompletedEvt: RylowEvent = {
+          v: 1,
+          id: generateEventId(),
+          ts: new Date().toISOString(),
+          session: sessionId,
+          agent: "main",
+          type: "turn.completed",
+          data: { turnId: `turn_${turn}`, status: "error" },
+        };
+        await emit(turnCompletedEvt);
+        await session.fsync();
+
+        return {
+          status: "policy_denied",
+          exitCode: 6,
+          finalAnswer: errorMsg,
+          turns: turn,
+          events: collectedEvents,
+        };
+      }
+
+      // Check approval request if baseline is "ask" and handler provided
+      if (policyDecision.effect === "ask" && input.onApprovalRequest) {
         const approvalReqEvt: RylowEvent = {
           v: 1,
           id: generateEventId(),

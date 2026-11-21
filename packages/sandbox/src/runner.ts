@@ -1,8 +1,10 @@
 import { exec, spawn } from "node:child_process";
 import * as path from "node:path";
 import { promisify } from "node:util";
+import { createSandboxProvider } from "./index.js";
 import { resolveInJail } from "./path-jail.js";
 import { redactSecrets } from "./redact.js";
+import { buildDefaultSandboxPolicy, type SandboxPolicy, type SandboxProvider } from "./types.js";
 
 const execAsync = promisify(exec);
 
@@ -15,6 +17,8 @@ export interface ProcessRunOptions {
   envPassthrough?: string[] | undefined;
   maxOutputBytes?: number | undefined; // default 30KB
   sandboxed?: boolean | undefined;
+  sandboxProvider?: SandboxProvider | undefined;
+  sandboxPolicy?: SandboxPolicy | undefined;
   signal?: AbortSignal | undefined;
 }
 
@@ -229,7 +233,27 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
     }
   }
 
-  const childEnv = buildChildEnvironment(options.env, options.envPassthrough);
+  let childEnv = buildChildEnvironment(options.env, options.envPassthrough);
+  let wrappedCleanup: (() => Promise<void>) | null = null;
+  let isSandboxed = false;
+
+  if (options.sandboxed) {
+    const provider = options.sandboxProvider ?? createSandboxProvider("auto");
+    const probe = await provider.probe();
+    if (probe.available) {
+      const policy =
+        options.sandboxPolicy ??
+        buildDefaultSandboxPolicy(options.workspaceRoot, {
+          env: childEnv,
+        });
+      const wrapped = await provider.wrap({ file, argv: args, cwd: cwdCheck.resolvedPath }, policy);
+      file = wrapped.file;
+      args = wrapped.argv;
+      childEnv = wrapped.env ?? childEnv;
+      wrappedCleanup = wrapped.cleanup;
+      isSandboxed = true;
+    }
+  }
 
   return new Promise<ProcessRunResult>((resolve) => {
     let stdoutRaw = "";
@@ -246,6 +270,9 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
         detached: process.platform !== "win32",
       });
     } catch (err: unknown) {
+      if (wrappedCleanup) {
+        wrappedCleanup().catch(() => {});
+      }
       const durationMs = Date.now() - start;
       resolve({
         ok: false,
@@ -256,7 +283,7 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
         stderr: (err as Error).message,
         truncated: false,
         durationMs,
-        sandboxed: options.sandboxed ?? false,
+        sandboxed: isSandboxed,
         error: (err as Error).message,
         code: "SPAWN_ERROR",
       });
@@ -292,7 +319,14 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
       stderrRaw += chunk.toString("utf8");
     });
 
-    child.on("close", (exitCode, signal) => {
+    child.on("close", async (exitCode, signal) => {
+      if (wrappedCleanup) {
+        try {
+          await wrappedCleanup();
+        } catch {
+          // ignore
+        }
+      }
       if (timer) clearTimeout(timer);
       const durationMs = Date.now() - start;
 
@@ -324,14 +358,21 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
         truncated: isTruncated,
         fullOutput: isTruncated ? cleanStdout + cleanStderr : undefined,
         durationMs,
-        sandboxed: options.sandboxed ?? false,
+        sandboxed: isSandboxed,
         hint,
         error: timedOut ? `COMMAND_TIMEOUT: Exceeded ${timeoutMs}ms` : undefined,
         code: timedOut ? "COMMAND_TIMEOUT" : undefined,
       });
     });
 
-    child.on("error", (err) => {
+    child.on("error", async (err) => {
+      if (wrappedCleanup) {
+        try {
+          await wrappedCleanup();
+        } catch {
+          // ignore
+        }
+      }
       if (timer) clearTimeout(timer);
       const durationMs = Date.now() - start;
       resolve({
@@ -343,7 +384,7 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
         stderr: err.message,
         truncated: false,
         durationMs,
-        sandboxed: options.sandboxed ?? false,
+        sandboxed: isSandboxed,
         error: err.message,
         code: "EXEC_ERROR",
       });

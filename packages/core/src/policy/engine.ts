@@ -66,7 +66,12 @@ export class PolicyEngine {
   /**
    * Pure evaluation of the CANONICAL_SPEC §6 approval mode x risk level matrix.
    */
-  static evaluateMode(mode: ApprovalMode, risk: RiskLevel, sandboxActive = false): RuleEffect {
+  static evaluateMode(
+    mode: ApprovalMode,
+    risk: RiskLevel,
+    sandboxActive = false,
+    failClosed = false,
+  ): RuleEffect {
     switch (mode) {
       case "plan": {
         if (risk === "R0") return "allow";
@@ -86,7 +91,8 @@ export class PolicyEngine {
       case "auto": {
         if (risk === "R0" || risk === "R1") return "allow";
         if (risk === "R2") {
-          return sandboxActive ? "allow" : "ask";
+          if (sandboxActive) return "allow";
+          return failClosed ? "deny" : "ask";
         }
         return "ask"; // R3 always asks in auto mode
       }
@@ -149,18 +155,31 @@ export class PolicyEngine {
 
     // 4. Baseline mode table lookup
     const sandboxActive = input.sandbox?.active ?? false;
-    const baselineEffect = PolicyEngine.evaluateMode(effectiveMode, input.risk, sandboxActive);
+    const failClosed = input.sandbox?.failClosed ?? false;
+    const baselineEffect = PolicyEngine.evaluateMode(
+      effectiveMode,
+      input.risk,
+      sandboxActive,
+      failClosed,
+    );
 
-    // If baseline is deny (e.g. plan mode on R1-R3), deny immediately
+    // If baseline is deny (e.g. plan mode on R1-R3, or auto mode without sandbox and failClosed), deny immediately
     if (baselineEffect === "deny") {
-      const reason = !input.workspace.trusted
-        ? "Workspace is untrusted; mode forced to plan which denies modifications"
-        : `Mode '${effectiveMode}' denies risk level '${input.risk}'`;
+      let reason: string;
+      let code = "POLICY_DENIED";
+      if (!input.workspace.trusted) {
+        reason = "Workspace is untrusted; mode forced to plan which denies modifications";
+      } else if (effectiveMode === "auto" && input.risk === "R2" && !sandboxActive && failClosed) {
+        reason = "OS sandbox is unavailable and sandbox.failClosed is enabled";
+        code = "SANDBOX_UNAVAILABLE";
+      } else {
+        reason = `Mode '${effectiveMode}' denies risk level '${input.risk}'`;
+      }
       return {
         effect: "deny",
         risk: input.risk,
         reason,
-        code: "POLICY_MODE_DENIED",
+        code,
       };
     }
 

@@ -1,3 +1,4 @@
+import { createSandboxProvider } from "@rylow/sandbox";
 import type { TerminalCaps } from "@rylow/tui";
 import { probeCaps } from "@rylow/tui";
 import type { ParsedArgs } from "../args.js";
@@ -56,11 +57,27 @@ export async function runDoctor(args: ParsedArgs, io: DoctorIO = {}): Promise<nu
   const env = io.env ?? process.env;
 
   const caps = await probeCaps(env, { timeoutMs: 150 });
+  const sandbox = createSandboxProvider("auto");
+  const sandboxProbe = await sandbox.probe();
 
   if (args.flags.json) {
-    stdout.write(`${JSON.stringify(caps, null, 2)}\n`);
+    stdout.write(
+      `${JSON.stringify({ ...caps, sandbox: { kind: sandbox.kind, ...sandboxProbe } }, null, 2)}\n`,
+    );
   } else {
     stdout.write(formatCapsReport(caps));
+    stdout.write("\n=== OS Sandbox Doctor ===\n");
+    stdout.write(`Backend:            ${sandbox.kind}\n`);
+    stdout.write(`Status:             ${sandboxProbe.available ? "Available" : "Not available"}\n`);
+    if (sandboxProbe.version) {
+      stdout.write(`Version:            ${sandboxProbe.version}\n`);
+    }
+    if (sandboxProbe.reason) {
+      stdout.write(`Reason:             ${sandboxProbe.reason}\n`);
+    }
+    if (sandboxProbe.fixHint) {
+      stdout.write(`Fix:                ${sandboxProbe.fixHint}\n`);
+    }
   }
 
   return 0;
