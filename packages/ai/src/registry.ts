@@ -90,7 +90,7 @@ export class ProviderRegistry {
     const apiKey = this.resolveApiKey(providerId, explicitKey);
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
-      "User-Agent": `rylow/0.0.0 (${process.platform}; node/${process.version})`,
+      "User-Agent": `rylow/0.1.0-alpha.1 (${process.platform}; node/${process.version})`,
     };
 
     if (apiKey) {
@@ -122,7 +122,7 @@ export class ProviderRegistry {
     const apiKey = await this.resolveApiKeyAsync(providerId, explicitKey, profile);
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
-      "User-Agent": `rylow/0.0.0 (${process.platform}; node/${process.version})`,
+      "User-Agent": `rylow/0.1.0-alpha.1 (${process.platform}; node/${process.version})`,
     };
 
     if (apiKey) {

@@ -4,7 +4,7 @@ import { type DoctorIO, runDoctor } from "./commands/doctor.js";
 import { runProviderCommand } from "./commands/provider.js";
 
 export const CLI_NAME = "rylow";
-export const CLI_VERSION = "0.0.0";
+export const CLI_VERSION = "0.1.0-alpha.1";
 export const RYLOW_VERSION = CLI_VERSION;
 
 export interface CliIO extends DoctorIO {

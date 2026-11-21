@@ -42,8 +42,11 @@ try {
   ).trim();
 
   console.log(`Version output: ${versionOutput}`);
-  if (!versionOutput.includes("rylow 0.0.0")) {
-    throw new Error(`Unexpected version output: ${versionOutput}`);
+  const cliPkg = JSON.parse(fs.readFileSync(path.join(cliPkgDir, "package.json"), "utf-8"));
+  if (!versionOutput.includes(`rylow ${cliPkg.version}`)) {
+    throw new Error(
+      `Unexpected version output: ${versionOutput} (expected rylow ${cliPkg.version})`,
+    );
   }
 
   console.log("4. Testing tarball execution with doctor --json...");

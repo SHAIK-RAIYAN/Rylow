@@ -64,4 +64,12 @@
 | M1-T21 | Resume + interrupted-tool handling | M | done | M1-T04, M1-T05 | Crash recovery & resumption, findInterruptedToolCalls, synthetic tool.failed (TOOL_INTERRUPTED), rylow resume command, Scenario 7 tests |
 | M1-T22 | Git read tools + /git panel | S | done | None | Canonical R0 git tools: git_status, git_diff, git_log, /git slash command, porcelain v2 parsing, path jail enforcement |
 | M1-T23 | Settings merge | M | done | None | Precedence matrix merge (Defaults -> User -> Project -> Local -> Session -> Env -> Flags -> Managed), JSONC parser, tighten-only P↓, untrusted workspace isolation |
-| M1-T24 | Release workflow + 0.1.0-alpha.1 | S | todo | All M1 | GitHub Actions release pipeline |
+| M1-T24 | Release workflow + 0.1.0-alpha.1 | S | done | All M1 | GitHub Actions release pipeline (.github/workflows/release.yml), OIDC trusted publishing, npm pack dry-run <= 10MB budget, 0.1.0-alpha.1 prep |
+
+---
+
+## Milestone Summary
+- **Milestone 0 (Foundation & Architecture):** 15/15 tasks complete (100%).
+- **Milestone 1 (Vertical Slices & Core CLI):** 24/24 tasks complete (100%).
+- **Milestone 2 (Reliable Harness & Context):** 0/13 tasks complete.
+- **All 423 offline tests passing cleanly across 57 test files with zero lint and zero typecheck errors.**

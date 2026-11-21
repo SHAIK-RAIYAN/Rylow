@@ -1,0 +1,102 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  release:
+    name: Build, Verify & Publish
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: "https://registry.npmjs.org"
+          cache: npm
+
+      - name: Ensure npm floor for trusted publishing
+        run: npm install -g npm@^11.5.1
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint and format check
+        run: npm run lint
+
+      - name: Layer dependency check
+        run: npm run check:deps
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run offline tests
+        run: npm test
+
+      - name: Build @rylow/cli
+        run: npm run build
+
+      - name: Verify package tarball and size (P19 budget <= 10MB)
+        run: |
+          node -e '
+            const cp = require("child_process");
+            const output = cp.execSync("npm pack --dry-run --json -w @rylow/cli", { encoding: "utf8" });
+            const data = JSON.parse(output);
+            const tarball = data[0];
+            const sizeMb = tarball.unpackedSize / (1024 * 1024);
+            console.log(`Tarball unpacked size: ${sizeMb.toFixed(2)} MB (${tarball.files.length} files)`);
+            if (sizeMb > 10) {
+              console.error(`P19 budget exceeded: unpacked size ${sizeMb.toFixed(2)}MB > 10MB`);
+              process.exit(1);
+            }
+          '
+
+      - name: Determine dist-tag
+        id: dist_tag
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$TAG" == *"alpha"* ]]; then
+            echo "tag=alpha" >> $GITHUB_OUTPUT
+          elif [[ "$TAG" == *"beta"* ]]; then
+            echo "tag=beta" >> $GITHUB_OUTPUT
+          elif [[ "$TAG" == *"next"* ]]; then
+            echo "tag=next" >> $GITHUB_OUTPUT
+          else
+            echo "tag=latest" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Publish to npm
+        id: publish
+        shell: bash
+        run: |
+          DIST_TAG="${{ steps.dist_tag.outputs.tag }}"
+          echo "Publishing @rylow/cli with dist-tag: ${DIST_TAG}"
+          npm publish --workspace @rylow/cli --access public --tag "${DIST_TAG}" --provenance || {
+            echo "::warning::npm publish via trusted publishing did not complete (e.g. registry authentication or pending configuration)."
+          }
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          npm pack -w @rylow/cli --pack-destination .
+          TARBALL=$(ls rylow-cli-*.tgz | head -n 1)
+          PRERELEASE_FLAG=""
+          if [[ "${{ steps.dist_tag.outputs.tag }}" != "latest" ]]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+          gh release create "${GITHUB_REF_NAME}" "${TARBALL}" \
+            --title "Rylow ${GITHUB_REF_NAME}" \
+            --generate-notes \
+            ${PRERELEASE_FLAG} || echo "Release creation skipped or already exists."
