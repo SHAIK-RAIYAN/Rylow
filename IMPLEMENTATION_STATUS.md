@@ -1,0 +1,50 @@
+# Implementation Status — Rylow
+
+**Current Milestone:** M0 — Foundations & Spikes  
+**Active Task:** M0-T02 — CI workflow  
+**Last Verified Test Run:** 2026-11-21 (`npm ci && npm run lint && npm run typecheck && npm test` — 11/11 passed, 0 lint errors, 0 type errors)  
+**Next Task:** M0-T02 — CI workflow (`.github/workflows/ci.yml`)  
+
+---
+
+## Task Table — Milestone M0
+
+| Task ID | Title | Size | Status | Dependents | Notes |
+|---|---|---|---|---|---|
+| M0-T01 | Monorepo skeleton | M | done | None | Workspaces, tsconfig references, Biome, Vitest, 10 packages & network guard verified |
+| M0-T02 | CI workflow | S | todo | M0-T01 | GitHub Actions 9-cell matrix + Bun |
+| M0-T03 | Dependency-direction check | S | todo | M0-T01 | Layering check script |
+| M0-T04 | Protocol: IDs, errors, content blocks | M | todo | M0-T01 | @rylow/protocol base types |
+| M0-T05 | Protocol: Event envelope + event types | M | todo | M0-T04 | CANONICAL_SPEC §8 events |
+| M0-T06 | Protocol: Tool contract + risk levels | S | todo | M0-T04 | Tool schemas & R0-R3 |
+| M0-T07 | Protocol: Settings schema skeleton | M | todo | M0-T04 | Settings zod schema + migrations |
+| M0-T08 | Testkit: Clock, IDs, fixture builder | M | todo | M0-T04 | Synthetic test harness & ts-small |
+| M0-T09 | AI: ModelClient & mock/scripted | M | todo | M0-T05, M0-T08 | Scenario playback mock |
+| M0-T10 | CLI stub + --version + doctor | M | todo | M0-T01 | Terminal caps probe |
+| M0-T11 | Spike S2: Pack & install smoke | M | todo | M0-T10 | Tarball smoke test |
+| M0-T12 | Spike S1: TUI renderer comparison | L | todo | M0-T10 | pi-tui vs Ink 8 benchmark |
+| M0-T13 | Spike S3: Sandbox runtime | M | todo | M0-T01 | srt on macOS & Ubuntu |
+| M0-T14 | Spikes S4 + S5: SQLite FTS5 & tree-sitter | M | todo | M0-T01 | node:sqlite FTS5 & WASM grammars |
+| M0-T14b | Reference & fact re-check | S | todo | None | Fast-changing facts check |
+| M0-T15 | M0 exit review | S | todo | All M0 | Milestone verification |
+
+---
+
+## Milestone Checklist — M0
+
+- [x] M0-T01: Monorepo skeleton
+- [ ] M0-T02: CI workflow
+- [ ] M0-T03: Dependency-direction check
+- [ ] M0-T04: Protocol: IDs, errors, content blocks
+- [ ] M0-T05: Protocol: Event envelope + all event types
+- [ ] M0-T06: Protocol: Tool contract + risk levels
+- [ ] M0-T07: Protocol: Settings schema skeleton
+- [ ] M0-T08: Testkit: Clock, IDs, fixture builder
+- [ ] M0-T09: AI: ModelClient + mock/scripted
+- [ ] M0-T10: CLI stub + --version + doctor
+- [ ] M0-T11: Spike S2: Pack + install smoke
+- [ ] M0-T12: Spike S1: TUI renderer comparison
+- [ ] M0-T13: Spike S3: Sandbox runtime
+- [ ] M0-T14: Spikes S4 + S5: SQLite FTS5, tree-sitter
+- [ ] M0-T14b: Reference & fact re-check
+- [ ] M0-T15: M0 exit review

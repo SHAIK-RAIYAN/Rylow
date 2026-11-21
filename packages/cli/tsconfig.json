@@ -1,0 +1,17 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "references": [
+    { "path": "../protocol" },
+    { "path": "../ai" },
+    { "path": "../core" },
+    { "path": "../tools" },
+    { "path": "../sandbox" },
+    { "path": "../integrations" },
+    { "path": "../tui" }
+  ],
+  "include": ["src/**/*"]
+}

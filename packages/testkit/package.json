@@ -1,0 +1,13 @@
+{
+  "name": "@rylow/testkit",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "dependencies": {
+    "@rylow/protocol": "*",
+    "@rylow/ai": "*",
+    "@rylow/core": "*"
+  }
+}

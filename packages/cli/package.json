@@ -1,0 +1,25 @@
+{
+  "name": "@rylow/cli",
+  "version": "0.0.0",
+  "type": "module",
+  "bin": {
+    "rylow": "./dist/cli.js"
+  },
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "dependencies": {
+    "@rylow/protocol": "*",
+    "@rylow/ai": "*",
+    "@rylow/core": "*",
+    "@rylow/tools": "*",
+    "@rylow/sandbox": "*",
+    "@rylow/integrations": "*",
+    "@rylow/tui": "*"
+  }
+}

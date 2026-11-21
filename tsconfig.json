@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "files": [],
+  "references": [
+    { "path": "packages/protocol" },
+    { "path": "packages/ai" },
+    { "path": "packages/sandbox" },
+    { "path": "packages/core" },
+    { "path": "packages/tools" },
+    { "path": "packages/integrations" },
+    { "path": "packages/tui" },
+    { "path": "packages/testkit" },
+    { "path": "packages/bench" },
+    { "path": "packages/cli" }
+  ]
+}
