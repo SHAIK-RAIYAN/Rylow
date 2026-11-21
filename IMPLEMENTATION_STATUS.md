@@ -51,7 +51,7 @@
 | M1-T08 | Read tools: read_file, read_many, list_dir, glob, batch | M | done | M1-T06, M1-T07 | Canonical R0 read tools with truncation markers, cat -n formatting, batch concurrency |
 | M1-T09 | grep (rg + JS fallback) | M | done | M1-T08 | Parity between rg and JS walker on fixtures, secret filtering, P13/P14 budgets |
 | M1-T10 | Checkpoints (shadow git) + /undo | M | done | M1-T04 | Shadow git restore without touching repo history, R1 batch hooks |
-| M1-T11 | Edit tools: write_file, edit_file, apply_patch | L | todo | M1-T08, M1-T10 | Atomic editing & edit corpus tests |
+| M1-T11 | Edit tools: write_file, edit_file, apply_patch | L | done | M1-T08, M1-T10 | Atomic editing, read-before-write, EOL/BOM preservation, all-or-nothing, move_path, delete_path (trash) |
 | M1-T12 | Command classifier | L | todo | None | POSIX, PowerShell, cmd risk classification (SEC-SHELL-*) |
 | M1-T13 | ProcessRunner + shell tool | M | todo | M1-T12 | Safe process execution with env allowlist & caps |
 | M1-T14 | Secret redaction + canary tests | M | todo | M1-T05, M1-T13 | Zero canary leak verification |

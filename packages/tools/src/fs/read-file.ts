@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { defineToolContract, type ToolContract, type ToolExecutionResult } from "@rylow/protocol";
 import { resolveInJail } from "@rylow/sandbox";
 import { z } from "zod";
+import { defaultReadTracker, type ReadTracker } from "./read-tracker.js";
 
 export const readFileInputSchema = z.object({
   path: z.string(),
@@ -51,9 +52,14 @@ export const readFileContract: ToolContract<ReadFileInput, ReadFileOutput> = def
   concurrencySafe: true,
 });
 
+export interface ExecuteReadFileOptions {
+  readTracker?: ReadTracker | undefined;
+}
+
 export async function executeReadFile(
   input: ReadFileInput,
   workspaceRoot: string,
+  options?: ExecuteReadFileOptions,
 ): Promise<ToolExecutionResult<ReadFileOutput>> {
   const check = resolveInJail(input.path, { workspaceRoot });
   if (!check.valid || !check.inJail) {
@@ -140,6 +146,14 @@ export async function executeReadFile(
 
   const content = selectedLines.join("\n");
   const sha256 = createHash("sha256").update(buf).digest("hex");
+
+  try {
+    const stat = await fs.stat(check.resolvedPath);
+    const relPath = path.relative(workspaceRoot, check.resolvedPath).replace(/\\/g, "/");
+    (options?.readTracker ?? defaultReadTracker).record(relPath, sha256, stat.mtimeMs);
+  } catch {
+    // ignore stat error
+  }
 
   return {
     ok: true,
