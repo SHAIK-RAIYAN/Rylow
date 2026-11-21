@@ -8,6 +8,9 @@ import {
   executeBatch,
   executeDeletePath,
   executeEditFile,
+  executeGitDiff,
+  executeGitLog,
+  executeGitStatus,
   executeGlob,
   executeGrep,
   executeListDir,
@@ -16,6 +19,9 @@ import {
   executeReadMany,
   executeShell,
   executeWriteFile,
+  gitDiffContract,
+  gitLogContract,
+  gitStatusContract,
   globContract,
   grepContract,
   listDirContract,
@@ -85,6 +91,21 @@ export function createDefaultToolRegistry(): ToolRegistry {
   registry.register({
     contract: shellContract,
     execute: (input, ctx) => executeShell(input, ctx.projectRoot, { signal: ctx.signal }),
+  });
+
+  registry.register({
+    contract: gitStatusContract,
+    execute: (input, ctx) => executeGitStatus(input, ctx.projectRoot),
+  });
+
+  registry.register({
+    contract: gitDiffContract,
+    execute: (input, ctx) => executeGitDiff(input, ctx.projectRoot),
+  });
+
+  registry.register({
+    contract: gitLogContract,
+    execute: (input, ctx) => executeGitLog(input, ctx.projectRoot),
   });
 
   registry.register({

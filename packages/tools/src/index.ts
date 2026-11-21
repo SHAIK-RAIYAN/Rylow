@@ -12,6 +12,7 @@ export * from "./fs/read-file.js";
 export * from "./fs/read-many.js";
 export * from "./fs/read-tracker.js";
 export * from "./fs/write-file.js";
+export * from "./git/index.js";
 export * from "./meta/batch.js";
 export * from "./search/grep.js";
 export * from "./shell/shell.js";

@@ -6,6 +6,7 @@ import type { ModelClient, NormalizedRequest, StreamEvent } from "@rylow/ai";
 import { CheckpointManager, ToolRegistry } from "@rylow/core";
 import type { ContentBlock } from "@rylow/protocol";
 import { defineToolContract } from "@rylow/protocol";
+import { createFixture } from "@rylow/testkit";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { InteractiveApp } from "../src/interactive/app.js";
@@ -248,6 +249,23 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
         expect(app.getState().shouldQuit).toBe(true);
       } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });
+      }
+    });
+
+    it("/git displays git status and commit log", async () => {
+      const fixture = createFixture("slash-git", { git: true });
+      try {
+        const { io } = createMockIo();
+        const app = new InteractiveApp({ workspaceRoot: fixture.root, io, plain: true });
+        await app.init();
+
+        const res = await executeSlashCommand("/git", app.getState());
+        expect(res.handled).toBe(true);
+        expect(res.message).toContain("Git Status:");
+        expect(res.message).toContain("Branch:");
+        expect(res.message).toContain("Recent commits:");
+      } finally {
+        fixture.cleanup();
       }
     });
 
@@ -502,6 +520,9 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
       expect(reg.get("move_path")).toBeDefined();
       expect(reg.get("delete_path")).toBeDefined();
       expect(reg.get("shell")).toBeDefined();
+      expect(reg.get("git_status")).toBeDefined();
+      expect(reg.get("git_diff")).toBeDefined();
+      expect(reg.get("git_log")).toBeDefined();
       expect(reg.get("batch")).toBeDefined();
     });
   });

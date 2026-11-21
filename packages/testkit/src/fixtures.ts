@@ -52,11 +52,15 @@ export function createFixture(name: string, options: FixtureOptions = {}): Fixtu
     execFileSync("git", ["config", "user.name", "Rylow Testkit"], { cwd: root, stdio: "ignore" });
     execFileSync("git", ["config", "user.email", "test@rylow.dev"], { cwd: root, stdio: "ignore" });
     execFileSync("git", ["add", "-A"], { cwd: root, stdio: "ignore" });
-    execFileSync("git", ["commit", "-m", `feat: initial commit for ${name}`, "--no-gpg-sign"], {
-      cwd: root,
-      env: gitEnv,
-      stdio: "ignore",
-    });
+    execFileSync(
+      "git",
+      ["commit", "--allow-empty", "-m", `feat: initial commit for ${name}`, "--no-gpg-sign"],
+      {
+        cwd: root,
+        env: gitEnv,
+        stdio: "ignore",
+      },
+    );
 
     commitSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf-8" }).trim();
   }

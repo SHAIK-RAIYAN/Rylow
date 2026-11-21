@@ -34,6 +34,7 @@ export async function executeSlashCommand(
         "  /model [id]          Show or switch the active LLM model",
         "  /platform, /provider List configured AI providers and endpoints",
         "  /mode [mode]         Show or switch approval mode (plan | ask | auto-edit | auto | yolo)",
+        "  /git                 Show workspace git status, diff summary, and recent log",
         "  /undo                Restore workspace files to previous checkpoint",
         "  /sessions            Show current and recent session info",
         "  /new                 Start a fresh session",
@@ -124,6 +125,69 @@ export async function executeSlashCommand(
         handled: true,
         message: `Current Session: ${state.sessionId}\nWorkspace: ${state.workspaceRoot}\nTurns: ${state.status.subagents ?? 0}`,
       };
+    }
+
+    case "/git": {
+      try {
+        const { executeGitStatus, executeGitLog } = await import("@rylow/tools");
+        const statusRes = await executeGitStatus({}, state.workspaceRoot);
+        if (!statusRes.ok || !statusRes.data?.isGitRepo) {
+          return { handled: true, message: "Workspace is not a git repository." };
+        }
+        const status = statusRes.data;
+
+        const lines = [
+          "Git Status:",
+          `  Branch:   ${status.branch ?? "(detached)"}`,
+          `  Upstream: ${status.upstream ? `${status.upstream} (ahead ${status.ahead}, behind ${status.behind})` : "(none)"}`,
+        ];
+
+        if (status.staged.length > 0) {
+          lines.push(`  Staged changes (${status.staged.length}):`);
+          for (const s of status.staged) {
+            lines.push(`    + [${s.status}] ${s.path}`);
+          }
+        } else {
+          lines.push("  Staged changes: (none)");
+        }
+
+        if (status.unstaged.length > 0) {
+          lines.push(`  Unstaged changes (${status.unstaged.length}):`);
+          for (const u of status.unstaged) {
+            lines.push(`    * [${u.status}] ${u.path}`);
+          }
+        }
+
+        if (status.untracked.length > 0) {
+          lines.push(`  Untracked files (${status.untracked.length}):`);
+          for (const ut of status.untracked.slice(0, 10)) {
+            lines.push(`    ? ${ut}`);
+          }
+          if (status.untracked.length > 10) {
+            lines.push(`    ... and ${status.untracked.length - 10} more`);
+          }
+        }
+
+        if (status.conflicted.length > 0) {
+          lines.push(`  Conflicted files (${status.conflicted.length}):`);
+          for (const c of status.conflicted) {
+            lines.push(`    ! ${c}`);
+          }
+        }
+
+        const logRes = await executeGitLog({ maxCount: 3 }, state.workspaceRoot);
+        const commits = logRes.ok && logRes.data ? logRes.data.commits : [];
+        if (commits.length > 0) {
+          lines.push("  Recent commits:");
+          for (const commit of commits) {
+            lines.push(`    ${commit.sha.slice(0, 7)} - ${commit.subject} (${commit.author})`);
+          }
+        }
+
+        return { handled: true, message: lines.join("\n") };
+      } catch (err) {
+        return { handled: true, message: `Git error: ${(err as Error).message}` };
+      }
     }
 
     case "/new": {
