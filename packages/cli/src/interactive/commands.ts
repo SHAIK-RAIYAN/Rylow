@@ -1,5 +1,12 @@
+import * as fs from "node:fs/promises";
+import * as path from "node:path";
 import { defaultRegistry, type ProviderDef } from "@rylow/ai";
-import { CheckpointManager, SessionStore } from "@rylow/core";
+import {
+  CheckpointManager,
+  type MemoryFactKind,
+  ProjectMemoryManager,
+  SessionStore,
+} from "@rylow/core";
 import { type ApprovalMode, type ContextManifestData, generateEventId } from "@rylow/protocol";
 import type { InteractiveState } from "./types.js";
 
@@ -38,6 +45,8 @@ export async function executeSlashCommand(
         "  /context             Show current token budget, context manifest, and section breakdown",
         "  /compact [focus]     Trigger context compaction (T1) with optional focus hint",
         "  /recall <query>      Search historical session events, tool outputs, and decisions via FTS5",
+        "  /memory [subcommand] View, add, accept, or reject project memory facts and decisions",
+        "  /init                Analyze repository and generate/refresh AGENTS.md rules",
         "  /git                 Show workspace git status, diff summary, and recent log",
         "  /undo                Restore workspace files to previous checkpoint",
         "  /sessions            Show current and recent session info",
@@ -438,6 +447,223 @@ export async function executeSlashCommand(
       } catch (err) {
         return { handled: true, message: `Git error: ${(err as Error).message}` };
       }
+    }
+
+    case "/memory": {
+      const sub = args[0]?.toLowerCase() ?? "list";
+
+      if (sub === "list" || args.length === 0) {
+        const facts = await ProjectMemoryManager.loadFacts(state.workspaceRoot);
+        const active = facts.filter((f) => f.status === "active");
+        const proposed = facts.filter((f) => f.status === "proposed");
+        const stale = facts.filter((f) => f.status === "stale");
+        const decisions = await ProjectMemoryManager.loadDecisions(state.workspaceRoot);
+
+        const lines: string[] = ["=== Project Memory ==="];
+        lines.push(
+          `Total Facts: ${facts.length} (Active: ${active.length}, Proposed: ${proposed.length}, Stale: ${stale.length})`,
+        );
+        lines.push("");
+
+        if (active.length > 0) {
+          lines.push("Active Facts:");
+          for (const f of active) {
+            lines.push(`  • [${f.id}] (${f.kind}) ${f.text}`);
+          }
+          lines.push("");
+        }
+
+        if (proposed.length > 0) {
+          lines.push("Proposed Facts (require approval):");
+          for (const f of proposed) {
+            lines.push(`  ? [${f.id}] (${f.kind}) ${f.text}`);
+          }
+          lines.push("  Use `/memory accept <id>` or `/memory reject <id>`");
+          lines.push("");
+        }
+
+        if (stale.length > 0) {
+          lines.push("Stale Facts (anchor mismatch):");
+          for (const f of stale) {
+            lines.push(`  ! [${f.id}] (${f.kind}) ${f.text}`);
+          }
+          lines.push("");
+        }
+
+        if (decisions.trim()) {
+          lines.push("Architecture Decisions (from .rylow/memory/decisions.md):");
+          const decisionLines = decisions.split("\n").filter((l) => l.startsWith("## D-"));
+          for (const d of decisionLines) {
+            lines.push(`  ${d}`);
+          }
+        }
+
+        return { handled: true, message: lines.join("\n") };
+      }
+
+      if (sub === "add") {
+        const rawKind = (args[1]?.toLowerCase() ?? "convention") as MemoryFactKind;
+        const validKinds: MemoryFactKind[] = [
+          "architecture",
+          "convention",
+          "command",
+          "gotcha",
+          "dependency",
+          "decision",
+          "preference",
+        ];
+        const kind: MemoryFactKind = validKinds.includes(rawKind) ? rawKind : "convention";
+        const text = args.slice(2).join(" ");
+        if (!text) {
+          return {
+            handled: true,
+            message:
+              "Usage: /memory add <architecture|convention|command|gotcha|dependency|decision|preference> <text>",
+          };
+        }
+
+        const res = await ProjectMemoryManager.proposeFact(state.workspaceRoot, {
+          kind,
+          text,
+          source: { by: "user", session: state.sessionId },
+          autoAccept: true,
+        });
+
+        return {
+          handled: true,
+          message: `Added memory fact [${res.fact.id}] (${res.fact.kind}): ${res.fact.text}`,
+        };
+      }
+
+      if (sub === "accept") {
+        const id = args[1];
+        if (!id) {
+          return { handled: true, message: "Usage: /memory accept <fact_id>" };
+        }
+        try {
+          const accepted = await ProjectMemoryManager.acceptFact(state.workspaceRoot, id);
+          return { handled: true, message: `Accepted memory fact [${accepted.id}] as active.` };
+        } catch (err) {
+          return { handled: true, message: `Error accepting fact: ${(err as Error).message}` };
+        }
+      }
+
+      if (sub === "reject") {
+        const id = args[1];
+        if (!id) {
+          return { handled: true, message: "Usage: /memory reject <fact_id>" };
+        }
+        try {
+          const rejected = await ProjectMemoryManager.rejectFact(state.workspaceRoot, id);
+          return { handled: true, message: `Rejected memory fact [${rejected.id}].` };
+        } catch (err) {
+          return { handled: true, message: `Error rejecting fact: ${(err as Error).message}` };
+        }
+      }
+
+      if (sub === "import") {
+        let importedCount = 0;
+        try {
+          const agentsContent = await fs.readFile(
+            path.join(state.workspaceRoot, "AGENTS.md"),
+            "utf-8",
+          );
+          const lines = agentsContent.split("\n");
+          for (const line of lines) {
+            const trimmedLine = line.trim();
+            if (trimmedLine.startsWith("- ") && trimmedLine.length > 5) {
+              const text = trimmedLine.slice(2).trim();
+              await ProjectMemoryManager.proposeFact(state.workspaceRoot, {
+                kind: "convention",
+                text,
+                source: { by: "import", session: state.sessionId },
+                autoAccept: false,
+              });
+              importedCount++;
+            }
+          }
+        } catch {
+          // ignore
+        }
+        return {
+          handled: true,
+          message: `Imported ${importedCount} proposed fact(s) from AGENTS.md (review with /memory).`,
+        };
+      }
+
+      return {
+        handled: true,
+        message:
+          "Unknown /memory subcommand. Usage: /memory [list | add <kind> <text> | accept <id> | reject <id> | import]",
+      };
+    }
+
+    case "/init": {
+      const agentsPath = path.join(state.workspaceRoot, "AGENTS.md");
+      let projectName = path.basename(state.workspaceRoot);
+      let detectedStack = "TypeScript / Node.js";
+      let testCmd = "npm test";
+      let buildCmd = "npm run build";
+      let lintCmd = "npm run lint";
+
+      // Detect stack from workspace files
+      try {
+        const pkgJson = JSON.parse(
+          await fs.readFile(path.join(state.workspaceRoot, "package.json"), "utf-8"),
+        );
+        if (pkgJson.name) projectName = pkgJson.name;
+        if (pkgJson.scripts?.test) testCmd = "npm test";
+        if (pkgJson.scripts?.build) buildCmd = "npm run build";
+        if (pkgJson.scripts?.lint) lintCmd = "npm run lint";
+      } catch {
+        // try python / cargo
+        try {
+          await fs.access(path.join(state.workspaceRoot, "Cargo.toml"));
+          detectedStack = "Rust";
+          testCmd = "cargo test";
+          buildCmd = "cargo build";
+          lintCmd = "cargo clippy";
+        } catch {
+          try {
+            await fs.access(path.join(state.workspaceRoot, "pyproject.toml"));
+            detectedStack = "Python";
+            testCmd = "pytest";
+            buildCmd = "python -m build";
+            lintCmd = "ruff check .";
+          } catch {
+            // default
+          }
+        }
+      }
+
+      const generated = [
+        `# AGENTS.md — ${projectName} implementation rules`,
+        "",
+        "## Project Overview",
+        `- Stack: ${detectedStack}`,
+        "",
+        "## Always",
+        "- Follow existing code conventions and formatting.",
+        "- Verify changes before completing tasks.",
+        "- Keep changes focused and scoped to one task.",
+        "",
+        "## Never",
+        "- Bypass security boundaries, approvals, or path jails.",
+        "- Commit unverified or unformatted changes.",
+        "",
+        "## Commands",
+        `- Test: ${testCmd}`,
+        `- Build: ${buildCmd}`,
+        `- Lint: ${lintCmd}`,
+        "",
+      ].join("\n");
+
+      await fs.writeFile(agentsPath, generated, "utf-8");
+
+      return {
+        handled: true,
+        message: `Generated AGENTS.md for ${projectName} (${detectedStack}):\n\n${generated}`,
+      };
     }
 
     case "/new": {

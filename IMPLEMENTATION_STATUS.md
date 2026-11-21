@@ -81,7 +81,7 @@
 | M2-T09 | Repo map (tree-sitter + regex fallback) + repo_map tool | L | done | None | Multi-language symbols (TS, Py, Go, Rust, Java, C/C++, C#), PageRank, incremental P11/P12, repo_map tool |
 | M2-T10 | Model switch mid-session | M | done | None | Scenario 9, reasoning drop note, tool-pair integrity, convertHistory, model.switched |
 | M2-T11 | SandboxProvider + srt adapters + auto mode unlock | L | done | M1-T07 | S3 tests promoted to CI, SEC-SB-001–007, auto mode unlock, failClosed, doctor sandbox probe |
-| M2-T12 | Project memory + AGENTS.md chain + /memory + /init | M | todo | None | Memory precedence, approval for untrusted memory |
+| M2-T12 | Project memory + AGENTS.md chain + /memory + /init | M | done | None | Memory precedence, approval for untrusted memory, secret rejection, /memory and /init slash commands |
 | M2-T13 | Error taxonomy wiring + fallback chain + 400-repair | M | todo | None | Scenario 10, error repair |
 
 ---
@@ -89,5 +89,5 @@
 ## Milestone Summary
 - **Milestone 0 (Foundation & Architecture):** 15/15 tasks complete (100%).
 - **Milestone 1 (Vertical Slices & Core CLI):** 24/24 tasks complete (100%).
-- **Milestone 2 (Reliable Harness & Context):** 11/13 tasks complete (85%).
-- **All 537 offline tests passing cleanly across 73 test files with zero lint and zero typecheck errors.**
+- **Milestone 2 (Reliable Harness & Context):** 12/13 tasks complete (92%).
+- **All 556 offline tests passing cleanly across 77 test files with zero lint and zero typecheck errors.**

@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import { RepoMapIndex, ToolRegistry } from "@rylow/core";
+import { ProjectMemoryManager, RepoMapIndex, ToolRegistry } from "@rylow/core";
 import {
   applyPatchContract,
   batchContract,
@@ -15,6 +15,7 @@ import {
   executeGlob,
   executeGrep,
   executeListDir,
+  executeMemoryWrite,
   executeMovePath,
   executeReadFile,
   executeReadMany,
@@ -30,6 +31,7 @@ import {
   globContract,
   grepContract,
   listDirContract,
+  memoryWriteContract,
   movePathContract,
   readFileContract,
   readManyContract,
@@ -120,6 +122,28 @@ export function createDefaultToolRegistry(): ToolRegistry {
   registry.register({
     contract: todoWriteContract,
     execute: (input) => executeTodoWrite(input),
+  });
+
+  registry.register({
+    contract: memoryWriteContract,
+    execute: (input, ctx) =>
+      executeMemoryWrite(input, {
+        proposeFact: async (inp) => {
+          const res = await ProjectMemoryManager.proposeFact(ctx.projectRoot, {
+            kind: inp.kind,
+            text: inp.text,
+            rationale: inp.rationale,
+            anchors: inp.sources.map((s) => ({ path: s })),
+            source: { session: ctx.session.sessionId, by: "model" },
+            supersedes: inp.supersedes,
+          });
+          return {
+            id: res.fact.id,
+            status: res.fact.status as "proposed" | "accepted",
+            message: res.reason,
+          };
+        },
+      }),
   });
 
   registry.register({

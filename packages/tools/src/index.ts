@@ -15,6 +15,7 @@ export * from "./fs/read-tracker.js";
 export * from "./fs/write-file.js";
 export * from "./git/index.js";
 export * from "./meta/batch.js";
+export * from "./meta/memory-write.js";
 export * from "./meta/todo-write.js";
 export * from "./search/grep.js";
 export * from "./search/recall.js";
