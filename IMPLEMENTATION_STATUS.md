@@ -39,7 +39,7 @@
 - [x] M0-T05: Protocol: Event envelope + all event types
 - [x] M0-T06: Protocol: Tool contract + risk levels
 - [x] M0-T07: Protocol: Settings schema skeleton
-- [ ] M0-T08: Testkit: Clock, IDs, fixture builder
+- [x] M0-T08: Testkit: Clock, IDs, fixture builder
 - [ ] M0-T09: AI: ModelClient + mock/scripted
 - [ ] M0-T10: CLI stub + --version + doctor
 - [ ] M0-T11: Spike S2: Pack + install smoke

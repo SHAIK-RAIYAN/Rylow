@@ -15,7 +15,8 @@
       "vitest.config.ts",
       "vitest.setup.ts",
       "package.json",
-      "tsconfig*.json"
+      "tsconfig*.json",
+      "!packages/testkit/fixtures"
     ]
   },
   "formatter": {
