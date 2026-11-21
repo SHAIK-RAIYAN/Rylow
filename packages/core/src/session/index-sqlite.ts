@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import type { RylowEvent } from "@rylow/protocol";
 
 export interface SessionRecord {
   id: string;
@@ -37,6 +38,24 @@ export interface EventSearchResult {
   kind: string;
   ts: string;
   trust: string;
+}
+
+export interface RecallHitRecord {
+  event: string;
+  turn: number;
+  kind: string;
+  snippet: string;
+  score: number;
+  trust: string;
+}
+
+export interface SearchRecallOptions {
+  query?: string | undefined;
+  sessionId?: string | undefined;
+  kinds?: string[] | undefined;
+  limit?: number | undefined;
+  around?: string | undefined;
+  resolveBody?: ((eventId: string) => string | undefined) | undefined;
 }
 
 export interface MemoryFactRecord {
@@ -400,6 +419,194 @@ export class SqliteSessionIndex {
     }));
   }
 
+  getEventsAround(
+    eventId: string,
+    sessionId?: string,
+    window = 3,
+  ): Array<EventMetaRecord & { rowid: number }> {
+    const metaStmt = sessionId
+      ? this.db.prepare("SELECT rowid, * FROM events_meta WHERE event_id = ? AND session_id = ?")
+      : this.db.prepare("SELECT rowid, * FROM events_meta WHERE event_id = ?");
+    const target = (sessionId ? metaStmt.get(eventId, sessionId) : metaStmt.get(eventId)) as
+      | Record<string, unknown>
+      | undefined;
+    if (!target) return [];
+
+    const targetRowid = Number(target.rowid);
+    const targetSession = String(target.session_id);
+
+    const rangeStmt = this.db.prepare(`
+      SELECT rowid, event_id, session_id, agent, turn, kind, ts, trust
+      FROM events_meta
+      WHERE session_id = ? AND rowid BETWEEN ? AND ?
+      ORDER BY rowid ASC
+    `);
+
+    const rows = rangeStmt.all(targetSession, targetRowid - window, targetRowid + window) as Array<
+      Record<string, unknown>
+    >;
+
+    return rows.map((r) => ({
+      rowid: Number(r.rowid),
+      eventId: String(r.event_id),
+      sessionId: String(r.session_id),
+      agent: String(r.agent),
+      turn: Number(r.turn),
+      kind: String(r.kind),
+      ts: String(r.ts),
+      trust: r.trust as EventMetaRecord["trust"],
+    }));
+  }
+
+  searchRecall(options: SearchRecallOptions): { hits: RecallHitRecord[]; note?: string } {
+    // 1. Around mode
+    if (options.around) {
+      const neighbors = this.getEventsAround(options.around, options.sessionId, 3);
+      if (neighbors.length === 0) {
+        return { hits: [], note: `Event '${options.around}' not found in index.` };
+      }
+
+      const hits: RecallHitRecord[] = neighbors.map((item) => {
+        const body = options.resolveBody?.(item.eventId) ?? `[Event ${item.kind}: ${item.eventId}]`;
+        const snippet = createHighlightSnippet(body, options.query ?? "", 600);
+        const isTarget = item.eventId === options.around;
+        return {
+          event: item.eventId,
+          turn: item.turn,
+          kind: item.kind,
+          snippet,
+          score: isTarget ? 1.0 : 0.8,
+          trust: item.trust,
+        };
+      });
+
+      return {
+        hits,
+        note: `Retrieved target event ${options.around} and ±3 neighboring context events.`,
+      };
+    }
+
+    // 2. FTS5 full-text search mode
+    const rawQuery = options.query?.trim() ?? "";
+    if (!rawQuery) {
+      return { hits: [] };
+    }
+
+    const sanitizedFts = sanitizeFts5Query(rawQuery);
+    if (!sanitizedFts) {
+      return { hits: [] };
+    }
+
+    const limit = Math.min(20, Math.max(1, options.limit ?? 10));
+    const conditions: string[] = ["session_events_fts MATCH ?"];
+    const params: (string | number)[] = [sanitizedFts];
+
+    if (options.sessionId) {
+      conditions.push("m.session_id = ?");
+      params.push(options.sessionId);
+    }
+
+    if (options.kinds && options.kinds.length > 0) {
+      const placeholders = options.kinds.map(() => "?").join(", ");
+      conditions.push(`m.kind IN (${placeholders})`);
+      params.push(...options.kinds);
+    }
+
+    const sql = `
+      SELECT m.rowid, m.event_id, m.session_id, m.agent, m.turn, m.kind, m.ts, m.trust, f.rank
+      FROM session_events_fts f
+      JOIN events_meta m ON f.rowid = m.rowid
+      WHERE ${conditions.join(" AND ")}
+      ORDER BY f.rank
+      LIMIT ?
+    `;
+    params.push(limit);
+
+    try {
+      const stmt = this.db.prepare(sql);
+      const rows = stmt.all(...params) as Array<Record<string, unknown>>;
+
+      const hits: RecallHitRecord[] = rows.map((r) => {
+        const eventId = String(r.event_id);
+        const body = options.resolveBody?.(eventId) ?? `[Event ${String(r.kind)}: ${eventId}]`;
+        const snippet = createHighlightSnippet(body, rawQuery, 600);
+        // In FTS5 BM25, lower rank is better (negative float); convert to positive normalized relevance
+        const rank = Number(r.rank ?? 0);
+        const score = Math.round(Math.abs(rank) * 100) / 100;
+
+        return {
+          event: eventId,
+          turn: Number(r.turn),
+          kind: String(r.kind),
+          snippet,
+          score,
+          trust: String(r.trust),
+        };
+      });
+
+      return { hits };
+    } catch (err) {
+      return {
+        hits: [],
+        note: `FTS search failed: ${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
+  }
+
+  rebuildFromEvents(events: readonly RylowEvent[] | RylowEvent[], sessionId?: string): void {
+    if (sessionId) {
+      const rows = this.db
+        .prepare("SELECT rowid FROM events_meta WHERE session_id = ?")
+        .all(sessionId) as { rowid: number }[];
+      const deleteFts = this.db.prepare(
+        "INSERT INTO session_events_fts(session_events_fts, rowid, body) VALUES('delete', ?, '')",
+      );
+      for (const r of rows) {
+        try {
+          deleteFts.run(r.rowid);
+        } catch {
+          // ignore
+        }
+      }
+      this.db.prepare("DELETE FROM events_meta WHERE session_id = ?").run(sessionId);
+    } else {
+      this.db.exec(
+        "DELETE FROM events_meta; INSERT INTO session_events_fts(session_events_fts) VALUES('rebuild');",
+      );
+    }
+
+    let currentTurn = 1;
+    for (const evt of events) {
+      if (
+        evt.type === "turn.started" &&
+        "turnIndex" in evt.data &&
+        typeof evt.data.turnIndex === "number"
+      ) {
+        currentTurn = evt.data.turnIndex;
+      }
+      const body = extractEventBody(evt);
+      let kind = "event";
+      if (evt.type === "user.message") kind = "user";
+      else if (evt.type === "turn.completed" || evt.type === "agent.completed") kind = "assistant";
+      else if (evt.type.startsWith("tool.")) kind = "tool";
+      else if (evt.type === "context.compacted") kind = "summary";
+      else if (evt.type === "plan.updated") kind = "decision";
+
+      this.indexEvent(
+        {
+          eventId: evt.id,
+          sessionId: evt.session || sessionId || "ses_unknown",
+          agent: evt.agent || "main",
+          turn: currentTurn,
+          kind,
+          ts: evt.ts,
+          trust: "trusted",
+        },
+        body,
+      );
+    }
+  }
+
   indexMemoryFact(fact: MemoryFactRecord): void {
     const stmt = this.db.prepare(`
       INSERT INTO memory_facts (id, project_id, text, kind, status, anchors, source, updated_at)
@@ -522,4 +729,104 @@ export class SqliteSessionIndex {
   close(): void {
     this.db.close();
   }
+}
+
+/**
+ * Sanitizes arbitrary user query terms into safe FTS5 query tokens.
+ */
+export function sanitizeFts5Query(rawQuery: string): string {
+  const tokens = rawQuery
+    .replace(/[^a-zA-Z0-9_]/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter((t) => t.length > 0);
+
+  if (tokens.length === 0) return "";
+  return tokens.map((t) => `"${t}"*`).join(" OR ");
+}
+
+/**
+ * Extracts searchable text body from any RylowEvent.
+ */
+export function extractEventBody(event: RylowEvent): string {
+  switch (event.type) {
+    case "user.message": {
+      return event.data.text || ((event.data as Record<string, unknown>).message as string) || "";
+    }
+    case "tool.completed": {
+      const content = event.data.content;
+      return typeof content === "string" ? content : JSON.stringify(content);
+    }
+    case "tool.failed": {
+      return `${event.data.name} failed: ${event.data.error}`;
+    }
+    case "tool.cancelled": {
+      return `${event.data.name} cancelled`;
+    }
+    case "turn.completed": {
+      return `Turn ${event.data.turnId} completed: ${event.data.status}`;
+    }
+    case "agent.completed": {
+      return event.data.summary;
+    }
+    case "context.compacted": {
+      return `Compacted tier ${event.data.tier}: tokens before ${event.data.beforeTokens}, after ${event.data.afterTokens}. ${event.data.summaryArtifactId ?? ""}`;
+    }
+    case "plan.updated": {
+      return JSON.stringify(event.data);
+    }
+    default: {
+      return JSON.stringify(event.data ?? {});
+    }
+  }
+}
+
+/**
+ * Creates a bounded snippet (up to maxLength chars) around matched query terms with highlighting.
+ */
+export function createHighlightSnippet(body: string, query: string, maxLength = 600): string {
+  if (!body) return "";
+  if (!query) return body.slice(0, maxLength);
+
+  const queryTerms = query
+    .toLowerCase()
+    .split(/\s+/)
+    .map((t) => t.replace(/[^a-zA-Z0-9_-]/g, ""))
+    .filter((t) => t.length > 1);
+
+  if (queryTerms.length === 0) {
+    return body.slice(0, maxLength);
+  }
+
+  const lowerBody = body.toLowerCase();
+  let firstIdx = -1;
+  for (const term of queryTerms) {
+    const idx = lowerBody.indexOf(term);
+    if (idx !== -1 && (firstIdx === -1 || idx < firstIdx)) {
+      firstIdx = idx;
+    }
+  }
+
+  if (firstIdx === -1) {
+    return body.slice(0, maxLength);
+  }
+
+  const start = Math.max(0, firstIdx - 60);
+  const end = Math.min(body.length, start + maxLength);
+  let snippet = body.slice(start, end);
+
+  if (start > 0) snippet = `...${snippet}`;
+  if (end < body.length) snippet = `${snippet}...`;
+
+  for (const term of queryTerms) {
+    try {
+      const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const reg = new RegExp(`(${escaped})`, "gi");
+      snippet = snippet.replace(reg, "**$1**");
+    } catch {
+      // ignore regex escape issues
+    }
+  }
+
+  return snippet;
 }

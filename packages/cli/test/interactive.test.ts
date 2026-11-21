@@ -394,6 +394,63 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
       }
     });
 
+    it("/recall searches historical events via SQLite FTS5 index", async () => {
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-recall-test-"));
+      try {
+        const { io } = createMockIo();
+        const app = new InteractiveApp({ workspaceRoot: tmpDir, io, plain: true });
+        await app.init();
+
+        const session = app.getState().session;
+
+        // 1. Initial empty recall query
+        const resEmpty = await executeSlashCommand("/recall", app.getState());
+        expect(resEmpty.handled).toBe(true);
+        expect(resEmpty.message).toContain("Usage: /recall");
+
+        // 2. Append events with planted facts
+        await session.append({
+          v: 1,
+          id: "evt_rec_01",
+          ts: new Date().toISOString(),
+          session: session.sessionId,
+          agent: "main",
+          type: "user.message",
+          data: { text: "Constraint: strictly prohibit lodash in packages/ai" },
+        });
+
+        await session.append({
+          v: 1,
+          id: "evt_rec_02",
+          ts: new Date().toISOString(),
+          session: session.sessionId,
+          agent: "main",
+          type: "tool.completed",
+          data: {
+            callId: "c_rec",
+            name: "grep",
+            content: "Fatal error ERR_POSTGRES_DEADLOCK detected in connection pool",
+            ok: true,
+          },
+        });
+
+        // 3. Search for planted fact via /recall
+        const resHit = await executeSlashCommand("/recall ERR_POSTGRES_DEADLOCK", app.getState());
+        expect(resHit.handled).toBe(true);
+        expect(resHit.message).toContain("Recall search results");
+        expect(resHit.message).toContain("evt_rec_02");
+        expect(resHit.message).toContain("ERR_POSTGRES_DEADLOCK");
+
+        // 4. Search with --around mode
+        const resAround = await executeSlashCommand("/recall --around evt_rec_01", app.getState());
+        expect(resAround.handled).toBe(true);
+        expect(resAround.message).toContain("evt_rec_01");
+        expect(resAround.message).toContain("neighboring context events");
+      } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
+      }
+    });
+
     it("/undo restores workspace to previous checkpoint", async () => {
       const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-undo-test-"));
       try {

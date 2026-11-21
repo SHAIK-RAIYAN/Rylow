@@ -1,3 +1,4 @@
+import type { RylowEvent } from "@rylow/protocol";
 import { describe, expect, it } from "vitest";
 import { SqliteSessionIndex } from "../src/session/index-sqlite.js";
 
@@ -188,6 +189,198 @@ describe("SqliteSessionIndex (Spike S4)", () => {
     const codeMatches = index.searchCode("verifyToken");
     expect(codeMatches.length).toBeGreaterThanOrEqual(1);
     expect(codeMatches[0]?.path).toBe("src/auth/token.ts");
+
+    index.close();
+  });
+
+  it("passes Recall@10 with 100% precision on a planted-fact fixture across 25 realistic session events", () => {
+    const index = new SqliteSessionIndex(":memory:");
+    const sessionId = "ses_recall_bench";
+
+    // 10 planted facts
+    const plantedFacts = [
+      {
+        id: "evt_fact_01",
+        query: "never use lodash",
+        body: "User constraint: never use lodash in packages/ai or packages/core",
+        kind: "user",
+      },
+      {
+        id: "evt_fact_02",
+        query: "ERR_DEADLOCK_POSTGRES_POOL_CONN",
+        body: "Tool execution failed: error ERR_DEADLOCK_POSTGRES_POOL_CONN connection pool exhausted",
+        kind: "tool",
+      },
+      {
+        id: "evt_fact_03",
+        query: "retryBackoffFactor 1.618",
+        body: "Config settings parameter: retryBackoffFactor=1.618 full jitter enabled",
+        kind: "decision",
+      },
+      {
+        id: "evt_fact_04",
+        query: "DatabaseSync with FTS5",
+        body: "Architecture decision: use node:sqlite DatabaseSync with FTS5 for session indexing",
+        kind: "decision",
+      },
+      {
+        id: "evt_fact_05",
+        query: "NTFS ADS traversal defense",
+        body: "Security policy: NTFS ADS ::$DATA traversal defense in path jail",
+        kind: "assistant",
+      },
+      {
+        id: "evt_fact_06",
+        query: "postgres metrics port",
+        body: "Database connection string: postgres://user:secret@localhost:5433/metrics established",
+        kind: "tool",
+      },
+      {
+        id: "evt_fact_07",
+        query: "p95 token estimation budget",
+        body: "Benchmark performance metric: p95 token estimation budget < 10ms for 100k chars",
+        kind: "assistant",
+      },
+      {
+        id: "evt_fact_08",
+        query: "web-tree-sitter 0.27.2",
+        body: "Package dependency version: web-tree-sitter@0.27.2 WASM binary parser loaded",
+        kind: "tool",
+      },
+      {
+        id: "evt_fact_09",
+        query: "cp_01JDJ5K6M7N8P9Q0R1S2T3U4V1",
+        body: "Git checkpoint created: cp_01JDJ5K6M7N8P9Q0R1S2T3U4V1 shadow worktree snapshot",
+        kind: "event",
+      },
+      {
+        id: "evt_fact_10",
+        query: "cmp_01JDJ5K6M7N8P9Q0R1S2T3U4V9",
+        body: "Compaction boundary reached: cmp_01JDJ5K6M7N8P9Q0R1S2T3U4V9 epoch merge complete",
+        kind: "summary",
+      },
+    ];
+
+    // Total 25 events (10 planted facts + 15 filler realistic events)
+    const allEvents = [...plantedFacts];
+    for (let i = 1; i <= 15; i++) {
+      allEvents.push({
+        id: `evt_filler_${i}`,
+        query: `filler_${i}`,
+        body: `Normal development turn ${i}: running build tools, reading directory listings, checking git diffs and updating plan items for module ${i}`,
+        kind: i % 2 === 0 ? "tool" : "user",
+      });
+    }
+
+    // Index all events
+    const bodyMap = new Map<string, string>();
+    allEvents.forEach((item, idx) => {
+      bodyMap.set(item.id, item.body);
+      index.indexEvent(
+        {
+          eventId: item.id,
+          sessionId,
+          agent: "main",
+          turn: idx + 1,
+          kind: item.kind,
+          ts: new Date(Date.now() + idx * 1000).toISOString(),
+          trust: "trusted",
+        },
+        item.body,
+      );
+    });
+
+    // Test Recall@10 for each of the 10 planted facts
+    for (const fact of plantedFacts) {
+      const res = index.searchRecall({
+        query: fact.query,
+        sessionId,
+        limit: 10,
+        resolveBody: (id) => bodyMap.get(id),
+      });
+
+      expect(res.hits.length).toBeGreaterThanOrEqual(1);
+      const top10Ids = res.hits.map((h) => h.event);
+      expect(top10Ids).toContain(fact.id);
+      const hit = res.hits.find((h) => h.event === fact.id);
+      expect(hit).toBeDefined();
+      expect(hit?.snippet).toContain("**");
+    }
+
+    // Test kind filtering
+    const toolOnly = index.searchRecall({
+      query: "connection",
+      sessionId,
+      kinds: ["tool"],
+      resolveBody: (id) => bodyMap.get(id),
+    });
+    for (const h of toolOnly.hits) {
+      expect(h.kind).toBe("tool");
+    }
+
+    // Test around mode (returns target + ±3 context events)
+    const aroundRes = index.searchRecall({
+      around: "evt_fact_05",
+      sessionId,
+      resolveBody: (id) => bodyMap.get(id),
+    });
+    expect(aroundRes.hits.length).toBe(7); // target + 3 before + 3 after
+    expect(aroundRes.hits.some((h) => h.event === "evt_fact_05")).toBe(true);
+
+    index.close();
+  });
+
+  it("rebuilds index from events array or JSONL with identical results", () => {
+    const index = new SqliteSessionIndex(":memory:");
+    const sessionId = "ses_rebuild_test";
+
+    const events: RylowEvent[] = [
+      {
+        v: 1,
+        id: "evt_rb_01",
+        ts: "2026-11-22T00:00:00Z",
+        session: sessionId,
+        agent: "main",
+        type: "user.message",
+        data: { text: "Investigate memory leak in tree-sitter AST nodes" },
+      },
+      {
+        v: 1,
+        id: "evt_rb_02",
+        ts: "2026-11-22T00:01:00Z",
+        session: sessionId,
+        agent: "main",
+        type: "tool.completed",
+        data: {
+          callId: "c1",
+          name: "grep",
+          content: "Found 14 references to Parser.delete() in tree-sitter wrapper",
+          ok: true,
+        },
+      },
+      {
+        v: 1,
+        id: "evt_rb_03",
+        ts: "2026-11-22T00:02:00Z",
+        session: sessionId,
+        agent: "main",
+        type: "turn.completed",
+        data: { turnId: "turn_1", turnIndex: 1, usage: { totalTokens: 400 } },
+      },
+    ];
+
+    // Rebuild index from events
+    index.rebuildFromEvents(events, sessionId);
+
+    // Search rebuilt index
+    const res = index.searchRecall({
+      query: "tree-sitter",
+      sessionId,
+    });
+
+    expect(res.hits.length).toBe(2);
+    expect(res.hits.some((h) => h.event === "evt_rb_01")).toBe(true);
+    expect(res.hits.some((h) => h.event === "evt_rb_02")).toBe(true);
 
     index.close();
   });

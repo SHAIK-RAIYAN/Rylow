@@ -37,6 +37,7 @@ export async function executeSlashCommand(
         "  /tasks, /todo        Show current task ledger plan, status, and changed files",
         "  /context             Show current token budget, context manifest, and section breakdown",
         "  /compact [focus]     Trigger context compaction (T1) with optional focus hint",
+        "  /recall <query>      Search historical session events, tool outputs, and decisions via FTS5",
         "  /git                 Show workspace git status, diff summary, and recent log",
         "  /undo                Restore workspace files to previous checkpoint",
         "  /sessions            Show current and recent session info",
@@ -189,6 +190,73 @@ export async function executeSlashCommand(
       return {
         handled: true,
         message: lines.join("\n"),
+      };
+    }
+
+    case "/recall": {
+      const query = args.join(" ").trim();
+      if (!query) {
+        return {
+          handled: true,
+          message: "Usage: /recall <query> [--around <eventId>]",
+        };
+      }
+
+      const session = state.session;
+      const events = session.getEvents();
+      const { SqliteSessionIndex, extractEventBody } = await import("@rylow/core");
+
+      const index = new SqliteSessionIndex(":memory:");
+      index.rebuildFromEvents(events, session.sessionId);
+
+      let aroundId: string | undefined;
+      const aroundIdx = args.indexOf("--around");
+      let cleanQuery = query;
+      if (aroundIdx !== -1 && args[aroundIdx + 1]) {
+        aroundId = args[aroundIdx + 1];
+        cleanQuery = args.filter((_, idx) => idx !== aroundIdx && idx !== aroundIdx + 1).join(" ");
+      }
+
+      const eventMap = new Map<string, string>();
+      for (const e of events) {
+        eventMap.set(e.id, extractEventBody(e));
+      }
+
+      const searchRes = index.searchRecall({
+        query: cleanQuery || query,
+        around: aroundId,
+        sessionId: session.sessionId,
+        resolveBody: (id) => eventMap.get(id),
+      });
+
+      index.close();
+
+      if (searchRes.hits.length === 0) {
+        return {
+          handled: true,
+          message: `No recall matches found for "${query}".`,
+        };
+      }
+
+      const lines = [`Recall search results for "${query}" (${searchRes.hits.length} hit(s)):`];
+      if (searchRes.note) {
+        lines.push(`  Note: ${searchRes.note}`);
+      }
+      lines.push("");
+
+      for (let i = 0; i < searchRes.hits.length; i++) {
+        const hit = searchRes.hits[i];
+        if (!hit) continue;
+        lines.push(
+          `[${i + 1}] Turn ${hit.turn} (${hit.kind}) — ${hit.event} (score: ${hit.score})`,
+        );
+        lines.push(`    ${hit.snippet.replace(/\r?\n/g, " ")}`);
+        lines.push("");
+      }
+
+      return {
+        handled: true,
+        message: lines.join("\n").trim(),
       };
     }
 

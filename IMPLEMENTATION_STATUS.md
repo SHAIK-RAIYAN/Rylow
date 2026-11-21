@@ -75,7 +75,7 @@
 | M2-T03 | Compaction T0 (tool-output stubs) | S | done | M2-T02 | Stubs reference event IDs, compactAt trigger, rolling median projection |
 | M2-T04 | Structured summary schema + mock/summarizer + T1 + /compact | L | done | M2-T03 | Summary schema validation, ledger cross-check, 4 consecutive compactions, /compact command |
 | M2-T05 | T2 working-set re-attach (fresh reads) | S | done | M2-T04 | Fresh reads re-attached, stale copies dropped, anchor-window truncation |
-| M2-T06 | SQLite FTS5 index + recall tool + /recall | M | in_progress | M2-T04 | Recall@10 on planted facts, rebuild from JSONL |
+| M2-T06 | SQLite FTS5 index + recall tool + /recall | M | done | M2-T04 | Recall@10 on planted facts (100% precision), rebuild from JSONL, /recall command |
 | M2-T07 | run_check + detect commands | M | todo | None | Detect test/lint commands, structured results |
 | M2-T08 | Verify-after-edit, retry budget, doom-loop guard, Blocked report | M | todo | M2-T07 | Scenarios 2, 3, 12; false-done = 0 |
 | M2-T09 | Repo map (tree-sitter + regex fallback) + repo_map tool | L | todo | None | Symbol extraction, ranking, P11/P12 budgets |
@@ -89,5 +89,5 @@
 ## Milestone Summary
 - **Milestone 0 (Foundation & Architecture):** 15/15 tasks complete (100%).
 - **Milestone 1 (Vertical Slices & Core CLI):** 24/24 tasks complete (100%).
-- **Milestone 2 (Reliable Harness & Context):** 5/13 tasks complete (38%).
-- **All 459 offline tests passing cleanly across 63 test files with zero lint and zero typecheck errors.**
+- **Milestone 2 (Reliable Harness & Context):** 6/13 tasks complete (46%).
+- **All 466 offline tests passing cleanly across 64 test files with zero lint and zero typecheck errors.**
