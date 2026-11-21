@@ -84,11 +84,12 @@
 | M2-T12 | Project memory + AGENTS.md chain + /memory + /init | M | done | None | Memory precedence, approval for untrusted memory, secret rejection, /memory and /init slash commands |
 | M2-T13 | Error taxonomy wiring + fallback chain + 400-repair | M | done | None | Scenario 10 passing, error classification, backoff retry, 400 parameter auto-repair, allowed provider fallback |
 | M2-T14 | longctx bench (config C) + baselines m2 | L | done | M2-T04, M2-T05, M2-T06 | BENCHMARKS §5.6 gates pass (files 100%, tasks 100%, recall@10 100%, 0 lost), bench-baselines/m2.json |
+| M2-T15 | Session snapshots every 500 events (P10) | S | done | M2-T01 | Atomic snapshot.json every 500 events, fast resume folding only tail, P10 < 500ms |
 
 ---
 
 ## Milestone Summary
 - **Milestone 0 (Foundation & Architecture):** 15/15 tasks complete (100%).
 - **Milestone 1 (Vertical Slices & Core CLI):** 24/24 tasks complete (100%).
-- **Milestone 2 (Reliable Harness & Context):** 14/15 core tasks complete (93%).
-- **All 583 offline tests passing cleanly across 80 test files with zero lint and zero typecheck errors.**
+- **Milestone 2 (Reliable Harness & Context):** 15/15 tasks complete (100%).
+- **All 588 offline tests passing cleanly across 81 test files with zero lint and zero typecheck errors.**

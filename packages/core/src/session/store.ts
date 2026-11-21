@@ -16,10 +16,12 @@ import {
   type SessionMeta,
   type SessionState,
 } from "./fold.js";
+import { readLatestSnapshot, type SessionSnapshot, writeSnapshot } from "./snapshot.js";
 
 export interface SessionStoreOptions {
   baseDir?: string | undefined;
   inlineOutputBytes?: number | undefined;
+  snapshotInterval?: number | undefined;
   onWarning?: ((msg: string) => void) | undefined;
 }
 
@@ -66,7 +68,10 @@ export class SessionStore {
   readonly artifactsDir: string;
   readonly eventsPath: string;
   readonly metaPath: string;
+  readonly snapshotPath: string;
+  readonly snapshotsDir: string;
   readonly inlineOutputBytes: number;
+  readonly snapshotInterval: number;
   private readonly onWarning: (msg: string) => void;
 
   private fileHandle: fs.FileHandle | null = null;
@@ -84,7 +89,10 @@ export class SessionStore {
     this.artifactsDir = path.join(sessionDir, "artifacts");
     this.eventsPath = path.join(sessionDir, "events.jsonl");
     this.metaPath = path.join(sessionDir, "meta.json");
+    this.snapshotPath = path.join(sessionDir, "snapshot.json");
+    this.snapshotsDir = path.join(sessionDir, "snapshots");
     this.inlineOutputBytes = options?.inlineOutputBytes ?? 8192;
+    this.snapshotInterval = options?.snapshotInterval ?? 500;
     this.onWarning = options?.onWarning ?? (() => {});
     this.state = state;
     this.events = events;
@@ -191,7 +199,23 @@ export class SessionStore {
       validEvents.push(parseResult.data);
     }
 
-    const foldedState = fold(validEvents);
+    // Attempt to load latest snapshot for fast resume
+    let foldedState: SessionState;
+    const snapshot = await readLatestSnapshot(sessionDir, onWarning);
+
+    if (snapshot) {
+      const snapshotEventIndex = validEvents.findIndex((e) => e.id === snapshot.lastEventId);
+      if (snapshotEventIndex !== -1) {
+        // Fast resume: fold only tail events occurring after the snapshot
+        const tailEvents = validEvents.slice(snapshotEventIndex + 1);
+        foldedState = fold(tailEvents, snapshot.state);
+      } else {
+        onWarning("Snapshot lastEventId not found in events.jsonl; falling back to full fold");
+        foldedState = fold(validEvents);
+      }
+    } else {
+      foldedState = fold(validEvents);
+    }
 
     const store = new SessionStore(sessionDir, foldedState, validEvents, options);
     await store.openHandle();
@@ -202,6 +226,14 @@ export class SessionStore {
     if (!this.fileHandle) {
       this.fileHandle = await fs.open(this.eventsPath, "a+");
     }
+  }
+
+  /**
+   * Saves an atomic snapshot of current session state and returns the snapshot metadata.
+   */
+  async saveSnapshot(): Promise<SessionSnapshot> {
+    const lastEventId = this.state.lastEventId ?? this.events[this.events.length - 1]?.id ?? "";
+    return await writeSnapshot(this.sessionDir, this.state, lastEventId, this.events.length);
   }
 
   /**
@@ -216,6 +248,10 @@ export class SessionStore {
     this.events.push(event);
     applyEvent(this.state, event);
 
+    if (this.snapshotInterval > 0 && this.events.length % this.snapshotInterval === 0) {
+      await this.saveSnapshot();
+    }
+
     if (isFsyncBoundary(event.type)) {
       await this.flush(true);
     }
@@ -228,6 +264,7 @@ export class SessionStore {
     if (events.length === 0) return;
     await this.openHandle();
 
+    const oldLength = this.events.length;
     let requiresSync = false;
     for (const event of events) {
       this.writeBuffer += `${JSON.stringify(event)}\n`;
@@ -236,6 +273,14 @@ export class SessionStore {
       if (isFsyncBoundary(event.type)) {
         requiresSync = true;
       }
+    }
+
+    const newLength = this.events.length;
+    if (
+      this.snapshotInterval > 0 &&
+      Math.floor(newLength / this.snapshotInterval) > Math.floor(oldLength / this.snapshotInterval)
+    ) {
+      await this.saveSnapshot();
     }
 
     await this.flush(requiresSync);

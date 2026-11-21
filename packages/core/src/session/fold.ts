@@ -347,11 +347,12 @@ export function applyEvent(state: SessionState, event: RylowEvent): void {
 }
 
 /**
- * Pure function: fold(events) -> SessionState.
+ * Pure function: fold(events, initialState?) -> SessionState.
  * Same input stream of events always produces deep-equal SessionState.
+ * When initialState is provided (e.g. from a snapshot), replaying starts from that state.
  */
-export function fold(events: Iterable<RylowEvent>): SessionState {
-  const state = createInitialSessionState();
+export function fold(events: Iterable<RylowEvent>, initialState?: SessionState): SessionState {
+  const state = initialState ? structuredClone(initialState) : createInitialSessionState();
   for (const event of events) {
     applyEvent(state, event);
   }
