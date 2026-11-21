@@ -28,7 +28,9 @@ const CASE_INSENSITIVE = IS_WINDOWS || IS_DARWIN;
  */
 export function isWithin(root: string, target: string): boolean {
   const normRoot = path.resolve(root);
-  const normTarget = path.resolve(target);
+  const normTarget = path.isAbsolute(target)
+    ? path.resolve(target)
+    : path.resolve(normRoot, target);
 
   const cmpRoot = CASE_INSENSITIVE ? normRoot.toLowerCase() : normRoot;
   const cmpTarget = CASE_INSENSITIVE ? normTarget.toLowerCase() : normTarget;
