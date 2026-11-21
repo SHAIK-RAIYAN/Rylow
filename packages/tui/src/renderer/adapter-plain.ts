@@ -1,7 +1,15 @@
 import process from "node:process";
 import type { TerminalCaps } from "../caps/types.js";
 import { ThemeResolver } from "../theme/resolver.js";
-import type { Frame, Line, Renderer, RendererCaps, RendererOptions } from "./interface.js";
+import { decodeInput } from "./input.js";
+import type {
+  Frame,
+  InputEvent,
+  Line,
+  Renderer,
+  RendererCaps,
+  RendererOptions,
+} from "./interface.js";
 
 /**
  * PlainRenderer: Plain non-VT output without cursor movements
@@ -11,10 +19,13 @@ export class PlainRenderer implements Renderer {
   readonly caps: RendererCaps;
   readonly size: { cols: number; rows: number };
   private stdout: NodeJS.WritableStream;
+  private stdin?: NodeJS.ReadableStream | undefined;
+  private inputHandler?: ((chunk: Buffer | string) => void) | undefined;
   private resolver: ThemeResolver;
   private committedRenderedCount = 0;
   private lastLiveLines: Line[] = [];
   private isStarted = false;
+  private inputListeners = new Set<(ev: InputEvent) => void>();
 
   constructor(caps: TerminalCaps, options: RendererOptions = {}) {
     this.caps = {
@@ -26,6 +37,7 @@ export class PlainRenderer implements Renderer {
       unicode: caps.unicode,
     };
     this.stdout = options.stdout ?? process.stdout;
+    this.stdin = options.stdin;
     this.resolver = new ThemeResolver({
       theme: options.theme,
       colorDepth: 0,
@@ -41,10 +53,30 @@ export class PlainRenderer implements Renderer {
     return this.resolver;
   }
 
+  dispatchInput(ev: InputEvent): void {
+    for (const listener of this.inputListeners) {
+      try {
+        listener(ev);
+      } catch {
+        // ignore listener errors
+      }
+    }
+  }
+
   async start(): Promise<void> {
     this.isStarted = true;
     this.committedRenderedCount = 0;
     this.lastLiveLines = [];
+
+    if (this.stdin) {
+      this.inputHandler = (chunk: Buffer | string) => {
+        const events = decodeInput(chunk);
+        for (const ev of events) {
+          this.dispatchInput(ev);
+        }
+      };
+      this.stdin.on("data", this.inputHandler);
+    }
   }
 
   render(frame: Frame): void {
@@ -63,13 +95,21 @@ export class PlainRenderer implements Renderer {
   onResize(): () => void {
     return () => {};
   }
-  onInput(): () => void {
-    return () => {};
+
+  onInput(cb: (ev: InputEvent) => void): () => void {
+    this.inputListeners.add(cb);
+    return () => this.inputListeners.delete(cb);
   }
 
   async stop(): Promise<void> {
     if (!this.isStarted) return;
     this.isStarted = false;
+
+    if (this.stdin && this.inputHandler) {
+      this.stdin.off("data", this.inputHandler);
+      this.inputHandler = undefined;
+    }
+
     // Flush final live lines if any
     for (const line of this.lastLiveLines) {
       this.stdout.write(`${this.resolver.formatLine(line)}\n`);

@@ -5,3 +5,4 @@ export * from "./cli.js";
 export * from "./commands/auth.js";
 export * from "./commands/doctor.js";
 export * from "./commands/provider.js";
+export * from "./interactive/index.js";

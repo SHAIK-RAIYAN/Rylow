@@ -1,6 +1,7 @@
 import process from "node:process";
 import type { TerminalCaps } from "../caps/types.js";
 import { ThemeResolver } from "../theme/resolver.js";
+import { decodeInput } from "./input.js";
 import type { Frame, InputEvent, Renderer, RendererCaps, RendererOptions } from "./interface.js";
 
 /**
@@ -11,6 +12,8 @@ export class PiTuiRenderer implements Renderer {
   readonly caps: RendererCaps;
   readonly size: { cols: number; rows: number };
   private stdout: NodeJS.WritableStream;
+  private stdin?: NodeJS.ReadableStream | undefined;
+  private inputHandler?: ((chunk: Buffer | string) => void) | undefined;
   private resolver: ThemeResolver;
   private lastLiveLines: string[] = [];
   private committedRenderedCount = 0;
@@ -28,6 +31,7 @@ export class PiTuiRenderer implements Renderer {
       unicode: caps.unicode,
     };
     this.stdout = options.stdout ?? process.stdout;
+    this.stdin = options.stdin;
     this.resolver = new ThemeResolver({
       theme: options.theme,
       colorDepth: this.caps.colorDepth,
@@ -43,13 +47,42 @@ export class PiTuiRenderer implements Renderer {
     return this.resolver;
   }
 
+  dispatchInput(ev: InputEvent): void {
+    for (const listener of this.inputListeners) {
+      try {
+        listener(ev);
+      } catch {
+        // ignore listener errors
+      }
+    }
+  }
+
   async start(_opts: { mode: "inline" | "fullscreen" } = { mode: "inline" }): Promise<void> {
     if (this.isStarted) return;
     this.isStarted = true;
     this.lastLiveLines = [];
     this.committedRenderedCount = 0;
-    // Hide cursor during initial frame setup
-    this.write("\x1b[?25l");
+
+    // Terminal mode setups
+    let setupSeq = "\x1b[?25l"; // Hide cursor
+    if (this.caps.bracketedPaste) {
+      setupSeq += "\x1b[?2004h"; // Enable bracketed paste
+    }
+    if (this.caps.kittyKeyboard) {
+      setupSeq += "\x1b[>1u"; // Push Kitty keyboard protocol
+    }
+    this.write(setupSeq);
+
+    // Wire stdin if available
+    if (this.stdin) {
+      this.inputHandler = (chunk: Buffer | string) => {
+        const events = decodeInput(chunk);
+        for (const ev of events) {
+          this.dispatchInput(ev);
+        }
+      };
+      this.stdin.on("data", this.inputHandler);
+    }
   }
 
   render(frame: Frame): void {
@@ -154,7 +187,22 @@ export class PiTuiRenderer implements Renderer {
   async stop(_reason?: "exit" | "crash" | "suspend"): Promise<void> {
     if (!this.isStarted) return;
     this.isStarted = false;
-    // Restore cursor and newline
-    this.write("\x1b[?25h\r\n");
+
+    // Detach stdin
+    if (this.stdin && this.inputHandler) {
+      this.stdin.off("data", this.inputHandler);
+      this.inputHandler = undefined;
+    }
+
+    // Terminal mode restoration
+    let restoreSeq = "";
+    if (this.caps.kittyKeyboard) {
+      restoreSeq += "\x1b[<u"; // Pop Kitty keyboard protocol
+    }
+    if (this.caps.bracketedPaste) {
+      restoreSeq += "\x1b[?2004l"; // Disable bracketed paste
+    }
+    restoreSeq += "\x1b[?25h\r\n"; // Restore cursor and newline
+    this.write(restoreSeq);
   }
 }

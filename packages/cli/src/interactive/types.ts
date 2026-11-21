@@ -1,0 +1,73 @@
+import type { ModelClient } from "@rylow/ai";
+import type { CheckpointManager, SessionStore, ToolRegistry } from "@rylow/core";
+import type { ApprovalMode, RiskLevel } from "@rylow/protocol";
+import type { ComposerState, Line, StatusLineProps } from "@rylow/tui";
+
+export interface CliStreamWriter {
+  write: (chunk: string) => unknown;
+  columns?: number | undefined;
+  rows?: number | undefined;
+}
+
+export interface InteractiveAppOptions {
+  workspaceRoot?: string | undefined;
+  model?: string | undefined;
+  mode?: ApprovalMode | undefined;
+  prompt?: string | undefined;
+  theme?: string | undefined;
+  plain?: boolean | undefined;
+  ascii?: boolean | undefined;
+  noColor?: boolean | undefined;
+  io?:
+    | {
+        stdin?: NodeJS.ReadableStream | undefined;
+        stdout?: NodeJS.WritableStream | CliStreamWriter | undefined;
+        stderr?: NodeJS.WritableStream | CliStreamWriter | undefined;
+        env?: NodeJS.ProcessEnv | undefined;
+      }
+    | undefined;
+  modelClient?: ModelClient | undefined;
+  toolRegistry?: ToolRegistry | undefined;
+  checkpointManager?: CheckpointManager | undefined;
+}
+
+export interface ActiveToolCard {
+  callId: string;
+  name: string;
+  args: Record<string, unknown>;
+  risk: RiskLevel;
+  status: "queued" | "running" | "awaiting-approval" | "succeeded" | "failed" | "cancelled";
+  outputPreview?: string | undefined;
+  durationMs?: number | undefined;
+  error?: string | undefined;
+  startTime?: number | undefined;
+}
+
+export interface PendingApproval {
+  callId: string;
+  name: string;
+  args: Record<string, unknown>;
+  risk: RiskLevel;
+  resolve: (resp: {
+    decision: "approve_once" | "approve_session" | "approve_always" | "deny" | "edit";
+    reason?: string | undefined;
+  }) => void;
+}
+
+export interface InteractiveState {
+  workspaceRoot: string;
+  sessionId: string;
+  session: SessionStore;
+  model: string;
+  mode: ApprovalMode;
+  isRunning: boolean;
+  shouldQuit: boolean;
+  committedLines: Line[];
+  activeToolCards: Map<string, ActiveToolCard>;
+  currentAssistantStreaming: string;
+  composer: ComposerState;
+  approvalPrompt: PendingApproval | null;
+  status: StatusLineProps;
+  costUsd: number;
+  totalTokens: number;
+}

@@ -1,0 +1,505 @@
+import { EventEmitter } from "node:events";
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
+import type { ModelClient, NormalizedRequest, StreamEvent } from "@rylow/ai";
+import { CheckpointManager, ToolRegistry } from "@rylow/core";
+import type { ContentBlock } from "@rylow/protocol";
+import { defineToolContract } from "@rylow/protocol";
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import { InteractiveApp } from "../src/interactive/app.js";
+import { executeSlashCommand } from "../src/interactive/commands.js";
+import { createDefaultToolRegistry } from "../src/interactive/tools.js";
+
+/**
+ * Scripted Mock Client for offline deterministic testing of interactive sessions.
+ */
+class ScriptedMockModelClient implements ModelClient {
+  private readonly turns: Array<{
+    text?: string;
+    deltas?: string[];
+    toolCalls?: Array<{ id: string; name: string; args: Record<string, unknown> }>;
+  }>;
+  private currentTurn = 0;
+
+  constructor(
+    turns: Array<{
+      text?: string;
+      deltas?: string[];
+      toolCalls?: Array<{ id: string; name: string; args: Record<string, unknown> }>;
+    }>,
+  ) {
+    this.turns = turns;
+  }
+
+  async *stream(_req: NormalizedRequest, _signal?: AbortSignal): AsyncIterable<StreamEvent> {
+    const turnData = this.turns[this.currentTurn] ?? {
+      text: "Mock final answer",
+    };
+    this.currentTurn += 1;
+
+    yield { type: "start", model: "mock-model" };
+
+    if (turnData.deltas) {
+      for (const d of turnData.deltas) {
+        yield { type: "text.delta", text: d };
+      }
+    } else if (turnData.text) {
+      yield { type: "text.delta", text: turnData.text };
+    }
+
+    const content: ContentBlock[] = [];
+    if (turnData.text) {
+      content.push({ type: "text", text: turnData.text });
+    }
+
+    if (turnData.toolCalls) {
+      for (const tc of turnData.toolCalls) {
+        content.push({
+          type: "tool_call",
+          id: tc.id,
+          name: tc.name,
+          args: tc.args,
+        });
+      }
+    }
+
+    yield {
+      type: "end",
+      stopReason: turnData.toolCalls && turnData.toolCalls.length > 0 ? "tool_use" : "end_turn",
+      message: {
+        role: "assistant",
+        content,
+      },
+    };
+  }
+}
+
+function createMockIo() {
+  let stdoutData = "";
+  const stdinEmitter = new EventEmitter();
+  const io = {
+    stdin: stdinEmitter as unknown as NodeJS.ReadableStream,
+    stdout: {
+      write: (data: string) => {
+        stdoutData += data;
+        return true;
+      },
+      columns: 80,
+      rows: 24,
+    },
+    env: {
+      RYLOW_TEST_TTY: "1",
+      NO_COLOR: "1",
+    },
+  };
+
+  return {
+    io,
+    stdinEmitter,
+    getStdout: () => stdoutData,
+    clearStdout: () => {
+      stdoutData = "";
+    },
+  };
+}
+
+describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
+  it("initializes interactive app with banner and statusline", async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-interactive-test-"));
+    try {
+      const { io, getStdout } = createMockIo();
+      const mockClient = new ScriptedMockModelClient([{ text: "Ready." }]);
+
+      const app = new InteractiveApp({
+        workspaceRoot: tmpDir,
+        modelClient: mockClient,
+        io,
+        plain: true,
+      });
+
+      await app.init();
+      app.render();
+
+      const out = getStdout();
+      expect(out).toContain("Rylow Coding Agent");
+      expect(out).toContain("model:");
+      expect(out).toContain("mode:");
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  describe("Slash commands", () => {
+    it("/help prints full interactive command list and keybindings", async () => {
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-cmd-test-"));
+      try {
+        const { io } = createMockIo();
+        const app = new InteractiveApp({ workspaceRoot: tmpDir, io, plain: true });
+        await app.init();
+
+        const res = await executeSlashCommand("/help", app.getState());
+        expect(res.handled).toBe(true);
+        expect(res.message).toContain("/help");
+        expect(res.message).toContain("/model");
+        expect(res.message).toContain("/mode");
+        expect(res.message).toContain("/undo");
+        expect(res.message).toContain("/sessions");
+        expect(res.message).toContain("/new");
+        expect(res.message).toContain("/quit");
+        expect(res.message).toContain("Keybindings:");
+      } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
+      }
+    });
+
+    it("/model displays current model and switches model with argument", async () => {
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-cmd-test-"));
+      try {
+        const { io } = createMockIo();
+        const app = new InteractiveApp({ workspaceRoot: tmpDir, io, plain: true });
+        await app.init();
+
+        // 1. Query current
+        const res1 = await executeSlashCommand("/model", app.getState());
+        expect(res1.message).toContain("Current model:");
+
+        // 2. Switch
+        const res2 = await executeSlashCommand(
+          "/model anthropic/claude-3-7-sonnet",
+          app.getState(),
+        );
+        expect(res2.message).toContain("Active model switched to: anthropic/claude-3-7-sonnet");
+        expect(app.getState().model).toBe("anthropic/claude-3-7-sonnet");
+      } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
+      }
+    });
+
+    it("/mode displays current mode and validates mode changes", async () => {
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-cmd-test-"));
+      try {
+        const { io } = createMockIo();
+        const app = new InteractiveApp({ workspaceRoot: tmpDir, io, plain: true });
+        await app.init();
+
+        // Query current
+        const res1 = await executeSlashCommand("/mode", app.getState());
+        expect(res1.message).toContain("Current approval mode: ask");
+
+        // Valid mode change
+        const res2 = await executeSlashCommand("/mode plan", app.getState());
+        expect(res2.message).toContain("Approval mode updated to: plan");
+        expect(app.getState().mode).toBe("plan");
+
+        // Invalid mode rejection
+        const res3 = await executeSlashCommand("/mode invalid-mode", app.getState());
+        expect(res3.message).toContain("Invalid mode 'invalid-mode'");
+        expect(app.getState().mode).toBe("plan");
+      } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
+      }
+    });
+
+    it("/platform lists configured providers", async () => {
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-cmd-test-"));
+      try {
+        const { io } = createMockIo();
+        const app = new InteractiveApp({ workspaceRoot: tmpDir, io, plain: true });
+        await app.init();
+
+        const res = await executeSlashCommand("/platform", app.getState());
+        expect(res.handled).toBe(true);
+        expect(res.message).toContain("Configured providers:");
+        expect(res.message).toContain("openai");
+      } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
+      }
+    });
+
+    it("/new resets session state and assigns a new session id", async () => {
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-cmd-test-"));
+      try {
+        const { io } = createMockIo();
+        const app = new InteractiveApp({ workspaceRoot: tmpDir, io, plain: true });
+        await app.init();
+
+        const prevSessionId = app.getState().sessionId;
+        const res = await executeSlashCommand("/new", app.getState());
+        expect(res.handled).toBe(true);
+        expect(res.message).toContain("Started new session:");
+        expect(app.getState().sessionId).not.toBe(prevSessionId);
+      } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
+      }
+    });
+
+    it("/quit returns quit signal", async () => {
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-cmd-test-"));
+      try {
+        const { io } = createMockIo();
+        const app = new InteractiveApp({ workspaceRoot: tmpDir, io, plain: true });
+        await app.init();
+
+        const res = await executeSlashCommand("/quit", app.getState());
+        expect(res.handled).toBe(true);
+        expect(res.quit).toBe(true);
+        expect(app.getState().shouldQuit).toBe(true);
+      } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
+      }
+    });
+
+    it("/undo restores workspace to previous checkpoint", async () => {
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-undo-test-"));
+      try {
+        const cm = new CheckpointManager({ workspaceRoot: tmpDir });
+        await cm.init();
+
+        // Create test file and checkpoint
+        const testFile = path.join(tmpDir, "file.txt");
+        await fs.writeFile(testFile, "version 1", "utf8");
+        await cm.createCheckpoint({ description: "first version" });
+
+        // Modify file
+        await fs.writeFile(testFile, "version 2", "utf8");
+
+        const { io } = createMockIo();
+        const app = new InteractiveApp({
+          workspaceRoot: tmpDir,
+          checkpointManager: cm,
+          io,
+          plain: true,
+        });
+        await app.init();
+
+        const res = await executeSlashCommand("/undo", app.getState(), cm);
+        expect(res.handled).toBe(true);
+        expect(res.message).toContain("Restored workspace to checkpoint");
+
+        // Verify file reverted to version 1
+        const restoredContent = await fs.readFile(testFile, "utf8");
+        expect(restoredContent).toBe("version 1");
+      } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
+      }
+    });
+  });
+
+  describe("End-to-End interactive execution", () => {
+    it("runs an agent turn and renders streaming response and completion", async () => {
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-e2e-test-"));
+      try {
+        const { io, getStdout } = createMockIo();
+        const mockClient = new ScriptedMockModelClient([
+          {
+            deltas: ["Hello ", "world!", " I am ", "Rylow."],
+            text: "Hello world! I am Rylow.",
+          },
+        ]);
+
+        const app = new InteractiveApp({
+          workspaceRoot: tmpDir,
+          modelClient: mockClient,
+          io,
+          plain: true,
+        });
+
+        await app.init();
+        await app.runTurn("Hi");
+
+        const out = getStdout();
+        expect(out).toContain("Hello world! I am Rylow.");
+      } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
+      }
+    });
+
+    it("handles interactive tool approval flow (approve_once with 'y')", async () => {
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-approval-e2e-"));
+      try {
+        const { io, getStdout } = createMockIo();
+
+        // Mock custom tool requiring approval (R2)
+        const customToolContract = defineToolContract({
+          name: "dangerous_op",
+          description: "Dangerous operation",
+          inputSchema: z.object({ target: z.string() }),
+          outputSchema: z.object({ executed: z.boolean() }),
+          risk: "R2",
+          concurrencySafe: false,
+        });
+
+        const registry = new ToolRegistry();
+        let executed = false;
+        registry.register({
+          contract: customToolContract,
+          execute: async () => {
+            executed = true;
+            return { ok: true, output: { executed: true } };
+          },
+        });
+
+        const mockClient = new ScriptedMockModelClient([
+          // Turn 1: model calls dangerous_op
+          {
+            toolCalls: [
+              {
+                id: "call_1",
+                name: "dangerous_op",
+                args: { target: "system" },
+              },
+            ],
+          },
+          // Turn 2: final answer after tool completion
+          {
+            text: "Operation completed successfully.",
+          },
+        ]);
+
+        const app = new InteractiveApp({
+          workspaceRoot: tmpDir,
+          modelClient: mockClient,
+          toolRegistry: registry,
+          mode: "ask",
+          io,
+          plain: true,
+        });
+
+        await app.init();
+
+        // Start turn in background
+        const turnPromise = app.runTurn("Execute dangerous op");
+
+        // Wait until approval prompt is displayed
+        let retries = 0;
+        while (!app.getState().approvalPrompt && retries < 20) {
+          await new Promise((r) => setTimeout(r, 20));
+          retries++;
+        }
+
+        expect(app.getState().approvalPrompt).not.toBeNull();
+        expect(app.getState().approvalPrompt?.name).toBe("dangerous_op");
+        expect(app.getState().approvalPrompt?.risk).toBe("R2");
+
+        // User approves by pressing 'y'
+        app.handleInput({
+          type: "key",
+          key: "char",
+          text: "y",
+          ctrl: false,
+          alt: false,
+          shift: false,
+          meta: false,
+          kind: "press",
+        });
+
+        await turnPromise;
+
+        expect(executed).toBe(true);
+        const out = getStdout();
+        expect(out).toContain("Operation completed successfully.");
+      } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
+      }
+    });
+
+    it("handles interactive tool rejection (deny with 'n')", async () => {
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-deny-e2e-"));
+      try {
+        const { io } = createMockIo();
+
+        const customToolContract = defineToolContract({
+          name: "risky_op",
+          description: "Risky operation",
+          inputSchema: z.object({}),
+          outputSchema: z.object({}),
+          risk: "R2",
+          concurrencySafe: false,
+        });
+
+        const registry = new ToolRegistry();
+        let executed = false;
+        registry.register({
+          contract: customToolContract,
+          execute: async () => {
+            executed = true;
+            return { ok: true, output: {} };
+          },
+        });
+
+        const mockClient = new ScriptedMockModelClient([
+          {
+            toolCalls: [
+              {
+                id: "call_2",
+                name: "risky_op",
+                args: {},
+              },
+            ],
+          },
+          {
+            text: "Could not execute due to denial.",
+          },
+        ]);
+
+        const app = new InteractiveApp({
+          workspaceRoot: tmpDir,
+          modelClient: mockClient,
+          toolRegistry: registry,
+          mode: "ask",
+          io,
+          plain: true,
+        });
+
+        await app.init();
+
+        const turnPromise = app.runTurn("Do risky op");
+
+        let retries = 0;
+        while (!app.getState().approvalPrompt && retries < 20) {
+          await new Promise((r) => setTimeout(r, 20));
+          retries++;
+        }
+
+        expect(app.getState().approvalPrompt).not.toBeNull();
+
+        // User rejects by pressing 'n'
+        app.handleInput({
+          type: "key",
+          key: "char",
+          text: "n",
+          ctrl: false,
+          alt: false,
+          shift: false,
+          meta: false,
+          kind: "press",
+        });
+
+        await turnPromise;
+
+        // Tool was NOT executed
+        expect(executed).toBe(false);
+      } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
+      }
+    });
+
+    it("default tool registry has all canonical tools", () => {
+      const reg = createDefaultToolRegistry();
+      expect(reg.get("read_file")).toBeDefined();
+      expect(reg.get("read_many")).toBeDefined();
+      expect(reg.get("list_dir")).toBeDefined();
+      expect(reg.get("glob")).toBeDefined();
+      expect(reg.get("grep")).toBeDefined();
+      expect(reg.get("write_file")).toBeDefined();
+      expect(reg.get("edit_file")).toBeDefined();
+      expect(reg.get("apply_patch")).toBeDefined();
+      expect(reg.get("move_path")).toBeDefined();
+      expect(reg.get("delete_path")).toBeDefined();
+      expect(reg.get("shell")).toBeDefined();
+      expect(reg.get("batch")).toBeDefined();
+    });
+  });
+});

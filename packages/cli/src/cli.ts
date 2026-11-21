@@ -31,6 +31,28 @@ Flags:
 `;
 }
 
+const KNOWN_COMMANDS = new Set([
+  "auth",
+  "doctor",
+  "provider",
+  "run",
+  "resume",
+  "sessions",
+  "model",
+  "config",
+  "theme",
+  "skills",
+  "mcp",
+  "completion",
+  "audit",
+  "uninstall",
+  "update",
+  "acp",
+  "bench",
+  "version",
+  "help",
+]);
+
 /**
  * Main CLI execution router
  */
@@ -39,6 +61,10 @@ export async function runCli(
   io: CliIO = {},
 ): Promise<number> {
   const stdout = io.stdout ?? process.stdout;
+  const env = io.env ?? process.env;
+  const isTTY = Boolean(
+    env.RYLOW_TEST_TTY === "1" || (stdout as unknown as { isTTY?: boolean }).isTTY,
+  );
   const parsed = parseArgs(rawArgs);
 
   if (parsed.flags.version || parsed.command === "version") {
@@ -46,7 +72,20 @@ export async function runCli(
     return 0;
   }
 
-  if (parsed.flags.help || parsed.command === "help" || (!parsed.command && rawArgs.length === 0)) {
+  if (parsed.flags.help || parsed.command === "help") {
+    stdout.write(formatHelp());
+    return 0;
+  }
+
+  // Interactive TUI when no command is provided
+  if (!parsed.command && rawArgs.length === 0) {
+    if (isTTY) {
+      const { runInteractiveApp } = await import("./interactive/app.js");
+      return runInteractiveApp({
+        io: io as unknown as import("./interactive/types.js").InteractiveAppOptions["io"],
+        plain: parsed.flags.plain,
+      });
+    }
     stdout.write(formatHelp());
     return 0;
   }
@@ -61,6 +100,19 @@ export async function runCli(
 
   if (parsed.command === "provider") {
     return runProviderCommand(parsed, io);
+  }
+
+  // If command is not a known subcommand but TTY is active, treat as initial prompt: rylow "prompt"
+  if (parsed.command && !KNOWN_COMMANDS.has(parsed.command)) {
+    if (isTTY) {
+      const prompt = [parsed.command, ...parsed.positionals].join(" ");
+      const { runInteractiveApp } = await import("./interactive/app.js");
+      return runInteractiveApp({
+        prompt,
+        io: io as unknown as import("./interactive/types.js").InteractiveAppOptions["io"],
+        plain: parsed.flags.plain,
+      });
+    }
   }
 
   stdout.write(`Unknown command: ${parsed.command}\nRun 'rylow --help' for usage.\n`);
