@@ -44,3 +44,12 @@ ADR-lite log of architectural and technical decisions made during implementation
   - **Spike S4 (SQLite & FTS5):** Built-in `node:sqlite` `DatabaseSync` on Node 22.19+ and 24+ natively supports FTS5 without compiler flags. Contentless virtual tables (`session_events_fts` using `unicode61 remove_diacritics 2`) and external-content virtual tables with triggers (`memory_fts` over `memory_facts`) pass all unit tests. BM25 queries execute in sub-millisecond time.
   - **Spike S5 (Tree-Sitter WASM & Repo Map):** `web-tree-sitter@0.27.2` `Parser.init()` initializes WASM in **~7.3 ms** (budget ≤ 50 ms). Symbol extraction gracefully degrades to regex-based multi-language parsing (TS, JS, Python, Go, Rust, Java) when grammars are not yet cached or offline. Personalized PageRank (damping 0.85, 20 iterations) accurately concentrates rank on active seed files and imports.
 - **Consequences:** Zero native build toolchain required for SQLite or parsing. `index.sqlite` is fully supported using standard Node.js APIs, and repo-map generation runs with zero cold-start penalty.
+
+## DEC-0007: 2026-11-21 — Primary Sources and Fast-Changing Facts Re-Verification (M0-T14b)
+- **Context:** M0-T14b requires re-verifying primary sources, package versions, Node LTS lines, protocol SDKs, and maintenance status of reference projects. Full log recorded in `docs/REFERENCE_CHECK.md`.
+- **Verified Facts & Deltas:**
+  - Runtime dependencies (`zod@4.6.7`, `@modelcontextprotocol/client@2.4.0`, `web-tree-sitter@0.27.2`, `shiki@4.6.0`, `diff@9.0.0`, `picomatch@4.0.7`, `yaml@2.9.1`, `string-width@9.0.0`) are exactly aligned with `TECH_STACK_DECISION.md`.
+  - `@agentclientprotocol/sdk` is verified at 2.8.0 (minor patch from 2.7.0, backwards compatible).
+  - Node.js LTS lines: Node 22 (Maintenance LTS), Node 24 (Active LTS), Node 26 (Current LTS) all support `node:sqlite` FTS5.
+  - Claw Code (`ultraworkers/claw-code`) maintenance status verified as dormant/archived; confirmed not to rely on upstream updates.
+- **Consequences:** All dependencies and assumptions re-confirmed. Milestone 0 assumptions remain valid.

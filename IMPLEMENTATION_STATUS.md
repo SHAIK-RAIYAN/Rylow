@@ -1,9 +1,9 @@
 # Implementation Status — Rylow
 
 **Current Milestone:** M0 — Foundations & Spikes  
-**Active Task:** M0-T14b — Reference & fast-changing-fact re-check  
+**Active Task:** M0-T15 — M0 exit review  
 **Last Verified Test Run:** 2026-11-21 (`npm run lint; npm run check:deps; npm run typecheck; npm test` — 158/158 passed across 27 test files, 0 lint errors, 0 type errors)  
-**Next Task:** M0-T14b — Reference & fast-changing-fact re-check (`docs/REFERENCE_CHECK.md`, `DECISIONS.md`)  
+**Next Task:** M0-T15 — M0 exit review (`IMPLEMENTATION_STATUS.md`, `DECISIONS.md`, `KNOWN_ISSUES.md`)  
 
 ---
 
@@ -25,8 +25,8 @@
 | M0-T12 | Spike S1: TUI renderer comparison | L | done | M0-T10 | PiTuiRenderer selected (<15ms first frame, DEC 2026 sync output); Ink deleted |
 | M0-T13 | Spike S3: Sandbox runtime | M | done | M0-T01 | Seatbelt (macOS), Bwrap (Linux), None (Windows passthrough) |
 | M0-T14 | Spikes S4 + S5: SQLite FTS5 & tree-sitter | M | done | M0-T01 | node:sqlite FTS5 verified, tree-sitter WASM init ~7.3ms & repo-map PageRank |
-| M0-T14b | Reference & fact re-check | S | todo | None | Fast-changing facts check |
-| M0-T15 | M0 exit review | S | todo | All M0 | Milestone verification |
+| M0-T14b | Reference & fact re-check | S | done | None | Fast-changing facts and primary sources re-verified in docs/REFERENCE_CHECK.md |
+| M0-T15 | M0 exit review | S | in_progress | All M0 | Milestone verification |
 
 ---
 
@@ -46,5 +46,5 @@
 - [x] M0-T12: Spike S1: TUI renderer comparison
 - [x] M0-T13: Spike S3: Sandbox runtime
 - [x] M0-T14: Spikes S4 + S5: SQLite FTS5, tree-sitter
-- [ ] M0-T14b: Reference & fact re-check
+- [x] M0-T14b: Reference & fact re-check
 - [ ] M0-T15: M0 exit review
