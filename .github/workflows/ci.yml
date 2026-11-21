@@ -34,6 +34,9 @@ jobs:
       - name: Layer dependency check
         run: npm run check:deps
 
+      - name: Generate and verify settings JSON schema
+        run: npm run gen:schema
+
       - name: Typecheck (tsc -b)
         run: npm run typecheck
 

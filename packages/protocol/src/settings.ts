@@ -1,0 +1,252 @@
+import { z } from "zod";
+import { approvalModeSchema } from "./tools.js";
+
+export const ruleSchema = z.object({
+  effect: z.enum(["allow", "ask", "deny"]),
+  tool: z.string().min(1),
+  pattern: z.string().optional(),
+  path: z.string().optional(),
+  domain: z.string().optional(),
+  scope: z.enum(["user", "project", "local", "session", "managed"]).optional(),
+});
+export type PermissionRule = z.infer<typeof ruleSchema>;
+
+export const effortLevelSchema = z.enum(["minimal", "low", "medium", "high", "xhigh", "max"]);
+export type EffortLevel = z.infer<typeof effortLevelSchema>;
+
+export const settingsSchema = z.object({
+  $schema: z.string().optional(),
+  settingsVersion: z.number().int().min(1).default(1),
+
+  // Model roles
+  model: z
+    .object({
+      main: z.string().default("openai/gpt-4o"),
+      plan: z.string().optional(),
+      subagent: z.string().optional(),
+      review: z.string().optional(),
+      summarize: z.string().optional(),
+      title: z.string().optional(),
+    })
+    .default({ main: "openai/gpt-4o" }),
+
+  effort: effortLevelSchema.default("high"),
+
+  // Permissions & Policy
+  permissions: z
+    .object({
+      mode: approvalModeSchema.default("auto-edit"),
+      allowYolo: z.boolean().default(false),
+      additionalDirectories: z.array(z.string()).default([]),
+      protectInstructions: z.boolean().default(true),
+      rules: z.array(ruleSchema).default([]),
+    })
+    .default({
+      mode: "auto-edit",
+      allowYolo: false,
+      additionalDirectories: [],
+      protectInstructions: true,
+      rules: [],
+    }),
+
+  // Sandbox
+  sandbox: z
+    .object({
+      mode: z.enum(["auto", "off", "srt", "docker"]).default("auto"),
+      network: z.enum(["off", "allowlist", "on"]).default("allowlist"),
+    })
+    .default({ mode: "auto", network: "allowlist" }),
+
+  // Shell
+  shell: z
+    .object({
+      windowsShell: z.enum(["pwsh", "powershell", "cmd", "gitbash"]).default("pwsh"),
+      maxOutputBytes: z.number().int().positive().default(30000),
+      envAllowlist: z.array(z.string()).default([]),
+    })
+    .default({ windowsShell: "pwsh", maxOutputBytes: 30000, envAllowlist: [] }),
+
+  // Tools
+  tools: z
+    .object({
+      maxOutputTokens: z.number().int().positive().default(8000),
+      maxOutputBytes: z.number().int().positive().default(30000),
+    })
+    .default({ maxOutputTokens: 8000, maxOutputBytes: 30000 }),
+
+  // Context & Compaction
+  context: z
+    .object({
+      maxTokens: z.number().int().positive().nullable().default(200000),
+      compactAt: z.number().min(0.1).max(0.95).default(0.8),
+    })
+    .default({ maxTokens: 200000, compactAt: 0.8 }),
+
+  // Checkpoints
+  checkpoints: z
+    .object({
+      maxSizeMB: z.number().int().positive().default(500),
+      maxFileMB: z.number().int().positive().default(50),
+      retentionDays: z.number().int().positive().default(14),
+    })
+    .default({ maxSizeMB: 500, maxFileMB: 50, retentionDays: 14 }),
+
+  // Memory
+  memory: z
+    .object({
+      autoAccept: z.boolean().default(false),
+    })
+    .default({ autoAccept: false }),
+
+  // Agents & Orchestration
+  agents: z
+    .object({
+      enabled: z.boolean().default(true),
+      maxConcurrent: z.number().int().min(1).max(6).default(3),
+      maxDepth: z.number().int().min(1).max(2).default(1),
+      maxPerTask: z.number().int().min(1).max(12).default(6),
+      asyncDelegate: z.boolean().default(true),
+      keepWorktrees: z.boolean().default(false),
+    })
+    .default({
+      enabled: true,
+      maxConcurrent: 3,
+      maxDepth: 1,
+      maxPerTask: 6,
+      asyncDelegate: true,
+      keepWorktrees: false,
+    }),
+
+  // Budgets
+  budget: z
+    .object({
+      maxCostUsd: z.number().positive().nullable().default(null),
+      maxTurns: z.number().int().positive().default(100),
+      subagentShare: z.number().min(0.1).max(0.9).default(0.5),
+      hostedApisEnabled: z.boolean().default(true),
+    })
+    .default({
+      maxCostUsd: null,
+      maxTurns: 100,
+      subagentShare: 0.5,
+      hostedApisEnabled: true,
+    }),
+
+  // Routing
+  routing: z
+    .object({
+      mode: z.enum(["off", "suggest", "auto"]).default("suggest"),
+    })
+    .default({ mode: "suggest" }),
+
+  // Terminal UI
+  ui: z
+    .object({
+      theme: z.string().default("dark"),
+      maxFps: z.number().int().min(10).max(60).default(30),
+      paintBackground: z.boolean().default(false),
+      terminalBackground: z.enum(["off", "set", "force"]).default("off"),
+      hyperlinks: z.enum(["auto", "on", "off"]).default("auto"),
+      screenReader: z.enum(["auto", "on", "off"]).default("auto"),
+    })
+    .default({
+      theme: "dark",
+      maxFps: 30,
+      paintBackground: false,
+      terminalBackground: "off",
+      hyperlinks: "auto",
+      screenReader: "auto",
+    }),
+
+  // Privacy & Telemetry
+  privacy: z
+    .object({
+      acknowledged: z.record(z.string(), z.unknown()).default({}),
+    })
+    .default({ acknowledged: {} }),
+
+  telemetry: z
+    .object({
+      enabled: z.literal(false).default(false),
+    })
+    .default({ enabled: false }),
+});
+
+export type Settings = z.infer<typeof settingsSchema>;
+
+export const DEFAULT_SETTINGS: Settings = settingsSchema.parse({});
+
+// Migration framework
+export type MigrationFn = (raw: Record<string, unknown>) => Record<string, unknown>;
+
+export const MIGRATIONS: Record<number, MigrationFn> = {
+  1: (raw) => {
+    // Migration from v0 to v1
+    const result = { ...raw };
+    if (
+      !result.settingsVersion ||
+      typeof result.settingsVersion !== "number" ||
+      result.settingsVersion < 1
+    ) {
+      result.settingsVersion = 1;
+    }
+    // Handle any legacy model.roles nesting if present
+    if (
+      result.model &&
+      typeof result.model === "object" &&
+      "roles" in (result.model as Record<string, unknown>)
+    ) {
+      const legacyRoles = (result.model as Record<string, unknown>).roles as Record<
+        string,
+        unknown
+      >;
+      delete (result.model as Record<string, unknown>).roles;
+      Object.assign(result.model, legacyRoles);
+    }
+    return result;
+  },
+};
+
+export const CURRENT_SETTINGS_VERSION = 1;
+
+/**
+ * Migrates a raw settings object up to the current settingsVersion and validates against schema
+ */
+export function migrateAndValidateSettings(rawInput: unknown): Settings {
+  if (!rawInput || typeof rawInput !== "object") {
+    return settingsSchema.parse({});
+  }
+
+  let current = { ...(rawInput as Record<string, unknown>) };
+  let version = typeof current.settingsVersion === "number" ? current.settingsVersion : 0;
+
+  while (version < CURRENT_SETTINGS_VERSION) {
+    const nextVersion = version + 1;
+    const migration = MIGRATIONS[nextVersion];
+    if (migration) {
+      current = migration(current);
+      version = nextVersion;
+    } else {
+      break;
+    }
+  }
+
+  current.settingsVersion = CURRENT_SETTINGS_VERSION;
+  return settingsSchema.parse(current);
+}
+
+export function getSettingsJsonSchema(): Record<string, unknown> {
+  if (
+    typeof (z as unknown as { toJSONSchema?: (s: unknown) => Record<string, unknown> })
+      .toJSONSchema === "function"
+  ) {
+    return (z as unknown as { toJSONSchema: (s: unknown) => Record<string, unknown> }).toJSONSchema(
+      settingsSchema,
+    );
+  }
+  return {
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    title: "RylowSettings",
+    type: "object",
+  };
+}

@@ -15,7 +15,8 @@
     "format": "biome format --write .",
     "test": "vitest run",
     "test:golden": "vitest run -t golden",
-    "check:deps": "node scripts/check-deps.mjs --run"
+    "check:deps": "node scripts/check-deps.mjs --run",
+    "gen:schema": "npm run typecheck && node scripts/gen-schema.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.8",

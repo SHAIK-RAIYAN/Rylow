@@ -1,0 +1,568 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "settingsVersion": {
+      "default": 1,
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "model": {
+      "default": {
+        "main": "openai/gpt-4o"
+      },
+      "type": "object",
+      "properties": {
+        "main": {
+          "default": "openai/gpt-4o",
+          "type": "string"
+        },
+        "plan": {
+          "type": "string"
+        },
+        "subagent": {
+          "type": "string"
+        },
+        "review": {
+          "type": "string"
+        },
+        "summarize": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "main"
+      ],
+      "additionalProperties": false
+    },
+    "effort": {
+      "default": "high",
+      "type": "string",
+      "enum": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    "permissions": {
+      "default": {
+        "mode": "auto-edit",
+        "allowYolo": false,
+        "additionalDirectories": [],
+        "protectInstructions": true,
+        "rules": []
+      },
+      "type": "object",
+      "properties": {
+        "mode": {
+          "default": "auto-edit",
+          "type": "string",
+          "enum": [
+            "plan",
+            "ask",
+            "auto-edit",
+            "auto",
+            "yolo"
+          ]
+        },
+        "allowYolo": {
+          "default": false,
+          "type": "boolean"
+        },
+        "additionalDirectories": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "protectInstructions": {
+          "default": true,
+          "type": "boolean"
+        },
+        "rules": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "effect": {
+                "type": "string",
+                "enum": [
+                  "allow",
+                  "ask",
+                  "deny"
+                ]
+              },
+              "tool": {
+                "type": "string",
+                "minLength": 1
+              },
+              "pattern": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "domain": {
+                "type": "string"
+              },
+              "scope": {
+                "type": "string",
+                "enum": [
+                  "user",
+                  "project",
+                  "local",
+                  "session",
+                  "managed"
+                ]
+              }
+            },
+            "required": [
+              "effect",
+              "tool"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "mode",
+        "allowYolo",
+        "additionalDirectories",
+        "protectInstructions",
+        "rules"
+      ],
+      "additionalProperties": false
+    },
+    "sandbox": {
+      "default": {
+        "mode": "auto",
+        "network": "allowlist"
+      },
+      "type": "object",
+      "properties": {
+        "mode": {
+          "default": "auto",
+          "type": "string",
+          "enum": [
+            "auto",
+            "off",
+            "srt",
+            "docker"
+          ]
+        },
+        "network": {
+          "default": "allowlist",
+          "type": "string",
+          "enum": [
+            "off",
+            "allowlist",
+            "on"
+          ]
+        }
+      },
+      "required": [
+        "mode",
+        "network"
+      ],
+      "additionalProperties": false
+    },
+    "shell": {
+      "default": {
+        "windowsShell": "pwsh",
+        "maxOutputBytes": 30000,
+        "envAllowlist": []
+      },
+      "type": "object",
+      "properties": {
+        "windowsShell": {
+          "default": "pwsh",
+          "type": "string",
+          "enum": [
+            "pwsh",
+            "powershell",
+            "cmd",
+            "gitbash"
+          ]
+        },
+        "maxOutputBytes": {
+          "default": 30000,
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "envAllowlist": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "windowsShell",
+        "maxOutputBytes",
+        "envAllowlist"
+      ],
+      "additionalProperties": false
+    },
+    "tools": {
+      "default": {
+        "maxOutputTokens": 8000,
+        "maxOutputBytes": 30000
+      },
+      "type": "object",
+      "properties": {
+        "maxOutputTokens": {
+          "default": 8000,
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "maxOutputBytes": {
+          "default": 30000,
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "maxOutputTokens",
+        "maxOutputBytes"
+      ],
+      "additionalProperties": false
+    },
+    "context": {
+      "default": {
+        "maxTokens": 200000,
+        "compactAt": 0.8
+      },
+      "type": "object",
+      "properties": {
+        "maxTokens": {
+          "default": 200000,
+          "anyOf": [
+            {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "compactAt": {
+          "default": 0.8,
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 0.95
+        }
+      },
+      "required": [
+        "maxTokens",
+        "compactAt"
+      ],
+      "additionalProperties": false
+    },
+    "checkpoints": {
+      "default": {
+        "maxSizeMB": 500,
+        "maxFileMB": 50,
+        "retentionDays": 14
+      },
+      "type": "object",
+      "properties": {
+        "maxSizeMB": {
+          "default": 500,
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "maxFileMB": {
+          "default": 50,
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "retentionDays": {
+          "default": 14,
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "maxSizeMB",
+        "maxFileMB",
+        "retentionDays"
+      ],
+      "additionalProperties": false
+    },
+    "memory": {
+      "default": {
+        "autoAccept": false
+      },
+      "type": "object",
+      "properties": {
+        "autoAccept": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "autoAccept"
+      ],
+      "additionalProperties": false
+    },
+    "agents": {
+      "default": {
+        "enabled": true,
+        "maxConcurrent": 3,
+        "maxDepth": 1,
+        "maxPerTask": 6,
+        "asyncDelegate": true,
+        "keepWorktrees": false
+      },
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "maxConcurrent": {
+          "default": 3,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 6
+        },
+        "maxDepth": {
+          "default": 1,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2
+        },
+        "maxPerTask": {
+          "default": 6,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 12
+        },
+        "asyncDelegate": {
+          "default": true,
+          "type": "boolean"
+        },
+        "keepWorktrees": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled",
+        "maxConcurrent",
+        "maxDepth",
+        "maxPerTask",
+        "asyncDelegate",
+        "keepWorktrees"
+      ],
+      "additionalProperties": false
+    },
+    "budget": {
+      "default": {
+        "maxCostUsd": null,
+        "maxTurns": 100,
+        "subagentShare": 0.5,
+        "hostedApisEnabled": true
+      },
+      "type": "object",
+      "properties": {
+        "maxCostUsd": {
+          "default": null,
+          "anyOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "maxTurns": {
+          "default": 100,
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "subagentShare": {
+          "default": 0.5,
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 0.9
+        },
+        "hostedApisEnabled": {
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "maxCostUsd",
+        "maxTurns",
+        "subagentShare",
+        "hostedApisEnabled"
+      ],
+      "additionalProperties": false
+    },
+    "routing": {
+      "default": {
+        "mode": "suggest"
+      },
+      "type": "object",
+      "properties": {
+        "mode": {
+          "default": "suggest",
+          "type": "string",
+          "enum": [
+            "off",
+            "suggest",
+            "auto"
+          ]
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "additionalProperties": false
+    },
+    "ui": {
+      "default": {
+        "theme": "dark",
+        "maxFps": 30,
+        "paintBackground": false,
+        "terminalBackground": "off",
+        "hyperlinks": "auto",
+        "screenReader": "auto"
+      },
+      "type": "object",
+      "properties": {
+        "theme": {
+          "default": "dark",
+          "type": "string"
+        },
+        "maxFps": {
+          "default": 30,
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 60
+        },
+        "paintBackground": {
+          "default": false,
+          "type": "boolean"
+        },
+        "terminalBackground": {
+          "default": "off",
+          "type": "string",
+          "enum": [
+            "off",
+            "set",
+            "force"
+          ]
+        },
+        "hyperlinks": {
+          "default": "auto",
+          "type": "string",
+          "enum": [
+            "auto",
+            "on",
+            "off"
+          ]
+        },
+        "screenReader": {
+          "default": "auto",
+          "type": "string",
+          "enum": [
+            "auto",
+            "on",
+            "off"
+          ]
+        }
+      },
+      "required": [
+        "theme",
+        "maxFps",
+        "paintBackground",
+        "terminalBackground",
+        "hyperlinks",
+        "screenReader"
+      ],
+      "additionalProperties": false
+    },
+    "privacy": {
+      "default": {
+        "acknowledged": {}
+      },
+      "type": "object",
+      "properties": {
+        "acknowledged": {
+          "default": {},
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "acknowledged"
+      ],
+      "additionalProperties": false
+    },
+    "telemetry": {
+      "default": {
+        "enabled": false
+      },
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "type": "boolean",
+          "const": false
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "settingsVersion",
+    "model",
+    "effort",
+    "permissions",
+    "sandbox",
+    "shell",
+    "tools",
+    "context",
+    "checkpoints",
+    "memory",
+    "agents",
+    "budget",
+    "routing",
+    "ui",
+    "privacy",
+    "telemetry"
+  ],
+  "additionalProperties": false
+}
