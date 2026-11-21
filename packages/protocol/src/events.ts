@@ -1,0 +1,513 @@
+import { z } from "zod";
+import { rylowErrorDataSchema } from "./errors.js";
+import { agentIdSchema, eventIdSchema, sessionIdSchema } from "./ids.js";
+import { contentBlockSchema, toolResultContentBlockSchema } from "./messages.js";
+
+export const riskLevelSchema = z.enum(["R0", "R1", "R2", "R3"]);
+export type RiskLevel = z.infer<typeof riskLevelSchema>;
+
+// Shared event envelope base
+const eventEnvelopeBase = {
+  v: z.literal(1),
+  id: eventIdSchema,
+  ts: z.string().datetime(),
+  session: sessionIdSchema,
+  agent: agentIdSchema,
+  parent: eventIdSchema.optional(),
+};
+
+// 1. Session events
+export const sessionStartedEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("session.started"),
+  data: z.object({
+    projectId: z.string(),
+    cwd: z.string(),
+    model: z.string(),
+    mode: z.string(),
+  }),
+});
+
+export const sessionResumedEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("session.resumed"),
+  data: z.object({
+    projectId: z.string(),
+    resumedFromEventId: eventIdSchema,
+  }),
+});
+
+export const sessionEndedEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("session.ended"),
+  data: z.object({
+    reason: z.enum(["user_exit", "done", "cancelled", "error", "budget_exceeded"]),
+  }),
+});
+
+// 2. Turn events
+export const turnStartedEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("turn.started"),
+  data: z.object({
+    turnId: z.string(),
+    userMessage: z.string().optional(),
+  }),
+});
+
+export const turnCompletedEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("turn.completed"),
+  data: z.object({
+    turnId: z.string(),
+    status: z.enum(["success", "error", "cancelled", "interrupted"]),
+  }),
+});
+
+// 3. Messages & reasoning
+export const userMessageEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("user.message"),
+  data: z.object({
+    text: z.string(),
+  }),
+});
+
+export const assistantDeltaEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("assistant.delta"),
+  data: z.object({
+    textDelta: z.string(),
+  }),
+});
+
+export const assistantMessageEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("assistant.message"),
+  data: z.object({
+    content: z.array(contentBlockSchema),
+  }),
+});
+
+export const reasoningDeltaEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("reasoning.delta"),
+  data: z.object({
+    reasoningDelta: z.string(),
+  }),
+});
+
+export const reasoningMessageEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("reasoning.message"),
+  data: z.object({
+    text: z.string().optional(),
+    opaque: z.string().optional(),
+    signature: z.string().optional(),
+    provider: z.string().optional(),
+    model: z.string().optional(),
+  }),
+});
+
+// 4. Tool calls & approvals
+export const toolProposedEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("tool.proposed"),
+  data: z.object({
+    callId: z.string(),
+    name: z.string(),
+    args: z.record(z.string(), z.unknown()),
+    risk: riskLevelSchema,
+  }),
+});
+
+export const toolApprovalRequestedEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("tool.approval.requested"),
+  data: z.object({
+    callId: z.string(),
+    name: z.string(),
+    args: z.record(z.string(), z.unknown()),
+    risk: riskLevelSchema,
+    explanation: z.string().optional(),
+    promptOptions: z.array(z.string()),
+  }),
+});
+
+export const toolApprovalResolvedEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("tool.approval.resolved"),
+  data: z.object({
+    callId: z.string(),
+    decision: z.enum(["approve_once", "approve_session", "approve_always", "deny", "edit"]),
+    editedArgs: z.record(z.string(), z.unknown()).optional(),
+    reason: z.string().optional(),
+  }),
+});
+
+export const toolStartedEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("tool.started"),
+  data: z.object({
+    callId: z.string(),
+    name: z.string(),
+    args: z.record(z.string(), z.unknown()),
+  }),
+});
+
+export const toolOutputDeltaEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("tool.output.delta"),
+  data: z.object({
+    callId: z.string(),
+    outputDelta: z.string(),
+    stream: z.enum(["stdout", "stderr"]),
+  }),
+});
+
+export const toolCompletedEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("tool.completed"),
+  data: z.object({
+    callId: z.string(),
+    name: z.string(),
+    content: z.union([z.string(), z.array(toolResultContentBlockSchema)]),
+    ok: z.boolean(),
+    artifactId: z.string().optional(),
+  }),
+});
+
+export const toolFailedEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("tool.failed"),
+  data: z.object({
+    callId: z.string(),
+    name: z.string(),
+    error: z.string(),
+    code: z.string().optional(),
+  }),
+});
+
+export const toolCancelledEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("tool.cancelled"),
+  data: z.object({
+    callId: z.string(),
+    name: z.string(),
+    partialOutput: z.string().optional(),
+  }),
+});
+
+// 5. Plan & Task ledger
+export const planUpdatedEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("plan.updated"),
+  data: z.object({
+    plan: z.string(),
+    version: z.number(),
+  }),
+});
+
+export const taskUpdatedEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("task.updated"),
+  data: z.object({
+    taskId: z.string(),
+    title: z.string(),
+    status: z.enum(["pending", "in_progress", "done", "blocked", "dropped"]),
+    evidence: z.array(z.string()).optional(),
+  }),
+});
+
+// 6. Context & Compaction
+export const contextManifestEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("context.manifest"),
+  data: z.object({
+    effectiveTokens: z.number(),
+    maxBudget: z.number(),
+    slices: z.array(
+      z.object({
+        name: z.string(),
+        tokens: z.number(),
+        cacheable: z.boolean(),
+      }),
+    ),
+  }),
+});
+
+export const contextCompactedEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("context.compacted"),
+  data: z.object({
+    tier: z.enum(["T0", "T1", "T2"]),
+    beforeTokens: z.number(),
+    afterTokens: z.number(),
+    summaryArtifactId: z.string().optional(),
+  }),
+});
+
+export const contextRecalledEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("context.recalled"),
+  data: z.object({
+    query: z.string(),
+    resultsCount: z.number(),
+    eventIds: z.array(eventIdSchema),
+  }),
+});
+
+// 7. Checkpoints
+export const checkpointCreatedEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("checkpoint.created"),
+  data: z.object({
+    checkpointId: z.string(),
+    gitCommitSha: z.string(),
+    description: z.string().optional(),
+  }),
+});
+
+export const checkpointRestoredEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("checkpoint.restored"),
+  data: z.object({
+    checkpointId: z.string(),
+    gitCommitSha: z.string(),
+  }),
+});
+
+// 8. Agents & Subagents
+export const agentSpawnedEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("agent.spawned"),
+  data: z.object({
+    agentId: z.string(),
+    role: z.string(),
+    task: z.string(),
+    mode: z.enum(["read", "write"]),
+  }),
+});
+
+export const agentProgressEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("agent.progress"),
+  data: z.object({
+    agentId: z.string(),
+    message: z.string(),
+    percent: z.number().optional(),
+  }),
+});
+
+export const agentCompletedEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("agent.completed"),
+  data: z.object({
+    agentId: z.string(),
+    status: z.enum(["success", "failure"]),
+    summary: z.string(),
+  }),
+});
+
+export const agentFailedEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("agent.failed"),
+  data: z.object({
+    agentId: z.string(),
+    error: z.string(),
+  }),
+});
+
+export const agentCancelledEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("agent.cancelled"),
+  data: z.object({
+    agentId: z.string(),
+    reason: z.string().optional(),
+  }),
+});
+
+// 9. Model switching & Fallback
+export const modelSwitchedEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("model.switched"),
+  data: z.object({
+    previousModel: z.string(),
+    newModel: z.string(),
+    role: z.string().optional(),
+  }),
+});
+
+export const providerFallbackEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("provider.fallback"),
+  data: z.object({
+    fromProvider: z.string(),
+    toProvider: z.string(),
+    reason: z.string(),
+  }),
+});
+
+// 10. Usage & Budgets
+export const usageRecordedEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("usage.recorded"),
+  data: z.object({
+    inputTokens: z.number(),
+    outputTokens: z.number(),
+    cachedInputTokens: z.number().optional(),
+    costUsd: z.number().optional(),
+  }),
+});
+
+export const budgetWarningEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("budget.warning"),
+  data: z.object({
+    metric: z.enum(["tokens", "cost", "turns", "wallclock"]),
+    used: z.number(),
+    limit: z.number(),
+    percent: z.number(),
+  }),
+});
+
+export const budgetExceededEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("budget.exceeded"),
+  data: z.object({
+    metric: z.enum(["tokens", "cost", "turns", "wallclock"]),
+    used: z.number(),
+    limit: z.number(),
+  }),
+});
+
+// 11. Errors
+export const errorRaisedEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("error.raised"),
+  data: z.object({
+    error: rylowErrorDataSchema,
+  }),
+});
+
+// 12. Project Memory
+export const memoryProposedEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("memory.proposed"),
+  data: z.object({
+    scope: z.enum(["session", "project"]),
+    kind: z.string(),
+    text: z.string(),
+  }),
+});
+
+export const memoryAcceptedEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("memory.accepted"),
+  data: z.object({
+    memoryId: z.string(),
+    scope: z.enum(["session", "project"]),
+    text: z.string(),
+  }),
+});
+
+// 13. Hooks
+export const hookStartedEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("hook.started"),
+  data: z.object({
+    hook: z.string(),
+    command: z.string(),
+  }),
+});
+
+export const hookCompletedEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("hook.completed"),
+  data: z.object({
+    hook: z.string(),
+    exitCode: z.number(),
+    durationMs: z.number(),
+  }),
+});
+
+// 14. Headless run.result (final NDJSON line)
+export const runResultEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("run.result"),
+  data: z.object({
+    status: z.enum(["success", "error", "needs_input", "blocked", "budget_exceeded", "cancelled"]),
+    exitCode: z.number(),
+    summary: z.string().optional(),
+    totalUsage: z.record(z.string(), z.number()).optional(),
+  }),
+});
+
+// Union of all events
+export const rylowEventSchema = z.discriminatedUnion("type", [
+  sessionStartedEventSchema,
+  sessionResumedEventSchema,
+  sessionEndedEventSchema,
+  turnStartedEventSchema,
+  turnCompletedEventSchema,
+  userMessageEventSchema,
+  assistantDeltaEventSchema,
+  assistantMessageEventSchema,
+  reasoningDeltaEventSchema,
+  reasoningMessageEventSchema,
+  toolProposedEventSchema,
+  toolApprovalRequestedEventSchema,
+  toolApprovalResolvedEventSchema,
+  toolStartedEventSchema,
+  toolOutputDeltaEventSchema,
+  toolCompletedEventSchema,
+  toolFailedEventSchema,
+  toolCancelledEventSchema,
+  planUpdatedEventSchema,
+  taskUpdatedEventSchema,
+  contextManifestEventSchema,
+  contextCompactedEventSchema,
+  contextRecalledEventSchema,
+  checkpointCreatedEventSchema,
+  checkpointRestoredEventSchema,
+  agentSpawnedEventSchema,
+  agentProgressEventSchema,
+  agentCompletedEventSchema,
+  agentFailedEventSchema,
+  agentCancelledEventSchema,
+  modelSwitchedEventSchema,
+  providerFallbackEventSchema,
+  usageRecordedEventSchema,
+  budgetWarningEventSchema,
+  budgetExceededEventSchema,
+  errorRaisedEventSchema,
+  memoryProposedEventSchema,
+  memoryAcceptedEventSchema,
+  hookStartedEventSchema,
+  hookCompletedEventSchema,
+  runResultEventSchema,
+]);
+
+export type RylowEvent = z.infer<typeof rylowEventSchema>;
+export type EventType = RylowEvent["type"];
+
+/**
+ * Returns JSON Schema for all event types (for NDJSON consumers)
+ */
+export function getEventJsonSchema(): Record<string, unknown> {
+  // In Zod 4, z.toJSONSchema is the standard method
+  if (
+    typeof (z as unknown as { toJSONSchema?: (s: unknown) => Record<string, unknown> })
+      .toJSONSchema === "function"
+  ) {
+    return (z as unknown as { toJSONSchema: (s: unknown) => Record<string, unknown> }).toJSONSchema(
+      rylowEventSchema,
+    );
+  }
+  // Fallback descriptor
+  return {
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    title: "RylowEvent",
+    type: "object",
+  };
+}

@@ -1,9 +1,9 @@
 # Implementation Status — Rylow
 
 **Current Milestone:** M0 — Foundations & Spikes  
-**Active Task:** M0-T04 — Protocol: IDs, errors, content blocks  
-**Last Verified Test Run:** 2026-11-21 (`npm run lint; npm run check:deps; npm run typecheck; npm test` — 34/34 passed across 15 test files, 0 lint errors, 0 type errors)  
-**Next Task:** M0-T05 — Protocol: Event envelope + all event types (`packages/protocol/src/events.ts`)  
+**Active Task:** M0-T05 — Protocol: Event envelope + all event types  
+**Last Verified Test Run:** 2026-11-21 (`npm run lint; npm run check:deps; npm run typecheck; npm test` — 76/76 passed across 16 test files, 0 lint errors, 0 type errors)  
+**Next Task:** M0-T06 — Protocol: Tool contract + risk levels (`packages/protocol/src/tools.ts`)  
 
 ---
 
@@ -15,7 +15,7 @@
 | M0-T02 | CI workflow | S | done | M0-T01 | GitHub Actions 9-cell matrix (Ubuntu, macOS, Windows x Node 22, 24, 26) + Bun |
 | M0-T03 | Dependency-direction check | S | done | M0-T01 | Layering check script (scripts/check-deps.mjs) & tests |
 | M0-T04 | Protocol: IDs, errors, content blocks | M | done | M0-T01 | @rylow/protocol base types (ids, errors, messages) with 100% test coverage |
-| M0-T05 | Protocol: Event envelope + event types | M | todo | M0-T04 | CANONICAL_SPEC §8 events |
+| M0-T05 | Protocol: Event envelope + event types | M | done | M0-T04 | All CANONICAL_SPEC §8 event schemas, union, and JSON schema export for NDJSON |
 | M0-T06 | Protocol: Tool contract + risk levels | S | todo | M0-T04 | Tool schemas & R0-R3 |
 | M0-T07 | Protocol: Settings schema skeleton | M | todo | M0-T04 | Settings zod schema + migrations |
 | M0-T08 | Testkit: Clock, IDs, fixture builder | M | todo | M0-T04 | Synthetic test harness & ts-small |
@@ -36,7 +36,7 @@
 - [x] M0-T02: CI workflow
 - [x] M0-T03: Dependency-direction check
 - [x] M0-T04: Protocol: IDs, errors, content blocks
-- [ ] M0-T05: Protocol: Event envelope + all event types
+- [x] M0-T05: Protocol: Event envelope + all event types
 - [ ] M0-T06: Protocol: Tool contract + risk levels
 - [ ] M0-T07: Protocol: Settings schema skeleton
 - [ ] M0-T08: Testkit: Clock, IDs, fixture builder
