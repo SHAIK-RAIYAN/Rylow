@@ -36,6 +36,7 @@ export interface RunInput {
   mode?: ApprovalMode | undefined;
   maxTurns?: number | undefined;
   systemPrompt?: string | undefined;
+  stop?: string[] | undefined;
   signal?: AbortSignal | undefined;
   sandbox?: SandboxContext | undefined;
   rules?: PolicyRule[] | undefined;
@@ -43,6 +44,16 @@ export interface RunInput {
     | {
         verifyOnFinish?: boolean | undefined;
         maxFixAttempts?: number | undefined;
+      }
+    | undefined;
+  routing?:
+    | {
+        fallback?: string[] | undefined;
+        allowedProviders?: string[] | undefined;
+        maxRetries?: number | undefined;
+        retryBaseMs?: number | undefined;
+        retryCapMs?: number | undefined;
+        allowCrossProviderFallback?: boolean | undefined;
       }
     | undefined;
   onEvent?: ((event: RylowEvent) => void) | undefined;
@@ -59,6 +70,7 @@ export interface RunOutcome {
 
 export interface RunnerDeps {
   modelClient: ModelClient;
+  getModelClient?: ((modelId: string) => ModelClient) | undefined;
   toolRegistry: ToolRegistry;
   sessionStore?: SessionStore | undefined;
   checkpointManager?: CheckpointManager | undefined;

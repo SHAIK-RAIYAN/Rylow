@@ -82,12 +82,12 @@
 | M2-T10 | Model switch mid-session | M | done | None | Scenario 9, reasoning drop note, tool-pair integrity, convertHistory, model.switched |
 | M2-T11 | SandboxProvider + srt adapters + auto mode unlock | L | done | M1-T07 | S3 tests promoted to CI, SEC-SB-001–007, auto mode unlock, failClosed, doctor sandbox probe |
 | M2-T12 | Project memory + AGENTS.md chain + /memory + /init | M | done | None | Memory precedence, approval for untrusted memory, secret rejection, /memory and /init slash commands |
-| M2-T13 | Error taxonomy wiring + fallback chain + 400-repair | M | todo | None | Scenario 10, error repair |
+| M2-T13 | Error taxonomy wiring + fallback chain + 400-repair | M | done | None | Scenario 10 passing, error classification, backoff retry, 400 parameter auto-repair, allowed provider fallback |
 
 ---
 
 ## Milestone Summary
 - **Milestone 0 (Foundation & Architecture):** 15/15 tasks complete (100%).
 - **Milestone 1 (Vertical Slices & Core CLI):** 24/24 tasks complete (100%).
-- **Milestone 2 (Reliable Harness & Context):** 12/13 tasks complete (92%).
-- **All 556 offline tests passing cleanly across 77 test files with zero lint and zero typecheck errors.**
+- **Milestone 2 (Reliable Harness & Context):** 13/13 core tasks complete (100%).
+- **All 580 offline tests passing cleanly across 79 test files with zero lint and zero typecheck errors.**

@@ -76,6 +76,10 @@ export interface NormalizedRequest {
     | { type: "json_schema"; schema: Record<string, unknown>; name: string }
     | undefined;
   temperature?: number | undefined;
+  topP?: number | undefined;
+  presencePenalty?: number | undefined;
+  frequencyPenalty?: number | undefined;
+  stop?: string[] | undefined;
   metadata: RequestMetadata;
   providerOptions?: Record<string, unknown> | undefined;
 }

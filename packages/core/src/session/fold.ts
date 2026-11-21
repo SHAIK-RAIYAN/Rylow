@@ -302,6 +302,13 @@ export function applyEvent(state: SessionState, event: RylowEvent): void {
       break;
     }
 
+    case "provider.fallback": {
+      if (event.data.toModel) {
+        state.model.main = event.data.toModel;
+      }
+      break;
+    }
+
     case "usage.recorded": {
       state.usage.inputTokens += event.data.inputTokens;
       state.usage.outputTokens += event.data.outputTokens;

@@ -1,4 +1,10 @@
-import { convertHistory, type ModelInfo, type NormalizedRequest } from "@rylow/ai";
+import {
+  classifyProviderError,
+  convertHistory,
+  type ModelInfo,
+  type NormalizedRequest,
+  streamWithRetryAndFallback,
+} from "@rylow/ai";
 import {
   type ContentBlock,
   ErrorCode,
@@ -143,6 +149,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
       messages: historyConversion.messages,
       tools: toolSpecs,
       toolChoice: toolSpecs.length > 0 ? "auto" : "none",
+      stop: input.stop,
       maxOutputTokens: 4096,
       metadata: {
         sessionId,
@@ -155,7 +162,59 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
     let _stopReason = "end_turn";
 
     try {
-      const stream = deps.modelClient.stream(normalizedReq, input.signal);
+      const routingConfig = input.routing ?? {
+        maxRetries: 5,
+        retryBaseMs: 500,
+        retryCapMs: 30000,
+      };
+
+      const stream = streamWithRetryAndFallback({
+        modelClient: deps.modelClient,
+        getModelClient: deps.getModelClient,
+        request: normalizedReq,
+        signal: input.signal,
+        routing: routingConfig,
+        onFallback: async (fromProvider, toProvider, _fromModel, toModel, reason) => {
+          const fallbackEvt: RylowEvent = {
+            v: 1,
+            id: generateEventId(),
+            ts: new Date().toISOString(),
+            session: sessionId,
+            agent: "main",
+            type: "provider.fallback",
+            data: {
+              fromProvider,
+              toProvider,
+              fromModel: _fromModel,
+              toModel,
+              reason,
+            },
+          };
+          await emit(fallbackEvt);
+        },
+        onQuirk: async (param, note) => {
+          const quirkEvt: RylowEvent = {
+            v: 1,
+            id: generateEventId(),
+            ts: new Date().toISOString(),
+            session: sessionId,
+            agent: "main",
+            type: "error.raised",
+            data: {
+              error: {
+                code: ErrorCode.PROVIDER_REQUEST_PARAM,
+                class: "provider",
+                userMessage: `Provider quirk repaired: ${note}`,
+                detail: `Stripped parameter: ${param}`,
+                retryable: false,
+                audience: "user",
+              },
+            },
+          };
+          await emit(quirkEvt);
+        },
+      });
+
       for await (const streamEvt of stream) {
         if (streamEvt.type === "text.delta") {
           const deltaEvt: RylowEvent = {
@@ -199,6 +258,12 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
           events: collectedEvents,
         };
       }
+
+      const classified = classifyProviderError(err, {
+        provider: modelInfo.provider,
+        model: modelInfo.id,
+      });
+
       const errorRaisedEvt: RylowEvent = {
         v: 1,
         id: generateEventId(),
@@ -208,11 +273,14 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
         type: "error.raised",
         data: {
           error: {
-            code: ErrorCode.INTERNAL_UNHANDLED,
-            class: "internal",
-            userMessage: (err as Error).message || "Model execution error",
-            retryable: false,
-            audience: "user",
+            code: classified.code,
+            class: classified.class,
+            userMessage: classified.userMessage,
+            retryable: classified.retryable,
+            audience: classified.audience,
+            detail: classified.detail,
+            hint: classified.hint,
+            cause: classified.cause,
           },
         },
       };

@@ -337,6 +337,8 @@ export const providerFallbackEventSchema = z.object({
   data: z.object({
     fromProvider: z.string(),
     toProvider: z.string(),
+    fromModel: z.string().optional(),
+    toModel: z.string().optional(),
     reason: z.string(),
   }),
 });
