@@ -1,0 +1,296 @@
+import type { SelectorItem } from "@rylow/tui";
+
+export interface HelpTopic {
+  id: string;
+  title: string;
+  summary: string;
+  content: string;
+}
+
+export const HELP_TOPICS: Record<string, HelpTopic> = {
+  quickstart: {
+    id: "quickstart",
+    title: "Getting Started",
+    summary: "First run, setup wizard, and basic workflow",
+    content: [
+      "╭─ [Getting Started with Rylow] ──────────────────────────────────────────╮",
+      "│ 1. Setup Wizard:                                                         │",
+      "│    Run /setup anytime to configure your preferred provider, model,       │",
+      "│    and reasoning effort with interactive arrow-key menus.                │",
+      "│                                                                          │",
+      "│ 2. Asking Rylow:                                                         │",
+      "│    Type your coding goal directly in the prompt box (e.g. 'Add unit      │",
+      "│    tests for auth.ts' or 'Refactor the database connection pool').       │",
+      "│    Rylow autonomously inspects files, creates task plans, edits code,    │",
+      "│    and runs verification checks.                                         │",
+      "│                                                                          │",
+      "│ 3. Slash Commands:                                                       │",
+      "│    Type '/' to see autocomplete suggestions for all available commands.  │",
+      "│    Examples: /model to switch models, /undo to revert file changes.      │",
+      "╰──────────────────────────────────────────────────────────────────────────╯",
+    ].join("\n"),
+  },
+
+  usage: {
+    id: "usage",
+    title: "Basic Usage",
+    summary: "Prompts, multiline editing, slash commands, and costs",
+    content: [
+      "╭─ [Basic Usage & Interaction] ───────────────────────────────────────────╮",
+      "│ • Single-line prompt: Type your instruction and press Enter.             │",
+      "│ • Multiline input:    Press Shift+Enter to insert newlines.              │",
+      "│ • Slash commands:     Type '/' followed by a command name.               │",
+      "│ • Autocomplete:       Use Tab to complete command names.                 │",
+      "│ • Check costs:        Run /cost to view token consumption and budget.    │",
+      "│ • Clear input:        Press Ctrl+C once to clear the composer buffer.    │",
+      "│ • Abort turn:         Press Ctrl+C while an agent turn is running.       │",
+      "╰──────────────────────────────────────────────────────────────────────────╯",
+    ].join("\n"),
+  },
+
+  keys: {
+    id: "keys",
+    title: "Keyboard Shortcuts",
+    summary: "Navigation, completion, editing, and cancellation",
+    content: [
+      "╭─ [Keyboard Shortcuts] ──────────────────────────────────────────────────╮",
+      "│ Enter                 Submit prompt / Confirm menu item / Execute action │",
+      "│ Shift+Enter           Insert newline in composer (multiline input)       │",
+      "│ Tab                   Accept autocomplete suggestion                     │",
+      "│ Escape                Dismiss suggestion popup / Close active selector   │",
+      "│ Up / Down Arrows      Navigate suggestion items, selectors, or history   │",
+      "│ Left / Right Arrows   Move cursor horizontally within composer           │",
+      "│ Home / End            Jump cursor to start / end of current visual line  │",
+      "│ Backspace / Delete    Delete character before / under cursor             │",
+      "│ Ctrl+C                Cancel running agent turn / Clear prompt / Exit    │",
+      "│ Ctrl+D                Exit Rylow on empty prompt                         │",
+      "╰──────────────────────────────────────────────────────────────────────────╯",
+    ].join("\n"),
+  },
+
+  models: {
+    id: "models",
+    title: "Models & Providers",
+    summary: "Switching models, API keys, reasoning effort, and Ollama",
+    content: [
+      "╭─ [Models & Providers] ──────────────────────────────────────────────────╮",
+      "│ • Interactive switch: Run /model to open the interactive selector.       │",
+      "│ • Direct switch:      /model google/gemini-2.5-flash                     │",
+      "│                       /model anthropic/claude-3-7-sonnet                 │",
+      "│                       /model openai/gpt-4o                               │",
+      "│                       /model deepseek/deepseek-chat                      │",
+      "│                       /model ollama/qwen2.5-coder:7b                     │",
+      "│                                                                          │",
+      "│ • Reasoning effort:   /effort [minimal | low | medium | high | max]      │",
+      "│ • Manage credentials: /login [provider] or /logout [provider]            │",
+      "│ • Local models:       Run Ollama locally at http://127.0.0.1:11434       │",
+      "│                       No API key required!                               │",
+      "╰──────────────────────────────────────────────────────────────────────────╯",
+    ].join("\n"),
+  },
+
+  tools: {
+    id: "tools",
+    title: "File Editing & Tools",
+    summary: "Autonomous tools: edit_file, apply_patch, shell, run_check",
+    content: [
+      "╭─ [File Editing & Canonical Tools] ──────────────────────────────────────╮",
+      "│ Rylow uses 13 canonical tools under strict sandbox policies:            │",
+      "│                                                                          │",
+      "│ • read_file           Read full or sliced file contents (R0, safe)       │",
+      "│ • edit_file           Precise string replacement in existing files (R1)  │",
+      "│ • write_file          Create new files or overwrite content (R1)         │",
+      "│ • apply_patch         Unified diff patcher with fuzzy matching (R1)      │",
+      "│ • shell               Execute non-destructive shell commands (R2)        │",
+      "│ • run_check           Execute project test/lint/typecheck suites (R1)    │",
+      "│ • git_status/diff     Inspect repository state and uncommitted diffs     │",
+      "│ • /undo               Revert file changes via shadow-git checkpoints     │",
+      "│ • /review             Run parallel multi-model code review on diff       │",
+      "╰──────────────────────────────────────────────────────────────────────────╯",
+    ].join("\n"),
+  },
+
+  safety: {
+    id: "safety",
+    title: "Safety & Approvals",
+    summary: "Approval modes (ask/plan/auto/yolo) and risk levels (R0-R2)",
+    content: [
+      "╭─ [Safety & Approval Engine] ────────────────────────────────────────────╮",
+      "│ Risk Levels:                                                             │",
+      "│ • R0 (Read-only):      File reads, directory listings (no risk)          │",
+      "│ • R1 (Local edit):     File edits, write, patch (shadow-git guarded)     │",
+      "│ • R2 (Shell/Network):  Shell execution, external process runner          │",
+      "│                                                                          │",
+      "│ Approval Modes (/mode <mode>):                                           │",
+      "│ • ask (Default):       Prompts for user approval before R1 and R2 tools  │",
+      "│ • plan:                Read-only exploration & planning; no edits allowed│",
+      "│ • auto-edit:           Auto-approves R1 file edits; prompts for R2 shell │",
+      "│ • auto:                Auto-approves safe checks; prompts for changes    │",
+      "│ • yolo:                Autonomous execution (use with caution)           │",
+      "╰──────────────────────────────────────────────────────────────────────────╯",
+    ].join("\n"),
+  },
+
+  recovery: {
+    id: "recovery",
+    title: "Sessions & Recovery",
+    summary: "Checkpoints, /undo, /compact, /recall, and /resume",
+    content: [
+      "╭─ [Sessions & Recovery] ─────────────────────────────────────────────────╮",
+      "│ • Shadow-git Checkpoints:                                                │",
+      "│   Rylow automatically takes snapshots before every file modification.    │",
+      "│   Run /undo to immediately revert the latest changes cleanly.            │",
+      "│                                                                          │",
+      "│ • Context Compaction (/compact [focus]):                                 │",
+      "│   Summarizes past conversation turns into structured T1 summaries to     │",
+      "│   reclaim token window space without losing critical context.            │",
+      "│                                                                          │",
+      "│ • Event Recall (/recall <query>):                                        │",
+      "│   Full-text search through historical tool outputs and messages.         │",
+      "│                                                                          │",
+      "│ • Resume Previous Work (/resume [session-id]):                           │",
+      "│   Pick up right where you left off from a previous terminal session.     │",
+      "╰──────────────────────────────────────────────────────────────────────────╯",
+    ].join("\n"),
+  },
+
+  config: {
+    id: "config",
+    title: "Configuration",
+    summary: "Settings file, project AGENTS.md rules, and themes",
+    content: [
+      "╭─ [Configuration & Customization] ───────────────────────────────────────╮",
+      "│ • Global Settings:    ~/.rylow/settings.json                             │",
+      "│ • Project Settings:   .rylow/settings.json                               │",
+      "│ • Project Rules:      AGENTS.md in workspace root (run /init to generate)│",
+      "│ • Switch Theme:       /theme [dark | light | tokyo-night | nord | mono]  │",
+      "│ • Manage MCP Servers: /mcp [list | presets | refresh]                    │",
+      "│ • Agent Skills:       /skills [list | trust <name> | block <name>]       │",
+      "╰──────────────────────────────────────────────────────────────────────────╯",
+    ].join("\n"),
+  },
+
+  troubleshooting: {
+    id: "troubleshooting",
+    title: "Troubleshooting",
+    summary: "Common errors, API key issues, approvals, and terminal glitches",
+    content: [
+      "╭─ [Troubleshooting Common Issues] ───────────────────────────────────────╮",
+      "│ 1. 'API Key not configured':                                             │",
+      "│    Run /login <provider> to enter your key, or set the environment       │",
+      "│    variable (GEMINI_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY).        │",
+      "│                                                                          │",
+      "│ 2. 'Unintended file changes':                                            │",
+      "│    Run /undo to roll back the workspace to the pre-modification snapshot.│",
+      "│                                                                          │",
+      "│ 3. 'Context window nearing capacity':                                    │",
+      "│    Run /compact to compress conversation history with a T1 summary.      │",
+      "│                                                                          │",
+      "│ 4. 'Prompt input looks displaced on Windows Terminal':                   │",
+      "│    Ensure PowerShell 7+ or Windows Terminal is set to UTF-8 output:      │",
+      "│    $OutputEncoding = [Console]::InputEncoding = [Text.Encoding]::UTF8    │",
+      "╰──────────────────────────────────────────────────────────────────────────╯",
+    ].join("\n"),
+  },
+};
+
+export function getHelpTopicItems(): SelectorItem<string>[] {
+  const items: SelectorItem<string>[] = [
+    {
+      id: "quickstart",
+      label: "Getting Started",
+      description: "First run, setup wizard, and basic workflow",
+    },
+    {
+      id: "usage",
+      label: "Basic Usage",
+      description: "Prompts, multiline editing, slash commands, and costs",
+    },
+    {
+      id: "keys",
+      label: "Keyboard Shortcuts",
+      description: "Navigation, completion, editing, and cancellation",
+    },
+    {
+      id: "models",
+      label: "Models & Providers",
+      description: "Switching models, API keys, reasoning effort, and Ollama",
+    },
+    {
+      id: "tools",
+      label: "File Editing & Tools",
+      description: "Autonomous tools: edit_file, apply_patch, shell, run_check",
+    },
+    {
+      id: "safety",
+      label: "Safety & Approvals",
+      description: "Approval modes (ask/plan/auto/yolo) and risk levels (R0-R2)",
+    },
+    {
+      id: "recovery",
+      label: "Sessions & Recovery",
+      description: "Checkpoints, /undo, /compact, /recall, and /resume",
+    },
+    {
+      id: "config",
+      label: "Configuration",
+      description: "Settings file, project AGENTS.md rules, and themes",
+    },
+    {
+      id: "troubleshooting",
+      label: "Troubleshooting",
+      description: "Common errors, API key issues, approvals, and terminal glitches",
+    },
+    {
+      id: "all",
+      label: "All Commands Quick Reference",
+      description: "Display summary list of all available slash commands",
+    },
+  ];
+  return items;
+}
+
+export function getHelpSummary(): string {
+  return [
+    "Rylow Commands & Help Quick Reference:",
+    "",
+    "Core Commands:",
+    "  /help [topic]        Show focused help guide or interactive topic selector",
+    "  /setup               Run first-launch setup wizard (provider, model, effort)",
+    "  /model [id]          Show or switch active LLM model (interactive selector)",
+    "  /effort [level]      Show or set reasoning effort (minimal/low/medium/high/max)",
+    "  /theme [name]        Switch terminal color theme (/theme tokyo-night, nord, ...)",
+    "  /mode [mode]         Switch approval mode (ask | plan | auto-edit | auto | yolo)",
+    "  /login [provider]    Configure and authenticate provider API key",
+    "  /logout [provider]   Remove stored credentials for provider",
+    "  /provider            List configured AI providers and endpoint health",
+    "  /settings            View or update user and workspace settings",
+    "",
+    "Tools & Recovery:",
+    "  /undo                Restore workspace files to previous shadow-git checkpoint",
+    "  /git                 Show workspace git status and diff summary",
+    "  /tasks, /todo        Show current task ledger plan, objective, and files",
+    "  /review [flags]      Run parallel multi-model code review against git diff",
+    "  /skills [subcmd]     List, load, trust, or block Agent Skills",
+    "  /mcp [subcmd]        Inspect and manage Model Context Protocol servers",
+    "  /cost                Show token usage, costs, and budget status",
+    "  /context             Show token budget and context allocation breakdown",
+    "  /compact [focus]     Compress session history with T1 summary",
+    "  /recall <query>      Search historical session events via SQLite FTS5",
+    "  /resume [id]         Resume a previous interactive session",
+    "  /sessions            Show current and recent session info",
+    "  /new                 Start a fresh session",
+    "  /quit, /exit         Exit Rylow",
+    "",
+    "Keybindings:",
+    "  Enter                Submit message / Execute tool / Confirm selection",
+    "  Shift+Enter          Insert newline in composer",
+    "  Tab                  Accept slash command autocomplete suggestion",
+    "  Escape               Dismiss autocomplete popup or close interactive selector",
+    "  Up / Down            Navigate suggestions, selector options, or input history",
+    "  Left / Right         Move cursor in composer",
+    "  Ctrl+C               Cancel active turn or clear input (press twice to exit)",
+    "",
+    "Help topics: /help quickstart | usage | keys | models | tools | safety | recovery | config | troubleshooting",
+  ].join("\n");
+}

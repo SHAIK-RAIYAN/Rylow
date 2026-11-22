@@ -80,6 +80,7 @@ export interface InteractiveState {
   status: StatusLineProps;
   costUsd: number;
   totalTokens: number;
+  theme?: string | undefined;
   orchestrator?: Orchestrator | undefined;
   setTheme?: ((themeName: string) => boolean) | undefined;
   selector?: SelectorState<unknown> | null | undefined;

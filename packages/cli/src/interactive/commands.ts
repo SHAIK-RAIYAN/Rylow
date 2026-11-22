@@ -1,9 +1,11 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import {
+  defaultCredentialManager,
   defaultRegistry,
   getModelEffortInfo,
   ModelCatalog,
+  PROVIDER_ENV_VARS,
   type ProviderDef,
   UsageMeter,
   validateEffortLevel,
@@ -15,7 +17,14 @@ import {
   SessionStore,
 } from "@rylow/core";
 import { type ApprovalMode, type ContextManifestData, generateEventId } from "@rylow/protocol";
-import { formatAgentsMonitorText, type SubagentMonitorItem, type SubagentStatus } from "@rylow/tui";
+import {
+  formatAgentsMonitorText,
+  type SelectorItem,
+  type SubagentMonitorItem,
+  type SubagentStatus,
+} from "@rylow/tui";
+import { getHelpSummary, getHelpTopicItems, HELP_TOPICS } from "./help.js";
+import { persistUserSettings, validateKeyFormat } from "./onboarding.js";
 import type { InteractiveState } from "./types.js";
 
 export interface SlashCommandResult {
@@ -41,45 +50,37 @@ export async function executeSlashCommand(
 
   switch (command) {
     case "/help": {
-      const helpText = [
-        "Rylow Interactive Commands & Keybindings:",
-        "",
-        "Commands:",
-        "  /help                Show available commands and keybindings",
-        "  /setup               Run the first-launch setup wizard (provider, model, effort)",
-        "  /model [id]          Show or switch the active LLM model (interactive arrow-key selector)",
-        "  /theme [name]        Show available themes or switch active theme (/theme [tokyo-night|nord|dark|light|...])",
-        "  /effort [level]      Show or set reasoning effort (minimal | low | medium | high | max)",
-        "  /cost                Show token usage, costs, cache hit rate, and budget status",
-        "  /platform, /provider List configured AI providers and endpoints",
-        "  /mode [mode]         Show or switch approval mode (plan | ask | auto-edit | auto | yolo)",
-        "  /tasks, /todo        Show current task ledger plan, status, and changed files",
-        "  /agents [subcmd]     Show subagent monitor or cancel subagents (/agents [list|cancel <id>])",
-        "  /skills [subcmd]     List, activate, trust, or block Agent Skills (/skills [list|<name>|trust|block])",
-        "  /mcp [subcmd]        Inspect and manage Model Context Protocol servers (/mcp [list|refresh])",
-        "  /context             Show current token budget, context manifest, and section breakdown",
-        "  /compact [focus]     Trigger context compaction (T1) with optional focus hint",
-        "  /recall <query>      Search historical session events, tool outputs, and decisions via FTS5",
-        "  /memory [subcommand] View, add, accept, or reject project memory facts and decisions",
-        "  /init                Analyze repository and generate/refresh AGENTS.md rules",
-        "  /review [flags]      Run parallel code review on diff (/review [--models a,b] [--base <ref>])",
-        "  /git                 Show workspace git status, diff summary, and recent log",
-        "  /undo                Restore workspace files to previous checkpoint",
-        "  /sessions            Show current and recent session info",
-        "  /new                 Start a fresh session",
-        "  /quit, /exit         Exit Rylow",
-        "",
-        "Keybindings:",
-        "  Enter                Submit message / Execute tool / Confirm selection",
-        "  Shift+Enter          Insert newline in composer",
-        "  Tab                  Accept slash command autocomplete suggestion",
-        "  Escape               Dismiss autocomplete popup or close interactive selector",
-        "  Up / Down            Navigate suggestions, selector options, or input history",
-        "  Left / Right         Move cursor in composer",
-        "  Ctrl+C               Cancel active turn or clear input (press twice to exit)",
-      ].join("\n");
+      const topicArg = args[0]?.toLowerCase();
+      if (topicArg) {
+        const found = HELP_TOPICS[topicArg];
+        if (found) {
+          return { handled: true, message: found.content };
+        }
+        if (topicArg === "all") {
+          return { handled: true, message: getHelpSummary() };
+        }
+        return {
+          handled: true,
+          message: `Unknown help topic '${topicArg}'.\nAvailable topics: ${Object.keys(HELP_TOPICS).join(", ")}, all`,
+        };
+      }
 
-      return { handled: true, message: helpText };
+      if (state.openSelector) {
+        const topicItems = getHelpTopicItems();
+        const picked = await state.openSelector("Rylow Documentation & Help Topics", topicItems);
+        if (picked?.id) {
+          if (picked.id === "all") {
+            return { handled: true, message: getHelpSummary() };
+          }
+          const topic = HELP_TOPICS[picked.id];
+          if (topic) {
+            return { handled: true, message: topic.content };
+          }
+        }
+        return { handled: true };
+      }
+
+      return { handled: true, message: getHelpSummary() };
     }
 
     case "/setup": {
@@ -98,6 +99,11 @@ export async function executeSlashCommand(
         state.model = modelArg;
         state.status.model = modelArg;
 
+        persistUserSettings({
+          model: modelArg,
+          effort: state.status.effort ?? "medium",
+        });
+
         if (state.session) {
           await state.session.append({
             v: 1,
@@ -113,75 +119,114 @@ export async function executeSlashCommand(
           });
         }
 
-        return { handled: true, message: `Active model switched to: ${modelArg}` };
+        return { handled: true, message: `✓ Active model switched to: ${modelArg}` };
       }
 
       if (state.openSelector) {
-        const hasGemini = Boolean(process.env.GEMINI_API_KEY);
+        const hasGemini = Boolean(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY);
         const hasOpenAI = Boolean(process.env.OPENAI_API_KEY);
         const hasAnthropic = Boolean(process.env.ANTHROPIC_API_KEY);
         const hasDeepSeek = Boolean(process.env.DEEPSEEK_API_KEY);
+        const hasXai = Boolean(process.env.XAI_API_KEY);
+        const hasMistral = Boolean(process.env.MISTRAL_API_KEY);
 
-        const popularModels = [
+        const popularModels: SelectorItem<string>[] = [
           {
             id: "google/gemini-2.5-flash",
             label: "gemini-2.5-flash",
-            badge: hasGemini ? "ready · free tier" : "free tier",
-            description: "Fast, 1M context, free tier available",
+            badge: hasGemini ? "ready · free tier" : "free tier available",
+            description: "1M context · fast · multimodal · generous free tier",
+            group: "Google Gemini",
           },
           {
             id: "google/gemini-2.5-pro",
             label: "gemini-2.5-pro",
             badge: hasGemini ? "ready" : "needs key",
-            description: "Deep reasoning & complex code",
+            description: "1M context · deep reasoning · complex code & architecture",
+            group: "Google Gemini",
           },
           {
             id: "anthropic/claude-3-7-sonnet",
             label: "claude-3-7-sonnet",
-            badge: hasAnthropic ? "ready · top coder" : "needs key",
-            description: "Latest Claude, flagship coding model",
+            badge: hasAnthropic ? "ready · top coder" : "premier coding agent",
+            description: "Hybrid reasoning · 200k context · state-of-the-art coding",
+            group: "Anthropic Claude",
           },
           {
             id: "anthropic/claude-3-5-haiku",
             label: "claude-3-5-haiku",
-            badge: hasAnthropic ? "ready · fast" : "needs key",
-            description: "Ultra fast & lightweight",
+            badge: hasAnthropic ? "ready · fast" : "fast coder",
+            description: "Ultra fast & lightweight · cost efficient",
+            group: "Anthropic Claude",
           },
           {
             id: "openai/gpt-4o",
             label: "gpt-4o",
-            badge: hasOpenAI ? "ready" : "needs key",
-            description: "Flagship multimodal reasoning",
+            badge: hasOpenAI ? "ready" : "multimodal",
+            description: "Flagship multimodal reasoning & general coding",
+            group: "OpenAI GPT",
           },
           {
             id: "openai/gpt-4o-mini",
             label: "gpt-4o-mini",
-            badge: hasOpenAI ? "ready" : "needs key",
-            description: "Fast & cost-efficient",
+            badge: hasOpenAI ? "ready · fast" : "efficient",
+            description: "Fast & cost-efficient everyday coding",
+            group: "OpenAI GPT",
+          },
+          {
+            id: "openai/o3-mini",
+            label: "o3-mini",
+            badge: hasOpenAI ? "ready · reasoning" : "reasoning",
+            description: "Advanced reasoning for complex math, algorithms & logic",
+            group: "OpenAI GPT",
           },
           {
             id: "deepseek/deepseek-chat",
             label: "deepseek-chat",
-            badge: hasDeepSeek ? "ready · V3" : "needs key",
-            description: "DeepSeek V3 coder",
+            badge: hasDeepSeek ? "ready · V3" : "V3 coder",
+            description: "DeepSeek V3 coder · 671B MoE · strong open coding",
+            group: "DeepSeek",
           },
           {
             id: "deepseek/deepseek-reasoner",
             label: "deepseek-reasoner",
-            badge: hasDeepSeek ? "ready · R1" : "needs key",
-            description: "DeepSeek R1 reasoning",
+            badge: hasDeepSeek ? "ready · R1" : "R1 reasoning",
+            description: "DeepSeek R1 reasoning with chain-of-thought",
+            group: "DeepSeek",
+          },
+          {
+            id: "xai/grok-2",
+            label: "grok-2",
+            badge: hasXai ? "ready" : "needs key",
+            description: "xAI flagship coding & reasoning",
+            group: "xAI Grok",
+          },
+          {
+            id: "mistral/codestral-latest",
+            label: "codestral-latest",
+            badge: hasMistral ? "ready" : "needs key",
+            description: "Mistral 22B specialized code generation",
+            group: "Mistral",
           },
           {
             id: "ollama/qwen2.5-coder:7b",
             label: "qwen2.5-coder:7b",
             badge: "ready · local",
-            description: "Local coding model via Ollama (no key needed)",
+            description: "Local coding model via Ollama (offline, zero cost)",
+            group: "Ollama (local)",
+          },
+          {
+            id: "ollama/deepseek-r1:7b",
+            label: "deepseek-r1:7b",
+            badge: "ready · local",
+            description: "Local reasoning model via Ollama (offline)",
+            group: "Ollama (local)",
           },
         ];
 
         for (const m of popularModels) {
           if (m.id === state.model || m.label === state.model) {
-            m.badge = `${m.badge ? `${m.badge} · ` : ""}★ current`;
+            m.badge = `★ current · ${m.badge ?? ""}`;
           }
         }
 
@@ -190,6 +235,12 @@ export async function executeSlashCommand(
           const previousModel = state.model;
           state.model = picked.id;
           state.status.model = picked.id;
+
+          persistUserSettings({
+            model: picked.id,
+            effort: state.status.effort ?? "medium",
+          });
+
           if (state.session) {
             await state.session.append({
               v: 1,
@@ -201,44 +252,27 @@ export async function executeSlashCommand(
               data: { previousModel, newModel: picked.id },
             });
           }
-          return { handled: true, message: `Active model switched to: ${picked.id}` };
+          return { handled: true, message: `✓ Active model switched to: ${picked.id}` };
         }
         return { handled: true };
       }
 
-      const hasGemini = Boolean(process.env.GEMINI_API_KEY);
-      const hasOpenAI = Boolean(process.env.OPENAI_API_KEY);
-      const hasAnthropic = Boolean(process.env.ANTHROPIC_API_KEY);
-      const hasDeepSeek = Boolean(process.env.DEEPSEEK_API_KEY);
-      const hasGrok = Boolean(process.env.XAI_API_KEY);
-      const hasMistral = Boolean(process.env.MISTRAL_API_KEY);
-
-      const statusBadge = (ready: boolean) => (ready ? "[ready]" : "[needs key]");
-
+      // Non-interactive / plain mode fallback
       const lines = [
         `Current model: ${state.model}`,
         "",
-        "Configured Providers:",
-        `  • Google Gemini:    ${statusBadge(hasGemini)} (GEMINI_API_KEY)`,
-        `  • Anthropic Claude: ${statusBadge(hasAnthropic)} (ANTHROPIC_API_KEY)`,
-        `  • OpenAI GPT:       ${statusBadge(hasOpenAI)} (OPENAI_API_KEY)`,
-        `  • DeepSeek:         ${statusBadge(hasDeepSeek)} (DEEPSEEK_API_KEY)`,
-        `  • xAI Grok:         ${statusBadge(hasGrok)} (XAI_API_KEY)`,
-        `  • Mistral:          ${statusBadge(hasMistral)} (MISTRAL_API_KEY)`,
-        `  • Ollama (local):   [ready] (no key needed at http://127.0.0.1:11434)`,
+        "Available Models:",
+        "  • google/gemini-2.5-flash       (Fast, 1M context, free tier)",
+        "  • google/gemini-2.5-pro         (Deep reasoning, 1M context)",
+        "  • anthropic/claude-3-7-sonnet   (Premier coding agent)",
+        "  • anthropic/claude-3-5-haiku    (Ultra fast, cost efficient)",
+        "  • openai/gpt-4o                 (Flagship multimodal reasoning)",
+        "  • openai/gpt-4o-mini            (Fast & efficient)",
+        "  • deepseek/deepseek-chat        (DeepSeek V3 coder)",
+        "  • deepseek/deepseek-reasoner    (DeepSeek R1 reasoning)",
+        "  • ollama/qwen2.5-coder:7b       (Local offline coder via Ollama)",
         "",
-        "Popular Models:",
-        "  - google/gemini-2.5-flash    (Fast, 1M context, free tier)",
-        "  - google/gemini-2.5-pro      (Deep reasoning & complex code)",
-        "  - anthropic/claude-3-7-sonnet(Latest Claude, top coding agent)",
-        "  - anthropic/claude-3-5-haiku (Ultra fast & lightweight)",
-        "  - openai/gpt-4o              (Flagship multimodal reasoning)",
-        "  - openai/gpt-4o-mini         (Fast & efficient)",
-        "  - deepseek/deepseek-chat     (DeepSeek V3)",
-        "  - deepseek/deepseek-reasoner (DeepSeek R1)",
-        "  - ollama/qwen2.5-coder:7b    (Local coding model)",
-        "",
-        "Usage: /model <id> (e.g. /model google/gemini-2.5-flash)",
+        "Usage: /model <provider/model-id> (e.g. /model google/gemini-2.5-flash)",
       ];
       return { handled: true, message: lines.join("\n") };
     }
@@ -258,36 +292,65 @@ export async function executeSlashCommand(
 
       if (!themeArg) {
         if (state.openSelector) {
-          const themeItems = [
-            { id: "dark", label: "dark (rylow-dark)", description: "Default modern dark palette" },
+          const currentTheme = state.theme ?? "dark";
+          const themeItems: SelectorItem<string>[] = [
+            {
+              id: "dark",
+              label: "dark (rylow-dark)",
+              badge:
+                currentTheme === "dark" || currentTheme === "rylow-dark" ? "★ current" : undefined,
+              description: "Default modern dark palette",
+            },
             {
               id: "tokyo-night",
               label: "tokyo-night",
+              badge: currentTheme === "tokyo-night" ? "★ current" : undefined,
               description: "Vibrant dark with cyan/purple accents",
             },
-            { id: "nord", label: "nord", description: "Arctic, cool blue palette" },
-            { id: "light", label: "light (rylow-light)", description: "Clean daylight theme" },
+            {
+              id: "nord",
+              label: "nord",
+              badge: currentTheme === "nord" ? "★ current" : undefined,
+              description: "Arctic, cool blue palette",
+            },
+            {
+              id: "light",
+              label: "light (rylow-light)",
+              badge:
+                currentTheme === "light" || currentTheme === "rylow-light"
+                  ? "★ current"
+                  : undefined,
+              description: "Clean daylight theme",
+            },
             {
               id: "solarized-dark",
               label: "solarized-dark",
+              badge: currentTheme === "solarized-dark" ? "★ current" : undefined,
               description: "Precision color dark palette by Ethan Schoonover",
             },
             {
               id: "solarized-light",
               label: "solarized-light",
+              badge: currentTheme === "solarized-light" ? "★ current" : undefined,
               description: "Warm solarized light palette",
             },
             {
               id: "high-contrast",
               label: "high-contrast",
+              badge: currentTheme === "high-contrast" ? "★ current" : undefined,
               description: "Maximum contrast for accessibility",
             },
-            { id: "mono", label: "mono", description: "Monochrome, zero colors" },
+            {
+              id: "mono",
+              label: "mono",
+              badge: currentTheme === "mono" ? "★ current" : undefined,
+              description: "Monochrome, zero colors",
+            },
           ];
-          const picked = await state.openSelector("Select Theme", themeItems);
+          const picked = await state.openSelector("Select Terminal Theme", themeItems);
           if (picked?.id) {
             state.setTheme?.(picked.id);
-            return { handled: true, message: `Active theme switched to: ${picked.id}` };
+            return { handled: true, message: `✓ Active theme switched to: ${picked.id}` };
           }
           return { handled: true };
         }
@@ -312,7 +375,7 @@ export async function executeSlashCommand(
       return {
         handled: true,
         message: switched
-          ? `Active theme switched to: ${themeArg}`
+          ? `✓ Active theme switched to: ${themeArg}`
           : `Theme preference set to: ${themeArg}`,
       };
     }
@@ -351,83 +414,329 @@ export async function executeSlashCommand(
     case "/effort": {
       const catalog = new ModelCatalog();
       const currentModel = catalog.getModel(state.model);
-      const effortArg = args[0];
+      const effortArg = args[0]?.toLowerCase();
+      const info = getModelEffortInfo(currentModel);
 
       if (!effortArg) {
+        if (!info.supported) {
+          return {
+            handled: true,
+            message: `Reasoning effort is not supported by model '${state.model}'.\nModels with reasoning effort support include Claude 3.7 Sonnet, OpenAI o1/o3-mini, Gemini 2.5 Pro, and DeepSeek R1.`,
+          };
+        }
+
         if (state.openSelector) {
-          const effortItems = [
-            {
-              id: "medium",
-              label: "medium",
-              badge: "default",
-              description: "Balanced reasoning depth and speed",
-            },
-            { id: "low", label: "low", description: "Fast responses, light deliberation" },
-            {
-              id: "high",
-              label: "high",
-              description: "Thorough reasoning, great for complex coding",
-            },
-            { id: "max", label: "max", description: "Deepest reasoning (longer latency)" },
+          const effortItems: SelectorItem<string>[] = [
             {
               id: "minimal",
               label: "minimal",
-              description: "Direct responses, minimal deliberation",
+              badge: state.status.effort === "minimal" ? "★ current" : undefined,
+              description:
+                "Fastest response, negligible deliberation tokens (best for simple edits)",
+            },
+            {
+              id: "low",
+              label: "low",
+              badge: state.status.effort === "low" ? "★ current" : undefined,
+              description: "Quick responses, light deliberation (good for quick questions)",
+            },
+            {
+              id: "medium",
+              label: "medium",
+              badge:
+                state.status.effort === "medium" || !state.status.effort
+                  ? "★ current · default"
+                  : "recommended",
+              description: "Balanced reasoning depth and speed (Recommended for daily coding)",
+            },
+            {
+              id: "high",
+              label: "high",
+              badge: state.status.effort === "high" ? "★ current" : undefined,
+              description: "Thorough step-by-step reasoning (ideal for hard bugs and refactoring)",
+            },
+            {
+              id: "max",
+              label: "max",
+              badge: state.status.effort === "max" ? "★ current" : undefined,
+              description: "Maximum reasoning budget (highest latency & deepest verification)",
             },
           ];
-          const picked = await state.openSelector("Select Reasoning Effort", effortItems);
+
+          const picked = await state.openSelector(
+            `Select Reasoning Effort for ${state.model}`,
+            effortItems,
+          );
           if (picked?.id) {
             state.status.effort = picked.id;
-            return { handled: true, message: `Reasoning effort updated to: ${picked.id}` };
+            persistUserSettings({
+              model: state.model,
+              effort: picked.id,
+            });
+            return { handled: true, message: `✓ Reasoning effort updated to: ${picked.id}` };
           }
           return { handled: true };
         }
 
-        const info = getModelEffortInfo(currentModel);
-        if (!info.supported) {
-          return {
-            handled: true,
-            message: `Reasoning effort is not supported by model '${state.model}'.`,
-          };
-        }
-
-        const levelsStr = info.supportedLevels.join(", ");
         const extrasStr =
-          info.nativeExtras.length > 0 ? ` (extras: ${info.nativeExtras.join(", ")})` : "";
-        const mappingsStr = Object.entries(info.mappings)
-          .map(([k, v]) => `${k}->${v}`)
-          .join(", ");
+          info.nativeExtras && info.nativeExtras.length > 0
+            ? ` (extras: ${info.nativeExtras.join(", ")})`
+            : "";
+        const levelsStr = `${info.supportedLevels.join(", ")}${extrasStr}`;
+        return {
+          handled: true,
+          message: [
+            `Reasoning Effort for ${state.model}:`,
+            `  Active level:   ${state.status.effort ?? info.defaultLevel ?? "medium"}`,
+            `  Allowed levels: ${levelsStr}`,
+            `  Native mapping: ${info.param}`,
+            "",
+            "Usage: /effort <minimal | low | medium | high | max>",
+          ].join("\n"),
+        };
+      }
 
-        const msg = [
-          `Reasoning Effort for ${state.model}:`,
-          `  Active level:   ${state.status.effort ?? info.defaultLevel ?? "default"}`,
-          `  Wire param:     ${info.param}`,
-          `  Allowed levels: ${levelsStr}${extrasStr}`,
-          `  Native mapping: ${mappingsStr}`,
-          `  Can disable:    ${info.canDisable ? "yes" : "no"}`,
-          "",
-          "Use '/effort <level>' to switch reasoning effort.",
-        ].join("\n");
-
-        return { handled: true, message: msg };
+      if (!info.supported) {
+        return {
+          handled: true,
+          message: `Reasoning effort is not supported by model '${state.model}'.`,
+        };
       }
 
       const val = validateEffortLevel(currentModel, effortArg);
       if (!val.valid) {
         return {
           handled: true,
-          message: val.error ?? `Invalid effort level '${effortArg}'`,
+          message:
+            val.error ??
+            `Invalid effort level '${effortArg}'. Allowed: minimal, low, medium, high, max`,
         };
       }
 
       state.status.effort = effortArg;
-      let respMsg = `Reasoning effort updated to: ${effortArg} (native: ${val.mappedNative})`;
+      persistUserSettings({
+        model: state.model,
+        effort: effortArg,
+      });
 
+      let respMsg = `✓ Reasoning effort updated to: ${effortArg} (native: ${val.mappedNative})`;
       if (currentModel?.provider === "anthropic") {
         respMsg += "\nNote: changing effort may reduce prompt cache hits for the next request.";
       }
-
       return { handled: true, message: respMsg };
+    }
+
+    case "/login": {
+      let provId = args[0]?.toLowerCase();
+      const directKey = args[1];
+
+      if (!provId && state.openSelector) {
+        const provChoices: SelectorItem<string>[] = [
+          { id: "google", label: "Google Gemini", description: "Free tier at aistudio.google.com" },
+          {
+            id: "anthropic",
+            label: "Anthropic Claude",
+            description: "Claude 3.7 Sonnet / 3.5 Haiku",
+          },
+          { id: "openai", label: "OpenAI GPT", description: "GPT-4o, o3-mini" },
+          { id: "deepseek", label: "DeepSeek", description: "DeepSeek V3 coder & R1 reasoning" },
+          { id: "xai", label: "xAI Grok", description: "Grok-2 coding" },
+          { id: "mistral", label: "Mistral", description: "Codestral & Mistral Large" },
+        ];
+        const picked = await state.openSelector("Select Provider to Configure", provChoices);
+        if (!picked?.id) return { handled: true };
+        provId = picked.id;
+      }
+
+      if (!provId) {
+        return {
+          handled: true,
+          message:
+            "Usage: /login <provider> [key]\nProviders: google, anthropic, openai, deepseek, xai, mistral",
+        };
+      }
+
+      let apiKey = directKey;
+      if (!apiKey && state.openTextInput) {
+        const envVars = PROVIDER_ENV_VARS[provId] ?? [];
+        const envVarName = envVars[0] ?? `${provId.toUpperCase()}_API_KEY`;
+        const input = await state.openTextInput(`Enter API Key for ${provId}`, {
+          masked: true,
+          placeholder: `Paste key here (sets ${envVarName})`,
+        });
+        if (!input) return { handled: true, message: "Login cancelled." };
+        apiKey = input;
+      }
+
+      if (!apiKey) {
+        return { handled: true, message: `Usage: /login ${provId} <your-api-key>` };
+      }
+
+      const val = validateKeyFormat(provId, apiKey);
+      if (!val.valid) {
+        state.committedLines.push([
+          {
+            text: `Warning: ${val.hint ?? "Unrecognized key format"}`,
+            style: "status.segment.ctx.warn",
+          },
+        ]);
+      }
+
+      try {
+        const res = await defaultCredentialManager.store(provId, apiKey);
+        const envVars = PROVIDER_ENV_VARS[provId] ?? [];
+        const envVarName = envVars[0] ?? `${provId.toUpperCase()}_API_KEY`;
+        process.env[envVarName] = apiKey;
+
+        return {
+          handled: true,
+          message: `✓ Saved credential for ${provId} in ${res.source} (${res.fingerprint}). Ready to use!`,
+        };
+      } catch (err) {
+        return { handled: true, message: `Failed to save credential: ${(err as Error).message}` };
+      }
+    }
+
+    case "/logout": {
+      let provId = args[0]?.toLowerCase();
+      if (!provId && state.openSelector) {
+        const statuses = await defaultCredentialManager.getStatus();
+        const configured = statuses.filter((s) => s.hasCredential);
+        if (configured.length === 0) {
+          return { handled: true, message: "No stored credentials found to remove." };
+        }
+        const choices: SelectorItem<string>[] = configured.map((c) => ({
+          id: c.providerId,
+          label: c.providerId,
+          badge: c.source,
+          description: `Fingerprint: ${c.fingerprint ?? "unknown"}`,
+        }));
+        const picked = await state.openSelector("Select Provider to Log Out", choices);
+        if (!picked?.id) return { handled: true };
+        provId = picked.id;
+      }
+
+      if (!provId) {
+        return { handled: true, message: "Usage: /logout <provider>" };
+      }
+
+      await defaultCredentialManager.delete(provId);
+      const envVars = PROVIDER_ENV_VARS[provId] ?? [];
+      for (const v of envVars) {
+        delete process.env[v];
+      }
+      return { handled: true, message: `✓ Logged out of ${provId}. Stored credentials removed.` };
+    }
+
+    case "/settings": {
+      const sub = args[0]?.toLowerCase();
+      const val = args[1];
+
+      const home = process.env.HOME ?? process.env.USERPROFILE ?? process.cwd();
+      const settingsPath = path.join(home, ".rylow", "settings.json");
+
+      let userSettings: Record<string, unknown> = {};
+      try {
+        const raw = await fs.readFile(settingsPath, "utf-8");
+        userSettings = JSON.parse(raw);
+      } catch {
+        // empty
+      }
+
+      if (sub === "model" && val) {
+        persistUserSettings({ model: val, effort: state.status.effort ?? "medium" });
+        state.model = val;
+        state.status.model = val;
+        return { handled: true, message: `✓ Default model set to: ${val}` };
+      }
+
+      if (sub === "effort" && val) {
+        persistUserSettings({ model: state.model, effort: val });
+        state.status.effort = val;
+        return { handled: true, message: `✓ Default reasoning effort set to: ${val}` };
+      }
+
+      const lines = [
+        "Rylow User Settings (~/.rylow/settings.json):",
+        `  Active Model:     ${state.model}`,
+        `  Reasoning Effort: ${state.status.effort ?? "medium"}`,
+        `  Approval Mode:    ${state.mode}`,
+        `  Active Theme:     ${userSettings.theme ?? "rylow-dark"}`,
+        `  Workspace:        ${state.workspaceRoot}`,
+        "",
+        "Usage: /settings [model <id> | effort <level>]",
+      ];
+      return { handled: true, message: lines.join("\n") };
+    }
+
+    case "/resume": {
+      const targetSessionId = args[0];
+      const { resumeSession, resolveLatestSessionId } = await import("@rylow/core");
+
+      try {
+        let sidToResume = targetSessionId;
+        if (!sidToResume) {
+          if (state.openSelector) {
+            const { computeProjectId } = await import("@rylow/core");
+            const home = process.env.HOME ?? process.env.USERPROFILE ?? process.cwd();
+            const rootDir = path.join(
+              home,
+              ".rylow",
+              "sessions",
+              computeProjectId(state.workspaceRoot),
+            );
+            let dirs: string[] = [];
+            try {
+              const entries = await fs.readdir(rootDir, { withFileTypes: true });
+              dirs = entries
+                .filter((e) => e.isDirectory() && e.name !== state.sessionId)
+                .map((e) => e.name);
+            } catch {
+              // no dirs
+            }
+
+            if (dirs.length === 0) {
+              return { handled: true, message: "No previous sessions found for this workspace." };
+            }
+
+            const sessionChoices: SelectorItem<string>[] = dirs.slice(0, 10).map((d) => ({
+              id: d,
+              label: d,
+              description: `Session in ${state.workspaceRoot}`,
+            }));
+
+            const picked = await state.openSelector("Select Session to Resume", sessionChoices);
+            if (!picked?.id) return { handled: true };
+            sidToResume = picked.id;
+          } else {
+            sidToResume = await resolveLatestSessionId(state.workspaceRoot);
+          }
+        }
+
+        if (!sidToResume) {
+          return { handled: true, message: "Usage: /resume [session-id]" };
+        }
+
+        const res = await resumeSession({
+          projectRoot: state.workspaceRoot,
+          sessionId: sidToResume,
+        });
+
+        state.session = res.session;
+        state.sessionId = res.session.sessionId;
+        const resumedState = res.session.getState();
+        state.model = resumedState.model.main ?? state.model;
+        state.status.model = state.model;
+        state.mode = resumedState.mode ?? state.mode;
+        state.status.mode = state.mode;
+
+        return {
+          handled: true,
+          message: `✓ Resumed session: ${sidToResume} (${res.session.getEvents().length} events loaded).`,
+        };
+      } catch (err) {
+        return { handled: true, message: `Failed to resume session: ${(err as Error).message}` };
+      }
     }
 
     case "/platform":

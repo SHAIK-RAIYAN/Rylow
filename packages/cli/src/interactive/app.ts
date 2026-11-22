@@ -133,8 +133,10 @@ export class InteractiveApp {
       },
       costUsd: 0,
       totalTokens: 0,
+      theme: this.options.theme ?? "dark",
       orchestrator: this.options.orchestrator,
       setTheme: (themeName: string) => {
+        this.state.theme = themeName;
         if (this.renderer.setTheme) {
           this.renderer.setTheme(themeName);
         }
