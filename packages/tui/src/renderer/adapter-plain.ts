@@ -18,16 +18,21 @@ import type {
 export class PlainRenderer implements Renderer {
   readonly caps: RendererCaps;
   readonly size: { cols: number; rows: number };
+  readonly screenReader: boolean;
+  readonly reducedMotion: boolean;
   private stdout: NodeJS.WritableStream;
   private stdin?: NodeJS.ReadableStream | undefined;
   private inputHandler?: ((chunk: Buffer | string) => void) | undefined;
   private resolver: ThemeResolver;
   private committedRenderedCount = 0;
   private lastLiveLines: Line[] = [];
+  private lastAnnouncedText = "";
   private isStarted = false;
   private inputListeners = new Set<(ev: InputEvent) => void>();
 
   constructor(caps: TerminalCaps, options: RendererOptions = {}) {
+    this.screenReader = Boolean(options.screenReader);
+    this.reducedMotion = Boolean(options.reducedMotion);
     this.caps = {
       synchronizedOutput: false,
       kittyKeyboard: false,
@@ -88,6 +93,19 @@ export class PlainRenderer implements Renderer {
     }
     this.committedRenderedCount = frame.committed.length;
     this.lastLiveLines = frame.live;
+
+    // Screen reader accessibility: announce state changes in live region linearly
+    if (this.screenReader && frame.live.length > 0) {
+      const liveText = frame.live
+        .map((l) => this.resolver.formatLine(l).trim())
+        .filter(Boolean)
+        .join(" ");
+
+      if (liveText && liveText !== this.lastAnnouncedText) {
+        this.lastAnnouncedText = liveText;
+        this.stdout.write(`${liveText}\n`);
+      }
+    }
   }
 
   enterOverlay(): void {}

@@ -58,6 +58,8 @@ export interface RendererOptions {
   cols?: number | undefined;
   rows?: number | undefined;
   theme?: string | undefined;
+  screenReader?: boolean | undefined;
+  reducedMotion?: boolean | undefined;
 }
 
 export interface Renderer {

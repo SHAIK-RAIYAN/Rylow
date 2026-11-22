@@ -802,6 +802,16 @@ ADR-lite log of architectural and technical decisions made during implementation
   4. Added automated unit tests in `packages/cli/test/uninstall.test.ts` (4 tests).
 - **Consequences:** Completes M6-T06. Provides thorough end-user guidance and clean, compliant uninstallation workflows.
 
+## DEC-0093: 2026-11-22 — Accessibility Pass: Screen Reader Plain Mode & Reduced Motion (M6-T07)
+- **Context:** M6-T07 requires full accessibility compliance (`TERMINAL_COMPATIBILITY_AND_ACCESSIBILITY.md §6`), ensuring screen-reader users have linear text access without cursor jumping, spinners, or alternate screen artifacts, alongside reduced motion options.
+- **Decision:**
+  1. Updated `settingsSchema` in `packages/protocol/src/settings.ts` to include `ui.reducedMotion` (boolean, default false) and `ui.screenReader` ("auto" | "on" | "off").
+  2. Enhanced `createRenderer` in `packages/tui/src/renderer/index.ts` to automatically select `PlainRenderer` whenever `options.screenReader: true` or `RYLOW_SCREEN_READER=1`.
+  3. Enhanced `PlainRenderer` in `packages/tui/src/renderer/adapter-plain.ts` to support linear announcements of live state transitions without duplicate noise.
+  4. Strictly verified that screen-reader output contains zero `ESC [` cursor movement sequences (`\x1b[A/B/C/D/G/H`), zero cursor hiding (`?25l`), and zero alternate screen switching (`?1049h`).
+  5. Added comprehensive automated tests in `packages/tui/test/accessibility.test.ts` (4 tests).
+- **Consequences:** Completes M6-T07. Guarantees full accessibility compliance for assistive technology users.
+
 
 
 

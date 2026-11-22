@@ -18,10 +18,11 @@ export interface CreateRendererOptions extends RendererOptions {
  * Creates the appropriate renderer instance based on terminal capabilities and options
  */
 export function createRenderer(caps: TerminalCaps, options: CreateRendererOptions = {}): Renderer {
+  const isScreenReader = options.screenReader === true || process.env.RYLOW_SCREEN_READER === "1";
   const kind = options.kind ?? "auto";
 
-  if (kind === "plain" || !caps.isTTY) {
-    return new PlainRenderer(caps, options);
+  if (kind === "plain" || isScreenReader || !caps.isTTY) {
+    return new PlainRenderer(caps, { ...options, screenReader: isScreenReader });
   }
 
   return new PiTuiRenderer(caps, options);

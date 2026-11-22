@@ -163,6 +163,7 @@ export const settingsSchema = z.object({
       terminalBackground: z.enum(["off", "set", "force"]).default("off"),
       hyperlinks: z.enum(["auto", "on", "off"]).default("auto"),
       screenReader: z.enum(["auto", "on", "off"]).default("auto"),
+      reducedMotion: z.boolean().default(false),
     })
     .default({
       theme: "dark",
@@ -171,6 +172,7 @@ export const settingsSchema = z.object({
       terminalBackground: "off",
       hyperlinks: "auto",
       screenReader: "auto",
+      reducedMotion: false,
     }),
 
   // Privacy & Telemetry
