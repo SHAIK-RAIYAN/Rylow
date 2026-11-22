@@ -329,6 +329,16 @@ ADR-lite log of architectural and technical decisions made during implementation
 - **Decision:** Implemented `validateSubagentResult`, `verifySubagentEvidence`, and `verifySubagentResult` in `packages/core/src/orchestrator/verifier.ts`. Built automatic evidence line-range verification with workspace path-jail containment. Implemented the main-agent verification hook ensuring that when a subagent modifies files, `verifiedDone` requires main-tree check executions (`mainTreeChecksRan === true`), enforcing `unverifiedDone = 0`. Appended canonical warning header `⚠️ Subagent output is unverified; verify before relying on it.` Added 9 unit tests in `packages/core/test/verifier.test.ts`.
 - **Consequences:** Prevents unverified subagent claims from closing tasks or polluting the ledger. All 741 tests pass offline.
 
+## DEC-0063: 2026-11-22 — /agents Monitor UI Component and Slash Command (M4-T03)
+- **Context:** Operators executing multi-agent workloads need live and post-run visibility into running and completed subagents: status, turns, tokens, cost, role, elapsed time, current tool, and cancellation controls (CANONICAL_SPEC §8, MULTI_AGENT §13).
+- **Decision:**
+  1. Implemented `agentsMonitorComponent` in `@rylow/tui` with boxed panel rendering, status glyphs (running/ready `◐`/`[~]`, succeeded `✓`/`[v]`, partial `▲`/`[!]`, failed `✗`/`[x]`, cancelled `⊘`/`[-]`, queued `○`/`[ ]`), token and cost metrics with budget limits, current tool indicator, files changed count, and action hints.
+  2. Implemented `formatAgentsMonitorText` for formatted plain text reporting in headless/interactive slash command outputs.
+  3. Added `/agents [list|cancel <id>]` slash command in `@rylow/cli` that queries `Orchestrator.listAgents()` or reconstructs subagent timelines from session events (`agent.spawned`, `agent.progress`, `agent.completed`, `agent.failed`, `agent.cancelled`), updating `state.status.subagents` dynamically.
+  4. Registered `agents` in `COMMAND_REGISTRY` for shell completions and updated `/help` index.
+  5. Tested with golden frame benchmarks across 24-bit truecolor, 256-color, 16-color, ASCII, and NO_COLOR PlainRenderer, plus end-to-end slash command integration tests.
+- **Consequences:** Provides comprehensive subagent monitoring and cancellation in the TUI. All 749 tests pass offline.
+
 
 
 

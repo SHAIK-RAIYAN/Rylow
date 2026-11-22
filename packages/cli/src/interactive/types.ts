@@ -1,5 +1,5 @@
 import type { ModelClient } from "@rylow/ai";
-import type { CheckpointManager, SessionStore, ToolRegistry } from "@rylow/core";
+import type { CheckpointManager, Orchestrator, SessionStore, ToolRegistry } from "@rylow/core";
 import type { ApprovalMode, RiskLevel } from "@rylow/protocol";
 import type { ComposerState, Line, StatusLineProps } from "@rylow/tui";
 
@@ -30,6 +30,7 @@ export interface InteractiveAppOptions {
   modelClient?: ModelClient | undefined;
   toolRegistry?: ToolRegistry | undefined;
   checkpointManager?: CheckpointManager | undefined;
+  orchestrator?: Orchestrator | undefined;
 }
 
 export interface ActiveToolCard {
@@ -71,4 +72,5 @@ export interface InteractiveState {
   status: StatusLineProps;
   costUsd: number;
   totalTokens: number;
+  orchestrator?: Orchestrator | undefined;
 }

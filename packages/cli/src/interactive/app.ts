@@ -139,6 +139,7 @@ export class InteractiveApp {
       },
       costUsd: 0,
       totalTokens: 0,
+      orchestrator: this.options.orchestrator,
     };
 
     const resolverObj = (

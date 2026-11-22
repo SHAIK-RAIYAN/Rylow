@@ -1,5 +1,7 @@
 import {
+  agentsMonitorComponent,
   type Frame,
+  formatAgentsMonitorText,
   getTheme,
   PiTuiRenderer,
   PlainRenderer,
@@ -234,6 +236,148 @@ describe("TUI Themes & Golden Frames (M1-T16)", () => {
       const mono = getTheme("rylow-mono");
       expect(mono.tokens.accent?.bold).toBe(true);
       expect(mono.tokens.error?.underline).toBe(true);
+    });
+  });
+
+  describe("Subagents Monitor Component (M4-T03)", () => {
+    const capsBase: TerminalCaps = {
+      isTTY: true,
+      colorDepth: 24,
+      kittyKeyboard: true,
+      synchronizedOutput: true,
+      bracketedPaste: true,
+      hyperlinks: true,
+      unicode: "full",
+      multiplexer: null,
+      remote: false,
+      terminal: { name: "xterm-256color", source: "env" },
+    };
+
+    const resolver = new ThemeResolver({ theme: "rylow-dark", colorDepth: 24 });
+    const renderCtx = {
+      width: 80,
+      caps: capsBase,
+      theme: resolver.getTheme(),
+    };
+
+    it("renders empty subagents monitor card cleanly", () => {
+      const lines = agentsMonitorComponent.render({ agents: [] }, renderCtx);
+      expect(lines.length).toBe(3);
+      const rendered = lines.map((l) => resolver.formatLine(l)).join("\n");
+      expect(rendered).toContain("Subagents Monitor");
+      expect(rendered).toContain("No active or completed subagents in this session.");
+    });
+
+    it("renders running and completed subagents with metrics, tools, and actions", () => {
+      const sampleAgents = [
+        {
+          id: "agt_01JC8XYZ",
+          role: "explore",
+          model: "anthropic/claude-3-7-sonnet",
+          status: "running" as const,
+          turns: 3,
+          tokensUsed: 4200,
+          costUsedUsd: 0.04,
+          budget: { maxTokens: 20000, maxCostUsd: 0.2 },
+          elapsedMs: 8500,
+          currentTool: "read_file",
+          task: "Analyze authentication flow in packages/core",
+        },
+        {
+          id: "agt_01JD9ABC",
+          role: "implement",
+          model: "openai/gpt-4o",
+          status: "succeeded" as const,
+          turns: 5,
+          tokensUsed: 8400,
+          costUsedUsd: 0.08,
+          elapsedMs: 14200,
+          filesChanged: 2,
+          task: "Implement subagent monitor UI",
+        },
+      ];
+
+      const lines = agentsMonitorComponent.render({ agents: sampleAgents }, renderCtx);
+      const rendered = lines.map((l) => resolver.formatLine(l)).join("\n");
+
+      // Header with counts
+      expect(rendered).toContain("Subagents Monitor (1 active, 1 finished)");
+
+      // Agent 1 details
+      expect(rendered).toContain("agt_01JC8XYZ");
+      expect(rendered).toContain("[explore]");
+      expect(rendered).toContain("running");
+      expect(rendered).toContain("read_file");
+      expect(rendered).toContain("4.2k tok");
+      expect(rendered).toContain("$0.04");
+      expect(rendered).toContain("8.5s");
+
+      // Agent 2 details
+      expect(rendered).toContain("agt_01JD9ABC");
+      expect(rendered).toContain("[implement]");
+      expect(rendered).toContain("succeeded");
+      expect(rendered).toContain("files: 2");
+
+      // Actions hint
+      expect(rendered).toContain(
+        "Actions: Enter: transcript · c: cancel <id> · d: diff · a: approve merge",
+      );
+    });
+
+    it("renders in ASCII mode with box and symbol replacements", () => {
+      const asciiCtx = {
+        ...renderCtx,
+        caps: { ...capsBase, unicode: "ascii" as const },
+      };
+
+      const lines = agentsMonitorComponent.render(
+        {
+          agents: [
+            {
+              id: "agt_ascii1",
+              role: "review",
+              model: "google/gemini-2.5-pro",
+              status: "succeeded" as const,
+              turns: 2,
+              tokensUsed: 1500,
+              costUsedUsd: 0.01,
+              elapsedMs: 3200,
+            },
+          ],
+        },
+        asciiCtx,
+      );
+
+      const plain = lines.map((l) => l.map((s) => s.text).join("")).join("\n");
+      expect(plain).toContain("+- Subagents Monitor (0 active, 1 finished)");
+      expect(plain).toContain("[v] agt_ascii1 [review]");
+      expect(plain).toContain("-+");
+    });
+
+    it("formats clean text output via formatAgentsMonitorText", () => {
+      const formatted = formatAgentsMonitorText({
+        agents: [
+          {
+            id: "agt_01",
+            role: "security",
+            model: "anthropic/claude-3-7-sonnet",
+            status: "running" as const,
+            turns: 1,
+            tokensUsed: 800,
+            costUsedUsd: 0.01,
+            elapsedMs: 2100,
+            currentTool: "grep",
+            task: "Audit secret leakage in fixtures",
+          },
+        ],
+      });
+
+      expect(formatted).toContain("Subagents Monitor (1 active, 0 finished):");
+      expect(formatted).toContain("[~] agt_01 [security] anthropic/claude-3-7-sonnet");
+      expect(formatted).toContain("Status:   running (tool: grep)");
+      expect(formatted).toContain("Metrics:  turns: 1, tokens: 800 ($0.01), elapsed: 2.1s");
+      expect(formatted).toContain("Task:     Audit secret leakage in fixtures");
+      expect(formatted).toContain("Keybindings / Actions:");
     });
   });
 });

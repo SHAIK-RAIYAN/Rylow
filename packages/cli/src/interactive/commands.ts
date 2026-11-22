@@ -15,6 +15,7 @@ import {
   SessionStore,
 } from "@rylow/core";
 import { type ApprovalMode, type ContextManifestData, generateEventId } from "@rylow/protocol";
+import { formatAgentsMonitorText, type SubagentMonitorItem, type SubagentStatus } from "@rylow/tui";
 import type { InteractiveState } from "./types.js";
 
 export interface SlashCommandResult {
@@ -51,6 +52,7 @@ export async function executeSlashCommand(
         "  /platform, /provider List configured AI providers and endpoints",
         "  /mode [mode]         Show or switch approval mode (plan | ask | auto-edit | auto | yolo)",
         "  /tasks, /todo        Show current task ledger plan, status, and changed files",
+        "  /agents [subcmd]     Show subagent monitor or cancel subagents (/agents [list|cancel <id>])",
         "  /context             Show current token budget, context manifest, and section breakdown",
         "  /compact [focus]     Trigger context compaction (T1) with optional focus hint",
         "  /recall <query>      Search historical session events, tool outputs, and decisions via FTS5",
@@ -477,6 +479,171 @@ export async function executeSlashCommand(
         handled: true,
         message: `Task Ledger (v${ledger.version}):\nObjective: ${ledger.objective || "(none)"}\n\nPlan:\n${taskLines.join("\n")}${filesInfo}`,
       };
+    }
+
+    case "/agents": {
+      const subcmd = args[0]?.toLowerCase();
+      const targetId = args[1];
+
+      // Handle /agents cancel <id>
+      if (subcmd === "cancel") {
+        if (!targetId) {
+          return {
+            handled: true,
+            message: "Usage: /agents cancel <agent-id>",
+          };
+        }
+
+        let cancelledCount = 0;
+        if (state.orchestrator) {
+          const res = await state.orchestrator.agentCancel({
+            ids: [targetId],
+            reason: "Cancelled by user via /agents cancel",
+          });
+          cancelledCount = res.length;
+        }
+
+        if (state.session) {
+          const events = state.session.getEvents();
+          const exists = events.some(
+            (e) =>
+              (e.type === "agent.spawned" &&
+                (e.data as Record<string, unknown>)?.agentId === targetId) ||
+              e.agent === targetId,
+          );
+
+          if (exists || cancelledCount > 0) {
+            await state.session.append({
+              v: 1,
+              id: generateEventId(),
+              ts: new Date().toISOString(),
+              session: state.sessionId,
+              agent: targetId,
+              type: "agent.cancelled",
+              data: {
+                agentId: targetId,
+                reason: "Cancelled by user via /agents cancel",
+              },
+            });
+            cancelledCount = Math.max(1, cancelledCount);
+          }
+        }
+
+        if (cancelledCount > 0) {
+          return {
+            handled: true,
+            message: `Subagent '${targetId}' cancelled.`,
+          };
+        }
+
+        return {
+          handled: true,
+          message: `No active or recognized subagent found with ID '${targetId}'.`,
+        };
+      }
+
+      // Collect subagent items from orchestrator and/or session events
+      const monitorItems: SubagentMonitorItem[] = [];
+
+      if (state.orchestrator) {
+        const summaries = state.orchestrator.listAgents();
+        for (const s of summaries) {
+          monitorItems.push({
+            id: s.id,
+            specId: s.specId,
+            role: s.role,
+            model: s.model,
+            status: s.status as SubagentStatus,
+            turns: s.turns,
+            tokensUsed: s.tokensUsed,
+            costUsedUsd: s.costUsedUsd,
+            budget: s.budget,
+            elapsedMs: s.elapsedMs,
+            currentTool: s.currentTool,
+            task: s.task,
+            filesChanged: s.filesChanged,
+            error: s.error,
+          });
+        }
+      }
+
+      // Reconstruct from session store events if monitorItems is empty and session is present
+      if (monitorItems.length === 0 && state.session) {
+        const events = state.session.getEvents();
+        const agentMap = new Map<string, SubagentMonitorItem>();
+
+        for (const ev of events) {
+          const d = (ev.data as Record<string, unknown>) || {};
+          const agtId = (d.agentId as string) || (ev.agent !== "main" ? ev.agent : undefined);
+          if (!agtId) continue;
+
+          if (ev.type === "agent.spawned") {
+            agentMap.set(agtId, {
+              id: agtId,
+              role: (d.role as string) || "subagent",
+              model: (d.model as string) || state.model,
+              status: "running",
+              turns: 0,
+              tokensUsed: 0,
+              costUsedUsd: 0,
+              elapsedMs: 0,
+              task: (d.task as string) || undefined,
+            });
+          } else if (ev.type === "agent.progress") {
+            const item = agentMap.get(agtId);
+            if (item) {
+              if (d.tool) item.currentTool = String(d.tool);
+              if (d.turns) item.turns = Number(d.turns);
+              if (d.tokens) item.tokensUsed = Number(d.tokens);
+              if (d.cost) item.costUsedUsd = Number(d.cost);
+            }
+          } else if (ev.type === "agent.completed") {
+            const item = agentMap.get(agtId);
+            if (item) {
+              item.status = "succeeded";
+              if (d.result && typeof d.result === "object") {
+                const res = d.result as Record<string, unknown>;
+                if (res.usage && typeof res.usage === "object") {
+                  const u = res.usage as Record<string, unknown>;
+                  item.turns = Number(u.turns ?? item.turns);
+                  item.tokensUsed =
+                    Number(u.inputTokens ?? 0) + Number(u.outputTokens ?? 0) || item.tokensUsed;
+                  item.costUsedUsd = Number(u.costUsd ?? item.costUsedUsd);
+                }
+                if (Array.isArray(res.filesChanged)) {
+                  item.filesChanged = res.filesChanged.length;
+                }
+              }
+            }
+          } else if (ev.type === "agent.failed") {
+            const item = agentMap.get(agtId);
+            if (item) {
+              item.status = "failed";
+              if (d.error) item.error = String(d.error);
+            }
+          } else if (ev.type === "agent.cancelled") {
+            const item = agentMap.get(agtId);
+            if (item) {
+              item.status = "cancelled";
+            }
+          }
+        }
+
+        monitorItems.push(...agentMap.values());
+      }
+
+      // Update statusline active subagent count
+      const activeCount = monitorItems.filter(
+        (a) =>
+          a.status === "running" ||
+          a.status === "ready" ||
+          a.status === "pending" ||
+          a.status === "queued",
+      ).length;
+      state.status.subagents = activeCount;
+
+      const outputText = formatAgentsMonitorText({ agents: monitorItems });
+      return { handled: true, message: outputText };
     }
 
     case "/git": {

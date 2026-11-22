@@ -13,6 +13,11 @@ export interface CommandSpec {
 }
 
 export const COMMAND_REGISTRY: Record<string, CommandSpec> = {
+  agents: {
+    name: "agents",
+    description: "Monitor and manage subagents",
+    subcommands: ["list", "cancel"],
+  },
   auth: {
     name: "auth",
     description: "Manage credentials and API keys",

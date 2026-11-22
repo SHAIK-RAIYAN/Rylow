@@ -1,3 +1,4 @@
+export * from "./agents-monitor.js";
 export * from "./approval.js";
 export * from "./composer.js";
 export * from "./diff-view.js";

@@ -39,6 +39,7 @@ export interface SubagentNode {
   tokensUsed: number;
   costUsedUsd: number;
   turnsUsed: number;
+  currentTool?: string | undefined;
   startTime?: number | undefined;
   endTime?: number | undefined;
   abortController: AbortController;
@@ -68,4 +69,29 @@ export interface OrchestratorOptions {
   remainingSessionTokens?: number | undefined;
   remainingSessionCostUsd?: number | undefined;
   workspaceRoot?: string | undefined;
+}
+
+export interface SubagentSummary {
+  id: string;
+  specId: string;
+  role: string;
+  task: string;
+  model: string;
+  status: SubagentNodeStatus | SubagentResult["status"];
+  turns: number;
+  tokensUsed: number;
+  costUsedUsd: number;
+  budget?:
+    | {
+        maxTokens?: number | undefined;
+        maxCostUsd?: number | undefined;
+      }
+    | undefined;
+  startTime?: number | undefined;
+  endTime?: number | undefined;
+  elapsedMs: number;
+  currentTool?: string | undefined;
+  filesChanged?: number | undefined;
+  error?: string | undefined;
+  transcript: string;
 }

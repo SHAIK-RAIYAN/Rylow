@@ -14,6 +14,7 @@ import type {
   SubagentExecutionContext,
   SubagentNode,
   SubagentRunnerFn,
+  SubagentSummary,
 } from "./types.js";
 
 export const DEFAULT_ORCHESTRATOR_SETTINGS: OrchestratorSettings = {
@@ -594,6 +595,50 @@ export class Orchestrator {
     }
 
     return cancelled;
+  }
+
+  /**
+   * List summary of all tracked subagents in this session.
+   */
+  listAgents(): SubagentSummary[] {
+    const seen = new Set<string>();
+    const list: SubagentSummary[] = [];
+
+    for (const node of this.allNodes.values()) {
+      if (seen.has(node.id)) continue;
+      seen.add(node.id);
+
+      const elapsedMs = node.startTime ? (node.endTime ?? Date.now()) - node.startTime : 0;
+
+      const filesChanged = node.result?.filesChanged?.length ?? 0;
+      const turns = node.result?.usage?.turns ?? node.turnsUsed;
+      const tokensUsed =
+        (node.result?.usage?.inputTokens ?? 0) + (node.result?.usage?.outputTokens ?? 0) ||
+        node.tokensUsed;
+      const costUsedUsd = node.result?.usage?.costUsd ?? node.costUsedUsd;
+
+      list.push({
+        id: node.id,
+        specId: node.specId,
+        role: node.spec.role,
+        task: node.spec.task,
+        model: node.spec.model ?? "default",
+        status: (node.result?.status ?? node.status) as SubagentSummary["status"],
+        turns,
+        tokensUsed,
+        costUsedUsd,
+        budget: node.spec.budget,
+        startTime: node.startTime,
+        endTime: node.endTime,
+        elapsedMs,
+        currentTool: node.currentTool,
+        filesChanged,
+        error: node.error ?? (node.result?.status === "failed" ? node.result.summary : undefined),
+        transcript: `sessions/${this.sessionId}/agents/${node.id}/events.jsonl`,
+      });
+    }
+
+    return list;
   }
 
   private emitEvent(

@@ -113,6 +113,7 @@
 |---|---|---|---|---|---|
 | M4-T01 | Orchestrator: delegate/agent_wait/agent_cancel, budgets, concurrency 3, depth 1 | L | done | None | Orchestrator engine, DAG cycle detection, maxConcurrent: 3, maxDepth: 1, maxPerTask: 6, maxPerSession: 30, delegate/agent_wait/agent_cancel tools |
 | M4-T02 | Subagent result contract (zod) + main-agent verification hook | M | done | M4-T01 | validateSubagentResult (Zod contract & repair), verifySubagentEvidence (path:line), verifySubagentResult hook, unverified-done = 0 |
+| M4-T03 | /agents monitor UI | M | done | M4-T01 | agentsMonitorComponent, formatAgentsMonitorText, /agents [list\|cancel <id>] command, COMMAND_REGISTRY entry, golden frames |
 
 ---
 
@@ -121,5 +122,5 @@
 - **Milestone 1 (Vertical Slices & Core CLI):** 24/24 tasks complete (100%).
 - **Milestone 2 (Reliable Harness & Context):** 15/15 tasks complete (100%).
 - **Milestone 3 (Provider Expansion):** 16/16 tasks complete (100%).
-- **Milestone 4 (Subagents, Skills, MCP):** 2/14 tasks complete (14%).
-- **All 741 offline tests passing cleanly across 101 test files with zero lint and zero typecheck errors.**
+- **Milestone 4 (Subagents, Skills, MCP):** 3/14 tasks complete (21%).
+- **All 749 offline tests passing cleanly across 102 test files with zero lint and zero typecheck errors.**
