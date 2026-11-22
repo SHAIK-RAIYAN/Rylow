@@ -1,4 +1,5 @@
 import type { SubagentResult, SubagentSpec } from "@rylow/protocol";
+import type { CheckpointManager } from "../session/checkpoints.js";
 import type { SessionStore } from "../session/store.js";
 
 /**
@@ -48,6 +49,7 @@ export interface SubagentNode {
   error?: string | undefined;
   worktreePath?: string | undefined;
   baseSha?: string | undefined;
+  diff?: string | undefined;
   currentTool?: string | undefined;
 }
 
@@ -73,6 +75,7 @@ export interface OrchestratorOptions {
   remainingSessionTokens?: number | undefined;
   remainingSessionCostUsd?: number | undefined;
   workspaceRoot?: string | undefined;
+  checkpointManager?: CheckpointManager | undefined;
 }
 
 export interface SubagentSummary {

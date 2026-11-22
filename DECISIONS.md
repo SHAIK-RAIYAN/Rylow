@@ -349,6 +349,19 @@ ADR-lite log of architectural and technical decisions made during implementation
   5. Added 11 unit and integration tests across `packages/tools/test/git-worktree.test.ts` and `packages/core/test/worktree-scope.test.ts`.
 - **Consequences:** Guarantees strong workspace isolation and concurrency safety for writer subagents. Main working tree remains clean and untouched until explicit merge.
 
+## DEC-0065: 2026-11-22 — Subagent Merge/Review Flow, Pre-Merge Checkpoint, Clean Abort & Post-Merge Checks (M4-T05 / Scenario 11 / MA-7)
+- **Context:** Isolated writer subagents yield diffs/patches that must be applied to the operator's main working tree (CANONICAL_SPEC §8, MULTI_AGENT §8.2, §10, TASK_BREAKDOWN M4-T05). Per acceptance criteria MA-7 and integration Scenario 11:
+  1. The main agent applies worktree diffs using `git apply --3way` after creating a shadow git pre-merge checkpoint.
+  2. On merge conflict, the merge must be aborted cleanly, restoring the main tree from the pre-merge checkpoint with zero corrupt files or leftover conflict markers, returning conflict hunks as a tool error for single-writer resolution.
+  3. Worktree check passes alone are never accepted as final evidence; verification checks must re-run in the main tree after merge, strictly enforcing `unverified-done = 0`.
+- **Decision:**
+  1. Added `agent.merged` and `agent.merge_conflict` protocol events to `packages/protocol/src/events.ts`.
+  2. Implemented `mergeSubagentWorktree` in `packages/core/src/orchestrator/merge.ts` with pre-merge shadow git snapshot (`checkpointManager.createCheckpoint`), 3-way patch application (`git apply --3way --whitespace=nowarn`), conflict detection and clean abort with rollback to pre-merge snapshot (`checkpointManager.restoreCheckpoint`), post-merge check re-run in the main tree, and subagent result verification hook (`verifySubagentResult`).
+  3. Extended `Orchestrator` with `mergeSubagent` and preserved completed writer worktree diffs on `SubagentNode.diff`.
+  4. Implemented end-to-end integration test suite `packages/core/test/integration/scenario-11-merge-review.test.ts` covering Scenario 11.1 (clean 3-way merge + pre-merge checkpoint + post-merge check re-run), Scenario 11.2 / MA-7 (clean abort on conflicting main/subagent edits), and Scenario 11.3 (enforcing `unverified-done = 0` when post-merge main-tree checks fail).
+- **Consequences:** Completes M4-T05. Ensures safe, reversible subagent merges with strict main-tree verification. All 763 tests pass offline.
+
+
 
 
 

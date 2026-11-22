@@ -318,6 +318,26 @@ export const agentCancelledEventSchema = z.object({
   }),
 });
 
+export const agentMergedEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("agent.merged"),
+  data: z.object({
+    agentId: z.string(),
+    filesChanged: z.array(z.string()),
+    checksPassed: z.boolean(),
+  }),
+});
+
+export const agentMergeConflictEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("agent.merge_conflict"),
+  data: z.object({
+    agentId: z.string(),
+    conflictedFiles: z.array(z.string()).optional(),
+    error: z.string(),
+  }),
+});
+
 // 9. Model switching & Fallback
 export const modelSwitchedEventSchema = z.object({
   ...eventEnvelopeBase,
@@ -471,6 +491,8 @@ export const rylowEventSchema = z.discriminatedUnion("type", [
   agentCompletedEventSchema,
   agentFailedEventSchema,
   agentCancelledEventSchema,
+  agentMergedEventSchema,
+  agentMergeConflictEventSchema,
   modelSwitchedEventSchema,
   providerFallbackEventSchema,
   usageRecordedEventSchema,

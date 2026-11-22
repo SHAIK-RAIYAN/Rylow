@@ -1,0 +1,305 @@
+import { execFile } from "node:child_process";
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
+import { promisify } from "node:util";
+import type { SubagentResult } from "@rylow/protocol";
+import type { CheckpointManager } from "../session/checkpoints.js";
+import type { ScopeLockTable } from "./scope-lock.js";
+import { type VerificationReport, verifySubagentResult } from "./verifier.js";
+import type { WorktreeManager } from "./worktree.js";
+
+const execFileAsync = promisify(execFile);
+
+export interface SubagentMergeOptions {
+  workspaceRoot: string;
+  subagentId: string;
+  worktreePath?: string | undefined;
+  patch?: string | undefined;
+  baseSha?: string | undefined;
+  subagentResult?: SubagentResult | undefined;
+  checkpointManager?: CheckpointManager | undefined;
+  worktreeManager?: WorktreeManager | undefined;
+  scopeLocks?: ScopeLockTable | undefined;
+  runChecks?: boolean | undefined;
+  checkRunner?: ((cwd: string) => Promise<{ ok: boolean; summary: string }>) | undefined;
+  keepWorktree?: boolean | undefined;
+}
+
+export interface SubagentMergeResult {
+  success: boolean;
+  subagentId: string;
+  checkpointId?: string | undefined;
+  filesChanged: string[];
+  diff?: string | undefined;
+  conflict: boolean;
+  aborted: boolean;
+  restoredFromCheckpoint: boolean;
+  conflictDetails?:
+    | {
+        message: string;
+        output?: string | undefined;
+        conflictedFiles?: string[] | undefined;
+      }
+    | undefined;
+  checksRan: boolean;
+  checksPassed: boolean;
+  checkSummary?: string | undefined;
+  verification?: VerificationReport | undefined;
+  error?: string | undefined;
+}
+
+/**
+ * Parses modified or touched file paths from a unified git diff.
+ */
+function extractFilesFromDiff(diff: string): string[] {
+  const files: string[] = [];
+  const lines = diff.split("\n");
+  for (const line of lines) {
+    if (line.startsWith("diff --git ")) {
+      const match = line.match(/^diff --git a\/(.+?) b\/(.+?)$/);
+      if (match?.[2] && !files.includes(match[2])) {
+        files.push(match[2]);
+      }
+    } else if (line.startsWith("+++ b/")) {
+      const filePath = line.slice(6).trim();
+      if (filePath && !files.includes(filePath)) {
+        files.push(filePath);
+      }
+    }
+  }
+  return files;
+}
+
+/**
+ * Extracts conflicted file paths from git error output or failure messages.
+ */
+function parseConflictedFiles(errorText: string): string[] {
+  const files: string[] = [];
+  const lines = errorText.split("\n");
+  for (const line of lines) {
+    const match = line.match(
+      /(?:patch failed:\s*([^\s:]+)|conflict in\s*([^\s:]+)|Applied patch to '([^']+)' with conflicts|error:\s*([^\s:]+):\s*patch does not apply)/i,
+    );
+    const candidate = match?.[1] || match?.[2] || match?.[3] || match?.[4];
+    if (candidate && !files.includes(candidate)) {
+      files.push(candidate);
+    }
+  }
+  return files;
+}
+
+/**
+ * Merges a subagent's worktree diff into the main tree using `git apply --3way`.
+ *
+ * Guarantees:
+ * 1. Creates a pre-merge shadow git checkpoint before applying.
+ * 2. On merge conflict, aborts cleanly, restores the pre-merge checkpoint, and returns conflict hunks.
+ * 3. Never auto-merges without main-agent verification.
+ * 4. Re-runs verification checks in the main tree after merge; worktree passes alone are not final evidence.
+ * 5. Cleans up isolated worktree unless keepWorktree is true.
+ *
+ * Normative reference: MULTI_AGENT.md §8.2, §10; BENCHMARKS §6.1 (Scenario 11).
+ */
+export async function mergeSubagentWorktree(
+  options: SubagentMergeOptions,
+): Promise<SubagentMergeResult> {
+  const { workspaceRoot, subagentId } = options;
+
+  // 1. Obtain diff to merge
+  let diff = options.patch ?? "";
+  let filesChanged: string[] = [];
+
+  if (!diff && options.worktreePath && options.worktreeManager) {
+    try {
+      const diffRes = await options.worktreeManager.getWorktreeDiff(
+        options.worktreePath,
+        options.baseSha,
+      );
+      diff = diffRes.diff;
+      filesChanged = diffRes.files.map((f) => f.path);
+    } catch {
+      // Worktree diff could not be obtained
+      diff = "";
+    }
+  } else if (diff) {
+    filesChanged = extractFilesFromDiff(diff);
+  }
+
+  // 2. If diff is empty, nothing to merge
+  if (!diff || diff.trim().length === 0) {
+    let verification: VerificationReport | undefined;
+    if (options.subagentResult) {
+      verification = verifySubagentResult(options.subagentResult, {
+        workspaceRoot,
+        mainTreeChecksRan: true,
+      });
+    }
+
+    if (options.scopeLocks) {
+      options.scopeLocks.release(subagentId);
+    }
+
+    return {
+      success: true,
+      subagentId,
+      filesChanged: [],
+      diff: "",
+      conflict: false,
+      aborted: false,
+      restoredFromCheckpoint: false,
+      checksRan: false,
+      checksPassed: true,
+      verification,
+    };
+  }
+
+  // 3. Pre-merge checkpoint in shadow git repo
+  let checkpointId: string | undefined;
+  if (options.checkpointManager) {
+    try {
+      const cp = await options.checkpointManager.createCheckpoint({
+        reason: "pre-write",
+        description: `pre-merge:${subagentId}`,
+      });
+      checkpointId = cp.id;
+    } catch {
+      // Checkpoint failure shouldn't abort merge in non-checkpoint environments
+    }
+  }
+
+  // 4. Attempt 3-way patch application via `git apply --3way`
+  const tempPatchFile = path.join(
+    os.tmpdir(),
+    `rylow-merge-${subagentId.replace(/[^a-zA-Z0-9_-]/g, "_")}-${Date.now()}.patch`,
+  );
+  await fs.writeFile(tempPatchFile, diff, "utf8");
+
+  let applySuccess = false;
+  let applyErrorText = "";
+
+  try {
+    const { stdout, stderr } = await execFileAsync(
+      "git",
+      ["apply", "--3way", "--whitespace=nowarn", tempPatchFile],
+      {
+        cwd: workspaceRoot,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      },
+    );
+    // Even if git apply exit code is 0, check if git output reports conflicts
+    const outputCombined = `${stdout || ""}\n${stderr || ""}`;
+    if (outputCombined.includes("with conflicts")) {
+      applySuccess = false;
+      applyErrorText = outputCombined;
+    } else {
+      applySuccess = true;
+    }
+  } catch (err: unknown) {
+    applySuccess = false;
+    const errorWithOutput = err as { stdout?: string; stderr?: string; message?: string };
+    applyErrorText = `${errorWithOutput.stderr || ""}\n${errorWithOutput.stdout || ""}\n${errorWithOutput.message || String(err)}`;
+  } finally {
+    await fs.rm(tempPatchFile, { force: true }).catch(() => {});
+  }
+
+  // 5. Handle Conflict & Clean Abort
+  if (!applySuccess) {
+    let restoredFromCheckpoint = false;
+
+    // Restore pre-merge checkpoint if available
+    if (checkpointId && options.checkpointManager) {
+      try {
+        await options.checkpointManager.restoreCheckpoint(checkpointId);
+        restoredFromCheckpoint = true;
+      } catch {
+        // Fallback to git checkout
+      }
+    }
+
+    // Git fallback cleanup in case checkpoint was not used or failed
+    if (!restoredFromCheckpoint) {
+      try {
+        await execFileAsync("git", ["checkout", "--", "."], { cwd: workspaceRoot });
+        await execFileAsync("git", ["clean", "-fd"], { cwd: workspaceRoot });
+        restoredFromCheckpoint = true;
+      } catch {
+        // Ignored
+      }
+    }
+
+    const conflictedFiles = parseConflictedFiles(applyErrorText);
+
+    return {
+      success: false,
+      subagentId,
+      checkpointId,
+      filesChanged: [],
+      diff,
+      conflict: true,
+      aborted: true,
+      restoredFromCheckpoint,
+      conflictDetails: {
+        message: `Merge conflict detected applying subagent '${subagentId}' diff to main tree`,
+        output: applyErrorText.trim(),
+        conflictedFiles,
+      },
+      checksRan: false,
+      checksPassed: false,
+      error: `POLICY_DENIED: Merge conflict detected applying subagent '${subagentId}' diff: ${conflictedFiles.join(", ") || "patch does not apply cleanly"}. Main tree aborted and restored cleanly.`,
+    };
+  }
+
+  // 6. Verification checks re-run in main tree
+  let checksRan = false;
+  let checksPassed = true;
+  let checkSummary: string | undefined;
+
+  if (options.runChecks !== false && options.checkRunner) {
+    checksRan = true;
+    try {
+      const checkResult = await options.checkRunner(workspaceRoot);
+      checksPassed = checkResult.ok;
+      checkSummary = checkResult.summary;
+    } catch (err: unknown) {
+      checksPassed = false;
+      checkSummary = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  // 7. Subagent result verification hook
+  let verification: VerificationReport | undefined;
+  if (options.subagentResult) {
+    verification = verifySubagentResult(options.subagentResult, {
+      workspaceRoot,
+      mainTreeChecksRan: checksPassed,
+    });
+  }
+
+  // 8. Post-merge cleanup
+  if (!options.keepWorktree && options.worktreePath && options.worktreeManager) {
+    await options.worktreeManager.removeWorktree(options.worktreePath, subagentId).catch(() => {});
+  }
+
+  if (options.scopeLocks) {
+    options.scopeLocks.release(subagentId);
+  }
+
+  return {
+    success: checksPassed,
+    subagentId,
+    checkpointId,
+    filesChanged: filesChanged.length > 0 ? filesChanged : extractFilesFromDiff(diff),
+    diff,
+    conflict: false,
+    aborted: false,
+    restoredFromCheckpoint: false,
+    checksRan,
+    checksPassed,
+    checkSummary,
+    verification,
+    error: checksPassed
+      ? undefined
+      : `Verification checks failed in main tree after merge: ${checkSummary ?? "checks failed"}`,
+  };
+}

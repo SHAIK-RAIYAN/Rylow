@@ -7,7 +7,9 @@ import type {
   SubagentSpec,
 } from "@rylow/protocol";
 import { generateEventId, generateId } from "@rylow/protocol";
+import type { CheckpointManager } from "../session/checkpoints.js";
 import { isNodeReady, shouldSkipNode, validateSubagentDag } from "./dag.js";
+import { mergeSubagentWorktree, type SubagentMergeResult } from "./merge.js";
 import { doPatternsOverlap, ScopeLockTable } from "./scope-lock.js";
 import type {
   OrchestratorOptions,
@@ -53,6 +55,7 @@ export class Orchestrator {
   private runningCount = 0;
   private readonly scopeLocks = new ScopeLockTable();
   private readonly worktreeManager: WorktreeManager;
+  private readonly checkpointManager?: CheckpointManager | undefined;
 
   constructor(options: OrchestratorOptions = {}) {
     this.settings = { ...DEFAULT_ORCHESTRATOR_SETTINGS, ...(options.settings ?? {}) };
@@ -60,6 +63,7 @@ export class Orchestrator {
     this.sessionId = options.sessionId ?? "ses_main";
     this.sessionStore = options.sessionStore;
     this.runnerFn = options.runnerFn;
+    this.checkpointManager = options.checkpointManager;
     this.remainingSessionTokens = options.remainingSessionTokens ?? 5_000_000;
     this.remainingSessionCostUsd = options.remainingSessionCostUsd ?? 50.0;
     this.workspaceRoot = options.workspaceRoot ?? process.cwd();
@@ -70,8 +74,66 @@ export class Orchestrator {
     return this.worktreeManager;
   }
 
+  getCheckpointManager(): CheckpointManager | undefined {
+    return this.checkpointManager;
+  }
+
   getScopeLocks(): ScopeLockTable {
     return this.scopeLocks;
+  }
+
+  /**
+   * Merges a subagent's changes (worktree diff or patch) into the main workspace.
+   * Performs pre-merge checkpoint, 3-way patch application, clean abort on conflict,
+   * verification re-run in the main tree, and emits agent.merged / agent.merge_conflict events.
+   * Normative reference: MULTI_AGENT.md §8.2, §10; Scenario 11.
+   */
+  async mergeSubagent(options: {
+    subagentId: string;
+    patch?: string | undefined;
+    runChecks?: boolean | undefined;
+    checkRunner?: ((cwd: string) => Promise<{ ok: boolean; summary: string }>) | undefined;
+    checkpointManager?: CheckpointManager | undefined;
+    keepWorktree?: boolean | undefined;
+  }): Promise<SubagentMergeResult> {
+    const node = this.allNodes.get(options.subagentId);
+    const worktreePath = node?.worktreePath;
+    const baseSha = node?.baseSha;
+    const patch = options.patch ?? node?.diff;
+    const subagentResult = node?.result ?? this.completedResults.get(options.subagentId);
+
+    const cpManager = options.checkpointManager ?? this.checkpointManager;
+
+    const mergeRes = await mergeSubagentWorktree({
+      workspaceRoot: this.workspaceRoot,
+      subagentId: options.subagentId,
+      worktreePath,
+      patch,
+      baseSha,
+      subagentResult,
+      checkpointManager: cpManager,
+      worktreeManager: this.worktreeManager,
+      scopeLocks: this.scopeLocks,
+      runChecks: options.runChecks,
+      checkRunner: options.checkRunner,
+      keepWorktree: options.keepWorktree ?? this.settings.keepWorktrees,
+    });
+
+    if (mergeRes.conflict) {
+      this.emitEvent("agent.merge_conflict", {
+        agentId: options.subagentId,
+        conflictedFiles: mergeRes.conflictDetails?.conflictedFiles,
+        error: mergeRes.error ?? "Merge conflict",
+      });
+    } else if (mergeRes.success) {
+      this.emitEvent("agent.merged", {
+        agentId: options.subagentId,
+        filesChanged: mergeRes.filesChanged,
+        checksPassed: mergeRes.checksPassed,
+      });
+    }
+
+    return mergeRes;
   }
 
   getSettings(): OrchestratorSettings {
@@ -423,6 +485,7 @@ export class Orchestrator {
 
       if (node.worktreePath) {
         const diffRes = await this.worktreeManager.getWorktreeDiff(node.worktreePath, node.baseSha);
+        node.diff = diffRes.diff;
         const changedFiles = diffRes.files.map((f) => f.path);
 
         // Verify that all changed files are within declared scope
@@ -459,6 +522,7 @@ export class Orchestrator {
       this.remainingSessionCostUsd = Math.max(0, this.remainingSessionCostUsd - node.costUsedUsd);
 
       this.completedResults.set(node.id, result);
+      this.completedResults.set(node.specId, result);
 
       if (result.status === "completed" || result.status === "partial") {
         this.emitEvent("agent.completed", {
@@ -545,10 +609,10 @@ export class Orchestrator {
       this.emitEvent("agent.failed", { agentId: node.id, error: node.error });
     } finally {
       clearTimeout(timeoutTimer);
-      if (isWriter) {
+      if (isWriter && node.status !== "completed") {
         this.scopeLocks.release(node.id);
       }
-      if (node.worktreePath && !this.settings.keepWorktrees) {
+      if (node.worktreePath && !this.settings.keepWorktrees && node.status !== "completed") {
         await this.worktreeManager.removeWorktree(node.worktreePath, node.id).catch(() => {});
       }
     }
@@ -751,7 +815,9 @@ export class Orchestrator {
       | "agent.progress"
       | "agent.completed"
       | "agent.failed"
-      | "agent.cancelled",
+      | "agent.cancelled"
+      | "agent.merged"
+      | "agent.merge_conflict",
     data: Record<string, unknown>,
   ): void {
     if (!this.sessionStore) return;
