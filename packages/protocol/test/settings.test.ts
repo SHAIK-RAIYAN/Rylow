@@ -19,6 +19,9 @@ describe("Settings module", () => {
     expect(DEFAULT_SETTINGS.agents.maxConcurrent).toBe(3);
     expect(DEFAULT_SETTINGS.agents.background).toBe(false);
     expect(DEFAULT_SETTINGS.agents.backgroundTimeoutSec).toBe(7200);
+    expect(DEFAULT_SETTINGS.web.enabled).toBe(true);
+    expect(DEFAULT_SETTINGS.web.searchProvider).toBe("auto");
+    expect(DEFAULT_SETTINGS.web.maxFetchBytes).toBe(200000);
     expect(DEFAULT_SETTINGS.telemetry.enabled).toBe(false);
 
     expect(settingsSchema.parse(DEFAULT_SETTINGS)).toEqual(DEFAULT_SETTINGS);

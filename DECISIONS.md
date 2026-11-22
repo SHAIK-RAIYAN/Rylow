@@ -492,6 +492,23 @@ ADR-lite log of architectural and technical decisions made during implementation
   4. Added test suite `packages/bench/test/multiagent.test.ts` (2 tests) verifying all normative gates and generating `bench-baselines/multiagent.json`.
 - **Consequences:** Completes M4-T14. Completes Milestone 4 (Subagents, Skills, MCP — 14/14 tasks, 100%). All offline tests pass cleanly.
 
+## DEC-0075: 2026-11-22 — web_search Adapter & Brave/Tavily/Exa/SearXNG Backends (M5-T01)
+- **Context:** `rylow-blueprint/integrations/GITHUB_VERCEL_WEB.md` §3, §8, `CANONICAL_SPEC.md` §7, and `TASK_BREAKDOWN.md` M5-T01 require provider-agnostic `web_search` tool execution across 4 backends (Brave, Tavily, Exa, SearXNG):
+  1. Multi-backend support: `brave` (REST, `BRAVE_API_KEY`), `tavily` (REST JSON, `TAVILY_API_KEY`), `exa` (Neural search, `EXA_API_KEY`), `searxng` (self-hosted metasearch without keys, `web.searxngUrl`).
+  2. Auto-discovery precedence: `auto` mode resolves in order: Brave -> Tavily -> Exa -> SearXNG. If no backend is configured, adapter resolution returns `null` and tool is not registered.
+  3. Risk and Concurrency: `web_search` is categorized as `R2` (network) with `concurrencySafe: true`.
+  4. Prompt injection & untrusted output boundaries: Output results are size-capped, secret-redacted, and wrapped in `<untrusted source="web_search:<provider>">`.
+  5. Secret exfiltration prevention (THREAT_MODEL T-SE-4): Query strings are scanned with `redactSecrets`. Queries containing credentials or high-entropy tokens are blocked immediately with `POLICY_SECRET_IN_URL`.
+  6. Zero paid API calls in CI: All tests run offline against recorded Response mocks.
+- **Decision:**
+  1. Updated `settingsSchema` in `packages/protocol/src/settings.ts` with `web` settings (`enabled`, `searchProvider`, `searxngUrl`, `maxFetchBytes`, `allowedDomains`, `deniedDomains`, `allowPrivateNetwork`, `allowGitHubRead`, `fetchTimeoutMs`).
+  2. Implemented `BraveSearchAdapter`, `TavilySearchAdapter`, `ExaSearchAdapter`, and `SearxngSearchAdapter` in `packages/integrations/src/web/search/`.
+  3. Implemented `resolveSearchAdapter`, `wrapSearchOutput`, and `createWebSearchTool` in `packages/integrations/src/web/search/adapter.ts`.
+  4. Exported web search from `packages/integrations`.
+  5. Added comprehensive test suite `packages/integrations/test/web-search.test.ts` (6 tests).
+- **Consequences:** Completes M5-T01. Delivers provider-agnostic web search with strict secret exfiltration defense and untrusted content wrapping.
+
+
 
 
 

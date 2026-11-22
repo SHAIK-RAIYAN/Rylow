@@ -190,6 +190,31 @@ export const settingsSchema = z.object({
       approvedProjectServers: {},
     }),
 
+  // Web & Search Settings
+  web: z
+    .object({
+      enabled: z.boolean().default(true),
+      searchProvider: z.enum(["auto", "brave", "tavily", "exa", "searxng"]).default("auto"),
+      searxngUrl: z.string().nullable().default(null),
+      maxFetchBytes: z.number().int().positive().default(200000),
+      allowedDomains: z.array(z.string()).default([]),
+      deniedDomains: z.array(z.string()).default([]),
+      allowPrivateNetwork: z.boolean().default(false),
+      allowGitHubRead: z.boolean().default(true),
+      fetchTimeoutMs: z.number().int().positive().default(20000),
+    })
+    .default({
+      enabled: true,
+      searchProvider: "auto",
+      searxngUrl: null,
+      maxFetchBytes: 200000,
+      allowedDomains: [],
+      deniedDomains: [],
+      allowPrivateNetwork: false,
+      allowGitHubRead: true,
+      fetchTimeoutMs: 20000,
+    }),
+
   telemetry: z
     .object({
       enabled: z.literal(false).default(false),

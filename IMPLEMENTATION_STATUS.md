@@ -126,6 +126,12 @@
 | M4-T13 | Background runs (`--background`) + attach | M | done | None | Detached background runner, agents.background setting gate, background.json, tailSessionEvents streaming attach, waiting_approval pause, e2e tests |
 | M4-T14 | multiagent bench (mock) | M | done | None | 20-task dataset, ScopeLockTable validation, unverified-done = 0 gate, budget enforcement, speedup 3.37x, bench-baselines/multiagent.json |
 
+## Milestone 5 — Ecosystem Integrations
+
+| Task ID | Name | Size | Status | Depends | Notes |
+|---|---|---|---|---|---|
+| M5-T01 | web_search adapter + Brave/Tavily/Exa/SearXNG backends | M | done | None | Brave/Tavily/Exa/SearXNG backends, auto precedence resolution, R2, POLICY_SECRET_IN_URL mitigation (T-SE-4), untrusted wrapping, secret redaction |
+
 ---
 
 ## Milestone Summary
@@ -134,4 +140,5 @@
 - **Milestone 2 (Reliable Harness & Context):** 15/15 tasks complete (100%).
 - **Milestone 3 (Provider Expansion):** 16/16 tasks complete (100%).
 - **Milestone 4 (Subagents, Skills, MCP):** 14/14 tasks complete (100%).
-- **All 848 offline tests passing cleanly across 120 test files with zero lint and zero typecheck errors.**
+- **Milestone 5 (Ecosystem Integrations):** 1/12 tasks complete (8%).
+- **All 854 offline tests passing cleanly across 121 test files with zero lint and zero typecheck errors.**
