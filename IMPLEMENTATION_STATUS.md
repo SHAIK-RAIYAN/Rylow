@@ -141,6 +141,7 @@
 | M5-T09 | Model comparison / parallel review (`/review --models a,b`) | M | done | None | Parallel multi-model code review on git diff, clean-context review persona, line ±3 & semantic deduplication, multi-model agreement consensus, workspace file verification, pre-flight cost estimation & confirmation gate, /review slash command |
 | M5-T10 | `rylow bench --allow-paid` cost guard + compare reports | M | done | None | isPaidModelRef, evaluateCostGuard (--allow-paid gate & --max-cost ceiling), compareBenchmarkResults & formatComparisonReport (deltas & regression detection), rylow bench list, rylow bench --compare |
 | M5-T11 | Optional semantic index (Ollama/provider embeddings, SQLite vectors, brute-force cosine), off by default | M | done | None | context.semanticIndex setting (off by default), cosineSimilarity, serialize/deserializeVector, SemanticVectorIndex (code_chunks + code_fts), reciprocalRankFusion (k=60), executeSemanticSearch R0 tool with transparent BM25 fallback |
+| M5-T12 | `docs-sync` skill + doc-drift check for changed public APIs | S | done | None | docs-sync Agent Skill (.agents/skills/docs-sync/SKILL.md), extractExportedSignatures, extractDocumentedSignatures, checkDocDrift (signature drift & obsolete docs detection) |
 
 ---
 
@@ -150,5 +151,5 @@
 - **Milestone 2 (Reliable Harness & Context):** 15/15 tasks complete (100%).
 - **Milestone 3 (Provider Expansion):** 16/16 tasks complete (100%).
 - **Milestone 4 (Subagents, Skills, MCP):** 14/14 tasks complete (100%).
-- **Milestone 5 (Ecosystem Integrations):** 11/12 tasks complete (92%).
+- **Milestone 5 (Ecosystem Integrations):** 12/12 tasks complete (100%).
 - **All 915 offline tests passing cleanly across 128 test files with zero lint and zero typecheck errors.**

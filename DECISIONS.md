@@ -720,6 +720,17 @@ ADR-lite log of architectural and technical decisions made during implementation
   6. Added comprehensive unit tests in `packages/tools/test/semantic-search.test.ts` (8 tests).
 - **Consequences:** Completes M5-T11. Delivers zero-cost opt-in semantic code search with seamless BM25 fallback.
 
+## DEC-0086: 2026-11-22 — `docs-sync` Skill & Public API Documentation Drift Detector (M5-T12)
+- **Context:** M5-T12 requires the `docs-sync` skill and automated documentation drift detection for changed public API signatures. Per `PRODUCT_REQUIREMENTS.md §I11` and `TASK_BREAKDOWN.md M5-T12 / F5`, documentation must stay synchronized with code, automatically flagging discrepancies when exported functions, parameters, or return types drift from documented fixtures.
+- **Decision:**
+  1. Created `.agents/skills/docs-sync/SKILL.md` conforming to the Agent Skills standard with detailed workflows for detecting public API changes, flagging signature drift, and synchronizing blueprint and user docs.
+  2. Implemented `extractExportedSignatures` and `normalizeSignatureText` in `packages/core/src/docs/drift.ts` to parse exported functions, classes, interfaces, types, and constants from TypeScript source code.
+  3. Implemented `extractDocumentedSignatures` to parse documented signatures and Markdown code blocks.
+  4. Implemented `checkDocDrift` in `packages/core/src/docs/drift.ts` returning structured reports with drift classifications: `SIGNATURE_MISMATCH` (parameter or return type changes), `OBSOLETE_IN_DOCS` (documented symbols removed from code), and `MISSING_IN_DOCS`.
+  5. Re-exported docs module from `packages/core/src/index.ts`.
+  6. Added comprehensive unit tests in `packages/core/test/docs-drift.test.ts` (4 tests) verifying detection of changed parameters, obsolete functions, and clean synchronization.
+- **Consequences:** Completes M5-T12. Milestone 5 (Ecosystem Integrations) is 100% complete (12/12 tasks).
+
 
 
 

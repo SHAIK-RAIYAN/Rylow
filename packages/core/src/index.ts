@@ -9,6 +9,7 @@ export * from "./context/estimator.js";
 export * from "./context/instructions.js";
 export * from "./context/ledger.js";
 export * from "./context/repo-map.js";
+export * from "./docs/index.js";
 export * from "./loop/index.js";
 export * from "./memory/index.js";
 export * from "./orchestrator/index.js";
