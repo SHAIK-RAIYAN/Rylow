@@ -91,6 +91,7 @@
 | Task ID | Name | Size | Status | Depends | Notes |
 |---|---|---|---|---|---|
 | M3-T01 | openai-responses codec (+ encrypted reasoning replay, same model only) | L | done | None | Stateless store: false, include: ["reasoning.encrypted_content"], same-model reasoning replay, xAI F3 quirks |
+| M3-T02 | OpenAI provider on Responses; chat fallback | S | done | M3-T01 | Default Responses family, automated 404 Chat Completions fallback, createHttpModelClient |
 
 ---
 
@@ -98,5 +99,5 @@
 - **Milestone 0 (Foundation & Architecture):** 15/15 tasks complete (100%).
 - **Milestone 1 (Vertical Slices & Core CLI):** 24/24 tasks complete (100%).
 - **Milestone 2 (Reliable Harness & Context):** 15/15 tasks complete (100%).
-- **Milestone 3 (Provider Expansion):** 1/15 tasks complete (7%).
-- **All 600 offline tests passing cleanly across 82 test files with zero lint and zero typecheck errors.**
+- **Milestone 3 (Provider Expansion):** 2/15 tasks complete (13%).
+- **All 604 offline tests passing cleanly across 83 test files with zero lint and zero typecheck errors.**

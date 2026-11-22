@@ -5,6 +5,7 @@ export interface ProviderDef {
   id: string;
   name: string;
   family: ProtocolFamily;
+  fallbackFamily?: ProtocolFamily | undefined;
   baseUrl: string;
   authType: "none" | "bearer" | "header";
   authHeader?: string | undefined;
