@@ -279,6 +279,12 @@ ADR-lite log of architectural and technical decisions made during implementation
 - **Decision:** Implemented `packages/ai/src/providers/xai.ts` (`xaiProvider` with `family: "openai-responses"`, `baseUrl: "https://api.x.ai/v1"`, bearer authentication via `XAI_API_KEY`, and quirks `stripParams`, `include`, and `effortParam` with `max -> xhigh`). Updated `buildOpenAIResponsesRequest` in `packages/ai/src/codecs/openai-responses.ts` to strip forbidden parameters and map effort levels through quirks. Registered `xaiProvider` in `ProviderRegistry`. Added 5 contract tests in `packages/ai/test/providers/xai.test.ts` verifying parameter exclusion (PA-5), effort mapping, and streaming execution with bearer authentication and honest User-Agent.
 - **Consequences:** Enables seamless integration with xAI Grok models while adhering to strict wire requirements. All 651 tests pass offline.
 
+## DEC-0053: 2026-11-22 — Provider Definitions for Mistral, Qwen, Moonshot, Z.ai, Groq, Together, Fireworks, Cerebras (M3-T09)
+- **Context:** Rylow requires comprehensive coverage across leading AI platforms and cloud inference endpoints (CANONICAL_SPEC §6, PROVIDER_MATRIX §2, TASK_BREAKDOWN M3-T09). Each provider requires explicit endpoints, credential keys, model defaults, and quirks: Mistral AI (Codestral endpoint support), Qwen DashScope (international vs mainland China endpoints), Moonshot/Kimi (honest User-Agent per F8; overseas and China coding endpoints), Zhipu AI / Z.ai (pay-as-you-go endpoint only, excluding coding plan endpoint per allowlist exclusion), Groq (rate limit headers enabled), and high-throughput providers Together AI, Fireworks AI, and Cerebras.
+- **Decision:** Implemented dedicated provider definitions in `packages/ai/src/providers/` (`mistralProvider`, `qwenProvider`, `moonshotProvider`, `zaiProvider`, `groqProvider`, `togetherProvider`, `fireworksProvider`, `cerebrasProvider`) and registered all 15 core providers in `ProviderRegistry`. Enhanced `openai-chat` stream stop reason determination to default to `tool_use` when tool calls are present. Added 10 unit and contract tests in `packages/ai/test/providers/adapters-m3.test.ts` verifying registry completeness, regional URL constants, honest User-Agent headers, and streaming tool call round-trips.
+- **Consequences:** Expands Rylow's provider ecosystem to 15 registered providers with zero unverified subscriptions or security regressions. All 661 tests pass offline.
+
+
 
 
 

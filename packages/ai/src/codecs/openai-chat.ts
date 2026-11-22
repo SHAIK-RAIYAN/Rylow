@@ -694,9 +694,12 @@ export async function* parseOpenAIChatStream(
     content: contentBlocks,
   };
 
+  const effectiveStopReason: StopReason =
+    toolCalls.size > 0 && stopReason === "end_turn" ? "tool_use" : stopReason;
+
   yield {
     type: "end",
-    stopReason,
+    stopReason: effectiveStopReason,
     message: finalMessage,
   };
 }

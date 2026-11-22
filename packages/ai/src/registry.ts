@@ -2,12 +2,20 @@ import { type CredentialManager, defaultCredentialManager } from "./auth/credent
 import type { ProviderDef } from "./providers/index.js";
 import {
   anthropicProvider,
+  cerebrasProvider,
   deepseekProvider,
+  fireworksProvider,
   googleProvider,
+  groqProvider,
+  mistralProvider,
+  moonshotProvider,
   ollamaProvider,
   openaiProvider,
   openrouterProvider,
+  qwenProvider,
+  togetherProvider,
   xaiProvider,
+  zaiProvider,
 } from "./providers/index.js";
 
 export interface ResolvedProvider {
@@ -32,6 +40,14 @@ export class ProviderRegistry {
     this.register(googleProvider);
     this.register(deepseekProvider);
     this.register(xaiProvider);
+    this.register(mistralProvider);
+    this.register(qwenProvider);
+    this.register(moonshotProvider);
+    this.register(zaiProvider);
+    this.register(groqProvider);
+    this.register(togetherProvider);
+    this.register(fireworksProvider);
+    this.register(cerebrasProvider);
     this.register(openrouterProvider);
   }
 
