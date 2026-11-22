@@ -58,8 +58,8 @@ export interface OpenAIChatRequestPayload {
  */
 export function repairJson(raw: string): string {
   let trimmed = raw.trim();
-  // Strip trailing commas before closing braces/brackets
-  trimmed = trimmed.replace(/,(\s*[}\]])/g, "$1");
+  // Strip trailing commas before closing braces/brackets or end of string
+  trimmed = trimmed.replace(/,(\s*[}\]]|\s*$)/g, "$1");
 
   // Count unclosed braces and brackets
   let openBraces = 0;

@@ -114,7 +114,10 @@ export type StreamEvent =
   | { type: "tool_call.start"; index: number; id: string; name: string }
   | { type: "tool_call.args.delta"; index: number; json: string }
   | { type: "tool_call.end"; index: number; args: unknown; argsRaw: string; valid: boolean }
-  | { type: "compaction"; block: Extract<ContentBlock, { type: "compaction_item" }> }
+  | {
+      type: "compaction";
+      block: { type: "compaction_item"; provider: string; model: string; opaque: string };
+    }
   | { type: "usage"; usage: Usage }
   | { type: "end"; stopReason: StopReason; message: Message }
   | { type: "error"; error: RylowError };

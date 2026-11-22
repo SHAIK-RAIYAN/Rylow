@@ -86,10 +86,17 @@
 | M2-T14 | longctx bench (config C) + baselines m2 | L | done | M2-T04, M2-T05, M2-T06 | BENCHMARKS §5.6 gates pass (files 100%, tasks 100%, recall@10 100%, 0 lost), bench-baselines/m2.json |
 | M2-T15 | Session snapshots every 500 events (P10) | S | done | M2-T01 | Atomic snapshot.json every 500 events, fast resume folding only tail, P10 < 500ms |
 
+## Milestone 3 — Provider expansion
+
+| Task ID | Name | Size | Status | Depends | Notes |
+|---|---|---|---|---|---|
+| M3-T01 | openai-responses codec (+ encrypted reasoning replay, same model only) | L | done | None | Stateless store: false, include: ["reasoning.encrypted_content"], same-model reasoning replay, xAI F3 quirks |
+
 ---
 
 ## Milestone Summary
 - **Milestone 0 (Foundation & Architecture):** 15/15 tasks complete (100%).
 - **Milestone 1 (Vertical Slices & Core CLI):** 24/24 tasks complete (100%).
 - **Milestone 2 (Reliable Harness & Context):** 15/15 tasks complete (100%).
-- **All 588 offline tests passing cleanly across 81 test files with zero lint and zero typecheck errors.**
+- **Milestone 3 (Provider Expansion):** 1/15 tasks complete (7%).
+- **All 600 offline tests passing cleanly across 82 test files with zero lint and zero typecheck errors.**
