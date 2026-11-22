@@ -47,6 +47,10 @@ export class PiTuiRenderer implements Renderer {
     return this.resolver;
   }
 
+  setTheme(theme: string): void {
+    this.resolver.setTheme(theme);
+  }
+
   dispatchInput(ev: InputEvent): void {
     for (const listener of this.inputListeners) {
       try {

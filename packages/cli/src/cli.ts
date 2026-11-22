@@ -64,6 +64,16 @@ export async function runCli(
   rawArgs: string[] = process.argv.slice(2),
   io: CliIO = {},
 ): Promise<number> {
+  if (process.env.NODE_ENV !== "test" && !process.env.VITEST) {
+    try {
+      if (typeof process.loadEnvFile === "function") {
+        process.loadEnvFile();
+      }
+    } catch {
+      // Ignore missing or unreadable .env file
+    }
+  }
+
   const stdout = io.stdout ?? process.stdout;
   const env = io.env ?? process.env;
   const isTTY = Boolean(
@@ -81,13 +91,46 @@ export async function runCli(
     return 0;
   }
 
-  // Interactive TUI when no command is provided
-  if (!parsed.command && rawArgs.length === 0) {
+  // Headless runner: rylow run "prompt" or rylow -p "prompt"
+  if (parsed.command === "run" || parsed.flags.p !== undefined) {
+    if (parsed.flags.background) {
+      const { runBackgroundSession } = await import("./commands/background.js");
+      return runBackgroundSession(parsed, io);
+    }
+    const prompt =
+      typeof parsed.flags.p === "string"
+        ? parsed.flags.p
+        : [parsed.command === "run" ? "" : parsed.command, ...parsed.positionals]
+            .filter(Boolean)
+            .join(" ");
+    const { runHeadless } = await import("./headless/runner.js");
+    const res = await runHeadless({
+      prompt,
+      json: parsed.flags.json,
+      yes: Boolean(parsed.flags.yes),
+      mode:
+        typeof parsed.flags.mode === "string"
+          ? (parsed.flags.mode as import("@rylow/protocol").ApprovalMode)
+          : undefined,
+      model: typeof parsed.flags.model === "string" ? parsed.flags.model : undefined,
+      io,
+    });
+    return res.exitCode;
+  }
+
+  // Interactive TUI when no subcommand is provided (e.g. rylow, rylow --theme tokyo-night, rylow --model ...)
+  if (!parsed.command) {
     if (isTTY) {
       const { runInteractiveApp } = await import("./interactive/app.js");
       return runInteractiveApp({
         io: io as unknown as import("./interactive/types.js").InteractiveAppOptions["io"],
         plain: parsed.flags.plain,
+        theme: typeof parsed.flags.theme === "string" ? parsed.flags.theme : undefined,
+        model: typeof parsed.flags.model === "string" ? parsed.flags.model : undefined,
+        mode:
+          typeof parsed.flags.mode === "string"
+            ? (parsed.flags.mode as import("@rylow/protocol").ApprovalMode)
+            : undefined,
       });
     }
     stdout.write(formatHelp());
@@ -163,33 +206,6 @@ export async function runCli(
         : (parsed.positionals[0] ?? "");
     const { runInternalBackgroundWorker } = await import("./commands/background.js");
     return runInternalBackgroundWorker(sessionId, parsed, io);
-  }
-
-  // Headless runner: rylow run "prompt" or rylow -p "prompt"
-  if (parsed.command === "run" || parsed.flags.p !== undefined) {
-    if (parsed.flags.background) {
-      const { runBackgroundSession } = await import("./commands/background.js");
-      return runBackgroundSession(parsed, io);
-    }
-    const prompt =
-      typeof parsed.flags.p === "string"
-        ? parsed.flags.p
-        : [parsed.command === "run" ? "" : parsed.command, ...parsed.positionals]
-            .filter(Boolean)
-            .join(" ");
-    const { runHeadless } = await import("./headless/runner.js");
-    const res = await runHeadless({
-      prompt,
-      json: parsed.flags.json,
-      yes: Boolean(parsed.flags.yes),
-      mode:
-        typeof parsed.flags.mode === "string"
-          ? (parsed.flags.mode as import("@rylow/protocol").ApprovalMode)
-          : undefined,
-      model: typeof parsed.flags.model === "string" ? parsed.flags.model : undefined,
-      io,
-    });
-    return res.exitCode;
   }
 
   // If command is not a known subcommand but TTY is active, treat as initial prompt: rylow "prompt"

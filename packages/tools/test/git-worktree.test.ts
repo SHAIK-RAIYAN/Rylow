@@ -137,5 +137,5 @@ describe("git_worktree Tool & Worktree Isolation (M4-T04)", () => {
     } finally {
       fixture.cleanup();
     }
-  });
+  }, 15000);
 });

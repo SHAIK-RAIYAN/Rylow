@@ -1,6 +1,7 @@
 import * as path from "node:path";
 import process from "node:process";
-import type { ModelClient, NormalizedRequest, StreamEvent } from "@rylow/ai";
+import type { ModelClient } from "@rylow/ai";
+import { createAutoModelClient } from "@rylow/ai";
 import {
   ApprovalRuleManager,
   CheckpointManager,
@@ -27,26 +28,6 @@ import { executeSlashCommand } from "./commands.js";
 import { buildFrame, reduceEvent } from "./reducer.js";
 import { createDefaultToolRegistry } from "./tools.js";
 import type { InteractiveAppOptions, InteractiveState } from "./types.js";
-
-class DefaultFallbackModelClient implements ModelClient {
-  async *stream(req: NormalizedRequest, _signal?: AbortSignal): AsyncIterable<StreamEvent> {
-    yield { type: "start", model: req.model.id };
-    const text =
-      "Rylow interactive mode is ready. Connect an AI provider with /login or set an API key in your environment.";
-    yield {
-      type: "text.delta",
-      text,
-    };
-    yield {
-      type: "end",
-      stopReason: "end_turn",
-      message: {
-        role: "assistant",
-        content: [{ type: "text", text }],
-      },
-    };
-  }
-}
 
 /**
  * InteractiveApp coordinates the terminal TUI, session store, agent runner,
@@ -79,8 +60,8 @@ export class InteractiveApp {
       });
     this.toolRegistry = options.toolRegistry ?? createDefaultToolRegistry();
 
-    // Default model client (or scripted mock in tests)
-    this.modelClient = options.modelClient ?? new DefaultFallbackModelClient();
+    // Auto-resolving model client (or scripted mock in tests)
+    this.modelClient = options.modelClient ?? createAutoModelClient();
   }
 
   async init(): Promise<void> {
@@ -140,6 +121,20 @@ export class InteractiveApp {
       costUsd: 0,
       totalTokens: 0,
       orchestrator: this.options.orchestrator,
+      setTheme: (themeName: string) => {
+        if (this.renderer.setTheme) {
+          this.renderer.setTheme(themeName);
+        }
+        const resolverObj = (
+          this.renderer as unknown as { getResolver?: () => { getTheme: () => unknown } }
+        ).getResolver?.();
+        if (resolverObj) {
+          this.renderCtx.theme = resolverObj.getTheme() as RenderCtx["theme"];
+          this.render();
+          return true;
+        }
+        return false;
+      },
     };
 
     const resolverObj = (

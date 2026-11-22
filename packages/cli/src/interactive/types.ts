@@ -73,4 +73,5 @@ export interface InteractiveState {
   costUsd: number;
   totalTokens: number;
   orchestrator?: Orchestrator | undefined;
+  setTheme?: ((themeName: string) => boolean) | undefined;
 }

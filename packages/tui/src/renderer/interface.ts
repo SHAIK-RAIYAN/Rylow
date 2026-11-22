@@ -72,4 +72,5 @@ export interface Renderer {
   onResize(cb: (size: { cols: number; rows: number }) => void): () => void;
   onInput(cb: (ev: InputEvent) => void): () => void;
   stop(reason?: "exit" | "crash" | "suspend"): Promise<void>;
+  setTheme?(theme: string): void;
 }

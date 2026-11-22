@@ -47,6 +47,7 @@ export async function executeSlashCommand(
         "Commands:",
         "  /help                Show available commands and keybindings",
         "  /model [id]          Show or switch the active LLM model",
+        "  /theme [name]        Show available themes or switch active theme (/theme [tokyo-night|nord|dark|light|...])",
         "  /effort [level]      Show or set reasoning effort (minimal | low | medium | high | max)",
         "  /cost                Show token usage, costs, cache hit rate, and budget status",
         "  /platform, /provider List configured AI providers and endpoints",
@@ -101,7 +102,81 @@ export async function executeSlashCommand(
 
         return { handled: true, message: `Active model switched to: ${modelArg}` };
       }
-      return { handled: true, message: `Current model: ${state.model}` };
+
+      const hasGemini = Boolean(process.env.GEMINI_API_KEY);
+      const hasOpenAI = Boolean(process.env.OPENAI_API_KEY);
+      const hasAnthropic = Boolean(process.env.ANTHROPIC_API_KEY);
+      const hasDeepSeek = Boolean(process.env.DEEPSEEK_API_KEY);
+      const hasGrok = Boolean(process.env.XAI_API_KEY);
+      const hasMistral = Boolean(process.env.MISTRAL_API_KEY);
+
+      const statusBadge = (ready: boolean) => (ready ? "[ready]" : "[needs key]");
+
+      const lines = [
+        `Current model: ${state.model}`,
+        "",
+        "Configured Providers:",
+        `  • Google Gemini:    ${statusBadge(hasGemini)} (GEMINI_API_KEY)`,
+        `  • Anthropic Claude: ${statusBadge(hasAnthropic)} (ANTHROPIC_API_KEY)`,
+        `  • OpenAI GPT:       ${statusBadge(hasOpenAI)} (OPENAI_API_KEY)`,
+        `  • DeepSeek:         ${statusBadge(hasDeepSeek)} (DEEPSEEK_API_KEY)`,
+        `  • xAI Grok:         ${statusBadge(hasGrok)} (XAI_API_KEY)`,
+        `  • Mistral:          ${statusBadge(hasMistral)} (MISTRAL_API_KEY)`,
+        `  • Ollama (local):   [ready] (no key needed at http://127.0.0.1:11434)`,
+        "",
+        "Popular Models:",
+        "  - google/gemini-2.5-flash    (Fast, 1M context, free tier)",
+        "  - google/gemini-2.5-pro      (Deep reasoning & complex code)",
+        "  - anthropic/claude-3-7-sonnet(Latest Claude, top coding agent)",
+        "  - anthropic/claude-3-5-haiku (Ultra fast & lightweight)",
+        "  - openai/gpt-4o              (Flagship multimodal reasoning)",
+        "  - openai/gpt-4o-mini         (Fast & efficient)",
+        "  - deepseek/deepseek-chat     (DeepSeek V3)",
+        "  - deepseek/deepseek-reasoner (DeepSeek R1)",
+        "  - ollama/qwen2.5-coder:7b    (Local coding model)",
+        "",
+        "Usage: /model <id> (e.g. /model google/gemini-2.5-flash)",
+      ];
+      return { handled: true, message: lines.join("\n") };
+    }
+
+    case "/theme": {
+      const themeArg = args[0]?.toLowerCase();
+      const themes = [
+        "dark",
+        "light",
+        "tokyo-night",
+        "nord",
+        "solarized-dark",
+        "solarized-light",
+        "high-contrast",
+        "mono",
+      ];
+
+      if (!themeArg) {
+        const lines = [
+          "Themes:",
+          `  Available: ${themes.join(", ")}`,
+          "",
+          "Usage: /theme <name> (e.g. /theme tokyo-night, /theme nord, /theme light)",
+        ];
+        return { handled: true, message: lines.join("\n") };
+      }
+
+      if (!themes.includes(themeArg) && themeArg !== "tokyonight" && themeArg !== "contrast") {
+        return {
+          handled: true,
+          message: `Unknown theme '${themeArg}'. Available themes: ${themes.join(", ")}`,
+        };
+      }
+
+      const switched = state.setTheme?.(themeArg);
+      return {
+        handled: true,
+        message: switched
+          ? `Active theme switched to: ${themeArg}`
+          : `Theme preference set to: ${themeArg}`,
+      };
     }
 
     case "/cost": {
@@ -226,7 +301,11 @@ export async function executeSlashCommand(
       try {
         const records = await cm.listCheckpoints();
         if (records.length === 0) {
-          return { handled: true, message: "No checkpoints available to undo." };
+          return {
+            handled: true,
+            message:
+              "No checkpoints available to undo.\nCheckpoints are automatically created before file mutations (edit_file, write_file, apply_patch).",
+          };
         }
 
         const lastRecord = records[records.length - 1];
@@ -791,13 +870,28 @@ export async function executeSlashCommand(
         return { handled: true, message: lines.join("\n") };
       }
 
+      if (subcmd === "presets" || subcmd === "recipes") {
+        const { listMcpPresets } = await import("@rylow/integrations");
+        const presets = listMcpPresets();
+        const lines = ["Tested MCP Recipes & Presets:", ""];
+        lines.push(`${"ID".padEnd(12)}${"NAME".padEnd(28)}${"MODE".padEnd(14)}DESCRIPTION`);
+        lines.push("-".repeat(74));
+        for (const p of presets) {
+          const modeStr = p.readOnly ? "read-only" : "read-write";
+          lines.push(`${p.id.padEnd(12)}${p.name.padEnd(28)}${modeStr.padEnd(14)}${p.description}`);
+        }
+        lines.push("");
+        lines.push("Add a preset via CLI: rylow mcp add <name> --preset <id>");
+        return { handled: true, message: lines.join("\n") };
+      }
+
       if (subcmd === "refresh") {
         return { handled: true, message: "MCP server tools refreshed." };
       }
 
       return {
         handled: true,
-        message: "Usage: /mcp [list|refresh]",
+        message: "Usage: /mcp [list|presets|refresh]",
       };
     }
 

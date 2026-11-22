@@ -1,4 +1,5 @@
 import process from "node:process";
+import { ModelCatalog } from "./catalog/catalog.js";
 import {
   buildAnthropicRequest,
   parseAnthropicError,
@@ -15,7 +16,7 @@ import {
   parseOpenAIResponsesError,
   parseOpenAIResponsesStream,
 } from "./codecs/openai-responses.js";
-import type { ResolvedProvider } from "./registry.js";
+import { defaultRegistry, type ProviderRegistry, type ResolvedProvider } from "./registry.js";
 import type { ModelClient, NormalizedRequest, StreamEvent } from "./types.js";
 
 /**
@@ -25,6 +26,13 @@ export function getRylowUserAgent(): string {
   const nodeVersion = process.version;
   const platform = process.platform;
   return `rylow/0.1.0-alpha.1 (${platform}; node/${nodeVersion})`;
+}
+
+export function cleanModelId(modelId: string): string {
+  if (modelId.includes("/")) {
+    return modelId.split("/")[1] ?? modelId;
+  }
+  return modelId;
 }
 
 export interface HttpModelClientOptions {
@@ -59,10 +67,20 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
         }
       }
 
+      // Prepare wire request with provider prefix stripped (e.g. google/gemini-2.5-flash -> gemini-2.5-flash)
+      const targetModelId = cleanModelId(req.model.id);
+      const wireReq: NormalizedRequest = {
+        ...req,
+        model: {
+          ...req.model,
+          id: targetModelId,
+        },
+      };
+
       // Case 1: openai-responses with chat fallback
       if (def.family === "openai-responses") {
         const responsesUrl = `${def.baseUrl.replace(/\/+$/, "")}/responses`;
-        const payload = buildOpenAIResponsesRequest(req, quirks);
+        const payload = buildOpenAIResponsesRequest(wireReq, quirks);
 
         const init: RequestInit = {
           method: "POST",
@@ -84,7 +102,7 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
             );
 
             const chatUrl = `${def.baseUrl.replace(/\/+$/, "")}/chat/completions`;
-            const chatPayload = buildOpenAIChatRequest(req, quirks);
+            const chatPayload = buildOpenAIChatRequest(wireReq, quirks);
 
             const fallbackRes = await fetchFn(chatUrl, {
               method: "POST",
@@ -133,7 +151,7 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
       // Case 2: openai-chat
       if (def.family === "openai-chat") {
         const chatUrl = `${def.baseUrl.replace(/\/+$/, "")}/chat/completions`;
-        const payload = buildOpenAIChatRequest(req, quirks);
+        const payload = buildOpenAIChatRequest(wireReq, quirks);
 
         const res = await fetchFn(chatUrl, {
           method: "POST",
@@ -161,7 +179,7 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
       // Case 3: anthropic-messages
       if (def.family === "anthropic-messages") {
         const messagesUrl = `${def.baseUrl.replace(/\/+$/, "")}/messages`;
-        const payload = buildAnthropicRequest(req, quirks);
+        const payload = buildAnthropicRequest(wireReq, quirks);
 
         const anthropicHeaders: Record<string, string> = {
           ...baseHeaders,
@@ -204,7 +222,7 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
 
       // Case 4: google-genai
       if (def.family === "google-genai") {
-        const { urlPath, body } = buildGeminiRequest(req, quirks);
+        const { urlPath, body } = buildGeminiRequest(wireReq, quirks);
         const googleUrl = `${def.baseUrl.replace(/\/+$/, "")}${urlPath}`;
 
         const res = await fetchFn(googleUrl, {
@@ -231,6 +249,121 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
       }
 
       throw new Error(`Protocol family '${def.family}' is not supported yet`);
+    },
+  };
+}
+
+export interface AutoModelClientOptions {
+  registry?: ProviderRegistry | undefined;
+  catalog?: ModelCatalog | undefined;
+  fetchFn?: typeof fetch | undefined;
+}
+
+/**
+ * Creates an intelligent auto-resolving ModelClient that dynamically resolves
+ * the appropriate provider and credentials for any model request, with graceful
+ * notices when API keys are unconfigured.
+ */
+export function createAutoModelClient(options: AutoModelClientOptions = {}): ModelClient {
+  const registry = options.registry ?? defaultRegistry;
+  const catalog = options.catalog ?? new ModelCatalog();
+  const fetchFn = options.fetchFn ?? globalThis.fetch;
+
+  return {
+    async *stream(req: NormalizedRequest, signal?: AbortSignal): AsyncIterable<StreamEvent> {
+      const modelRef = req.model.id;
+      let providerId: string | undefined;
+
+      if (modelRef.includes("/")) {
+        const slashIdx = modelRef.indexOf("/");
+        providerId = modelRef.slice(0, slashIdx).toLowerCase();
+        if (providerId === "gemini") providerId = "google";
+      } else {
+        const mInfo = catalog.getModel(modelRef);
+        if (mInfo?.provider) {
+          providerId = mInfo.provider;
+        } else if (modelRef.startsWith("claude")) {
+          providerId = "anthropic";
+        } else if (
+          modelRef.startsWith("gpt") ||
+          modelRef.startsWith("o1") ||
+          modelRef.startsWith("o3")
+        ) {
+          providerId = "openai";
+        } else if (modelRef.startsWith("gemini")) {
+          providerId = "google";
+        } else if (modelRef.startsWith("deepseek")) {
+          providerId = "deepseek";
+        } else if (modelRef.startsWith("qwen")) {
+          providerId = "qwen";
+        } else if (modelRef.startsWith("mistral")) {
+          providerId = "mistral";
+        } else if (modelRef.startsWith("grok")) {
+          providerId = "xai";
+        } else {
+          providerId = "ollama";
+        }
+      }
+
+      const resolved = registry.resolveProvider(providerId);
+      const isLocal =
+        providerId === "ollama" ||
+        providerId === "llamacpp" ||
+        providerId === "vllm" ||
+        providerId === "lmstudio";
+
+      const def = registry.get(providerId ?? "");
+      const provName = def?.name ?? providerId ?? "AI";
+
+      if (!resolved || (!resolved.apiKey && !isLocal)) {
+        const envName = def?.apiKeyEnv ?? "API_KEY";
+
+        yield { type: "start", model: modelRef };
+        const msg =
+          `No credentials found for ${provName} (model: ${modelRef}).\n\n` +
+          `To use this model:\n` +
+          `  1. Set ${envName} in your .env file or environment, or run /login\n` +
+          `  2. Or switch to another model using /model <id> (e.g. /model google/gemini-2.5-flash)\n` +
+          `  3. Or run a local model via Ollama (e.g. /model ollama/qwen2.5-coder:7b)`;
+        yield { type: "text.delta", text: msg };
+        yield {
+          type: "end",
+          stopReason: "end_turn",
+          message: {
+            role: "assistant",
+            content: [{ type: "text", text: msg }],
+          },
+        };
+        return;
+      }
+
+      const client = createHttpModelClient({
+        resolvedProvider: resolved,
+        fetchFn,
+      });
+
+      try {
+        yield* client.stream(req, signal);
+      } catch (err) {
+        const errorMsg = (err as Error).message;
+        if (isLocal && (errorMsg.includes("ECONNREFUSED") || errorMsg.includes("fetch failed"))) {
+          yield { type: "start", model: modelRef };
+          const localNotice =
+            `Cannot connect to local ${provName} server at ${resolved.def.baseUrl}.\n` +
+            `Ensure the local server is running (e.g. 'ollama serve' or 'ollama run ${cleanModelId(modelRef)}').`;
+          yield { type: "text.delta", text: localNotice };
+          yield {
+            type: "end",
+            stopReason: "error",
+            message: {
+              role: "assistant",
+              content: [{ type: "text", text: localNotice }],
+            },
+          };
+          return;
+        }
+        throw err;
+      }
     },
   };
 }

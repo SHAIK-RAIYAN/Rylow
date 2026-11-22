@@ -178,6 +178,50 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
       }
     });
 
+    it("/theme lists available themes and switches theme live", async () => {
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-cmd-test-"));
+      try {
+        const { io } = createMockIo();
+        const app = new InteractiveApp({ workspaceRoot: tmpDir, io, plain: true });
+        await app.init();
+
+        // 1. List themes
+        const listRes = await executeSlashCommand("/theme", app.getState());
+        expect(listRes.handled).toBe(true);
+        expect(listRes.message).toContain("Available: dark, light, tokyo-night, nord");
+
+        // 2. Switch theme
+        const switchRes = await executeSlashCommand("/theme tokyo-night", app.getState());
+        expect(switchRes.handled).toBe(true);
+        expect(switchRes.message).toContain("Active theme switched to: tokyo-night");
+
+        // 3. Switch to nord
+        const switchNord = await executeSlashCommand("/theme nord", app.getState());
+        expect(switchNord.handled).toBe(true);
+        expect(switchNord.message).toContain("Active theme switched to: nord");
+      } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
+      }
+    });
+
+    it("/mcp presets lists tested recipes in interactive mode", async () => {
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-cmd-test-"));
+      try {
+        const { io } = createMockIo();
+        const app = new InteractiveApp({ workspaceRoot: tmpDir, io, plain: true });
+        await app.init();
+
+        const res = await executeSlashCommand("/mcp presets", app.getState());
+        expect(res.handled).toBe(true);
+        expect(res.message).toContain("Tested MCP Recipes & Presets:");
+        expect(res.message).toContain("docker");
+        expect(res.message).toContain("postgres");
+        expect(res.message).toContain("redis");
+      } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
+      }
+    });
+
     it("/mode displays current mode and validates mode changes", async () => {
       const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-cmd-test-"));
       try {

@@ -41,6 +41,11 @@ export class ProviderRegistry {
     this.register(openaiProvider);
     this.register(anthropicProvider);
     this.register(googleProvider);
+    this.register({
+      ...googleProvider,
+      id: "gemini",
+      name: "Google Gemini",
+    });
     this.register(deepseekProvider);
     this.register(xaiProvider);
     this.register(mistralProvider);

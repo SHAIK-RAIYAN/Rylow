@@ -455,7 +455,7 @@ describe("Headless Runner & NDJSON Streaming (M1-T20 / Integration Scenario 13)"
       const { io, getStdout } = createMockIo();
       const code = await runCli(["-p", "hello world"], io);
       expect(code).toBe(0);
-      expect(getStdout()).toContain("Rylow headless run completed");
+      expect(getStdout()).toMatch(/No credentials found|Rylow headless run completed/);
     });
   });
 });

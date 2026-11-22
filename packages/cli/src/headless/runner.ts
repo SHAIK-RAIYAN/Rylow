@@ -1,6 +1,7 @@
 import * as path from "node:path";
 import process from "node:process";
-import type { ModelClient, NormalizedRequest, StreamEvent } from "@rylow/ai";
+import type { ModelClient } from "@rylow/ai";
+import { createAutoModelClient } from "@rylow/ai";
 import {
   CheckpointManager,
   runAgent,
@@ -16,26 +17,6 @@ import {
 } from "@rylow/protocol";
 import { createDefaultToolRegistry } from "../interactive/tools.js";
 import type { HeadlessRunOptions, HeadlessRunResult, HeadlessStatus } from "./types.js";
-
-class DefaultFallbackModelClient implements ModelClient {
-  async *stream(req: NormalizedRequest, _signal?: AbortSignal): AsyncIterable<StreamEvent> {
-    yield { type: "start", model: req.model.id };
-    const text =
-      "Rylow headless run completed. Set an API key or connect a provider with rylow auth login.";
-    yield {
-      type: "text.delta",
-      text,
-    };
-    yield {
-      type: "end",
-      stopReason: "end_turn",
-      message: {
-        role: "assistant",
-        content: [{ type: "text", text }],
-      },
-    };
-  }
-}
 
 /**
  * Executes an autonomous coding agent task headlessly to completion.
@@ -79,7 +60,7 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
       workspaceRoot,
     });
   const toolRegistry = options.toolRegistry ?? createDefaultToolRegistry();
-  const modelClient = options.modelClient ?? new DefaultFallbackModelClient();
+  const modelClient = options.modelClient ?? createAutoModelClient();
 
   let totalInputTokens = 0;
   let totalOutputTokens = 0;

@@ -12,3 +12,9 @@ Thumbs.db
 /rylow-blueprint/
 /docs/
 /context/
+
+# Secrets and local environment files
+.env
+.env.*
+!.env.example
+

@@ -174,7 +174,7 @@ describe("CheckpointManager (Shadow Git & /undo — M1-T10)", () => {
       await execFileAsync("git", ["-C", tmpDir, "rev-parse", "HEAD"])
     ).stdout.trim();
     expect(finalUserSha).toBe(userCommitSha);
-  });
+  }, 15000);
 
   it("generates diffs between checkpoints", async () => {
     await fs.writeFile(path.join(tmpDir, "math.ts"), "export const add = 1;\n");

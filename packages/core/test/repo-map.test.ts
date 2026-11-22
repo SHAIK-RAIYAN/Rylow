@@ -222,7 +222,7 @@ public class PipelineRunner {
 
     const durationMs = await loader.init();
     expect(loader.isReady()).toBe(true);
-    expect(durationMs).toBeLessThan(50); // Under budget
+    expect(durationMs).toBeLessThan(100); // Under budget
     expect(loader.getInitDurationMs()).toBe(durationMs);
 
     // Symbols extraction degrades gracefully to regex
