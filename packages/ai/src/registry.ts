@@ -65,6 +65,10 @@ export class ProviderRegistry {
     this.providers.set(provider.id, provider);
   }
 
+  unregister(id: string): boolean {
+    return this.providers.delete(id);
+  }
+
   get(id: string): ProviderDef | undefined {
     return this.providers.get(id);
   }

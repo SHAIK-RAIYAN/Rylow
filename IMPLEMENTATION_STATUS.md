@@ -103,6 +103,7 @@
 | M3-T11 | Seed catalog with verifiedAt + list-models refresh + overrides + rylow model | M | done | None | Seed catalog (2026-11-15), 4-tier precedence merger, freshness audit (MC-1), offline guard (MC-3), rylow model list/info/set/refresh |
 | M3-T12 | Usage/cost meter + /cost + budgets + budget events | M | done | None | calculateTokenCost (scheduled/tiered/cache/stale), UsageMeter, preflight checks, /cost slash command, budget events |
 | M3-T13 | Effort mapping per model + /effort UI | S | done | None | getModelEffortInfo, validateEffortLevel, MC-4 level hiding, native extras (xhigh), /effort slash command, prompt cache warning |
+| M3-T14 | `rylow provider test` (user-run live check, never in CI) | S | done | None | 5-stage diagnostic (auth, connectivity, streaming TTFT, tools, discovery), paid cost guard (--allow-paid), TLS enforcement, show/add/remove |
 
 ---
 
@@ -110,5 +111,5 @@
 - **Milestone 0 (Foundation & Architecture):** 15/15 tasks complete (100%).
 - **Milestone 1 (Vertical Slices & Core CLI):** 24/24 tasks complete (100%).
 - **Milestone 2 (Reliable Harness & Context):** 15/15 tasks complete (100%).
-- **Milestone 3 (Provider Expansion):** 13/15 tasks complete (87%).
-- **All 698 offline tests passing cleanly across 97 test files with zero lint and zero typecheck errors.**
+- **Milestone 3 (Provider Expansion):** 14/15 tasks complete (93%).
+- **All 706 offline tests passing cleanly across 97 test files with zero lint and zero typecheck errors.**
