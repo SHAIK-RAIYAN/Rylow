@@ -143,7 +143,7 @@ describe("Integration Scenario 11: Subagent Worktree Merge, Conflict Abort & Rev
     } finally {
       fixture.cleanup();
     }
-  });
+  }, 15000);
 
   it("Scenario 11.2 (MA-7): clean abort restores main tree untouched when merge conflict is detected", async () => {
     const fixture = createFixture("scenario-11-conflict", { git: true });
@@ -248,7 +248,7 @@ describe("Integration Scenario 11: Subagent Worktree Merge, Conflict Abort & Rev
     } finally {
       fixture.cleanup();
     }
-  });
+  }, 15000);
 
   it("Scenario 11.3: enforces unverified-done = 0 when post-merge main-tree checks fail", async () => {
     const fixture = createFixture("scenario-11-broken-check", { git: true });

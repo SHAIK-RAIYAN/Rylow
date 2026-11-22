@@ -54,6 +54,8 @@ export const readFileContract: ToolContract<ReadFileInput, ReadFileOutput> = def
 
 export interface ExecuteReadFileOptions {
   readTracker?: ReadTracker | undefined;
+  additionalDirectories?: string[] | undefined;
+  allowedExternalFiles?: string[] | undefined;
 }
 
 export async function executeReadFile(
@@ -61,8 +63,19 @@ export async function executeReadFile(
   workspaceRoot: string,
   options?: ExecuteReadFileOptions,
 ): Promise<ToolExecutionResult<ReadFileOutput>> {
-  const check = resolveInJail(input.path, { workspaceRoot });
-  if (!check.valid || !check.inJail) {
+  const normTarget = path.isAbsolute(input.path)
+    ? path.resolve(input.path)
+    : path.resolve(workspaceRoot, input.path);
+
+  const isExplicitlyAllowed =
+    options?.allowedExternalFiles?.some((f) => path.resolve(f) === normTarget) ?? false;
+
+  const check = resolveInJail(input.path, {
+    workspaceRoot,
+    additionalDirectories: options?.additionalDirectories,
+  });
+
+  if ((!check.valid || !check.inJail) && !isExplicitlyAllowed) {
     return {
       ok: false,
       error: check.error || `PATH_OUTSIDE_WORKSPACE: '${input.path}'`,
@@ -70,7 +83,9 @@ export async function executeReadFile(
     };
   }
 
-  if (!existsSync(check.resolvedPath)) {
+  const effectivePath = isExplicitlyAllowed ? normTarget : check.resolvedPath;
+
+  if (!existsSync(effectivePath)) {
     return {
       ok: false,
       error: `NOT_FOUND: File not found at '${input.path}'`,
@@ -78,7 +93,7 @@ export async function executeReadFile(
     };
   }
 
-  const stat = await fs.stat(check.resolvedPath);
+  const stat = await fs.stat(effectivePath);
   if (stat.isDirectory()) {
     return {
       ok: false,
@@ -87,7 +102,7 @@ export async function executeReadFile(
     };
   }
 
-  const buf = await fs.readFile(check.resolvedPath);
+  const buf = await fs.readFile(effectivePath);
   const ext = path.extname(check.resolvedPath).toLowerCase();
   const isImageExt = [".png", ".jpg", ".jpeg", ".gif", ".webp"].includes(ext);
 

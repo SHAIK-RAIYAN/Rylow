@@ -1,5 +1,11 @@
 import * as path from "node:path";
-import { ProjectMemoryManager, RepoMapIndex, ToolRegistry } from "@rylow/core";
+import {
+  executeSkillLoad,
+  ProjectMemoryManager,
+  RepoMapIndex,
+  skillLoadContract,
+  ToolRegistry,
+} from "@rylow/core";
 import {
   applyPatchContract,
   batchContract,
@@ -124,6 +130,14 @@ export function createDefaultToolRegistry(): ToolRegistry {
   registry.register({
     contract: gitWorktreeContract,
     execute: (input, ctx) => executeGitWorktree(input, ctx.projectRoot),
+  });
+
+  registry.register({
+    contract: skillLoadContract,
+    execute: (input, ctx) =>
+      executeSkillLoad(input, {
+        workspaceRoot: ctx.projectRoot,
+      }),
   });
 
   registry.register({

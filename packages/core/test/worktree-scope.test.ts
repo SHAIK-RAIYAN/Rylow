@@ -183,16 +183,8 @@ describe("Scope Lock & Worktree Writers (M4-T04)", () => {
         const root = fixture.root;
         await fs.mkdir(path.join(root, "src", "auth"), { recursive: true });
         await fs.mkdir(path.join(root, "src", "billing"), { recursive: true });
-        await fs.writeFile(
-          path.join(root, "src", "auth", "token.ts"),
-          "// original token\n",
-          "utf8",
-        );
-        await fs.writeFile(
-          path.join(root, "src", "billing", "pay.ts"),
-          "// original pay\n",
-          "utf8",
-        );
+        await fs.writeFile(path.join(root, "src", "auth", "token.ts"), "// original token\n", "utf8");
+        await fs.writeFile(path.join(root, "src", "billing", "pay.ts"), "// original pay\n", "utf8");
         execFileSync("git", ["add", "-A"], { cwd: root, stdio: "ignore" });
         execFileSync("git", ["commit", "-m", "init files", "--no-gpg-sign"], {
           cwd: root,

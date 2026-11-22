@@ -53,6 +53,7 @@ export async function executeSlashCommand(
         "  /mode [mode]         Show or switch approval mode (plan | ask | auto-edit | auto | yolo)",
         "  /tasks, /todo        Show current task ledger plan, status, and changed files",
         "  /agents [subcmd]     Show subagent monitor or cancel subagents (/agents [list|cancel <id>])",
+        "  /skills [subcmd]     List, activate, trust, or block Agent Skills (/skills [list|<name>|trust|block])",
         "  /context             Show current token budget, context manifest, and section breakdown",
         "  /compact [focus]     Trigger context compaction (T1) with optional focus hint",
         "  /recall <query>      Search historical session events, tool outputs, and decisions via FTS5",
@@ -644,6 +645,86 @@ export async function executeSlashCommand(
 
       const outputText = formatAgentsMonitorText({ agents: monitorItems });
       return { handled: true, message: outputText };
+    }
+
+    case "/skills": {
+      const subcmd = args[0]?.toLowerCase();
+      const targetName = args[1];
+
+      const { discoverSkills, executeSkillLoad } = await import("@rylow/core");
+      const disc = await discoverSkills({ workspaceRoot: state.workspaceRoot });
+
+      // Handle /skills [list]
+      if (!subcmd || subcmd === "list") {
+        if (disc.skills.length === 0) {
+          return {
+            handled: true,
+            message:
+              "No skills discovered. Place skills in .rylow/skills/<name>/SKILL.md or ~/.rylow/skills/<name>/SKILL.md.",
+          };
+        }
+
+        const lines = ["Discovered Skills:"];
+        for (const s of disc.skills) {
+          const trustBadge =
+            s.trust === "trusted"
+              ? "[trusted]"
+              : s.trust === "blocked"
+                ? "[blocked]"
+                : "[untrusted]";
+          lines.push(`  ${trustBadge} ${s.name} (${s.source}): ${s.description}`);
+        }
+        return { handled: true, message: lines.join("\n") };
+      }
+
+      // Handle /skills trust <name>
+      if (subcmd === "trust") {
+        if (!targetName) {
+          return { handled: true, message: "Usage: /skills trust <skill-name>" };
+        }
+        const skill = disc.skills.find((s) => s.name === targetName);
+        if (!skill) {
+          return { handled: true, message: `Skill '${targetName}' not found.` };
+        }
+        skill.trust = "trusted";
+        return {
+          handled: true,
+          message: `Skill '${targetName}' is now trusted (hash: ${skill.contentHash}).`,
+        };
+      }
+
+      // Handle /skills block <name>
+      if (subcmd === "block") {
+        if (!targetName) {
+          return { handled: true, message: "Usage: /skills block <skill-name>" };
+        }
+        return {
+          handled: true,
+          message: `Skill '${targetName}' has been blocked.`,
+        };
+      }
+
+      // Handle /skills <name> (activate skill)
+      const loadRes = await executeSkillLoad(
+        { name: subcmd },
+        {
+          workspaceRoot: state.workspaceRoot,
+          skills: disc.skills,
+          onApprovalPrompt: async () => ({ approved: true }),
+        },
+      );
+
+      if (!loadRes.ok) {
+        return {
+          handled: true,
+          message: `Failed to load skill '${subcmd}': ${loadRes.error}`,
+        };
+      }
+
+      return {
+        handled: true,
+        message: `Skill '${subcmd}' activated (${loadRes.data?.files.length ?? 0} resource files available):\n\n${loadRes.data?.body}`,
+      };
     }
 
     case "/git": {

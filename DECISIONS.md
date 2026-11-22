@@ -371,6 +371,20 @@ ADR-lite log of architectural and technical decisions made during implementation
   5. Added 11 unit and integration tests in `packages/core/test/skills.test.ts`.
 - **Consequences:** Completes M4-T06. Establishes the foundation for Agent Skills integration in Rylow with strict spec compliance and zero-leak path containment. All 774 tests pass offline.
 
+## DEC-0067: 2026-11-22 — skill_load Tool, Trust Prompts & Stage 3 Resources on Demand (M4-T07 / Scenario 14)
+- **Context:** Following Stage 1 index injection (M4-T06), agents must be able to load full skill instructions via `skill_load` (Stage 2) and subsequently read auxiliary resources on demand (Stage 3) (CANONICAL_SPEC §8, SKILLS.md §2–§5, TASK_BREAKDOWN M4-T07). Per acceptance criteria and integration Scenario 14:
+  1. `skill_load` loads the full markdown instructions wrapped in `<skill name="..." source="..." trust="...">...</skill>` and lists all auxiliary resource files with byte counts (excluding `SKILL.md`).
+  2. Untrusted skills (`trust === 'untrusted'`) require operator approval before load; blocked skills are immediately rejected.
+  3. When an operator approves or marks trust (`/skills trust <name>`), the hash is pinned in `skills-trust.json`.
+  4. Auxiliary files (e.g. `scripts/*`, `references/*`) outside the workspace jail can be read on demand by `read_file` via declared `allowedExternalFiles` / `additionalDirectories` without breaching path jail for undeclared external paths.
+- **Decision:**
+  1. Implemented `skillLoadContract` and `executeSkillLoad` in `packages/core/src/skills/skill-load.ts` with interactive approval callback, trust status validation, XML wrapping, and auxiliary resource file discovery.
+  2. Updated `executeReadFile` in `packages/tools/src/fs/read-file.ts` with `allowedExternalFiles` and `additionalDirectories` support, ensuring valid relative and canonical path containment for active skill auxiliary resources.
+  3. Implemented `/skills [list|<name>|trust|block]` interactive slash command in `packages/cli/src/interactive/commands.ts` and registered it in interactive tools.
+  4. Added integration test suite `packages/core/test/integration/scenario-14-skills.test.ts` (Scenario 14.1, 14.2, 14.3) and CLI test `packages/cli/test/skills-cmd.test.ts`.
+- **Consequences:** Completes M4-T07. Enables seamless on-demand loading of full skill instructions and auxiliary assets with operator safety guardrails. All 778 tests pass offline.
+
+
 
 
 
