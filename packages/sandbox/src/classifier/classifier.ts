@@ -125,6 +125,25 @@ function isDestructiveCommand(cmd: string, argv: string[]): boolean {
     }
   }
 
+  // Vercel outward-facing deploys and destructive commands (R3 per GITHUB_VERCEL_WEB.md §2)
+  if (c === "vercel" || c === "vc") {
+    if (lowerArgs.includes("deploy") || lowerArgs.includes("--prod")) {
+      return true; // Deploys are always outward-facing (R3)
+    }
+    if (lowerArgs.includes("rm") || lowerArgs.includes("remove")) {
+      return true;
+    }
+    if (lowerArgs.includes("env") && (lowerArgs.includes("rm") || lowerArgs.includes("remove"))) {
+      return true;
+    }
+    if (
+      lowerArgs.includes("domains") &&
+      (lowerArgs.includes("rm") || lowerArgs.includes("remove"))
+    ) {
+      return true;
+    }
+  }
+
   // dd, mkfs, format, diskpart
   if (DANGEROUS_SYSTEM_COMMANDS.has(c)) {
     if (c === "chmod" || c === "chown") {

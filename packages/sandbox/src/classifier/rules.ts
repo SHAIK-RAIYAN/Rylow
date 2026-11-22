@@ -74,6 +74,8 @@ export const BUILD_DEV_COMMANDS = new Set([
   "prettier",
   "vitest",
   "jest",
+  "vercel",
+  "vc",
 ]);
 
 export const PACKAGE_MANAGERS = new Set([

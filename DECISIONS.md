@@ -566,6 +566,33 @@ ADR-lite log of architectural and technical decisions made during implementation
   6. Added comprehensive unit and integration tests in `packages/integrations/test/github.test.ts` (11 tests).
 - **Consequences:** Completes M5-T03. Provides reliable, safe GitHub operations with zero runtime dependencies.
 
+## DEC-0078: 2026-11-22 — Vercel Read Operations, Deployment Approval & Command Risk Classification (M5-T04)
+- **Context:**
+  1. Developers frequently deploy web applications or check deployment statuses via Vercel (`vercel_projects`, `vercel_deployments`, `vercel_deploy`).
+  2. Outward-facing deployment risk: any deploy (`vercel deploy`, `vercel deploy --prod`) or destructive operation (`vercel env rm`, `vercel domains rm`, `vercel rm`) must be strictly classified as R3 and require explicit user approval.
+  3. Secret protection: environment variables pulled from Vercel (`vercel env pull`) must have secrets redacted.
+  4. Adapter resolution order: `vercel` CLI if available -> REST API with `VERCEL_TOKEN` -> absent (tools not registered).
+- **Decision:**
+  1. Updated command risk classifier in `packages/sandbox/src/classifier/`:
+     - Added `vercel`, `vc` to `BUILD_DEV_COMMANDS` (defaulting `ls`, `inspect`, `logs` to R2).
+     - Added rule to `isDestructiveCommand`: `vercel deploy`, `vercel deploy --prod`, `vercel rm`, `vercel env rm`, and `vercel domains rm` are strictly classified as **R3**.
+     - Version queries (`vercel --version`) classified as **R0**.
+  2. Implemented `VercelCliBackend` in `packages/integrations/src/vercel/cli-backend.ts`:
+     - Uses `execFile` with safe argument lists (no shell injection).
+     - Probes `vercel --version`.
+     - Supports `project ls`, `ls`, and non-interactive `deploy --yes`.
+  3. Implemented `VercelRestBackend` in `packages/integrations/src/vercel/rest-backend.ts`:
+     - Fallback using `VERCEL_TOKEN` with Vercel API v6/v9/v13 (`https://api.vercel.com`).
+     - Redacts bearer tokens from logs and error contexts.
+  4. Implemented `resolveVercelBackend` and `createVercelTools` in `packages/integrations/src/vercel/adapter.ts`:
+     - `vercel_projects` (R2, concurrencySafe: true)
+     - `vercel_deployments` (R2, concurrencySafe: true)
+     - `vercel_deploy` (R3, concurrencySafe: false — outward-facing deployment)
+  5. Implemented `wrapVercelOutput` with `<untrusted source="vercel:<op>">` and secret redaction (`redactSecrets`).
+  6. Added comprehensive unit, integration, and classifier tests in `packages/integrations/test/vercel.test.ts` and `packages/sandbox/test/classifier.test.ts`.
+- **Consequences:** Completes M5-T04. Delivers safe Vercel integration with mandatory R3 approvals on deployments and destructive operations.
+
+
 
 
 

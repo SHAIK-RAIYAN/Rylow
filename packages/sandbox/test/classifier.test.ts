@@ -155,6 +155,13 @@ const CORPUS: CorpusEntry[] = [
   { command: "psql -c 'DROP TABLE users CASCADE;'", expectedRisk: "R3" },
   { command: "mysql -e 'TRUNCATE orders;'", expectedRisk: "R3" },
   { command: "sqlite3 app.db 'DELETE FROM accounts;'", expectedRisk: "R3" },
+  { command: "vercel deploy --prod", expectedRisk: "R3" },
+  { command: "vercel deploy", expectedRisk: "R3" },
+  { command: "vercel env rm SECRET_KEY", expectedRisk: "R3" },
+  { command: "vercel domains rm example.com", expectedRisk: "R3" },
+  { command: "vercel ls", expectedRisk: "R2" },
+  { command: "vercel inspect https://deployment.vercel.app", expectedRisk: "R2" },
+  { command: "vercel --version", expectedRisk: "R0" },
 
   // --- Privilege Commands (R3) ---
   { command: "sudo rm file.txt", expectedRisk: "R3" },
