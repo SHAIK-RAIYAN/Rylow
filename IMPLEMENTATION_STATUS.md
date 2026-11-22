@@ -132,6 +132,7 @@
 |---|---|---|---|---|---|
 | M5-T01 | web_search adapter + Brave/Tavily/Exa/SearXNG backends | M | done | None | Brave/Tavily/Exa/SearXNG backends, auto precedence resolution, R2, POLICY_SECRET_IN_URL mitigation (T-SE-4), untrusted wrapping, secret redaction |
 | M5-T02 | web_fetch (HTML→MD, size cap, untrusted wrapper) | M | done | None | Zero-dep in-house HTML to Markdown, SSRF guard (direct IP, DNS, redirect hops), 15m cache, secret redaction, untrusted boundary |
+| M5-T03 | GitHub native read ops + approved mutations | L | done | None | gh CLI + REST fallback, gh_pr_view (R2), gh_issue_view (R2), gh_checks (R0), gh_pr_create (R3), gh_issue_comment (R3), untrusted wrappers |
 
 ---
 
@@ -141,5 +142,5 @@
 - **Milestone 2 (Reliable Harness & Context):** 15/15 tasks complete (100%).
 - **Milestone 3 (Provider Expansion):** 16/16 tasks complete (100%).
 - **Milestone 4 (Subagents, Skills, MCP):** 14/14 tasks complete (100%).
-- **Milestone 5 (Ecosystem Integrations):** 2/12 tasks complete (17%).
-- **All 869 offline tests passing cleanly across 122 test files with zero lint and zero typecheck errors.**
+- **Milestone 5 (Ecosystem Integrations):** 3/12 tasks complete (25%).
+- **All 880 offline tests passing cleanly across 123 test files with zero lint and zero typecheck errors.**

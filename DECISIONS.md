@@ -536,6 +536,37 @@ ADR-lite log of architectural and technical decisions made during implementation
   5. Added comprehensive offline tests in `packages/integrations/test/web-fetch.test.ts` (15 tests covering direct SSRF, DNS resolution SSRF, redirect SSRF, secret in URL, format conversion, truncation, secret redaction, and caching).
 - **Consequences:** Completes M5-T02. Delivers safe, zero-dependency web content fetching with multi-layered SSRF guards.
 
+## DEC-0077: 2026-11-22 — GitHub Native Read Ops & Approved Mutations (M5-T03)
+- **Context:**
+  1. The agent loop and verification flow require reliable access to pull requests (`gh_pr_view`, `gh_pr_create`), issues (`gh_issue_view`, `gh_issue_comment`), and continuous integration checks (`gh_checks`).
+  2. Guiding rule (CANONICAL_SPEC & GITHUB_VERCEL_WEB.md §1): keep a minimal native surface for core operations; leave broader operations (releases, project boards, labels) to MCP servers.
+  3. Security & Safety:
+     - Issue and PR content are untrusted; prompt injection defense requires untrusted wrapping (`<untrusted source="github:...">`) and secret redaction (`redactSecrets`).
+     - Mutating operations (`gh_pr_create`, `gh_issue_comment`) are outward-facing (R3) requiring explicit user approval.
+     - CLI execution must use safe argument passing (`execFile`) to avoid shell injection.
+     - Rate limits on REST fallback must handle `x-ratelimit-reset` backoff gracefully.
+- **Decision:**
+  1. Implemented `GhCliBackend` in `packages/integrations/src/github/cli-backend.ts`:
+     - Checks `gh --version` and `gh auth status`.
+     - Executes `gh` with argument vectors (no shell expansion).
+     - Supports `pr view`, `issue view`, `pr checks`, `pr create`, and `issue comment`.
+  2. Implemented `GhRestBackend` in `packages/integrations/src/github/rest-backend.ts`:
+     - REST fallback using `fetch` with `GITHUB_TOKEN` / `GH_TOKEN`.
+     - Handles 403/429 rate limit errors with reset timestamp parsing.
+     - Redacts authorization tokens from context and error logs.
+  3. Implemented `resolveGitHubBackend` in `packages/integrations/src/github/adapter.ts`:
+     - Auto-resolution order: `gh` CLI -> REST fallback -> null (tools safely unregistered if absent).
+  4. Implemented `createGitHubTools` with normative risk levels:
+     - `gh_pr_view` (R2, concurrencySafe: true)
+     - `gh_issue_view` (R2, concurrencySafe: true)
+     - `gh_checks` (R0, concurrencySafe: true)
+     - `gh_pr_create` (R3, concurrencySafe: false)
+     - `gh_issue_comment` (R3, concurrencySafe: false)
+  5. Implemented `wrapGitHubOutput` with `<untrusted source="github:<op>">` and secret redaction.
+  6. Added comprehensive unit and integration tests in `packages/integrations/test/github.test.ts` (11 tests).
+- **Consequences:** Completes M5-T03. Provides reliable, safe GitHub operations with zero runtime dependencies.
+
+
 
 
 
