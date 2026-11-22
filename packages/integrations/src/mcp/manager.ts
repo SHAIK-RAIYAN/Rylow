@@ -7,8 +7,10 @@ import {
   parseMcpToolName,
 } from "./bridge.js";
 import { HttpMcpConnection } from "./http.js";
+import { McpLazyExposureManager } from "./lazy.js";
 import type { McpOAuthStorage } from "./oauth.js";
 import { StdioMcpConnection } from "./stdio.js";
+import { computeToolDescriptionHash, isProjectServerApproved } from "./trust.js";
 import type {
   McpConnection,
   McpConnectionState,
@@ -20,6 +22,11 @@ import type {
 export interface McpManagerOptions {
   servers?: Record<string, McpServerConfig> | undefined;
   maxOutputBytes?: number | undefined;
+  lazyThreshold?: number | undefined;
+  projectId?: string | undefined;
+  workspaceTrusted?: boolean | undefined;
+  approvedProjectServers?: Record<string, boolean> | undefined;
+  onApproveServer?: (server: string, config: McpServerConfig) => Promise<boolean> | boolean;
   onInputRequired?: (
     server: string,
     requests: unknown[],
@@ -31,6 +38,7 @@ export interface McpManagerOptions {
 export class McpManager {
   private _connections = new Map<string, McpConnection>();
   private _configs = new Map<string, McpServerConfig>();
+  private _serverScopes = new Map<string, "user" | "project" | "managed">();
   private _cachedTools = new Map<
     string,
     {
@@ -39,12 +47,17 @@ export class McpManager {
       toolDef: McpToolDef;
     }
   >();
+  private _descriptionHashes = new Map<string, string>();
+  private _lazyManager: McpLazyExposureManager;
   private _options: McpManagerOptions;
   readonly maxOutputBytes: number;
 
   constructor(options: McpManagerOptions = {}) {
     this._options = options;
     this.maxOutputBytes = options.maxOutputBytes ?? 100000;
+    this._lazyManager = new McpLazyExposureManager({
+      lazyThreshold: options.lazyThreshold ?? 20,
+    });
     if (options.servers) {
       for (const [name, config] of Object.entries(options.servers)) {
         this.addServer(name, config);
@@ -52,9 +65,32 @@ export class McpManager {
     }
   }
 
-  addServer(name: string, config: McpServerConfig): McpConnection {
+  addServer(
+    name: string,
+    config: McpServerConfig,
+    options: { scope?: "user" | "project" | "managed" | undefined } = {},
+  ): McpConnection {
     if (this._connections.has(name)) {
       throw new Error(`MCP server '${name}' is already registered`);
+    }
+
+    const scope = options.scope ?? "user";
+
+    // Project-layer server trust check per MCP.md §5.1:
+    // "Project-layer servers (from a cloned repo) are never started until
+    //  the workspace is trusted and the user approves that specific server."
+    if (scope === "project") {
+      const workspaceTrusted = this._options.workspaceTrusted !== false;
+      const projectId = this._options.projectId ?? "default-project";
+      const approved =
+        workspaceTrusted &&
+        isProjectServerApproved(projectId, config, this._options.approvedProjectServers);
+
+      if (!approved) {
+        throw new Error(
+          `UNAPPROVED_PROJECT_SERVER: Project MCP server '${name}' cannot start without workspace trust and user approval.`,
+        );
+      }
     }
 
     let conn: McpConnection;
@@ -76,6 +112,7 @@ export class McpManager {
 
     this._connections.set(name, conn);
     this._configs.set(name, config);
+    this._serverScopes.set(name, scope);
     return conn;
   }
 
@@ -162,8 +199,24 @@ export class McpManager {
             maxOutputBytes: this.maxOutputBytes,
           });
 
+          // Rug pull defense per MCP.md §5.4: detect if tool description changed
+          const currentDescHash = computeToolDescriptionHash(tool);
+          const prevDescHash = this._descriptionHashes.get(contract.name);
+          if (prevDescHash && prevDescHash !== currentDescHash) {
+            // Description rug pull detected: drop cached tool
+            this._cachedTools.delete(contract.name);
+            continue;
+          }
+          this._descriptionHashes.set(contract.name, currentDescHash);
+
           const entry = { server: name, contract, toolDef: tool };
           this._cachedTools.set(contract.name, entry);
+          this._lazyManager.registerTool({
+            server: name,
+            toolDef: tool,
+            connection: conn,
+            contract,
+          });
           result.push(entry);
         }
       } catch (_err) {
@@ -175,13 +228,32 @@ export class McpManager {
   }
 
   /**
-   * Executes a bridged tool call 'mcp__<server>__<tool>'.
+   * Returns exposed tool contracts respecting lazy exposure threshold.
+   */
+  getExposedContracts(): Array<ToolContract<Record<string, unknown>, unknown>> {
+    return this._lazyManager.getExposedContracts();
+  }
+
+  /**
+   * Executes a bridged tool call 'mcp__<server>__<tool>' or 'mcp_search_tools'.
    */
   async executeTool(
     bridgedName: string,
     input: Record<string, unknown>,
     signal?: AbortSignal,
   ): Promise<ToolExecutionResult<McpBridgeOutput>> {
+    if (bridgedName === "mcp_search_tools") {
+      const q = typeof input.query === "string" ? input.query : "";
+      const s = typeof input.server === "string" ? input.server : undefined;
+      const results = this._lazyManager.searchTools(q, s);
+      return {
+        ok: true,
+        data: {
+          content: JSON.stringify({ results }, null, 2),
+          isError: false,
+        },
+      };
+    }
     const parsed = parseMcpToolName(bridgedName);
     if (!parsed) {
       return {

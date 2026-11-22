@@ -165,6 +165,27 @@ export const settingsSchema = z.object({
     })
     .default({ acknowledged: {} }),
 
+  // MCP (Model Context Protocol) Settings
+  mcp: z
+    .object({
+      enabled: z.boolean().default(true),
+      servers: z.record(z.string(), z.record(z.string(), z.unknown())).default({}),
+      defaultTimeoutMs: z.number().int().positive().default(60000),
+      startupTimeoutMs: z.number().int().positive().default(20000),
+      maxOutputBytes: z.number().int().positive().default(100000),
+      lazyThreshold: z.number().int().positive().default(20),
+      approvedProjectServers: z.record(z.string(), z.boolean()).default({}),
+    })
+    .default({
+      enabled: true,
+      servers: {},
+      defaultTimeoutMs: 60000,
+      startupTimeoutMs: 20000,
+      maxOutputBytes: 100000,
+      lazyThreshold: 20,
+      approvedProjectServers: {},
+    }),
+
   telemetry: z
     .object({
       enabled: z.literal(false).default(false),

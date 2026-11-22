@@ -444,6 +444,24 @@ ADR-lite log of architectural and technical decisions made during implementation
   4. Added test suite `packages/integrations/test/mcp-oauth.test.ts` (9 tests) verifying PRM discovery, AS discovery, S256 refusal, PKCE loopback flow, RFC 9207 `iss` validation, token refresh, token revocation on logout, and transparent `HttpMcpConnection` bearer injection.
 - **Consequences:** Completes M4-T11. All 826 tests pass offline across 115 test files with zero lint or typecheck errors. Zero paid APIs used.
 
+## DEC-0072: 2026-11-22 — MCP Manager, Per-Tool Approvals & Output Sanitization (M4-T12)
+- **Context:** `rylow-blueprint/integrations/MCP.md` §5, §6, §11 and `TASK_BREAKDOWN.md` M4-T12 require complete lifecycle management for MCP servers, per-tool security enforcement, prompt-injection defense via untrusted wrappers, lazy tool exposure for large server manifests, and project server trust verification:
+  1. Per-tool approvals and risk levels: MCP tools default to `R2` requiring approval unless explicitly configured in settings. Project-level settings (`.rylow/settings.json`) cannot grant `allow` mode to MCP tools (demoted to `ask` per MCP.md §5.3 / SEC-MCP-003).
+  2. Workspace trust & project server safety: Project-scoped MCP servers are only executed if workspace trust is granted AND the server configuration hash is explicitly approved in `.rylow/settings.json` or user settings (SEC-MCP-002). Server configuration hashes include command, arguments, environment keys (never values), and URL.
+  3. Tool description rug-pull detection: MCP tool descriptions are cryptographically hashed; if a description changes between server discovery cycles, the tool is evicted from active caches until re-verified (SEC-MCP-004).
+  4. Lazy tool exposure (§6): When total exposed MCP tools exceed `mcp.lazyThreshold` (default 20), tools are deferred behind a synthetic `mcp_search_tools` tool using BM25 ranking over tool names and descriptions. Returned tools become sticky in context up to 30 tools to avoid prompt token explosion (SEC-MCP-007).
+  5. CLI & interactive management: `rylow mcp [list|add|remove|enable|disable|test|login|logout|import]` CLI and `/mcp [list|refresh]` slash command.
+- **Decision:**
+  1. Updated `settingsSchema` in `packages/protocol/src/settings.ts` with `mcp` settings (`enabled`, `servers`, `defaultTimeoutMs`, `startupTimeoutMs`, `maxOutputBytes`, `lazyThreshold`, `approvedProjectServers`).
+  2. Added security gate in `packages/core/src/settings/merge.ts` demoting any project-level `allow` permissions on `mcp__*` tools to `ask`.
+  3. Implemented server configuration hashing, project server trust verification, and tool description rug-pull hashing in `packages/integrations/src/mcp/trust.ts`.
+  4. Implemented `McpLazyExposureManager` with BM25 indexing and sticky tool retention in `packages/integrations/src/mcp/lazy.ts`.
+  5. Integrated trust verification, lazy exposure, and description change tracking into `McpManager` (`packages/integrations/src/mcp/manager.ts`).
+  6. Implemented CLI command handler in `packages/cli/src/commands/mcp.ts` and interactive slash command handler in `packages/cli/src/interactive/commands.ts`.
+  7. Added unit test suite `packages/integrations/test/mcp-security.test.ts` (7 tests) and CLI test suite `packages/cli/test/mcp-cmd.test.ts` (4 tests).
+- **Consequences:** Completes M4-T12. All 837 tests pass offline across 117 test files. Zero paid APIs used.
+
+
 
 
 

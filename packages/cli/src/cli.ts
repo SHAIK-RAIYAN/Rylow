@@ -131,6 +131,11 @@ export async function runCli(
     return runSkillsCommand(parsed, io);
   }
 
+  if (parsed.command === "mcp") {
+    const { runMcpCommand } = await import("./commands/mcp.js");
+    return runMcpCommand(parsed, io);
+  }
+
   // Headless runner: rylow run "prompt" or rylow -p "prompt"
   if (parsed.command === "run" || parsed.flags.p !== undefined) {
     const prompt =

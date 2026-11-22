@@ -77,6 +77,21 @@ export function mergeLayer(
       continue;
     }
 
+    // Project scope restriction for MCP tool permissions:
+    // "allow is only honored from user or managed layers, never from the project layer" (MCP.md §5.3)
+    if (scope === "project" || scope === "local") {
+      if (
+        keyPath.startsWith("mcp.servers.") &&
+        (keyPath.endsWith(".permission") || keyPath.includes(".toolPermissions.")) &&
+        sourceVal === "allow"
+      ) {
+        warnings.push(
+          `MCP permission 'allow' on '${keyPath}' cannot be granted from project scope. Demoted to 'ask'.`,
+        );
+        sourceVal = "ask";
+      }
+    }
+
     // 2. Untrusted workspace check: untrusted project settings are strictly restricted
     if (!trusted && (scope === "project" || scope === "local")) {
       if (keyPath === "permissions.mode") {

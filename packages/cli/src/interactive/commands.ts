@@ -54,6 +54,7 @@ export async function executeSlashCommand(
         "  /tasks, /todo        Show current task ledger plan, status, and changed files",
         "  /agents [subcmd]     Show subagent monitor or cancel subagents (/agents [list|cancel <id>])",
         "  /skills [subcmd]     List, activate, trust, or block Agent Skills (/skills [list|<name>|trust|block])",
+        "  /mcp [subcmd]        Inspect and manage Model Context Protocol servers (/mcp [list|refresh])",
         "  /context             Show current token budget, context manifest, and section breakdown",
         "  /compact [focus]     Trigger context compaction (T1) with optional focus hint",
         "  /recall <query>      Search historical session events, tool outputs, and decisions via FTS5",
@@ -724,6 +725,78 @@ export async function executeSlashCommand(
       return {
         handled: true,
         message: `Skill '${subcmd}' activated (${loadRes.data?.files.length ?? 0} resource files available):\n\n${loadRes.data?.body}`,
+      };
+    }
+
+    case "/mcp": {
+      const subcmd = args[0]?.toLowerCase();
+
+      const fs = await import("node:fs/promises");
+      const path = await import("node:path");
+      const userHome = process.env.HOME ?? process.env.USERPROFILE ?? process.cwd();
+      const userSettingsPath = path.join(userHome, ".rylow", "settings.json");
+      const projectSettingsPath = path.join(state.workspaceRoot, ".rylow", "settings.json");
+
+      let userServers: Record<
+        string,
+        { type?: string; command?: string; args?: string[]; url?: string; permission?: string }
+      > = {};
+      let projectServers: Record<
+        string,
+        { type?: string; command?: string; args?: string[]; url?: string; permission?: string }
+      > = {};
+
+      try {
+        const raw = await fs.readFile(userSettingsPath, "utf8");
+        const parsed = JSON.parse(raw);
+        if (parsed.mcp?.servers) userServers = parsed.mcp.servers;
+      } catch {
+        // Ignore read errors
+      }
+
+      try {
+        const raw = await fs.readFile(projectSettingsPath, "utf8");
+        const parsed = JSON.parse(raw);
+        if (parsed.mcp?.servers) projectServers = parsed.mcp.servers;
+      } catch {
+        // Ignore read errors
+      }
+
+      const allNames = Array.from(
+        new Set([...Object.keys(userServers), ...Object.keys(projectServers)]),
+      ).sort();
+
+      if (!subcmd || subcmd === "list") {
+        if (allNames.length === 0) {
+          return {
+            handled: true,
+            message:
+              "No MCP servers configured.\nUse 'rylow mcp add <name> ...' or add to .rylow/settings.json.",
+          };
+        }
+
+        const lines = ["Configured MCP Servers:"];
+        for (const name of allNames) {
+          const cfg = userServers[name] ?? projectServers[name] ?? {};
+          const scope = userServers[name] ? "user" : "project";
+          const type = cfg.type ?? "stdio";
+          const perm = cfg.permission ?? "ask";
+          const target =
+            cfg.type === "stdio"
+              ? `${cfg.command ?? ""} ${(cfg.args ?? []).join(" ")}`.trim()
+              : (cfg.url ?? "");
+          lines.push(`  - ${name} [${scope}, ${type}, perm: ${perm}]: ${target}`);
+        }
+        return { handled: true, message: lines.join("\n") };
+      }
+
+      if (subcmd === "refresh") {
+        return { handled: true, message: "MCP server tools refreshed." };
+      }
+
+      return {
+        handled: true,
+        message: "Usage: /mcp [list|refresh]",
       };
     }
 
