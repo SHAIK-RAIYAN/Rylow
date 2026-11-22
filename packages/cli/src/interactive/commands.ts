@@ -1,6 +1,13 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { defaultRegistry, type ProviderDef, UsageMeter } from "@rylow/ai";
+import {
+  defaultRegistry,
+  getModelEffortInfo,
+  ModelCatalog,
+  type ProviderDef,
+  UsageMeter,
+  validateEffortLevel,
+} from "@rylow/ai";
 import {
   CheckpointManager,
   type MemoryFactKind,
@@ -39,6 +46,7 @@ export async function executeSlashCommand(
         "Commands:",
         "  /help                Show available commands and keybindings",
         "  /model [id]          Show or switch the active LLM model",
+        "  /effort [level]      Show or set reasoning effort (minimal | low | medium | high | max)",
         "  /cost                Show token usage, costs, cache hit rate, and budget status",
         "  /platform, /provider List configured AI providers and endpoints",
         "  /mode [mode]         Show or switch approval mode (plan | ask | auto-edit | auto | yolo)",
@@ -120,6 +128,59 @@ export async function executeSlashCommand(
         }
       }
       return { handled: true, message: meter.formatCostSummary() };
+    }
+
+    case "/effort": {
+      const catalog = new ModelCatalog();
+      const currentModel = catalog.getModel(state.model);
+      const effortArg = args[0];
+
+      if (!effortArg) {
+        const info = getModelEffortInfo(currentModel);
+        if (!info.supported) {
+          return {
+            handled: true,
+            message: `Reasoning effort is not supported by model '${state.model}'.`,
+          };
+        }
+
+        const levelsStr = info.supportedLevels.join(", ");
+        const extrasStr =
+          info.nativeExtras.length > 0 ? ` (extras: ${info.nativeExtras.join(", ")})` : "";
+        const mappingsStr = Object.entries(info.mappings)
+          .map(([k, v]) => `${k}->${v}`)
+          .join(", ");
+
+        const msg = [
+          `Reasoning Effort for ${state.model}:`,
+          `  Active level:   ${state.status.effort ?? info.defaultLevel ?? "default"}`,
+          `  Wire param:     ${info.param}`,
+          `  Allowed levels: ${levelsStr}${extrasStr}`,
+          `  Native mapping: ${mappingsStr}`,
+          `  Can disable:    ${info.canDisable ? "yes" : "no"}`,
+          "",
+          "Use '/effort <level>' to switch reasoning effort.",
+        ].join("\n");
+
+        return { handled: true, message: msg };
+      }
+
+      const val = validateEffortLevel(currentModel, effortArg);
+      if (!val.valid) {
+        return {
+          handled: true,
+          message: val.error ?? `Invalid effort level '${effortArg}'`,
+        };
+      }
+
+      state.status.effort = effortArg;
+      let respMsg = `Reasoning effort updated to: ${effortArg} (native: ${val.mappedNative})`;
+
+      if (currentModel?.provider === "anthropic") {
+        respMsg += "\nNote: changing effort may reduce prompt cache hits for the next request.";
+      }
+
+      return { handled: true, message: respMsg };
     }
 
     case "/platform":

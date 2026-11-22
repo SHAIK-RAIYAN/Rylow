@@ -5,6 +5,7 @@ import { truncateMiddle } from "./utils.js";
 export interface StatusLineProps {
   model: string;
   mode: string;
+  effort?: string | undefined;
   contextPercent?: number | undefined;
   costUsd?: number | undefined;
   gitBranch?: string | undefined;
@@ -28,6 +29,12 @@ export const statusLineComponent: Component<StatusLineProps> = {
     if (width >= 60) {
       spans.push({ text: sep, style: "status.text" });
       spans.push({ text: props.mode, style: "status.segment.mode" });
+    }
+
+    // 2b. Effort segment (shown if width >= 70 and configured)
+    if (width >= 70 && props.effort) {
+      spans.push({ text: sep, style: "status.text" });
+      spans.push({ text: `effort: ${props.effort}`, style: "status.text" });
     }
 
     // 3. Context percentage
