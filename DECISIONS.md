@@ -461,6 +461,24 @@ ADR-lite log of architectural and technical decisions made during implementation
   7. Added unit test suite `packages/integrations/test/mcp-security.test.ts` (7 tests) and CLI test suite `packages/cli/test/mcp-cmd.test.ts` (4 tests).
 - **Consequences:** Completes M4-T12. All 837 tests pass offline across 117 test files. Zero paid APIs used.
 
+## DEC-0073: 2026-11-22 — Background Runs (--background) & Attach (rylow resume <id>) (M4-T13)
+- **Context:** `rylow-blueprint/agent/MULTI_AGENT.md` §12, `ARCHITECTURE.md` §2/§8, and `TASK_BREAKDOWN.md` M4-T13 require detached background agent execution (`rylow run --background "<prompt>"`) and live attach via `rylow resume [session-id]`:
+  1. Opt-in setting gate: `agents.background: false` by default per `SETTINGS.md`. Background runs require `agents.background=true` in settings or passing `--allow-background`.
+  2. Detached process execution: Spawns detached headless child worker (`child_process.spawn` with `detached: true`, `stdio: ["ignore", logFd, logFd]`, `unref()`), writing to `~/.rylow/sessions/<project-id>/<session-id>/background.log` and persisting `background.json`.
+  3. Non-blocking approvals in background mode: Background runs can never block on interactive prompts. Any tool requiring approval pauses the background process in `status: "waiting_approval"` and persists pending approval info.
+  4. Attach & Event Tailing: `rylow resume [id]` checks if the session has an active running PID (`isProcessAlive(pid)`). If active, it enters attach mode, tailing `events.jsonl` in real time with partial chunk line re-assembly until the background process completes or pauses.
+  5. Resuming paused/interrupted runs: Resumes paused runs allowing user approval or standard crash recovery for unended sessions.
+- **Decision:**
+  1. Updated `settingsSchema` in `packages/protocol/src/settings.ts` with `agents.background` and `agents.backgroundTimeoutSec`.
+  2. Added boolean flag recognition in `packages/cli/src/args.ts` to prevent boolean flags from consuming positional arguments.
+  3. Implemented `readBackgroundMeta`, `writeBackgroundMeta`, `isProcessAlive`, and `tailSessionEvents` in `packages/core/src/session/background.ts`.
+  4. Updated `runHeadless` in `packages/cli/src/headless/runner.ts` to support `isBackground`, updating `background.json` on completion or approval pause.
+  5. Implemented `runBackgroundSession` and `runInternalBackgroundWorker` in `packages/cli/src/commands/background.ts`.
+  6. Updated `runResumeCommand` in `packages/cli/src/commands/resume.ts` to attach to live background runs and display paused approvals.
+  7. Added unit and e2e integration test suites `packages/core/test/background.test.ts` (4 tests) and `packages/cli/test/background.test.ts` (5 tests).
+- **Consequences:** Completes M4-T13. All offline tests pass cleanly. Zero paid APIs used.
+
+
 
 
 

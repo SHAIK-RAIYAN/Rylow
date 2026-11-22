@@ -136,8 +136,21 @@ export async function runCli(
     return runMcpCommand(parsed, io);
   }
 
+  if (parsed.flags["internal-background-worker"]) {
+    const sessionId =
+      typeof parsed.flags["internal-background-worker"] === "string"
+        ? parsed.flags["internal-background-worker"]
+        : (parsed.positionals[0] ?? "");
+    const { runInternalBackgroundWorker } = await import("./commands/background.js");
+    return runInternalBackgroundWorker(sessionId, parsed, io);
+  }
+
   // Headless runner: rylow run "prompt" or rylow -p "prompt"
   if (parsed.command === "run" || parsed.flags.p !== undefined) {
+    if (parsed.flags.background) {
+      const { runBackgroundSession } = await import("./commands/background.js");
+      return runBackgroundSession(parsed, io);
+    }
     const prompt =
       typeof parsed.flags.p === "string"
         ? parsed.flags.p

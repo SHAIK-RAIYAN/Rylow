@@ -107,6 +107,8 @@ export const settingsSchema = z.object({
       maxPerTask: z.number().int().min(1).max(12).default(6),
       asyncDelegate: z.boolean().default(true),
       keepWorktrees: z.boolean().default(false),
+      background: z.boolean().default(false),
+      backgroundTimeoutSec: z.number().int().positive().default(7200),
     })
     .default({
       enabled: true,
@@ -115,6 +117,8 @@ export const settingsSchema = z.object({
       maxPerTask: 6,
       asyncDelegate: true,
       keepWorktrees: false,
+      background: false,
+      backgroundTimeoutSec: 7200,
     }),
 
   // Budgets

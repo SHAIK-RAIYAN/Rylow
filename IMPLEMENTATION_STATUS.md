@@ -123,6 +123,7 @@
 | M4-T10 | MCP Streamable HTTP + both spec revisions | M | done | M4-T09 | HttpMcpConnection, 2026-07-28 stateless probe, MRTR input loop, 2025-11-25 fallback via SDK, stream break R0 reissue, fake HTTP server for both revisions |
 | M4-T11 | MCP OAuth (PKCE S256, RFC 9728, RFC 8707 resource, CIMD→DCR, issuer-keyed creds) | L | done | M4-T10 | PKCE S256, RFC 9728 PRM, RFC 8414 AS discovery, RFC 8707 resource, RFC 9207 iss check, ephemeral loopback, issuer-keyed store, token refresh & revocation, mock OAuth AS |
 | M4-T12 | /mcp manager + per-tool approvals + output sanitization | M | done | M4-T09 | McpManager trust verification, project allow demotion (SEC-MCP-003), config hash approval (SEC-MCP-002), rug-pull hash (SEC-MCP-004), BM25 lazy exposure (SEC-MCP-007), rylow mcp CLI, /mcp slash cmd |
+| M4-T13 | Background runs (`--background`) + attach | M | done | None | Detached background runner, agents.background setting gate, background.json, tailSessionEvents streaming attach, waiting_approval pause, e2e tests |
 
 ---
 
@@ -131,5 +132,5 @@
 - **Milestone 1 (Vertical Slices & Core CLI):** 24/24 tasks complete (100%).
 - **Milestone 2 (Reliable Harness & Context):** 15/15 tasks complete (100%).
 - **Milestone 3 (Provider Expansion):** 16/16 tasks complete (100%).
-- **Milestone 4 (Subagents, Skills, MCP):** 12/14 tasks complete (86%).
-- **All 837 offline tests passing cleanly across 117 test files with zero lint and zero typecheck errors.**
+- **Milestone 4 (Subagents, Skills, MCP):** 13/14 tasks complete (93%).
+- **All 846 offline tests passing cleanly across 119 test files with zero lint and zero typecheck errors.**

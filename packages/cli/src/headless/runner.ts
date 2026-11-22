@@ -138,6 +138,34 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
     }
 
     // Without --yes, headless execution cannot prompt the user interactively
+    if (options.isBackground) {
+      approvalBlocked = true;
+      approvalBlockReason = `WAITING_APPROVAL: Tool '${prompt.name}' (${prompt.risk}) requires user approval. Resume session to approve.`;
+      if (options.sessionDir) {
+        try {
+          const { readBackgroundMeta, writeBackgroundMeta } = await import("@rylow/core");
+          const meta = await readBackgroundMeta(options.sessionDir);
+          if (meta) {
+            await writeBackgroundMeta(options.sessionDir, {
+              ...meta,
+              status: "waiting_approval",
+              pendingApproval: {
+                name: prompt.name,
+                risk: prompt.risk,
+                args: prompt.args,
+              },
+            });
+          }
+        } catch {
+          // ignore
+        }
+      }
+      return {
+        decision: "deny",
+        reason: approvalBlockReason,
+      };
+    }
+
     approvalBlocked = true;
     approvalBlockReason = `NEEDS_INPUT: Tool '${prompt.name}' (${prompt.risk}) requires approval (re-run with --yes to auto-approve)`;
     return {
@@ -175,7 +203,7 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
       status = "blocked";
     } else {
       exitCode = 3;
-      status = "needs_input";
+      status = options.isBackground ? "waiting_approval" : "needs_input";
     }
   } else if (outcome.status === "done") {
     exitCode = 0;
@@ -212,7 +240,7 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
       agent: "main",
       type: "run.result",
       data: {
-        status,
+        status: status === "waiting_approval" ? "needs_input" : status,
         exitCode,
         summary: finalSummary,
         totalUsage: {
@@ -230,6 +258,28 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
       stdout.write(`${finalSummary}\n`);
     } else {
       stderr.write(`${finalSummary}\n`);
+    }
+  }
+
+  if (options.isBackground && options.sessionDir) {
+    try {
+      const { readBackgroundMeta, writeBackgroundMeta } = await import("@rylow/core");
+      const currentMeta = await readBackgroundMeta(options.sessionDir);
+      if (currentMeta) {
+        await writeBackgroundMeta(options.sessionDir, {
+          ...currentMeta,
+          endedAt: new Date().toISOString(),
+          status:
+            status === "waiting_approval"
+              ? "waiting_approval"
+              : exitCode === 0
+                ? "completed"
+                : "error",
+          exitCode,
+        });
+      }
+    } catch {
+      // ignore
     }
   }
 

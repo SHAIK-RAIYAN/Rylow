@@ -11,6 +11,22 @@ export interface ParsedArgs {
   positionals: string[];
 }
 
+const BOOLEAN_FLAGS = new Set([
+  "version",
+  "help",
+  "json",
+  "plain",
+  "verbose",
+  "background",
+  "yes",
+  "last",
+  "allow-background",
+  "stdin",
+  "verify",
+  "no-verify",
+  "all-projects",
+]);
+
 /**
  * Lightweight zero-dependency argument parser for Rylow CLI
  */
@@ -50,12 +66,16 @@ export function parseArgs(rawArgs: string[]): ParsedArgs {
         flags[key] = val;
       } else {
         const key = arg.slice(2);
-        const nextArg = rawArgs[i + 1];
-        if (nextArg && !nextArg.startsWith("-")) {
-          flags[key] = nextArg;
-          i++;
-        } else {
+        if (BOOLEAN_FLAGS.has(key)) {
           flags[key] = true;
+        } else {
+          const nextArg = rawArgs[i + 1];
+          if (nextArg && !nextArg.startsWith("-")) {
+            flags[key] = nextArg;
+            i++;
+          } else {
+            flags[key] = true;
+          }
         }
       }
     } else if (arg === "-p" || arg.startsWith("-p=")) {

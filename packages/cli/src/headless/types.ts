@@ -28,12 +28,15 @@ export interface HeadlessRunOptions {
   toolRegistry?: ToolRegistry | undefined;
   sessionStore?: SessionStore | undefined;
   checkpointManager?: CheckpointManager | undefined;
+  isBackground?: boolean | undefined;
+  sessionDir?: string | undefined;
 }
 
 export type HeadlessStatus =
   | "success"
   | "error"
   | "needs_input"
+  | "waiting_approval"
   | "blocked"
   | "budget_exceeded"
   | "cancelled";
