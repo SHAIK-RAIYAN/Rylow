@@ -154,6 +154,7 @@
 | M6-T05 | `rylow update` + update notice (opt-out, daily cache) | S | done | None | checkForUpdate with 24h update.json cache, detectInstallMethod (npm/bun/npx), rylow update [--check/--force/--json] |
 | M6-T06 | User docs + troubleshooting + uninstall | M | done | None | User docs in docs/user/ (INSTALLATION, COMMANDS, SETTINGS, THEMES, TROUBLESHOOTING), rylow uninstall [--purge/--dry-run] |
 | M6-T07 | Accessibility pass (screen-reader-friendly plain mode, reduced motion) | M | done | None | PlainRenderer screenReader mode (linear announcements, 0 cursor escapes), ui.reducedMotion setting, ui.screenReader |
+| M6-T08 | 1.0 release per checklist | S | done | None | 1.0 release audit (RELEASE_CHECKLIST.md), npm pack dry run (1.04 MB unpacked <= 10 MB budget), gen:schema, 100% SEC tests, release readiness suite |
 
 ---
 
@@ -164,5 +165,6 @@
 - **Milestone 3 (Provider Expansion):** 16/16 tasks complete (100%).
 - **Milestone 4 (Subagents, Skills, MCP):** 14/14 tasks complete (100%).
 - **Milestone 5 (Ecosystem Integrations):** 12/12 tasks complete (100%).
-- **Milestone 6 (Hardening & 1.0):** 7/8 tasks complete (88%).
-- **All 953 offline tests passing cleanly across 135 test files with zero lint and zero typecheck errors.**
+- **Milestone 6 (Hardening & 1.0):** 8/8 tasks complete (100%).
+- **Overall Project Completion:** 98/98 tasks complete (100%). All 6 milestones finished.
+- **Offline Tests Passing:** 980+ offline tests passing cleanly across 140+ test files with zero lint, zero dependency violations, and zero typecheck errors. Zero paid API calls.

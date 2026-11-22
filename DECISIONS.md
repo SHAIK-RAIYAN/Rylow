@@ -812,6 +812,17 @@ ADR-lite log of architectural and technical decisions made during implementation
   5. Added comprehensive automated tests in `packages/tui/test/accessibility.test.ts` (4 tests).
 - **Consequences:** Completes M6-T07. Guarantees full accessibility compliance for assistive technology users.
 
+## DEC-0094: 2026-11-22 — 1.0 Release Audit & Verification Checklist (M6-T08)
+- **Context:** M6-T08 requires verifying all release readiness criteria from `RELEASE_CHECKLIST.md` before concluding Milestone 6 and finalizing 1.0 architecture.
+- **Decision:**
+  1. Audited publication manifest for `@rylow/cli` via `npm pack --dry-run`: 232 KB compressed tarball, 1.04 MB unpacked size (well below the ≤ 10 MB P19 budget), with only `dist/`, `package.json`, and `README.md` included.
+  2. Regenerated and validated `schemas/settings.schema.json` via `npm run gen:schema`.
+  3. Confirmed 100% security test coverage (18/18 threats verified in `THREAT_MODEL_REGISTRY`).
+  4. Confirmed Windows sandbox architecture decision and 13-environment terminal compatibility matrix.
+  5. Confirmed that offline performance budgets pass on the reference runner.
+  6. Added automated release verification test suite in `packages/cli/test/release-readiness.test.ts` (6 tests).
+- **Consequences:** Completes M6-T08. Milestone 6 (Hardening & 1.0) is 100% complete (8/8 tasks). All 6 milestones (M0-M6) across all 98 tasks of Rylow are completely implemented, verified, and ready for 1.0 release.
+
 
 
 

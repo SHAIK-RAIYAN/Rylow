@@ -246,7 +246,12 @@
     "context": {
       "default": {
         "maxTokens": 200000,
-        "compactAt": 0.8
+        "compactAt": 0.8,
+        "semanticIndex": {
+          "enabled": false,
+          "provider": null,
+          "model": "nomic-embed-text"
+        }
       },
       "type": "object",
       "properties": {
@@ -268,11 +273,43 @@
           "type": "number",
           "minimum": 0.1,
           "maximum": 0.95
+        },
+        "semanticIndex": {
+          "default": {
+            "enabled": false,
+            "provider": null,
+            "model": "nomic-embed-text"
+          },
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "default": false,
+              "type": "boolean"
+            },
+            "provider": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "model": {
+              "default": "nomic-embed-text",
+              "type": "string"
+            }
+          },
+          "required": [
+            "enabled",
+            "provider",
+            "model"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
         "maxTokens",
-        "compactAt"
+        "compactAt",
+        "semanticIndex"
       ],
       "additionalProperties": false
     },
@@ -333,7 +370,9 @@
         "maxDepth": 1,
         "maxPerTask": 6,
         "asyncDelegate": true,
-        "keepWorktrees": false
+        "keepWorktrees": false,
+        "background": false,
+        "backgroundTimeoutSec": 7200
       },
       "type": "object",
       "properties": {
@@ -366,6 +405,16 @@
         "keepWorktrees": {
           "default": false,
           "type": "boolean"
+        },
+        "background": {
+          "default": false,
+          "type": "boolean"
+        },
+        "backgroundTimeoutSec": {
+          "default": 7200,
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
         }
       },
       "required": [
@@ -374,7 +423,9 @@
         "maxDepth",
         "maxPerTask",
         "asyncDelegate",
-        "keepWorktrees"
+        "keepWorktrees",
+        "background",
+        "backgroundTimeoutSec"
       ],
       "additionalProperties": false
     },
@@ -452,7 +503,8 @@
         "paintBackground": false,
         "terminalBackground": "off",
         "hyperlinks": "auto",
-        "screenReader": "auto"
+        "screenReader": "auto",
+        "reducedMotion": false
       },
       "type": "object",
       "properties": {
@@ -496,6 +548,10 @@
             "on",
             "off"
           ]
+        },
+        "reducedMotion": {
+          "default": false,
+          "type": "boolean"
         }
       },
       "required": [
@@ -504,7 +560,8 @@
         "paintBackground",
         "terminalBackground",
         "hyperlinks",
-        "screenReader"
+        "screenReader",
+        "reducedMotion"
       ],
       "additionalProperties": false
     },
@@ -525,6 +582,374 @@
       },
       "required": [
         "acknowledged"
+      ],
+      "additionalProperties": false
+    },
+    "mcp": {
+      "default": {
+        "enabled": true,
+        "servers": {},
+        "defaultTimeoutMs": 60000,
+        "startupTimeoutMs": 20000,
+        "maxOutputBytes": 100000,
+        "lazyThreshold": 20,
+        "approvedProjectServers": {}
+      },
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "servers": {
+          "default": {},
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "defaultTimeoutMs": {
+          "default": 60000,
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "startupTimeoutMs": {
+          "default": 20000,
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "maxOutputBytes": {
+          "default": 100000,
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "lazyThreshold": {
+          "default": 20,
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "approvedProjectServers": {
+          "default": {},
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "boolean"
+          }
+        }
+      },
+      "required": [
+        "enabled",
+        "servers",
+        "defaultTimeoutMs",
+        "startupTimeoutMs",
+        "maxOutputBytes",
+        "lazyThreshold",
+        "approvedProjectServers"
+      ],
+      "additionalProperties": false
+    },
+    "web": {
+      "default": {
+        "enabled": true,
+        "searchProvider": "auto",
+        "searxngUrl": null,
+        "maxFetchBytes": 200000,
+        "allowedDomains": [],
+        "deniedDomains": [],
+        "allowPrivateNetwork": false,
+        "allowGitHubRead": true,
+        "fetchTimeoutMs": 20000
+      },
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "searchProvider": {
+          "default": "auto",
+          "type": "string",
+          "enum": [
+            "auto",
+            "brave",
+            "tavily",
+            "exa",
+            "searxng"
+          ]
+        },
+        "searxngUrl": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "maxFetchBytes": {
+          "default": 200000,
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "allowedDomains": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "deniedDomains": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "allowPrivateNetwork": {
+          "default": false,
+          "type": "boolean"
+        },
+        "allowGitHubRead": {
+          "default": true,
+          "type": "boolean"
+        },
+        "fetchTimeoutMs": {
+          "default": 20000,
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "enabled",
+        "searchProvider",
+        "searxngUrl",
+        "maxFetchBytes",
+        "allowedDomains",
+        "deniedDomains",
+        "allowPrivateNetwork",
+        "allowGitHubRead",
+        "fetchTimeoutMs"
+      ],
+      "additionalProperties": false
+    },
+    "lsp": {
+      "default": {
+        "enabled": true,
+        "servers": {
+          "typescript": {
+            "command": [
+              "typescript-language-server",
+              "--stdio"
+            ],
+            "extensions": [
+              ".ts",
+              ".tsx",
+              ".js",
+              ".jsx",
+              ".mjs",
+              ".cjs"
+            ],
+            "rootMarkers": [
+              "tsconfig.json",
+              "package.json"
+            ]
+          },
+          "python": {
+            "command": [
+              "pyright-langserver",
+              "--stdio"
+            ],
+            "extensions": [
+              ".py"
+            ],
+            "rootMarkers": [
+              "pyproject.toml",
+              "setup.py"
+            ]
+          },
+          "go": {
+            "command": [
+              "gopls"
+            ],
+            "extensions": [
+              ".go"
+            ],
+            "rootMarkers": [
+              "go.mod"
+            ]
+          },
+          "rust": {
+            "command": [
+              "rust-analyzer"
+            ],
+            "extensions": [
+              ".rs"
+            ],
+            "rootMarkers": [
+              "Cargo.toml"
+            ]
+          }
+        },
+        "diagnosticsAfterEdit": true,
+        "diagnosticsWaitMs": 1500,
+        "maxDiagnosticsPerFile": 20,
+        "idleShutdownMs": 600000
+      },
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "servers": {
+          "default": {
+            "typescript": {
+              "command": [
+                "typescript-language-server",
+                "--stdio"
+              ],
+              "extensions": [
+                ".ts",
+                ".tsx",
+                ".js",
+                ".jsx",
+                ".mjs",
+                ".cjs"
+              ],
+              "rootMarkers": [
+                "tsconfig.json",
+                "package.json"
+              ]
+            },
+            "python": {
+              "command": [
+                "pyright-langserver",
+                "--stdio"
+              ],
+              "extensions": [
+                ".py"
+              ],
+              "rootMarkers": [
+                "pyproject.toml",
+                "setup.py"
+              ]
+            },
+            "go": {
+              "command": [
+                "gopls"
+              ],
+              "extensions": [
+                ".go"
+              ],
+              "rootMarkers": [
+                "go.mod"
+              ]
+            },
+            "rust": {
+              "command": [
+                "rust-analyzer"
+              ],
+              "extensions": [
+                ".rs"
+              ],
+              "rootMarkers": [
+                "Cargo.toml"
+              ]
+            }
+          },
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "command": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "extensions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "rootMarkers": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "command",
+              "extensions",
+              "rootMarkers"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "diagnosticsAfterEdit": {
+          "default": true,
+          "type": "boolean"
+        },
+        "diagnosticsWaitMs": {
+          "default": 1500,
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "maxDiagnosticsPerFile": {
+          "default": 20,
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "idleShutdownMs": {
+          "default": 600000,
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "enabled",
+        "servers",
+        "diagnosticsAfterEdit",
+        "diagnosticsWaitMs",
+        "maxDiagnosticsPerFile",
+        "idleShutdownMs"
+      ],
+      "additionalProperties": false
+    },
+    "update": {
+      "default": {
+        "checkOnStartup": true
+      },
+      "type": "object",
+      "properties": {
+        "checkOnStartup": {
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "checkOnStartup"
       ],
       "additionalProperties": false
     },
@@ -562,6 +987,10 @@
     "routing",
     "ui",
     "privacy",
+    "mcp",
+    "web",
+    "lsp",
+    "update",
     "telemetry"
   ],
   "additionalProperties": false
