@@ -740,6 +740,19 @@ ADR-lite log of architectural and technical decisions made during implementation
   4. Added automated acceptance tests in `packages/sandbox/test/threat-matrix.test.ts` (3 tests) validating test file existence and 100% coverage.
 - **Consequences:** Completes M6-T01. Establishes verified, traceable mapping from threat model to automated test suites.
 
+## DEC-0088: 2026-11-22 — Windows Sandbox Evaluation & Architecture Decision (M6-T02)
+- **Context:** M6-T02 and GAP-G2 require evaluating Windows sandboxing backend options (`srt-windows` alpha, Docker, WSL2, `icacls` Low Integrity Level) to resolve the Windows safety model and formalize the production architecture decision.
+- **Decision:**
+  1. Evaluated 5 backend architectures in `packages/sandbox/src/windows-eval.ts`:
+     - `srt-windows`: Process-token & WFP firewall, but rejected as default due to machine-wide Administrator elevation requirements, dedicated `srt-sandbox` local user, and broken Schannel/OS TLS disrupting HTTPS.
+     - `docker-desktop`: Solid hypervisor isolation, but rejected as default due to heavy daemon dependency, 1.5s-3s per-command startup latency, and path translation complexity. Retained as opt-in backend.
+     - `wsl2`: Recommended alternative providing true Bubblewrap Linux kernel sandboxing on Windows.
+     - `icacls-low-il`: Rejected completely because NTFS integrity labels persist permanently on user files after exit/crash, corrupting repository files.
+     - `approval-gated-none`: Selected default combining in-process path jail (NTFS ADS/device/junction blocking), command classifier, secret allowlist/redactor, and automatic approval downgrading (R2 auto executes as ask on Windows).
+  2. Updated `NoneSandboxProvider.probe()` to clearly guide Windows users regarding approval gating and WSL2 recommendations.
+  3. Added unit tests in `packages/sandbox/test/windows-eval.test.ts` (7 tests) and `packages/cli/test/doctor-cmd.test.ts` (2 tests).
+- **Consequences:** Completes M6-T02. Resolves GAP-G2 with honest, documented security posture.
+
 ## DEC-0089: 2026-11-22 — Performance Pass to Budgets on all OS (M6-T03)
 - **Context:** M6-T03 requires validating performance metrics against budgets defined in `docs/blueprint/quality/PERFORMANCE_BUDGETS.md` (P1-P22) across OS targets (Linux 1.0x baseline, Windows and macOS 1.5x tolerance).
 - **Decision:**
@@ -754,6 +767,15 @@ ADR-lite log of architectural and technical decisions made during implementation
   3. Integrated `perf`, `startup`, `render`, `memory` suite execution into CLI `rylow bench [suite]`.
   4. Added automated unit tests in `packages/bench/test/perf.test.ts` (1 test) and `packages/cli/test/bench-cmd.test.ts` (1 test).
 - **Consequences:** Completes M6-T03. Validates that Rylow meets responsiveness, memory, and rendering budgets across platforms.
+
+## DEC-0090: 2026-11-22 — Terminal Compatibility Matrix Verification & Fallbacks (M6-T04)
+- **Context:** M6-T04 requires manual verification and formalized programmatic specifications for the terminal compatibility matrix defined in `TERMINAL_COMPATIBILITY_AND_ACCESSIBILITY.md §3` across Tier 1, Tier 2, and Tier 3 terminal emulators.
+- **Decision:**
+  1. Formalized `TERMINAL_COMPATIBILITY_MATRIX` in `packages/tui/src/caps/matrix.ts` covering 13 terminal environments: Windows Terminal (>= 1.22), conhost.exe, VS Code integrated, iTerm2, macOS Terminal.app, Ghostty, kitty, WezTerm, Alacritty, GNOME Terminal/VTE, xterm, tmux/screen, and dumb-ci.
+  2. Implemented `validateTerminalCapsAgainstMatrix` validating probed runtime capabilities against reference profiles.
+  3. Created living markdown documentation in `packages/bench/terminal-matrix.md` with explicit fallback policies for color depth (24-bit -> 8-bit -> 4-bit -> mono), Unicode degradation (`toAscii`), and DEC 2026 synchronization.
+  4. Added comprehensive automated tests in `packages/tui/test/terminal-matrix.test.ts` (5 tests) verifying color depth resolution, Unicode fallback, ASCII transformation, and matrix cap validation.
+- **Consequences:** Completes M6-T04. Guarantees predictable, flicker-free rendering and graceful degradation across all supported platforms.
 
 
 
