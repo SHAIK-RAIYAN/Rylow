@@ -6,6 +6,7 @@ import {
   formatComparisonReport,
   runLongContextBenchmark,
   runMultiagentBenchmark,
+  runPerfBenchmark,
 } from "@rylow/bench";
 import type { ParsedArgs } from "../args.js";
 import type { CliIO } from "../cli.js";
@@ -170,6 +171,13 @@ export async function runBenchCommand(parsed: ParsedArgs, io: CliIO = {}): Promi
       result = (await runMultiagentBenchmark({
         seed,
       })) as unknown as Record<string, unknown>;
+    } else if (
+      activeSuite === "perf" ||
+      activeSuite === "startup" ||
+      activeSuite === "render" ||
+      activeSuite === "memory"
+    ) {
+      result = (await runPerfBenchmark()) as unknown as Record<string, unknown>;
     } else {
       stderr.write(
         `Suite '${suiteArg}' is not recognized or not runnable directly in this command.\nRun 'rylow bench list' for available suites.\n`,

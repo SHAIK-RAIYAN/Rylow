@@ -4,4 +4,5 @@ export * from "./compare.js";
 export * from "./guard.js";
 export * from "./suites/longctx/index.js";
 export * from "./suites/multiagent/index.js";
+export * from "./suites/perf/index.js";
 export * from "./suites/tui-s1/index.js";

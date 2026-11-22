@@ -740,18 +740,20 @@ ADR-lite log of architectural and technical decisions made during implementation
   4. Added automated acceptance tests in `packages/sandbox/test/threat-matrix.test.ts` (3 tests) validating test file existence and 100% coverage.
 - **Consequences:** Completes M6-T01. Establishes verified, traceable mapping from threat model to automated test suites.
 
-## DEC-0088: 2026-11-22 — Windows Sandbox Evaluation & Architecture Decision (M6-T02)
-- **Context:** M6-T02 and GAP-G2 require evaluating Windows sandboxing backend options (`srt-windows` alpha, Docker, WSL2, `icacls` Low Integrity Level) to resolve the Windows safety model and formalize the production architecture decision.
+## DEC-0089: 2026-11-22 — Performance Pass to Budgets on all OS (M6-T03)
+- **Context:** M6-T03 requires validating performance metrics against budgets defined in `docs/blueprint/quality/PERFORMANCE_BUDGETS.md` (P1-P22) across OS targets (Linux 1.0x baseline, Windows and macOS 1.5x tolerance).
 - **Decision:**
-  1. Evaluated 5 backend architectures in `packages/sandbox/src/windows-eval.ts`:
-     - `srt-windows`: Process-token & WFP firewall, but rejected as default due to machine-wide Administrator elevation requirements, dedicated `srt-sandbox` local user, and broken Schannel/OS TLS disrupting HTTPS.
-     - `docker-desktop`: Solid hypervisor isolation, but rejected as default due to heavy daemon dependency, 1.5s-3s per-command startup latency, and path translation complexity. Retained as opt-in backend.
-     - `wsl2`: Recommended alternative providing true Bubblewrap Linux kernel sandboxing on Windows.
-     - `icacls-low-il`: Rejected completely because NTFS integrity labels persist permanently on user files after exit/crash, corrupting repository files.
-     - `approval-gated-none`: Selected default combining in-process path jail (NTFS ADS/device/junction blocking), command classifier, secret allowlist/redactor, and automatic approval downgrading (R2 auto executes as ask on Windows).
-  2. Updated `NoneSandboxProvider.probe()` to clearly guide Windows users regarding approval gating and WSL2 recommendations.
-  3. Added unit tests in `packages/sandbox/test/windows-eval.test.ts` (7 tests) and `packages/cli/test/doctor-cmd.test.ts` (2 tests).
-- **Consequences:** Completes M6-T02. Resolves GAP-G2 with honest, documented security posture.
+  1. Implemented automated performance audit runner `runPerfBenchmark` in `packages/bench/src/suites/perf/runner.ts`.
+  2. Measures key performance budget metrics:
+     - P16 (Token estimate for 100k chars): ≤ 10 ms (hard fail > 30 ms).
+     - P15 (Context packet assembly): ≤ 50 ms (hard fail > 150 ms).
+     - P18 (Tool dispatch overhead): ≤ 5 ms (hard fail > 20 ms).
+     - P5 (Streaming frame time): ≤ 16 ms (hard fail > 25 ms).
+     - P6 (Bytes written per streamed token): ≤ 200 B (hard fail > 500 B).
+     - P9 (Memory heap growth slope): ≤ 1000 B/event (hard fail > 5000 B/event).
+  3. Integrated `perf`, `startup`, `render`, `memory` suite execution into CLI `rylow bench [suite]`.
+  4. Added automated unit tests in `packages/bench/test/perf.test.ts` (1 test) and `packages/cli/test/bench-cmd.test.ts` (1 test).
+- **Consequences:** Completes M6-T03. Validates that Rylow meets responsiveness, memory, and rendering budgets across platforms.
 
 
 

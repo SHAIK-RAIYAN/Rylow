@@ -110,4 +110,21 @@ describe("CLI 'rylow bench' command (M5-T10)", () => {
       await fs.rm(tempDir, { recursive: true, force: true });
     }
   });
+
+  it("executes rylow bench perf and outputs passed performance status", async () => {
+    const { io, getStdout } = createMockIO();
+    const parsed: ParsedArgs = {
+      command: "bench",
+      positionals: ["perf"],
+      flags: {},
+    };
+
+    const code = await runBenchCommand(parsed, io);
+    expect(code).toBe(0);
+    const out = getStdout();
+    expect(out).toContain("=== Rylow Benchmark: perf ===");
+    expect(out).toContain("Passed:   ✓ YES");
+    expect(out).toContain("P16");
+    expect(out).toContain("P15");
+  });
 });
