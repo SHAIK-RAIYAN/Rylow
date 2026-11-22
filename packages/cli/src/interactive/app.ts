@@ -14,18 +14,26 @@ import {
 } from "@rylow/core";
 import type { ApprovalMode, RylowEvent } from "@rylow/protocol";
 import {
+  type AutocompleteItem,
   approvalCardComponent,
+  autocompleteComponent,
   composerComponent,
   createComposerState,
   createRenderer,
+  createSelectorState,
   detectCaps,
+  getFilteredSuggestions,
   type InputEvent,
   type RenderCtx,
   type Renderer,
   renderBanner,
   rylowDarkTheme,
+  type SelectorItem,
+  type SelectorState,
+  selectorComponent,
 } from "@rylow/tui";
 import { executeSlashCommand } from "./commands.js";
+import { runOnboardingWizard, shouldRunOnboarding } from "./onboarding.js";
 import { buildFrame, reduceEvent } from "./reducer.js";
 import { createDefaultToolRegistry } from "./tools.js";
 import type { InteractiveAppOptions, InteractiveState } from "./types.js";
@@ -48,6 +56,7 @@ export class InteractiveApp {
   private lastSigintTime = 0;
   private isExiting = false;
   private exitPromiseResolve?: (code: number) => void;
+  private selectorResolve?: ((item: SelectorItem<unknown> | null) => void) | undefined;
 
   constructor(options: InteractiveAppOptions = {}) {
     this.options = options;
@@ -136,6 +145,15 @@ export class InteractiveApp {
         }
         return false;
       },
+      openSelector: this.options.plain
+        ? undefined
+        : async <T = string>(
+            title: string,
+            items: SelectorItem<T>[],
+          ): Promise<SelectorItem<T> | null> => {
+            return this.openSelector(title, items);
+          },
+      app: this,
     };
 
     const resolverObj = (
@@ -188,8 +206,22 @@ export class InteractiveApp {
     this.renderer.render(frame);
   }
 
+  async openSelector<T = string>(
+    title: string,
+    items: SelectorItem<T>[],
+  ): Promise<SelectorItem<T> | null> {
+    return new Promise<SelectorItem<T> | null>((resolve) => {
+      this.state.selector = createSelectorState(
+        title,
+        items as SelectorItem<unknown>[],
+      ) as SelectorState<unknown>;
+      this.selectorResolve = resolve as (item: SelectorItem<unknown> | null) => void;
+      this.render();
+    });
+  }
+
   /**
-   * Dispatches input events (keys, paste) to either the approval dialog or the composer.
+   * Dispatches input events (keys, paste) to approval dialog, selector, autocomplete, or composer.
    */
   handleInput(ev: InputEvent): void {
     if (this.isExiting) return;
@@ -214,14 +246,88 @@ export class InteractiveApp {
       return;
     }
 
-    // 2. Normal composer mode
+    // 2. Interactive Selector mode (e.g. /model, /theme, /effort)
+    if (this.state.selector) {
+      const choice = selectorComponent.handleInput?.(ev, this.state.selector);
+      if (choice === "cancel") {
+        const resolve = this.selectorResolve;
+        this.selectorResolve = undefined;
+        this.state.selector = null;
+        resolve?.(null);
+        this.render();
+        return;
+      }
+      if (choice && typeof choice === "object") {
+        const resolve = this.selectorResolve;
+        this.selectorResolve = undefined;
+        this.state.selector = null;
+        resolve?.(choice as SelectorItem<unknown>);
+        this.render();
+        return;
+      }
+      this.render();
+      return;
+    }
+
+    // 3. Autocomplete popup interaction
+    if (this.state.autocomplete && this.state.autocomplete.items.length > 0) {
+      if (ev.type === "key" && (ev.key === "up" || ev.key === "down")) {
+        autocompleteComponent.handleInput?.(ev, this.state.autocomplete);
+        this.render();
+        return;
+      }
+      if (ev.type === "key" && ev.key === "escape") {
+        this.state.autocomplete = null;
+        this.render();
+        return;
+      }
+      if (ev.type === "key" && (ev.key === "tab" || ev.key === "enter")) {
+        const chosen = autocompleteComponent.handleInput?.(ev, this.state.autocomplete) as
+          | AutocompleteItem
+          | "dismiss"
+          | null
+          | undefined;
+        if (chosen && typeof chosen === "object") {
+          this.state.autocomplete = null;
+          if (ev.key === "enter" && !chosen.args?.includes("<")) {
+            // Self-contained command: submit immediately
+            const cmd = chosen.command;
+            this.state.composer.buffer = "";
+            this.state.composer.cursor = 0;
+            this.handleSubmission(cmd);
+            return;
+          }
+          // Tab or command needing args: complete into buffer
+          this.state.composer.buffer = `${chosen.command} `;
+          this.state.composer.cursor = this.state.composer.buffer.length;
+          this.render();
+          return;
+        }
+      }
+    }
+
+    // 4. Normal composer mode
     const submitted = composerComponent.handleInput?.(ev, this.state.composer) as
       | string
       | null
       | undefined;
     if (typeof submitted === "string") {
+      this.state.autocomplete = null;
       this.handleSubmission(submitted);
       return;
+    }
+
+    // 5. Update autocomplete state based on buffer prefix
+    const buf = this.state.composer.buffer.trimStart();
+    if (buf.startsWith("/")) {
+      const suggestions = getFilteredSuggestions(buf);
+      this.state.autocomplete = {
+        prefix: buf,
+        items: suggestions,
+        selectedIndex: 0,
+      };
+    } else {
+      this.state.autocomplete = null;
     }
 
     // Re-render composer cursor/typing changes
@@ -387,6 +493,12 @@ export class InteractiveApp {
   async start(): Promise<number> {
     await this.init();
     this.render();
+
+    // Check if first-run onboarding wizard should run
+    if (shouldRunOnboarding(Boolean(this.options.plain))) {
+      await runOnboardingWizard(this);
+      this.render();
+    }
 
     // If initial prompt provided, execute it immediately
     if (this.options.prompt) {

@@ -46,7 +46,8 @@ export async function executeSlashCommand(
         "",
         "Commands:",
         "  /help                Show available commands and keybindings",
-        "  /model [id]          Show or switch the active LLM model",
+        "  /setup               Run the first-launch setup wizard (provider, model, effort)",
+        "  /model [id]          Show or switch the active LLM model (interactive arrow-key selector)",
         "  /theme [name]        Show available themes or switch active theme (/theme [tokyo-night|nord|dark|light|...])",
         "  /effort [level]      Show or set reasoning effort (minimal | low | medium | high | max)",
         "  /cost                Show token usage, costs, cache hit rate, and budget status",
@@ -69,13 +70,25 @@ export async function executeSlashCommand(
         "  /quit, /exit         Exit Rylow",
         "",
         "Keybindings:",
-        "  Enter                Submit message / Execute tool",
-        "  Ctrl+C               Cancel active turn or clear input (press twice to exit)",
-        "  Up / Down            Navigate input history",
+        "  Enter                Submit message / Execute tool / Confirm selection",
+        "  Shift+Enter          Insert newline in composer",
+        "  Tab                  Accept slash command autocomplete suggestion",
+        "  Escape               Dismiss autocomplete popup or close interactive selector",
+        "  Up / Down            Navigate suggestions, selector options, or input history",
         "  Left / Right         Move cursor in composer",
+        "  Ctrl+C               Cancel active turn or clear input (press twice to exit)",
       ].join("\n");
 
       return { handled: true, message: helpText };
+    }
+
+    case "/setup": {
+      if (state.openSelector && state.app) {
+        const { runOnboardingWizard } = await import("./onboarding.js");
+        await runOnboardingWizard(state.app as import("./app.js").InteractiveApp);
+        return { handled: true };
+      }
+      return { handled: true, message: "Setup wizard is available in interactive mode." };
     }
 
     case "/model": {
@@ -101,6 +114,96 @@ export async function executeSlashCommand(
         }
 
         return { handled: true, message: `Active model switched to: ${modelArg}` };
+      }
+
+      if (state.openSelector) {
+        const hasGemini = Boolean(process.env.GEMINI_API_KEY);
+        const hasOpenAI = Boolean(process.env.OPENAI_API_KEY);
+        const hasAnthropic = Boolean(process.env.ANTHROPIC_API_KEY);
+        const hasDeepSeek = Boolean(process.env.DEEPSEEK_API_KEY);
+
+        const popularModels = [
+          {
+            id: "google/gemini-2.5-flash",
+            label: "gemini-2.5-flash",
+            badge: hasGemini ? "ready · free tier" : "free tier",
+            description: "Fast, 1M context, free tier available",
+          },
+          {
+            id: "google/gemini-2.5-pro",
+            label: "gemini-2.5-pro",
+            badge: hasGemini ? "ready" : "needs key",
+            description: "Deep reasoning & complex code",
+          },
+          {
+            id: "anthropic/claude-3-7-sonnet",
+            label: "claude-3-7-sonnet",
+            badge: hasAnthropic ? "ready · top coder" : "needs key",
+            description: "Latest Claude, flagship coding model",
+          },
+          {
+            id: "anthropic/claude-3-5-haiku",
+            label: "claude-3-5-haiku",
+            badge: hasAnthropic ? "ready · fast" : "needs key",
+            description: "Ultra fast & lightweight",
+          },
+          {
+            id: "openai/gpt-4o",
+            label: "gpt-4o",
+            badge: hasOpenAI ? "ready" : "needs key",
+            description: "Flagship multimodal reasoning",
+          },
+          {
+            id: "openai/gpt-4o-mini",
+            label: "gpt-4o-mini",
+            badge: hasOpenAI ? "ready" : "needs key",
+            description: "Fast & cost-efficient",
+          },
+          {
+            id: "deepseek/deepseek-chat",
+            label: "deepseek-chat",
+            badge: hasDeepSeek ? "ready · V3" : "needs key",
+            description: "DeepSeek V3 coder",
+          },
+          {
+            id: "deepseek/deepseek-reasoner",
+            label: "deepseek-reasoner",
+            badge: hasDeepSeek ? "ready · R1" : "needs key",
+            description: "DeepSeek R1 reasoning",
+          },
+          {
+            id: "ollama/qwen2.5-coder:7b",
+            label: "qwen2.5-coder:7b",
+            badge: "ready · local",
+            description: "Local coding model via Ollama (no key needed)",
+          },
+        ];
+
+        for (const m of popularModels) {
+          if (m.id === state.model || m.label === state.model) {
+            m.badge = `${m.badge ? `${m.badge} · ` : ""}★ current`;
+          }
+        }
+
+        const picked = await state.openSelector("Select Model", popularModels);
+        if (picked?.id) {
+          const previousModel = state.model;
+          state.model = picked.id;
+          state.status.model = picked.id;
+          if (state.session) {
+            await state.session.append({
+              v: 1,
+              id: generateEventId(),
+              ts: new Date().toISOString(),
+              session: state.session.sessionId,
+              agent: "main",
+              type: "model.switched",
+              data: { previousModel, newModel: picked.id },
+            });
+          }
+          return { handled: true, message: `Active model switched to: ${picked.id}` };
+        }
+        return { handled: true };
       }
 
       const hasGemini = Boolean(process.env.GEMINI_API_KEY);
@@ -154,6 +257,41 @@ export async function executeSlashCommand(
       ];
 
       if (!themeArg) {
+        if (state.openSelector) {
+          const themeItems = [
+            { id: "dark", label: "dark (rylow-dark)", description: "Default modern dark palette" },
+            {
+              id: "tokyo-night",
+              label: "tokyo-night",
+              description: "Vibrant dark with cyan/purple accents",
+            },
+            { id: "nord", label: "nord", description: "Arctic, cool blue palette" },
+            { id: "light", label: "light (rylow-light)", description: "Clean daylight theme" },
+            {
+              id: "solarized-dark",
+              label: "solarized-dark",
+              description: "Precision color dark palette by Ethan Schoonover",
+            },
+            {
+              id: "solarized-light",
+              label: "solarized-light",
+              description: "Warm solarized light palette",
+            },
+            {
+              id: "high-contrast",
+              label: "high-contrast",
+              description: "Maximum contrast for accessibility",
+            },
+            { id: "mono", label: "mono", description: "Monochrome, zero colors" },
+          ];
+          const picked = await state.openSelector("Select Theme", themeItems);
+          if (picked?.id) {
+            state.setTheme?.(picked.id);
+            return { handled: true, message: `Active theme switched to: ${picked.id}` };
+          }
+          return { handled: true };
+        }
+
         const lines = [
           "Themes:",
           `  Available: ${themes.join(", ")}`,
@@ -216,6 +354,35 @@ export async function executeSlashCommand(
       const effortArg = args[0];
 
       if (!effortArg) {
+        if (state.openSelector) {
+          const effortItems = [
+            {
+              id: "medium",
+              label: "medium",
+              badge: "default",
+              description: "Balanced reasoning depth and speed",
+            },
+            { id: "low", label: "low", description: "Fast responses, light deliberation" },
+            {
+              id: "high",
+              label: "high",
+              description: "Thorough reasoning, great for complex coding",
+            },
+            { id: "max", label: "max", description: "Deepest reasoning (longer latency)" },
+            {
+              id: "minimal",
+              label: "minimal",
+              description: "Direct responses, minimal deliberation",
+            },
+          ];
+          const picked = await state.openSelector("Select Reasoning Effort", effortItems);
+          if (picked?.id) {
+            state.status.effort = picked.id;
+            return { handled: true, message: `Reasoning effort updated to: ${picked.id}` };
+          }
+          return { handled: true };
+        }
+
         const info = getModelEffortInfo(currentModel);
         if (!info.supported) {
           return {

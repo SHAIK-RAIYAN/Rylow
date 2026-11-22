@@ -32,3 +32,27 @@ npm ci · npm run build · npm test · npm run lint · npm run typecheck · npm 
 ## Skills
 Task-specific playbooks live in .agents/skills/<name>/SKILL.md (Agent Skills format). Load the relevant skill
 before starting a task in its area.
+
+
+# Rylow Engineering Rules — Mandatory
+
+1. Do not implement multiple phases simultaneously.
+2. Do not add new product features unless required by the approved UX specification.
+3. Inspect existing code before creating new abstractions.
+4. Do not rewrite working modules without evidence that they need replacement.
+5. Do not introduce a new dependency without explaining why it is necessary.
+6. Do not create fake implementations just to make tests pass.
+7. Do not weaken or delete tests to hide defects.
+8. Do not claim cross-platform support without testing the actual platforms.
+9. Every bug fix must include a regression test where practical.
+10. Keep terminal rendering and keyboard input behavior deterministic.
+11. Never silently swallow exceptions or failed operations.
+12. Keep user-facing output concise and actionable.
+13. Use small, meaningful Git commits.
+14. Update `IMPLEMENTATION_STATUS.md` and `KNOWN_ISSUES.md` as work progresses.
+15. Preserve existing security controls, sandbox boundaries and credential protection.
+16. Do not modify blueprint or context documentation unless the task explicitly requires it.
+17. Do not proceed to the next phase until the current phase's acceptance criteria pass.
+18. If a requirement conflicts with the current architecture, explain the conflict and propose a solution before implementing it.
+19. Distinguish unit-test success from actual terminal behavior.
+20. Never report something as completed unless it has been verified.

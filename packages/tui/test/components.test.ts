@@ -1,11 +1,15 @@
 import {
   assistantMessageComponent,
+  autocompleteComponent,
   composerComponent,
   createComposerState,
+  createSelectorState,
   diffViewComponent,
+  getFilteredSuggestions,
   getTheme,
   type RenderCtx,
   reasoningBlockComponent,
+  selectorComponent,
   statusLineComponent,
   toolCardComponent,
   userMessageComponent,
@@ -359,6 +363,197 @@ describe("TUI Core Components (M1-T17)", () => {
       expect(text).toContain("gpt-5.3-codex");
       expect(text).toContain("ctx 42%");
       expect(text).not.toContain("plan");
+    });
+  });
+
+  describe("Selector Component", () => {
+    const sampleItems = [
+      { id: "gemini-2.5-flash", label: "gemini-2.5-flash", badge: "free", description: "Fast 1M" },
+      { id: "gpt-4o", label: "gpt-4o", badge: "flagship", description: "Multimodal reasoning" },
+      { id: "claude-3-7-sonnet", label: "claude-3-7-sonnet", description: "Top coding agent" },
+    ];
+
+    it("renders selector with title, items, and active cursor", () => {
+      const state = createSelectorState("Select Model", sampleItems);
+      const lines = selectorComponent.render(state, makeCtx(80));
+      const text = linesToString(lines);
+
+      expect(text).toContain("Select Model");
+      expect(text).toContain("▶ gemini-2.5-flash");
+      expect(text).toContain("[free]");
+      expect(text).toContain("gpt-4o");
+      expect(text).toContain("claude-3-7-sonnet");
+      expect(text).toContain("Navigate");
+    });
+
+    it("navigates down and up through items", () => {
+      const state = createSelectorState("Select Model", sampleItems);
+
+      selectorComponent.handleInput(
+        {
+          type: "key",
+          key: "down",
+          ctrl: false,
+          alt: false,
+          shift: false,
+          meta: false,
+          kind: "press",
+        },
+        state,
+      );
+      expect(state.selectedIndex).toBe(1);
+
+      selectorComponent.handleInput(
+        {
+          type: "key",
+          key: "up",
+          ctrl: false,
+          alt: false,
+          shift: false,
+          meta: false,
+          kind: "press",
+        },
+        state,
+      );
+      expect(state.selectedIndex).toBe(0);
+    });
+
+    it("filters items by typing characters and confirms on Enter", () => {
+      const state = createSelectorState("Select Model", sampleItems);
+
+      selectorComponent.handleInput(
+        {
+          type: "key",
+          key: "char",
+          text: "claude",
+          ctrl: false,
+          alt: false,
+          shift: false,
+          meta: false,
+          kind: "press",
+        },
+        state,
+      );
+      expect(state.filterText).toBe("claude");
+
+      const lines = selectorComponent.render(state, makeCtx(80));
+      const text = linesToString(lines);
+      expect(text).toContain("claude-3-7-sonnet");
+      expect(text).not.toContain("gpt-4o");
+
+      const result = selectorComponent.handleInput(
+        {
+          type: "key",
+          key: "enter",
+          ctrl: false,
+          alt: false,
+          shift: false,
+          meta: false,
+          kind: "press",
+        },
+        state,
+      );
+      expect(result).toEqual(sampleItems[2]);
+    });
+
+    it("cancels selector on Escape", () => {
+      const state = createSelectorState("Select Model", sampleItems);
+      const result = selectorComponent.handleInput(
+        {
+          type: "key",
+          key: "escape",
+          ctrl: false,
+          alt: false,
+          shift: false,
+          meta: false,
+          kind: "press",
+        },
+        state,
+      );
+      expect(result).toBe("cancel");
+    });
+  });
+
+  describe("Autocomplete Component", () => {
+    it("filters slash commands by prefix", () => {
+      const matches = getFilteredSuggestions("/mo");
+      expect(matches.some((m) => m.command === "/model")).toBe(true);
+      expect(matches.some((m) => m.command === "/mode")).toBe(true);
+      expect(
+        matches.every((m) => m.command.startsWith("/mo") || m.description.includes("mo")),
+      ).toBe(true);
+    });
+
+    it("renders autocomplete popup with commands and descriptions", () => {
+      const state = {
+        prefix: "/mo",
+        items: getFilteredSuggestions("/mo"),
+        selectedIndex: 0,
+      };
+      const lines = autocompleteComponent.render(state, makeCtx(80));
+      const text = linesToString(lines);
+
+      expect(text).toContain("Suggestions");
+      expect(text).toContain("/model");
+      expect(text).toContain("Tab Complete");
+    });
+
+    it("handles arrow navigation and Tab completion", () => {
+      const state = {
+        prefix: "/mo",
+        items: getFilteredSuggestions("/mo"),
+        selectedIndex: 0,
+      };
+
+      autocompleteComponent.handleInput(
+        {
+          type: "key",
+          key: "down",
+          ctrl: false,
+          alt: false,
+          shift: false,
+          meta: false,
+          kind: "press",
+        },
+        state,
+      );
+      expect(state.selectedIndex).toBe(1);
+
+      const chosen = autocompleteComponent.handleInput(
+        {
+          type: "key",
+          key: "tab",
+          ctrl: false,
+          alt: false,
+          shift: false,
+          meta: false,
+          kind: "press",
+        },
+        state,
+      );
+      expect(chosen).toBeDefined();
+    });
+
+    it("dismisses autocomplete on Escape", () => {
+      const state = {
+        prefix: "/m",
+        items: getFilteredSuggestions("/m"),
+        selectedIndex: 0,
+      };
+
+      const result = autocompleteComponent.handleInput(
+        {
+          type: "key",
+          key: "escape",
+          ctrl: false,
+          alt: false,
+          shift: false,
+          meta: false,
+          kind: "press",
+        },
+        state,
+      );
+      expect(result).toBe("dismiss");
     });
   });
 });

@@ -204,6 +204,178 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
       }
     });
 
+    it("opens interactive selector for /model, navigates with arrow keys, and selects item", async () => {
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-cmd-test-"));
+      try {
+        const { io } = createMockIo();
+        const app = new InteractiveApp({ workspaceRoot: tmpDir, io, plain: false });
+        await app.init();
+
+        const state = app.getState();
+        expect(state.openSelector).toBeDefined();
+
+        // Start /model selector in background
+        const modelPromise = executeSlashCommand("/model", state);
+        expect(state.selector).toBeDefined();
+        expect(state.selector?.title).toBe("Select Model");
+
+        // Navigate down
+        app.handleInput({
+          type: "key",
+          key: "down",
+          ctrl: false,
+          alt: false,
+          shift: false,
+          meta: false,
+          kind: "press",
+        });
+        expect(state.selector?.selectedIndex).toBe(1);
+
+        // Press Enter to confirm selection
+        app.handleInput({
+          type: "key",
+          key: "enter",
+          ctrl: false,
+          alt: false,
+          shift: false,
+          meta: false,
+          kind: "press",
+        });
+
+        const res = await modelPromise;
+        expect(res.handled).toBe(true);
+        expect(res.message).toContain("Active model switched to:");
+        expect(state.selector).toBeNull();
+      } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
+      }
+    });
+
+    it("displays autocomplete suggestions when typing / and completes on Tab", async () => {
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-cmd-test-"));
+      try {
+        const { io } = createMockIo();
+        const app = new InteractiveApp({ workspaceRoot: tmpDir, io, plain: false });
+        await app.init();
+
+        const state = app.getState();
+
+        // Type "/"
+        app.handleInput({
+          type: "key",
+          key: "char",
+          text: "/",
+          ctrl: false,
+          alt: false,
+          shift: false,
+          meta: false,
+          kind: "press",
+        });
+        expect(state.autocomplete).toBeDefined();
+        expect(state.autocomplete?.items.length).toBeGreaterThan(0);
+
+        // Type "m" and "o" -> "/mo"
+        app.handleInput({
+          type: "key",
+          key: "char",
+          text: "m",
+          ctrl: false,
+          alt: false,
+          shift: false,
+          meta: false,
+          kind: "press",
+        });
+        app.handleInput({
+          type: "key",
+          key: "char",
+          text: "o",
+          ctrl: false,
+          alt: false,
+          shift: false,
+          meta: false,
+          kind: "press",
+        });
+        expect(state.autocomplete?.items.some((i) => i.command === "/model")).toBe(true);
+
+        // Press Tab to complete
+        app.handleInput({
+          type: "key",
+          key: "tab",
+          ctrl: false,
+          alt: false,
+          shift: false,
+          meta: false,
+          kind: "press",
+        });
+        expect(state.composer.buffer).toBe("/model ");
+        expect(state.autocomplete).toBeNull();
+      } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
+      }
+    });
+
+    it("runs first-time onboarding wizard through provider, model, and effort selection", async () => {
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-cmd-test-"));
+      try {
+        const { io } = createMockIo();
+        const app = new InteractiveApp({ workspaceRoot: tmpDir, io, plain: false });
+        await app.init();
+
+        const { runOnboardingWizard } = await import("../src/interactive/onboarding.js");
+        const wizardPromise = runOnboardingWizard(app);
+
+        // Step 1: Provider selection
+        expect(app.getState().selector?.title).toContain("Step 1/3: Choose AI Provider");
+        // Press Enter to pick first provider (Google Gemini)
+        app.handleInput({
+          type: "key",
+          key: "enter",
+          ctrl: false,
+          alt: false,
+          shift: false,
+          meta: false,
+          kind: "press",
+        });
+
+        // Step 2: Model selection
+        await new Promise((r) => setTimeout(r, 10));
+        expect(app.getState().selector?.title).toContain("Step 2/3: Choose Model");
+        // Press Enter to pick first model (gemini-2.5-flash)
+        app.handleInput({
+          type: "key",
+          key: "enter",
+          ctrl: false,
+          alt: false,
+          shift: false,
+          meta: false,
+          kind: "press",
+        });
+
+        // Step 3: Effort selection
+        await new Promise((r) => setTimeout(r, 10));
+        expect(app.getState().selector?.title).toContain("Step 3/3: Reasoning Effort");
+        // Press Enter to pick medium effort
+        app.handleInput({
+          type: "key",
+          key: "enter",
+          ctrl: false,
+          alt: false,
+          shift: false,
+          meta: false,
+          kind: "press",
+        });
+
+        const result = await wizardPromise;
+        expect(result.completed).toBe(true);
+        expect(result.model).toBe("google/gemini-2.5-flash");
+        expect(result.effort).toBe("medium");
+        expect(app.getState().model).toBe("google/gemini-2.5-flash");
+        expect(app.getState().status.effort).toBe("medium");
+      } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
+      }
+    });
+
     it("/mcp presets lists tested recipes in interactive mode", async () => {
       const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-cmd-test-"));
       try {

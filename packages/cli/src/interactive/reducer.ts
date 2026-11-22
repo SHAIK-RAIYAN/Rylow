@@ -2,10 +2,12 @@ import type { ContentBlock, RylowEvent } from "@rylow/protocol";
 import {
   approvalCardComponent,
   assistantMessageComponent,
+  autocompleteComponent,
   composerComponent,
   type Frame,
   type Line,
   type RenderCtx,
+  selectorComponent,
   statusLineComponent,
   type ToolCardProps,
   toolCardComponent,
@@ -206,8 +208,17 @@ export function buildFrame(state: InteractiveState, renderCtx: RenderCtx): Frame
       ),
     );
   } else if (!state.isRunning) {
-    // 4. Composer prompt when awaiting user input
-    live.push(...composerComponent.render(state.composer, renderCtx));
+    // 3b. Interactive Selector if open
+    if (state.selector) {
+      live.push(...selectorComponent.render(state.selector, renderCtx));
+    } else {
+      // 3c. Autocomplete suggestions popup above composer
+      if (state.autocomplete && state.autocomplete.items.length > 0) {
+        live.push(...autocompleteComponent.render(state.autocomplete, renderCtx));
+      }
+      // 4. Composer prompt when awaiting user input
+      live.push(...composerComponent.render(state.composer, renderCtx));
+    }
   }
 
   // 5. Status line at bottom of live region

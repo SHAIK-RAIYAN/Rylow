@@ -833,6 +833,18 @@ ADR-lite log of architectural and technical decisions made during implementation
   5. Built `renderBanner()` in `@rylow/tui` with ASCII wordmark, version, tagline, and safety disclaimer.
 - **Consequences:** Resolves P0 UI defects. Typed input stays inside the composer box with correct cursor tracking. Tests pass offline (990/990).
 
+## DEC-0095: 2026-11-22 — Interactive Selectors, Slash Autocomplete & First-Run Wizard (UX-10..UX-28)
+- **Context:** Following the UX spec (`RYLOW_UX_SPEC.md`) and TUI audit (`RYLOW_TUI_AUDIT.md`), Rylow required a full interactive experience: arrow-key navigation for `/model`, `/theme`, and `/effort` menus, live slash-command autocomplete when typing `/`, and an automatic first-run onboarding wizard.
+- **Decision:**
+  1. Built `SelectorComponent` in `packages/tui/src/components/selector.ts` with arrow-key (Up/Down) selection, live character filtering, badges, Enter confirmation, and Escape cancellation.
+  2. Built `AutocompleteComponent` in `packages/tui/src/components/autocomplete.ts` with prefix filtering on `/`, Tab or Enter completion, and Escape dismissal.
+  3. Built `runOnboardingWizard` and `shouldRunOnboarding` in `packages/cli/src/interactive/onboarding.ts` guiding new users through Provider -> Model -> Effort selection, detecting local Ollama or API keys, and saving settings to `~/.rylow/settings.json`.
+  4. Updated `executeSlashCommand` in `packages/cli/src/interactive/commands.ts` to open interactive selectors for `/model`, `/theme`, `/effort`, and added `/setup`.
+  5. Integrated autocomplete popups, arrow-key delegation, and tab completion into `InteractiveApp` (`packages/cli/src/interactive/app.ts`).
+  6. Added 25 unit tests in `packages/tui/test/components.test.ts` and 22 tests in `packages/cli/test/interactive.test.ts`.
+- **Consequences:** Provides a polished terminal coding agent UX with intuitive keyboard navigation, zero command memorization, and seamless first-run setup. All 1001 tests pass offline across 143 test files.
+
+
 
 
 

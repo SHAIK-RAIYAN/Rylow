@@ -1,7 +1,14 @@
 import type { ModelClient } from "@rylow/ai";
 import type { CheckpointManager, Orchestrator, SessionStore, ToolRegistry } from "@rylow/core";
 import type { ApprovalMode, RiskLevel } from "@rylow/protocol";
-import type { ComposerState, Line, StatusLineProps } from "@rylow/tui";
+import type {
+  AutocompleteState,
+  ComposerState,
+  Line,
+  SelectorItem,
+  SelectorState,
+  StatusLineProps,
+} from "@rylow/tui";
 
 export interface CliStreamWriter {
   write: (chunk: string) => unknown;
@@ -74,4 +81,10 @@ export interface InteractiveState {
   totalTokens: number;
   orchestrator?: Orchestrator | undefined;
   setTheme?: ((themeName: string) => boolean) | undefined;
+  selector?: SelectorState<unknown> | null | undefined;
+  autocomplete?: AutocompleteState | null | undefined;
+  app?: unknown | undefined;
+  openSelector?:
+    | (<T = string>(title: string, items: SelectorItem<T>[]) => Promise<SelectorItem<T> | null>)
+    | undefined;
 }
