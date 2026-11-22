@@ -98,7 +98,7 @@ const CORPUS: CorpusEntry[] = [
 
   // --- Global Package Install (R3) ---
   { command: "npm install -g typescript", expectedRisk: "R3" },
-  { command: "npm i -g @rylow/cli", expectedRisk: "R3" },
+  { command: "npm i -g @rylow-ai/cli", expectedRisk: "R3" },
   { command: "npm install --global nodemon", expectedRisk: "R3" },
   { command: "pip install --user package", expectedRisk: "R3" },
   { command: "brew install node", expectedRisk: "R3" },

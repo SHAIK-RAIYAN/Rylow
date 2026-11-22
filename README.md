@@ -4,7 +4,7 @@ A terminal-native, multi-provider AI coding agent CLI.
 
 ## Monorepo Packages
 
-- `@rylow/cli`: Command-line executable and interactive terminal application.
+- `@rylow-ai/cli`: Command-line executable and interactive terminal application.
 - `@rylow/protocol`: Core event, message, and schema definitions.
 - `@rylow/ai`: Multi-provider LLM adapters, streaming codecs, and credential management.
 - `@rylow/core`: Pure event-sourced session store, agent turn runner, and settings manager.

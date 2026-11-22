@@ -24,17 +24,17 @@ describe("Update Checker & CLI Command (M6-T05)", () => {
     // Bun global install
     const bunRes = detectInstallMethod("/home/user/.bun/bin/rylow");
     expect(bunRes.method).toBe("bun-global");
-    expect(bunRes.command).toContain("bun add -g @rylow/cli@latest");
+    expect(bunRes.command).toContain("bun add -g @rylow-ai/cli@latest");
 
     // npx install
     const npxRes = detectInstallMethod("/home/user/.npm/_npx/12345/bin/rylow");
     expect(npxRes.method).toBe("npx");
-    expect(npxRes.command).toContain("npx @rylow/cli@latest");
+    expect(npxRes.command).toContain("npx @rylow-ai/cli@latest");
 
     // npm global
-    const npmRes = detectInstallMethod("/usr/local/lib/node_modules/@rylow/cli/bin/rylow");
+    const npmRes = detectInstallMethod("/usr/local/lib/node_modules/@rylow-ai/cli/bin/rylow");
     expect(npmRes.method).toBe("npm-global");
-    expect(npmRes.command).toContain("npm install -g @rylow/cli@latest");
+    expect(npmRes.command).toContain("npm install -g @rylow-ai/cli@latest");
   });
 
   it("checks for update, caches result for 24 hours, and reads from cache", async () => {

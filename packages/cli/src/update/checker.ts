@@ -19,7 +19,8 @@ export interface InstallMethod {
 
 export const UPDATE_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 export const CHANGELOG_BASE_URL = "https://github.com/rylow/rylow/releases";
-export const REGISTRY_DIST_TAGS_URL = "https://registry.npmjs.org/-/package/@rylow/cli/dist-tags";
+export const REGISTRY_DIST_TAGS_URL =
+  "https://registry.npmjs.org/-/package/@rylow-ai/cli/dist-tags";
 
 /**
  * Parses and compares two SemVer strings.
@@ -63,7 +64,7 @@ export function detectInstallMethod(execPath?: string): InstallMethod {
   if (target.includes(".bun") || target.includes("bun/bin") || target.includes("bun\\bin")) {
     return {
       method: "bun-global",
-      command: "bun add -g @rylow/cli@latest",
+      command: "bun add -g @rylow-ai/cli@latest",
     };
   }
 
@@ -71,14 +72,14 @@ export function detectInstallMethod(execPath?: string): InstallMethod {
   if (target.includes("_npx") || target.includes("npm-cache") || target.includes(".npm/_npx")) {
     return {
       method: "npx",
-      command: "npx @rylow/cli@latest",
+      command: "npx @rylow-ai/cli@latest",
     };
   }
 
   // 3. Default: npm global
   return {
     method: "npm-global",
-    command: "npm install -g @rylow/cli@latest",
+    command: "npm install -g @rylow-ai/cli@latest",
   };
 }
 

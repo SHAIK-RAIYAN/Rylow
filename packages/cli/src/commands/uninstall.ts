@@ -29,9 +29,9 @@ export async function runUninstallCommand(args: ParsedArgs, io: CliIO = {}): Pro
   const isJson = Boolean(args.flags.json);
 
   const installInfo = detectInstallMethod();
-  let uninstallCmd = "npm uninstall -g @rylow/cli";
+  let uninstallCmd = "npm uninstall -g @rylow-ai/cli";
   if (installInfo.method === "bun-global") {
-    uninstallCmd = "bun remove -g @rylow/cli";
+    uninstallCmd = "bun remove -g @rylow-ai/cli";
   }
 
   const removedPaths: string[] = [];

@@ -11,12 +11,12 @@ import { TERMINAL_COMPATIBILITY_MATRIX } from "@rylow/tui";
 import { describe, expect, it } from "vitest";
 
 describe("1.0 Release Readiness & Verification Checklist (M6-T08)", () => {
-  it("verifies @rylow/cli package.json publication manifest", async () => {
+  it("verifies @rylow-ai/cli package.json publication manifest", async () => {
     const pkgPath = path.resolve(process.cwd(), "packages/cli/package.json");
     const raw = await fs.readFile(pkgPath, "utf-8");
     const pkg = JSON.parse(raw);
 
-    expect(pkg.name).toBe("@rylow/cli");
+    expect(pkg.name).toBe("@rylow-ai/cli");
     expect(pkg.bin).toBeDefined();
     expect(pkg.bin.rylow).toBeDefined();
     expect(pkg.engines?.node).toContain(">=22.19");

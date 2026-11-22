@@ -9,14 +9,14 @@ const cliPkgDir = path.join(rootDir, "packages/cli");
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "rylow-pack-smoke-"));
 
 try {
-  console.log("1. Building @rylow/cli...");
-  execFileSync("npm", ["run", "build", "-w", "@rylow/cli"], {
+  console.log("1. Building @rylow-ai/cli...");
+  execFileSync("npm", ["run", "build", "-w", "@rylow-ai/cli"], {
     cwd: rootDir,
     stdio: "inherit",
     shell: true,
   });
 
-  console.log("2. Packing @rylow/cli into tarball...");
+  console.log("2. Packing @rylow-ai/cli into tarball...");
   execFileSync("npm", ["pack", "--pack-destination", tempDir], {
     cwd: cliPkgDir,
     stdio: "inherit",

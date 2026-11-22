@@ -1,4 +1,4 @@
-# @rylow/cli
+# @rylow-ai/cli
 
 > Terminal-native, multi-provider AI coding agent
 
@@ -6,13 +6,13 @@
 
 ```bash
 # Run without installing
-npx -y @rylow/cli
+npx -y @rylow-ai/cli
 
 # Or run with Bun
-bunx @rylow/cli
+bunx @rylow-ai/cli
 
 # Or install globally
-npm install -g @rylow/cli
+npm install -g @rylow-ai/cli
 rylow
 ```
 

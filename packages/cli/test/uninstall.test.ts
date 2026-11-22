@@ -20,7 +20,7 @@ describe("Uninstall Command & Data Purge (M6-T06)", () => {
     expect(code).toBe(0);
     expect(out).toContain("Rylow Uninstall Cleanup");
     expect(out).toContain("Global configuration and credentials preserved");
-    expect(out).toContain("npm uninstall -g @rylow/cli");
+    expect(out).toContain("npm uninstall -g @rylow-ai/cli");
   });
 
   it("handles --dry-run without modifying files", async () => {

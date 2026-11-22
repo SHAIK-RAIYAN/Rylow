@@ -1,5 +1,5 @@
 {
-  "name": "@rylow/cli",
+  "name": "@rylow-ai/cli",
   "version": "0.1.0-alpha.1",
   "description": "Rylow — a terminal-native, multi-provider AI coding agent",
   "license": "Apache-2.0",
