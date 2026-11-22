@@ -138,6 +138,7 @@
 | M5-T06 | LSP client + diagnostics-after-edit + symbol lookup | L | done | None | LSP Content-Length framed JSON-RPC, LspClient, LspManager, formatDiagnosticsAfterEdit (compact feedback), lsp_symbols/definition/references/workspace_symbols (R0) |
 | M5-T07 | MCP recipes doc + tested configs for Docker/Postgres/Redis (read-only) | S | done | None | Tested read-only recipes for Docker, Postgres, Redis, GitHub, Vercel, rylow mcp presets, rylow mcp add --preset, MCP_RECIPES.md |
 | M5-T08 | Routing: per-role models, suggest mode, fallback UI | M | done | None | resolveModelForRole, task complexity classifier, evaluateRouting (suggest/auto), FallbackManager (cross-provider chains, triggers, UI notice) |
+| M5-T09 | Model comparison / parallel review (`/review --models a,b`) | M | done | None | Parallel multi-model code review on git diff, clean-context review persona, line ±3 & semantic deduplication, multi-model agreement consensus, workspace file verification, pre-flight cost estimation & confirmation gate, /review slash command |
 
 ---
 
@@ -147,5 +148,5 @@
 - **Milestone 2 (Reliable Harness & Context):** 15/15 tasks complete (100%).
 - **Milestone 3 (Provider Expansion):** 16/16 tasks complete (100%).
 - **Milestone 4 (Subagents, Skills, MCP):** 14/14 tasks complete (100%).
-- **Milestone 5 (Ecosystem Integrations):** 8/12 tasks complete (67%).
+- **Milestone 5 (Ecosystem Integrations):** 9/12 tasks complete (75%).
 - **All 915 offline tests passing cleanly across 128 test files with zero lint and zero typecheck errors.**

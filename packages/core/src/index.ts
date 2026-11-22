@@ -13,6 +13,7 @@ export * from "./loop/index.js";
 export * from "./memory/index.js";
 export * from "./orchestrator/index.js";
 export * from "./policy/index.js";
+export * from "./review/index.js";
 export * from "./session/index.js";
 export * from "./settings/index.js";
 export * from "./skills/index.js";

@@ -669,6 +669,28 @@ ADR-lite log of architectural and technical decisions made during implementation
   4. Added comprehensive unit tests in `packages/ai/test/routing.test.ts` (8 tests).
 - **Consequences:** Completes M5-T08. Delivers intelligent, cost-effective model routing and automated provider resilience.
 
+## DEC-0083: 2026-11-22 — Parallel Multi-Model Code Review Engine & `/review` Flow (M5-T09)
+- **Context:** M5-T09 requires multi-model code review comparison (`/review --models a,b`). Per `ROUTING_AND_BUDGETS.md §6` and `CANONICAL_SPEC §5`, Rylow runs parallel code review on the active diff with clean-context subagents (no conversational bias). Findings must be deduplicated across models (line ±3 in same file with semantic claim matching), consensus agreements marked (`agreed: true` when 2+ models report the same finding), verified against workspace files on disk (`resolveInJail`, line bounds, evidence substring/token match), pre-flight cost estimated with confirmation gate (`budget.confirmAboveUsd`), and rendered cleanly in markdown / TUI.
+- **Decision:**
+  1. Created `packages/core/src/review/types.ts`: `ReviewSeverity`, `RawReviewFinding`, `ReviewFinding`, `ModelReviewResult`, `MultiModelReviewResult`, and `ReviewOptions`.
+  2. Implemented `dedupeAndMergeFindings` in `packages/core/src/review/dedupe.ts`:
+     - Path normalization and Jaccard token similarity with stop-word filtering.
+     - Clusters findings within line ±3 and claim similarity >= 0.25 (or same line).
+     - Merges into single findings, elevating severity to highest ranking model and recording `agreeingModels`.
+  3. Implemented `verifyReviewFindings` in `packages/core/src/review/verify.ts`:
+     - Security jail checks via `resolveInJail`.
+     - File existence and line bounds checks.
+     - Code window verification (±5 lines) against finding evidence strings and token overlap.
+  4. Implemented `runMultiModelReview` & `estimateReviewCost` in `packages/core/src/review/engine.ts`:
+     - Pre-flight token and cost estimation with confirmation check when cost exceeds threshold.
+     - Parallel model execution via `Promise.allSettled`.
+     - Robust parsing of JSON responses and markdown code blocks.
+  5. Implemented `formatReviewReport` in `packages/core/src/review/format.ts`:
+     - Markdown/TUI report with severity badges, multi-model consensus indicators (`[AGREED by a, b]`), verification status (`[VERIFIED]`), and severity breakdown.
+  6. Wired `/review` slash command in `packages/cli/src/interactive/commands.ts` (`/review [--models a,b] [--base <ref>]`).
+  7. Added unit and integration tests in `packages/core/test/review.test.ts` (9 tests) and `packages/cli/test/review-cmd.test.ts` (1 test).
+- **Consequences:** Completes M5-T09. Delivers robust parallel multi-model code review with consensus tracking and offline verification.
+
 
 
 

@@ -60,6 +60,7 @@ export async function executeSlashCommand(
         "  /recall <query>      Search historical session events, tool outputs, and decisions via FTS5",
         "  /memory [subcommand] View, add, accept, or reject project memory facts and decisions",
         "  /init                Analyze repository and generate/refresh AGENTS.md rules",
+        "  /review [flags]      Run parallel code review on diff (/review [--models a,b] [--base <ref>])",
         "  /git                 Show workspace git status, diff summary, and recent log",
         "  /undo                Restore workspace files to previous checkpoint",
         "  /sessions            Show current and recent session info",
@@ -860,6 +861,63 @@ export async function executeSlashCommand(
         return { handled: true, message: lines.join("\n") };
       } catch (err) {
         return { handled: true, message: `Git error: ${(err as Error).message}` };
+      }
+    }
+
+    case "/review": {
+      try {
+        let specifiedModels: string[] | undefined;
+        let specifiedBase: string | undefined;
+
+        for (let i = 0; i < args.length; i++) {
+          const arg = args[i];
+          if (arg === "--models" || arg === "-m") {
+            const next = args[i + 1];
+            if (next && !next.startsWith("-")) {
+              specifiedModels = next
+                .split(",")
+                .map((s) => s.trim())
+                .filter(Boolean);
+              i++;
+            }
+          } else if (arg?.startsWith("--models=")) {
+            specifiedModels = arg
+              .slice("--models=".length)
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean);
+          } else if (arg === "--base" || arg === "-b") {
+            const next = args[i + 1];
+            if (next && !next.startsWith("-")) {
+              specifiedBase = next.trim();
+              i++;
+            }
+          } else if (arg?.startsWith("--base=")) {
+            specifiedBase = arg.slice("--base=".length).trim();
+          }
+        }
+
+        const modelsToRun =
+          specifiedModels && specifiedModels.length > 0
+            ? specifiedModels
+            : [state.model ?? "claude-3-5-sonnet"];
+
+        const { runMultiModelReview, formatReviewReport } = await import("@rylow/core");
+        const reviewResult = await runMultiModelReview({
+          workspaceRoot: state.workspaceRoot,
+          models: modelsToRun,
+          baseRef: specifiedBase ?? "HEAD",
+        });
+
+        return {
+          handled: true,
+          message: formatReviewReport(reviewResult),
+        };
+      } catch (err) {
+        return {
+          handled: true,
+          message: `Review error: ${(err as Error).message}`,
+        };
       }
     }
 
