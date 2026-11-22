@@ -1,5 +1,6 @@
 export const CORE_LAYER = "core";
 
+export { redactSecrets, SecretRedactor } from "@rylow/sandbox";
 export * from "./context/budgeter.js";
 export * from "./context/compaction-t0.js";
 export * from "./context/compaction-t1.js";

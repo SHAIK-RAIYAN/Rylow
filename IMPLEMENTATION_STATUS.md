@@ -119,6 +119,7 @@
 | M4-T06 | Skills discovery + spec validator + index injection | M | done | None | Agent Skills validator, 5 discovery roots, precedence shadowing, contentHash sha256, Stage 1 index injection |
 | M4-T07 | skill_load + resources on demand + trust prompts | M | done | M4-T06 | skill_load tool, untrusted prompt gate, /skills slash command, Stage 3 resources, Scenario 14 passing |
 | M4-T08 | rylow skills install/remove/update/trust | M | done | M4-T07 | Skills lockfile, safe npm pack extract (no lifecycle scripts), no auto-trust, pinned commit/hash, CLI skills commands |
+| M4-T09 | MCP stdio client via @modelcontextprotocol/client; tool bridge mcp__server__tool | L | done | None | @modelcontextprotocol/client v2.4, StdioMcpConnection, env allowlist (SEC-MCP-001), mcp__<server>__<tool> bridge, untrusted wrapping, Scenario 15 passing |
 
 ---
 
@@ -127,5 +128,5 @@
 - **Milestone 1 (Vertical Slices & Core CLI):** 24/24 tasks complete (100%).
 - **Milestone 2 (Reliable Harness & Context):** 15/15 tasks complete (100%).
 - **Milestone 3 (Provider Expansion):** 16/16 tasks complete (100%).
-- **Milestone 4 (Subagents, Skills, MCP):** 8/14 tasks complete (57%).
-- **All 795 offline tests passing cleanly across 111 test files with zero lint and zero typecheck errors.**
+- **Milestone 4 (Subagents, Skills, MCP):** 9/14 tasks complete (64%).
+- **All 807 offline tests passing cleanly across 113 test files with zero lint and zero typecheck errors.**

@@ -6,7 +6,8 @@
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "dependencies": {
-    "@rylow/protocol": "*",
-    "@rylow/core": "*"
+    "@modelcontextprotocol/client": "^2.4.0",
+    "@rylow/core": "*",
+    "@rylow/protocol": "*"
   }
 }

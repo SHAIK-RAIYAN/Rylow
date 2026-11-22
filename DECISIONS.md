@@ -399,6 +399,24 @@ ADR-lite log of architectural and technical decisions made during implementation
   5. Added comprehensive test suites across `packages/core/test/skills-lockfile.test.ts`, `packages/core/test/skills-install.test.ts`, and `packages/cli/test/skills-cli.test.ts` (17 tests total).
 - **Consequences:** Completes M4-T08. Delivers a zero-cost, secure skills installation and lifecycle management subsystem with strict auto-trust prevention and lifecycle script sandboxing.
 
+## DEC-0069: 2026-11-22 — MCP Stdio Client via @modelcontextprotocol/client & Tool Bridge mcp__server__tool (M4-T09 / Scenario 15)
+- **Context:** Rylow connects to external tool and data servers as an MCP client (CANONICAL_SPEC §8, MCP.md §1–§5, TASK_BREAKDOWN M4-T09). Per acceptance criteria and integration Scenario 15:
+  1. Stdio transport: connects to stdio MCP servers via `@modelcontextprotocol/client` (v2.4.0) with strict process isolation. The process environment inherits only strictly allowlisted variables (`PATH`, `HOME`/`USERPROFILE`, `TEMP`/`TMPDIR`, `LANG`, Windows platform essentials `WINDIR`, `SYSTEMROOT`, `APPDATA`, etc.) and explicitly strips all provider credentials (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, etc.) per SEC-MCP-001.
+  2. Tool bridge (`mcp__<server>__<tool>`): discovered tools are mapped into dynamic `ToolContract` instances with default risk `R2`. Tool and server names are sanitized per spec (`[a-z0-9-]{1,32}` for servers, `[a-zA-Z0-9_-]` for tools, total length capped at 64 characters).
+  3. Output handling: results are size-capped to `mcp.maxOutputBytes` (default 100,000 bytes), secret-redacted via `redactSecrets`, and wrapped in `<untrusted source="mcp:<server>/<tool>">...</untrusted>`.
+  4. Allow/deny filtering: `tools.allow` and `tools.deny` glob patterns control tool exposure and execution.
+  5. Mock test harness: implemented `createFakeMcpServerScript` in `@rylow/testkit` for offline integration tests.
+- **Decision:**
+  1. Implemented environment allowlisting (`buildMcpStdioEnv`) in `packages/integrations/src/mcp/env.ts`.
+  2. Implemented `StdioMcpConnection` in `packages/integrations/src/mcp/stdio.ts` using `@modelcontextprotocol/client`'s `Client` and `StdioClientTransport`.
+  3. Implemented tool naming sanitization, glob filtering, untrusted XML output wrapping, and dynamic `ToolContract` creation in `packages/integrations/src/mcp/bridge.ts`.
+  4. Implemented `McpManager` in `packages/integrations/src/mcp/manager.ts`.
+  5. Re-exported secret redaction from `@rylow/sandbox` through `@rylow/core`.
+  6. Added mock fake MCP stdio server helper in `@rylow/testkit/src/mcp-fake.ts`.
+  7. Added unit test suite `packages/integrations/test/mcp-bridge.test.ts` (8 tests) and integration test suite `packages/core/test/integration/scenario-15-mcp.test.ts` (Scenario 15.1, 15.2, 15.3, 15.4; 4 tests).
+- **Consequences:** Completes M4-T09. Delivers full MCP stdio client and tool bridge capabilities with strict process sandboxing and prompt injection untrusted boundary enforcement. All 807 tests pass offline.
+
+
 
 
 
