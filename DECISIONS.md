@@ -361,6 +361,17 @@ ADR-lite log of architectural and technical decisions made during implementation
   4. Implemented end-to-end integration test suite `packages/core/test/integration/scenario-11-merge-review.test.ts` covering Scenario 11.1 (clean 3-way merge + pre-merge checkpoint + post-merge check re-run), Scenario 11.2 / MA-7 (clean abort on conflicting main/subagent edits), and Scenario 11.3 (enforcing `unverified-done = 0` when post-merge main-tree checks fail).
 - **Consequences:** Completes M4-T05. Ensures safe, reversible subagent merges with strict main-tree verification. All 763 tests pass offline.
 
+## DEC-0066: 2026-11-22 — Agent Skills Discovery, Spec Validator & Stage 1 Index Injection (M4-T06)
+- **Context:** Rylow supports reusable, installable workflows ("skills") following the open Agent Skills format (`SKILL.md`) (CANONICAL_SPEC §3, §8, SKILLS.md §1–§4, TASK_BREAKDOWN M4-T06). Discovery must search 5 hierarchical locations with strict precedence shadowing. Skills must validate compliant names (1–64 chars, lowercase alphanumeric, single hyphens, matching parent directory name), descriptions (1–1024 chars), safe YAML frontmatter, line limits (warn > 500, error > 2000), body token limits (warn > 5000), path traversal bans, and compute deterministic `sha256:` content hashes. Stage 1 progressive disclosure must inject an alphabetical, token-bounded (≤ 2000 tokens) skill index into the prompt's stable prefix.
+- **Decision:**
+  1. Implemented Agent Skills spec validator (`validateSkill`, `isValidSkillName`, `computeSkillHash`) in `packages/core/src/skills/validator.ts` utilizing `yaml` safe mode and path containment guards.
+  2. Implemented hierarchical multi-root discovery in `packages/core/src/skills/discovery.ts` across `<root>/.rylow/skills/`, `<root>/.agents/skills/`, `~/.rylow/skills/`, `~/.agents/skills/`, and built-ins, handling name collision shadowing, blocked/disabled filtering, and hash-pinned trust evaluation.
+  3. Implemented Stage 1 index injection in `packages/core/src/skills/index-injection.ts` (`buildSkillIndex`) producing deterministic alphabetically sorted `# Available Skills` indices with `[needs approval]` tags for untrusted project skills and overflow search hints.
+  4. Exported skills subsystem from `packages/core/src/skills/index.ts` and root `packages/core/src/index.ts`.
+  5. Added 11 unit and integration tests in `packages/core/test/skills.test.ts`.
+- **Consequences:** Completes M4-T06. Establishes the foundation for Agent Skills integration in Rylow with strict spec compliance and zero-leak path containment. All 774 tests pass offline.
+
+
 
 
 

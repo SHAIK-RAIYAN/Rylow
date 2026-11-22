@@ -116,6 +116,7 @@
 | M4-T03 | /agents monitor UI | M | done | M4-T01 | agentsMonitorComponent, formatAgentsMonitorText, /agents [list\|cancel <id>] command, COMMAND_REGISTRY entry, golden frames |
 | M4-T04 | git_worktree tool + writer subagents with file scopes | L | done | M4-T01, M1-T22 | git_worktree tool (R1/R0), ScopeLockTable, WorktreeManager, branch rylow/<id>, .rylow-agent marker, MA-5, MA-6 |
 | M4-T05 | Merge/review flow (main agent applies worktree diff, re-runs checks) | M | done | M4-T04, M4-T02 | mergeSubagentWorktree, 3-way patch apply, clean abort & shadow checkpoint restore, Scenario 11 passing, MA-7 |
+| M4-T06 | Skills discovery + spec validator + index injection | M | done | None | Agent Skills validator, 5 discovery roots, precedence shadowing, contentHash sha256, Stage 1 index injection |
 
 ---
 
@@ -124,5 +125,5 @@
 - **Milestone 1 (Vertical Slices & Core CLI):** 24/24 tasks complete (100%).
 - **Milestone 2 (Reliable Harness & Context):** 15/15 tasks complete (100%).
 - **Milestone 3 (Provider Expansion):** 16/16 tasks complete (100%).
-- **Milestone 4 (Subagents, Skills, MCP):** 5/14 tasks complete (36%).
-- **All 763 offline tests passing cleanly across 105 test files with zero lint and zero typecheck errors.**
+- **Milestone 4 (Subagents, Skills, MCP):** 6/14 tasks complete (43%).
+- **All 774 offline tests passing cleanly across 106 test files with zero lint and zero typecheck errors.**
