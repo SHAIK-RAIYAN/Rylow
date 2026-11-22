@@ -8,7 +8,14 @@ import {
 } from "@rylow/protocol";
 import type { Quirks } from "../quirks.js";
 import { parseSSEStream } from "../sse.js";
-import type { NormalizedRequest, StopReason, StreamEvent, ToolChoice, Usage } from "../types.js";
+import type {
+  Effort,
+  NormalizedRequest,
+  StopReason,
+  StreamEvent,
+  ToolChoice,
+  Usage,
+} from "../types.js";
 
 export interface OpenAIToolCall {
   id: string;
@@ -48,6 +55,10 @@ export interface OpenAIChatRequestPayload {
   max_tokens?: number | undefined;
   max_completion_tokens?: number | undefined;
   temperature?: number | undefined;
+  top_p?: number | undefined;
+  presence_penalty?: number | undefined;
+  frequency_penalty?: number | undefined;
+  stop?: string[] | undefined;
   reasoning_effort?: string | undefined;
   parallel_tool_calls?: boolean | undefined;
 }
@@ -126,8 +137,24 @@ export function encodeToolChoice(
  * Encode canonical messages into OpenAI Chat Completions wire format.
  * Normative reference: docs/blueprint/providers/PROVIDER_ADAPTERS.md §4.1
  */
-export function encodeHistory(messages: Message[], quirks: Quirks = {}): OpenAIChatWireMessage[] {
+export function encodeHistory(
+  messages: Message[],
+  quirks: Quirks = {},
+  currentModel?: string,
+  toolsPresent?: boolean | undefined,
+): OpenAIChatWireMessage[] {
   const wireMessages: OpenAIChatWireMessage[] = [];
+
+  // Check if tools are present in this request or in conversation history (Quirk F1)
+  const hasHistoryTools = messages.some(
+    (m) =>
+      m.role === "tool" ||
+      m.content.some((b) => b.type === "tool_call" || b.type === "tool_result"),
+  );
+
+  const shouldReplayReasoning =
+    quirks.replayReasoningField &&
+    (toolsPresent === undefined ? true : toolsPresent || hasHistoryTools);
 
   for (const msg of messages) {
     if (msg.role === "system") {
@@ -167,10 +194,14 @@ export function encodeHistory(messages: Message[], quirks: Quirks = {}): OpenAIC
             },
           });
         } else if (block.type === "reasoning") {
-          if (block.opaque) {
-            reasoningContent = block.opaque;
-          } else if (block.text) {
-            reasoningContent = block.text;
+          // Invariant 2: Only consider reasoning from the same model
+          const isSameModel = !currentModel || !block.model || block.model === currentModel;
+          if (isSameModel) {
+            if (block.opaque) {
+              reasoningContent = block.opaque;
+            } else if (block.text) {
+              reasoningContent = block.text;
+            }
           }
         }
       }
@@ -184,7 +215,8 @@ export function encodeHistory(messages: Message[], quirks: Quirks = {}): OpenAIC
         assistantMsg.tool_calls = toolCalls;
       }
 
-      if (quirks.replayReasoningField && reasoningContent !== undefined) {
+      // Quirk F1: DeepSeek reasoning replay required ONLY when tools are present
+      if (shouldReplayReasoning && reasoningContent !== undefined) {
         assistantMsg.reasoning_content = reasoningContent;
       }
 
@@ -315,13 +347,36 @@ export function decodeHistory(wireMessages: OpenAIChatWireMessage[]): Message[] 
 }
 
 /**
+ * Map reasoning effort string using provider quirks when available.
+ */
+export function mapOpenAIEffort(effort: Effort, quirks?: Quirks): string {
+  if (quirks?.effortParam?.values) {
+    const custom = quirks.effortParam.values[effort];
+    if (custom) return custom;
+  }
+  switch (effort) {
+    case "minimal":
+    case "low":
+      return "low";
+    case "medium":
+    case "high":
+      return "high";
+    case "max":
+      return "max";
+    default:
+      return effort;
+  }
+}
+
+/**
  * Build request payload for OpenAI Chat Completions.
  */
 export function buildOpenAIChatRequest(
   req: NormalizedRequest,
   quirks: Quirks = {},
 ): OpenAIChatRequestPayload {
-  const messages = encodeHistory(req.messages, quirks);
+  const toolsPresent = (req.tools.length > 0 && req.model.caps.tools) || false;
+  const messages = encodeHistory(req.messages, quirks, req.model.id, toolsPresent);
 
   // Prepend system prompt if provided in req.system
   if (req.system.length > 0) {
@@ -360,12 +415,34 @@ export function buildOpenAIChatRequest(
     payload.max_tokens = req.maxOutputTokens;
   }
 
-  if (req.temperature !== undefined && req.model.caps.samplingParams !== false) {
+  const strip = quirks.stripParams ?? [];
+
+  if (
+    req.temperature !== undefined &&
+    req.model.caps.samplingParams !== false &&
+    !strip.includes("temperature")
+  ) {
     payload.temperature = req.temperature;
   }
 
+  if (req.topP !== undefined && !strip.includes("top_p")) {
+    payload.top_p = req.topP;
+  }
+
+  if (req.presencePenalty !== undefined && !strip.includes("presence_penalty")) {
+    payload.presence_penalty = req.presencePenalty;
+  }
+
+  if (req.frequencyPenalty !== undefined && !strip.includes("frequency_penalty")) {
+    payload.frequency_penalty = req.frequencyPenalty;
+  }
+
+  if (req.stop && req.stop.length > 0 && !strip.includes("stop")) {
+    payload.stop = req.stop;
+  }
+
   if (req.effort !== undefined && req.model.caps.reasoning) {
-    payload.reasoning_effort = req.effort;
+    payload.reasoning_effort = mapOpenAIEffort(req.effort, quirks);
   }
 
   if (quirks.noParallelTools) {

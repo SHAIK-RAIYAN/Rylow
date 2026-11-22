@@ -2,6 +2,7 @@ import { type CredentialManager, defaultCredentialManager } from "./auth/credent
 import type { ProviderDef } from "./providers/index.js";
 import {
   anthropicProvider,
+  deepseekProvider,
   googleProvider,
   ollamaProvider,
   openaiProvider,
@@ -28,6 +29,7 @@ export class ProviderRegistry {
     this.register(openaiProvider);
     this.register(anthropicProvider);
     this.register(googleProvider);
+    this.register(deepseekProvider);
     this.register(openrouterProvider);
   }
 
