@@ -97,6 +97,7 @@
 | M3-T05 | google-genai codec (function calling, thinking config) | L | done | None | Contents wire mapping, whole function call synthesis, thought signature replay (F9), thinking budget mapping from effort, error taxonomy |
 | M3-T06 | Gemini provider + free-tier data-use warning gate | S | done | M3-T05 | id: google, family: google-genai, free-tier dataPolicyNote, privacy.acknowledged.google.<projectId> gate, CLI flag bypass |
 | M3-T07 | DeepSeek quirks (reasoning_content replay with tools; ignored sampling params) | S | done | None | Quirk F1 tool-dependent reasoning_content replay (PA-4), Quirk F2 sampling param stripping, effort mapping |
+| M3-T08 | xAI provider (Responses family; strip stop/penalties; effort mapping) | S | done | M3-T01 | id: xai, family: openai-responses, F3 parameter stripping (PA-5), include: [reasoning.encrypted_content], xhigh effort mapping |
 
 ---
 
@@ -104,5 +105,5 @@
 - **Milestone 0 (Foundation & Architecture):** 15/15 tasks complete (100%).
 - **Milestone 1 (Vertical Slices & Core CLI):** 24/24 tasks complete (100%).
 - **Milestone 2 (Reliable Harness & Context):** 15/15 tasks complete (100%).
-- **Milestone 3 (Provider Expansion):** 7/15 tasks complete (47%).
-- **All 646 offline tests passing cleanly across 88 test files with zero lint and zero typecheck errors.**
+- **Milestone 3 (Provider Expansion):** 8/15 tasks complete (53%).
+- **All 651 offline tests passing cleanly across 89 test files with zero lint and zero typecheck errors.**

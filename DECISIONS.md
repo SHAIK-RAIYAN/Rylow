@@ -274,6 +274,12 @@ ADR-lite log of architectural and technical decisions made during implementation
 - **Decision:** Implemented `packages/ai/src/providers/deepseek.ts` (`deepseekProvider` using `family: "openai-chat"`, bearer authentication via `DEEPSEEK_API_KEY`, and quirks `replayReasoningField: true`, `reasoningField: "reasoning_content"`, and `stripParams`). Updated `encodeHistory` and `buildOpenAIChatRequest` in `packages/ai/src/codecs/openai-chat.ts` to detect tool presence, verify same-model reasoning provenance, strip forbidden parameters, and map effort. Registered `deepseekProvider` in `ProviderRegistry`. Added 8 contract tests in `packages/ai/test/providers/deepseek.test.ts` verifying tool-dependent reasoning replay (PA-4), pure chat omission, cross-model reasoning isolation, parameter stripping, and streaming deltas.
 - **Consequences:** DeepSeek reasoning models operate reliably within tool loops without triggering HTTP 400 errors or leaking foreign reasoning tokens. All 646 tests pass offline.
 
+## DEC-0052: 2026-11-22 — xAI Provider, Responses Routing & Parameter Stripping (M3-T08)
+- **Context:** xAI Grok models (`grok-2-1212`, `grok-beta`) standardize on the OpenAI Responses API (`/v1/responses`, CANONICAL_SPEC §6, PROVIDER_ADAPTERS §4.2, PROVIDER_MATRIX §2, TASK_BREAKDOWN M3-T08). Per official xAI documentation (checked 2026-11-15), xAI endpoints reject sampling parameters (`temperature`, `presence_penalty`, `frequency_penalty`, `stop`) with HTTP 400 when sent to reasoning models, and require effort values mapped to `low`, `medium`, `high`, and `xhigh` (Quirk F3, acceptance criterion PA-5). Encrypted reasoning is returned through `include: ["reasoning.encrypted_content"]` and must be preserved.
+- **Decision:** Implemented `packages/ai/src/providers/xai.ts` (`xaiProvider` with `family: "openai-responses"`, `baseUrl: "https://api.x.ai/v1"`, bearer authentication via `XAI_API_KEY`, and quirks `stripParams`, `include`, and `effortParam` with `max -> xhigh`). Updated `buildOpenAIResponsesRequest` in `packages/ai/src/codecs/openai-responses.ts` to strip forbidden parameters and map effort levels through quirks. Registered `xaiProvider` in `ProviderRegistry`. Added 5 contract tests in `packages/ai/test/providers/xai.test.ts` verifying parameter exclusion (PA-5), effort mapping, and streaming execution with bearer authentication and honest User-Agent.
+- **Consequences:** Enables seamless integration with xAI Grok models while adhering to strict wire requirements. All 651 tests pass offline.
+
+
 
 
 

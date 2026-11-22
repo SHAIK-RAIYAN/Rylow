@@ -5,3 +5,4 @@ export * from "./google.js";
 export * from "./ollama.js";
 export * from "./openai.js";
 export * from "./openrouter.js";
+export * from "./xai.js";

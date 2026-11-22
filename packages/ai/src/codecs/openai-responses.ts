@@ -62,6 +62,9 @@ export interface OpenAIResponsesRequestPayload {
   tool_choice?: "auto" | "none" | "required" | { type: "function"; name: string } | undefined;
   temperature?: number | undefined;
   top_p?: number | undefined;
+  presence_penalty?: number | undefined;
+  frequency_penalty?: number | undefined;
+  stop?: string[] | undefined;
   max_output_tokens?: number | undefined;
   reasoning?:
     | {
@@ -370,12 +373,25 @@ export function buildOpenAIResponsesRequest(
     payload.top_p = req.topP;
   }
 
+  if (req.presencePenalty !== undefined && !stripped.has("presence_penalty")) {
+    payload.presence_penalty = req.presencePenalty;
+  }
+
+  if (req.frequencyPenalty !== undefined && !stripped.has("frequency_penalty")) {
+    payload.frequency_penalty = req.frequencyPenalty;
+  }
+
+  if (req.stop && req.stop.length > 0 && !stripped.has("stop")) {
+    payload.stop = req.stop;
+  }
+
   // Reasoning configuration and include parameter
   if (req.model.caps.reasoning) {
     payload.include = ["reasoning.encrypted_content"];
-    const effort = req.effort ?? "medium";
+    const rawEffort = req.effort ?? "medium";
+    const mappedEffort = quirks.effortParam?.values?.[rawEffort] ?? rawEffort;
     payload.reasoning = {
-      effort,
+      effort: mappedEffort,
       summary: "auto",
     };
   }

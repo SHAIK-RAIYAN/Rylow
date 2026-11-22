@@ -7,6 +7,7 @@ import {
   ollamaProvider,
   openaiProvider,
   openrouterProvider,
+  xaiProvider,
 } from "./providers/index.js";
 
 export interface ResolvedProvider {
@@ -30,6 +31,7 @@ export class ProviderRegistry {
     this.register(anthropicProvider);
     this.register(googleProvider);
     this.register(deepseekProvider);
+    this.register(xaiProvider);
     this.register(openrouterProvider);
   }
 
