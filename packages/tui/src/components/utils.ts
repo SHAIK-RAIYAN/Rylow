@@ -107,3 +107,10 @@ export function truncateMiddle(text: string, maxWidth: number): string {
   const tail = text.slice(text.length - half);
   return `${head}…${tail}`;
 }
+
+/**
+ * Converts an array of Lines (Span[][]) into a plain multi-line string.
+ */
+export function linesToString(lines: Line[]): string {
+  return lines.map((l) => l.map((s) => s.text).join("")).join("\n");
+}

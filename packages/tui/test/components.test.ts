@@ -7,6 +7,7 @@ import {
   diffViewComponent,
   getFilteredSuggestions,
   getTheme,
+  linesToString,
   type RenderCtx,
   reasoningBlockComponent,
   selectorComponent,
@@ -29,14 +30,6 @@ function makeCtx(width = 80, unicode: "full" | "ascii" = "full"): RenderCtx {
       hyperlinks: true,
     },
   };
-}
-
-function lineToString(line: { text: string }[]): string {
-  return line.map((s) => s.text).join("");
-}
-
-function linesToString(lines: { text: string }[][]): string {
-  return lines.map(lineToString).join("\n");
 }
 
 describe("TUI Core Components (M1-T17)", () => {

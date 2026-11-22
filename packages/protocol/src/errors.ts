@@ -244,3 +244,15 @@ export function createRylowError(data: {
     eventId: data.eventId,
   });
 }
+
+/**
+ * Type guard for RylowError or objects conforming to the RylowError shape.
+ */
+export function isRylowError(err: unknown): err is RylowError {
+  return (
+    err instanceof RylowError ||
+    Boolean(
+      err && typeof err === "object" && "code" in err && "class" in err && "userMessage" in err,
+    )
+  );
+}

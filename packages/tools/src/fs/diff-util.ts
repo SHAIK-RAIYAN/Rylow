@@ -33,6 +33,17 @@ export function applyEol(text: string, eol: "\r\n" | "\n"): string {
   return normalized;
 }
 
+/**
+ * Checks if a buffer is binary (contains null bytes in the first 8000 bytes).
+ */
+export function isBinaryBuffer(buf: Buffer): boolean {
+  const checkLen = Math.min(buf.length, 8000);
+  for (let i = 0; i < checkLen; i++) {
+    if (buf[i] === 0) return true;
+  }
+  return false;
+}
+
 export function computeDiffStat(
   oldStr: string,
   newStr: string,

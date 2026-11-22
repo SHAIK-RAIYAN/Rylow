@@ -1,11 +1,5 @@
-import type { ErrorCode, RylowError } from "@rylow/protocol";
+import { type ErrorCode, isRylowError } from "@rylow/protocol";
 import type { Line } from "@rylow/tui";
-
-function isRylowError(err: unknown): err is RylowError {
-  return Boolean(
-    err && typeof err === "object" && "code" in err && "class" in err && "userMessage" in err,
-  );
-}
 
 export interface ActionableErrorInfo {
   title: string;

@@ -7,6 +7,7 @@ import { defineToolContract, type ToolContract, type ToolExecutionResult } from 
 import { isSecretPath, resolveInJail } from "@rylow/sandbox";
 import picomatch from "picomatch";
 import { z } from "zod";
+import { isBinaryBuffer } from "../fs/diff-util.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -58,17 +59,6 @@ export async function isRipgrepAvailable(): Promise<boolean> {
     cachedRipgrepAvailable = false;
   }
   return cachedRipgrepAvailable;
-}
-
-/**
- * Checks if a buffer contains null bytes (binary check).
- */
-function isBinaryBuffer(buf: Buffer): boolean {
-  const checkLen = Math.min(buf.length, 4000);
-  for (let i = 0; i < checkLen; i++) {
-    if (buf[i] === 0) return true;
-  }
-  return false;
 }
 
 /**

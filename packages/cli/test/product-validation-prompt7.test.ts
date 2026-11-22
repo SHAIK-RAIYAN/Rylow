@@ -13,7 +13,7 @@ import {
   detectCaps,
   diffViewComponent,
   getFilteredSuggestions,
-  type Line,
+  linesToString,
   renderBanner,
   selectorComponent,
   statusLineComponent,
@@ -28,10 +28,6 @@ import { classifyInteractiveError, formatActionableError } from "../src/interact
 import { getHelpTopicItems, HELP_TOPICS } from "../src/interactive/help.js";
 import { shouldRunOnboarding } from "../src/interactive/onboarding.js";
 import { createDefaultToolRegistry } from "../src/interactive/tools.js";
-
-function linesToString(lines: Line[]): string {
-  return lines.map((l) => l.map((s) => s.text).join("")).join("\n");
-}
 
 function createMockIo(cols = 80, rows = 24) {
   let stdoutData = "";

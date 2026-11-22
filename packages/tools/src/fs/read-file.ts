@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { defineToolContract, type ToolContract, type ToolExecutionResult } from "@rylow/protocol";
 import { resolveInJail } from "@rylow/sandbox";
 import { z } from "zod";
+import { isBinaryBuffer } from "./diff-util.js";
 import { defaultReadTracker, type ReadTracker } from "./read-tracker.js";
 
 export const readFileInputSchema = z.object({
@@ -30,17 +31,6 @@ export const readFileOutputSchema = z.object({
     .optional(),
 });
 export type ReadFileOutput = z.infer<typeof readFileOutputSchema>;
-
-/**
- * Checks if a buffer is binary (contains null bytes in the first 8000 bytes).
- */
-function isBinaryBuffer(buf: Buffer): boolean {
-  const checkLen = Math.min(buf.length, 8000);
-  for (let i = 0; i < checkLen; i++) {
-    if (buf[i] === 0) return true;
-  }
-  return false;
-}
 
 export const readFileContract: ToolContract<ReadFileInput, ReadFileOutput> = defineToolContract({
   name: "read_file",
