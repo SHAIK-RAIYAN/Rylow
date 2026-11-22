@@ -46,6 +46,7 @@ const KNOWN_COMMANDS = new Set([
   "skills",
   "mcp",
   "completion",
+  "__complete",
   "audit",
   "uninstall",
   "update",
@@ -112,6 +113,16 @@ export async function runCli(
   if (parsed.command === "resume") {
     const { runResumeCommand } = await import("./commands/resume.js");
     return runResumeCommand(parsed, io);
+  }
+
+  if (parsed.command === "completion") {
+    const { runCompletionCommand } = await import("./commands/completion.js");
+    return runCompletionCommand(parsed, io);
+  }
+
+  if (parsed.command === "__complete") {
+    const { runCompleteHiddenCommand } = await import("./commands/completion.js");
+    return runCompleteHiddenCommand(parsed, io);
   }
 
   // Headless runner: rylow run "prompt" or rylow -p "prompt"

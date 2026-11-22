@@ -314,6 +314,11 @@ ADR-lite log of architectural and technical decisions made during implementation
 - **Decision:** Implemented `scripts/gen-provider-matrix.mjs` exporting `generateProviderMatrix` and supporting CLI flags `--write` and `--output`. The generator aggregates models by provider, computes capabilities coverage (tools, streaming, reasoning, vision), and formats Markdown tables across Hosted First-Party, Aggregators, Local Inference, and Catalog Summary sections. Added `npm run gen:matrix` to `package.json` scripts and created automated test suite `packages/ai/test/gen-provider-matrix.test.ts`.
 - **Consequences:** Completes Milestone 3 (15/15 tasks, 100%). Enables single-command regeneration of living provider documentation directly from catalog data. All 708 tests pass offline.
 
+## DEC-0060: 2026-11-22 — Shell Completions `rylow completion <shell>` & Low-Latency `rylow __complete` (M3-T16)
+- **Context:** Fast and context-aware shell autocompletion is critical for developer velocity across bash, zsh, fish, and powershell (COMMANDS.md §3, TASK_BREAKDOWN M3-T16). Completion scripts must be generated from a single command registry source of truth, and dynamic values (subcommands, flags, provider IDs, model refs, session IDs) must be computed via a hidden `rylow __complete <words...>` hook responding in under 100 ms without network access.
+- **Decision:** Implemented `runCompletionCommand` and `runCompleteHiddenCommand` in `packages/cli/src/commands/completion.ts` backed by `COMMAND_REGISTRY`, `defaultRegistry`, and `defaultModelCatalog`. Generated shell completion scripts for Bash, Zsh, Fish, and PowerShell. Exported `defaultModelCatalog` singleton from `packages/ai/src/catalog/catalog.ts`. Added 9 unit and latency tests in `packages/cli/test/completion-cmd.test.ts` verifying sub-100ms response times and accurate completions for subcommands, provider IDs, and model references.
+- **Consequences:** Comprehensive cross-platform shell autocompletion on Linux, macOS, and Windows. All 717 tests pass offline.
+
 
 
 

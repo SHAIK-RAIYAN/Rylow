@@ -429,3 +429,5 @@ export class ModelCatalog {
     }
   }
 }
+
+export const defaultModelCatalog = new ModelCatalog();
