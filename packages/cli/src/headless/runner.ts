@@ -1,6 +1,5 @@
 import * as path from "node:path";
 import process from "node:process";
-import type { ModelClient } from "@rylow/ai";
 import { createAutoModelClient } from "@rylow/ai";
 import {
   CheckpointManager,

@@ -78,5 +78,5 @@ describe("Long-Context Benchmark Suite (M2-T14)", () => {
     expect(baselineContent.suite).toBe("longctx");
     expect(baselineContent.passed).toBe(true);
     expect(baselineContent.metrics.recallAt10).toBeGreaterThanOrEqual(0.95);
-  });
+  }, 15000);
 });

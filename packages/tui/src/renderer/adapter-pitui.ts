@@ -20,6 +20,8 @@ export class PiTuiRenderer implements Renderer {
   private isStarted = false;
   private resizeListeners = new Set<(size: { cols: number; rows: number }) => void>();
   private inputListeners = new Set<(ev: InputEvent) => void>();
+  private resizeHandler?: (() => void) | undefined;
+  private sigwinchHandler?: (() => void) | undefined;
 
   constructor(caps: TerminalCaps, options: RendererOptions = {}) {
     this.caps = {
@@ -77,8 +79,36 @@ export class PiTuiRenderer implements Renderer {
     }
     this.write(setupSeq);
 
-    // Wire stdin if available
+    // Wire stdin if available with raw mode
     if (this.stdin) {
+      if (
+        typeof (this.stdin as unknown as { setRawMode?: (mode: boolean) => void }).setRawMode ===
+        "function"
+      ) {
+        try {
+          (this.stdin as unknown as { setRawMode: (mode: boolean) => void }).setRawMode(true);
+        } catch {
+          // ignore error if not a TTY
+        }
+      }
+      if (typeof (this.stdin as unknown as { resume?: () => void }).resume === "function") {
+        try {
+          (this.stdin as unknown as { resume: () => void }).resume();
+        } catch {
+          // ignore
+        }
+      }
+      if (
+        typeof (this.stdin as unknown as { setEncoding?: (enc: string) => void }).setEncoding ===
+        "function"
+      ) {
+        try {
+          (this.stdin as unknown as { setEncoding: (enc: string) => void }).setEncoding("utf8");
+        } catch {
+          // ignore
+        }
+      }
+
       this.inputHandler = (chunk: Buffer | string) => {
         const events = decodeInput(chunk);
         for (const ev of events) {
@@ -86,6 +116,40 @@ export class PiTuiRenderer implements Renderer {
         }
       };
       this.stdin.on("data", this.inputHandler);
+    }
+
+    // Attach resize listeners
+    const handleResize = () => {
+      const cols =
+        (this.stdout as unknown as { columns?: number })?.columns ??
+        (process.stdout?.columns || 80);
+      const rows =
+        (this.stdout as unknown as { rows?: number })?.rows ?? (process.stdout?.rows || 24);
+      this.size.cols = cols;
+      this.size.rows = rows;
+      for (const listener of this.resizeListeners) {
+        try {
+          listener({ cols, rows });
+        } catch {
+          // ignore listener errors
+        }
+      }
+    };
+
+    if (
+      this.stdout &&
+      typeof (this.stdout as unknown as { on?: (evt: string, cb: () => void) => void }).on ===
+        "function"
+    ) {
+      this.resizeHandler = handleResize;
+      (this.stdout as unknown as { on: (evt: string, cb: () => void) => void }).on(
+        "resize",
+        this.resizeHandler,
+      );
+    }
+    if (process.platform !== "win32") {
+      this.sigwinchHandler = handleResize;
+      process.on("SIGWINCH", this.sigwinchHandler);
     }
   }
 
@@ -192,10 +256,47 @@ export class PiTuiRenderer implements Renderer {
     if (!this.isStarted) return;
     this.isStarted = false;
 
-    // Detach stdin
-    if (this.stdin && this.inputHandler) {
-      this.stdin.off("data", this.inputHandler);
-      this.inputHandler = undefined;
+    // Detach stdin and restore mode
+    if (this.stdin) {
+      if (this.inputHandler) {
+        this.stdin.off("data", this.inputHandler);
+        this.inputHandler = undefined;
+      }
+      if (
+        typeof (this.stdin as unknown as { setRawMode?: (mode: boolean) => void }).setRawMode ===
+        "function"
+      ) {
+        try {
+          (this.stdin as unknown as { setRawMode: (mode: boolean) => void }).setRawMode(false);
+        } catch {
+          // ignore
+        }
+      }
+      if (typeof (this.stdin as unknown as { pause?: () => void }).pause === "function") {
+        try {
+          (this.stdin as unknown as { pause: () => void }).pause();
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    // Detach resize handlers
+    if (
+      this.stdout &&
+      this.resizeHandler &&
+      typeof (this.stdout as unknown as { off?: (evt: string, cb: () => void) => void }).off ===
+        "function"
+    ) {
+      (this.stdout as unknown as { off: (evt: string, cb: () => void) => void }).off(
+        "resize",
+        this.resizeHandler,
+      );
+      this.resizeHandler = undefined;
+    }
+    if (this.sigwinchHandler) {
+      process.off("SIGWINCH", this.sigwinchHandler);
+      this.sigwinchHandler = undefined;
     }
 
     // Terminal mode restoration

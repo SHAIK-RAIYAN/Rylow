@@ -823,6 +823,16 @@ ADR-lite log of architectural and technical decisions made during implementation
   6. Added automated release verification test suite in `packages/cli/test/release-readiness.test.ts` (6 tests).
 - **Consequences:** Completes M6-T08. Milestone 6 (Hardening & 1.0) is 100% complete (8/8 tasks). All 6 milestones (M0-M6) across all 98 tasks of Rylow are completely implemented, verified, and ready for 1.0 release.
 
+## DEC-0012: 2026-11-22 — TUI Raw Mode Input Handling & Bordered Composer
+- **Context:** User testing in PowerShell 7 / Windows Terminal revealed keystrokes bypassing the TUI composer and echoing on the terminal status row because Node.js `process.stdin` remained in cooked mode.
+- **Decision:**
+  1. `PiTuiRenderer.start()` explicitly invokes `stdin.setRawMode(true)`, `stdin.resume()`, and `stdin.setEncoding("utf8")` when stdin is available, with safe TTY guards.
+  2. `PiTuiRenderer.stop()` restores `stdin.setRawMode(false)` and pauses stdin.
+  3. Added cross-platform resize listeners (`SIGWINCH` on POSIX, `process.stdout.on("resize")` on Windows/node TTY).
+  4. Redesigned `composerComponent` to render as a distinct bordered box, isolating typed input from the status line.
+  5. Built `renderBanner()` in `@rylow/tui` with ASCII wordmark, version, tagline, and safety disclaimer.
+- **Consequences:** Resolves P0 UI defects. Typed input stays inside the composer box with correct cursor tracking. Tests pass offline (990/990).
+
 
 
 

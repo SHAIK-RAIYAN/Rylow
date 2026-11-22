@@ -68,6 +68,21 @@ export class ThemeResolver {
       if (a16) return a16;
     }
 
+    // Fallbacks for core status and prompt tokens so text is never invisible
+    if (styleRef === "error" || styleRef === "tool.error") return { fg: "red", bold: true };
+    if (styleRef === "warning" || styleRef === "status.segment.ctx.warn")
+      return { fg: "yellow", bold: true };
+    if (
+      styleRef === "success" ||
+      styleRef === "tool.success" ||
+      styleRef === "status.segment.ctx.ok"
+    )
+      return { fg: "green", bold: true };
+    if (styleRef === "prompt.symbol") return { fg: "cyan", bold: true };
+    if (styleRef === "prompt.cursor") return { inverse: true };
+    if (styleRef === "prompt.placeholder") return { dim: true };
+    if (styleRef === "border") return { dim: true };
+
     return null;
   }
 

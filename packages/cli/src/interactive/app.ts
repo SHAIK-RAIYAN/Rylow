@@ -22,6 +22,7 @@ import {
   type InputEvent,
   type RenderCtx,
   type Renderer,
+  renderBanner,
   rylowDarkTheme,
 } from "@rylow/tui";
 import { executeSlashCommand } from "./commands.js";
@@ -159,22 +160,16 @@ export class InteractiveApp {
       this.handleInput(ev);
     });
 
-    // Welcome banner
-    this.state.committedLines.push([
-      { text: "╭─ Rylow Coding Agent · ", style: "border" },
-      { text: `model: ${this.state.model}`, style: "accent" },
-      { text: ` · mode: ${this.state.mode}`, style: "status.segment.mode" },
-      { text: " ─╮", style: "border" },
-    ]);
-    this.state.committedLines.push([
+    // Welcome banner with RYLOW ASCII logo, version, tagline, and safety disclaimer
+    const bannerLines = renderBanner(
       {
-        text: "│ Type your prompt or /help to see slash commands.",
-        style: "text.subtle",
+        model: this.state.model,
+        mode: this.state.mode,
+        compact: Boolean(this.options.plain),
       },
-    ]);
-    this.state.committedLines.push([
-      { text: "╰──────────────────────────────────────────────────╯", style: "border" },
-    ]);
+      this.renderCtx,
+    );
+    this.state.committedLines.push(...bannerLines);
 
     await this.renderer.start();
   }
@@ -374,9 +369,11 @@ export class InteractiveApp {
         },
       );
     } catch (err) {
-      this.state.committedLines.push([
-        { text: `[fatal] ${(err as Error).message}`, style: "error" },
-      ]);
+      const errMsg = (err as Error).message || String(err);
+      this.state.committedLines.push([{ text: `[fatal] ${errMsg}`, style: "error" }]);
+      if (process.env.DEBUG || process.env.RYLOW_DEBUG) {
+        console.error("[Rylow Fatal Error]:", err);
+      }
     } finally {
       this.state.isRunning = false;
       this.activeAbortController = null;
