@@ -6,6 +6,7 @@ import {
   type McpBridgeOutput,
   parseMcpToolName,
 } from "./bridge.js";
+import { HttpMcpConnection } from "./http.js";
 import { StdioMcpConnection } from "./stdio.js";
 import type {
   McpConnection,
@@ -18,6 +19,10 @@ import type {
 export interface McpManagerOptions {
   servers?: Record<string, McpServerConfig> | undefined;
   maxOutputBytes?: number | undefined;
+  onInputRequired?: (
+    server: string,
+    requests: unknown[],
+  ) => Promise<unknown[] | Record<string, unknown>> | unknown[] | Record<string, unknown>;
 }
 
 export class McpManager {
@@ -31,9 +36,11 @@ export class McpManager {
       toolDef: McpToolDef;
     }
   >();
+  private _options: McpManagerOptions;
   readonly maxOutputBytes: number;
 
   constructor(options: McpManagerOptions = {}) {
+    this._options = options;
     this.maxOutputBytes = options.maxOutputBytes ?? 100000;
     if (options.servers) {
       for (const [name, config] of Object.entries(options.servers)) {
@@ -50,6 +57,13 @@ export class McpManager {
     let conn: McpConnection;
     if (config.type === "stdio") {
       conn = new StdioMcpConnection(name, config);
+    } else if (config.type === "http") {
+      const inputHandler = this._options.onInputRequired;
+      conn = new HttpMcpConnection(
+        name,
+        config,
+        inputHandler ? { onInputRequired: (reqs) => inputHandler(name, reqs) } : {},
+      );
     } else {
       throw new Error(
         `Unsupported MCP server transport type: ${(config as { type: string }).type}`,

@@ -416,6 +416,18 @@ ADR-lite log of architectural and technical decisions made during implementation
   7. Added unit test suite `packages/integrations/test/mcp-bridge.test.ts` (8 tests) and integration test suite `packages/core/test/integration/scenario-15-mcp.test.ts` (Scenario 15.1, 15.2, 15.3, 15.4; 4 tests).
 - **Consequences:** Completes M4-T09. Delivers full MCP stdio client and tool bridge capabilities with strict process sandboxing and prompt injection untrusted boundary enforcement. All 807 tests pass offline.
 
+## DEC-0070: 2026-11-22 — MCP Streamable HTTP & Dual-Revision Negotiation (M4-T10)
+- **Context:** `rylow-blueprint/integrations/MCP.md` §1, §2, §4 and `TASK_BREAKDOWN.md` M4-T10 require connecting to remote MCP servers via Streamable HTTP, supporting both the modern stateless revision (2026-07-28) and the legacy handshake revision (2025-11-25).
+- **Decision:**
+  1. Implemented `HttpMcpConnection` in `packages/integrations/src/mcp/http.ts`:
+     - **Negotiation:** probes `server/discover` with `MCP-Protocol-Version: 2026-07-28` header and `_meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' }`.
+     - **Revision 2026-07-28 (stateless):** If `server/discover` succeeds, sets revision to `2026-07-28`. Request calls omit `initialize` and include `_meta`. Implements MRTR (Multi-Round Tool Response) loop up to 5 rounds: on `resultType: "input_required"`, dispatches to `onInputRequired` callback and re-submits with `inputResponses` until `resultType: "complete"`. Stream break recovery auto-reissues R0 read-only requests (`get_*`, `read_*`, `list_*`, `search_*`) and raises `TOOL_INTERRUPTED` on non-idempotent tool calls.
+     - **Revision 2025-11-25 (handshake fallback):** If `server/discover` fails (or method not found), connects via `@modelcontextprotocol/client`'s `Client` and `StreamableHTTPClientTransport`, performing `initialize` and `notifications/initialized`. When calling tools, missing `resultType` defaults to `complete` per MCP backward compatibility rules.
+  2. Integrated HTTP transport into `McpManager` (`packages/integrations/src/mcp/manager.ts`) with `onInputRequired` routing.
+  3. Added `createFakeMcpHttpServer` to `@rylow/testkit/src/mcp-fake.ts` simulating both 2026-07-28 stateless server (with discover, MRTR, and broken stream simulations) and 2025-11-25 handshake server.
+  4. Created test suite `packages/integrations/test/mcp-http.test.ts` (10 tests) verifying dual-revision negotiation, MRTR loops, stream break behavior, untrusted wrapping via `McpManager`, and Bearer authentication.
+- **Consequences:** Completes M4-T10. All 817 tests pass offline across 114 test files. Zero paid APIs used.
+
 
 
 
