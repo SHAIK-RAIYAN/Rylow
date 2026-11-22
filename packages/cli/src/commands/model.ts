@@ -1,0 +1,200 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { ModelCatalog } from "@rylow/ai";
+import type { ParsedArgs } from "../args.js";
+import type { DoctorIO } from "./doctor.js";
+
+/**
+ * Handle `rylow model [subcommand]` CLI commands.
+ */
+export async function runModelCommand(
+  args: ParsedArgs,
+  io: DoctorIO,
+  catalogInstance?: ModelCatalog,
+): Promise<number> {
+  const stdout = io.stdout ?? process.stdout;
+  const subcommand = args.positionals[0] ?? "list";
+  const catalog = catalogInstance ?? new ModelCatalog();
+
+  if (subcommand === "list") {
+    const providerFilter =
+      typeof args.flags.provider === "string" ? args.flags.provider : undefined;
+    const includeUnlisted = Boolean(args.flags.all);
+    const models = catalog.listModels({ provider: providerFilter, includeUnlisted });
+
+    if (args.flags.json) {
+      stdout.write(`${JSON.stringify(models, null, 2)}\n`);
+      return 0;
+    }
+
+    stdout.write("Available AI Models:\n\n");
+    stdout.write(
+      `${"Model Ref".padEnd(32)} ${"Context".padEnd(12)} ${"Input $/M".padEnd(12)} ${"Output $/M".padEnd(12)} ${"Availability"}\n`,
+    );
+    stdout.write(`${"-".repeat(82)}\n`);
+
+    for (const m of models) {
+      const ctxStr = m.contextWindow ? `${Math.round(m.contextWindow / 1000)}k` : "unknown";
+      const inPrice =
+        m.pricing?.inputPerM !== null && m.pricing?.inputPerM !== undefined
+          ? `$${m.pricing.inputPerM.toFixed(2)}`
+          : m.freeTier?.available
+            ? "free"
+            : "unknown";
+      const outPrice =
+        m.pricing?.outputPerM !== null && m.pricing?.outputPerM !== undefined
+          ? `$${m.pricing.outputPerM.toFixed(2)}`
+          : m.freeTier?.available
+            ? "free"
+            : "unknown";
+
+      const refStr = m.ref ?? `${m.provider}/${m.id}`;
+      stdout.write(
+        `${refStr.padEnd(32)} ${ctxStr.padEnd(12)} ${inPrice.padEnd(12)} ${outPrice.padEnd(12)} ${m.availability}\n`,
+      );
+    }
+
+    stdout.write("\n");
+    return 0;
+  }
+
+  if (subcommand === "info") {
+    const ref = args.positionals[1];
+    if (!ref) {
+      stdout.write("Error: Missing model reference.\nUsage: rylow model info <provider/model>\n");
+      return 1;
+    }
+
+    const model = catalog.getModel(ref);
+    if (!model) {
+      stdout.write(`Model '${ref}' not found in catalog.\n`);
+      return 1;
+    }
+
+    if (args.flags.json) {
+      stdout.write(`${JSON.stringify(model, null, 2)}\n`);
+      return 0;
+    }
+
+    stdout.write(`Model: ${model.ref} (${model.displayName ?? model.name ?? model.ref})\n`);
+    stdout.write(`${"-".repeat(60)}\n`);
+    stdout.write(`Provider:       ${model.provider}\n`);
+    stdout.write(`Family:         ${model.family ?? "provider default"}\n`);
+    stdout.write(
+      `Context Window: ${model.contextWindow ? `${model.contextWindow.toLocaleString("en-US")} tokens` : "unknown (defaults to 32k)"}\n`,
+    );
+    stdout.write(
+      `Max Output:     ${model.maxOutput ? `${model.maxOutput.toLocaleString("en-US")} tokens` : "unspecified"}\n`,
+    );
+    stdout.write(`Availability:   ${model.availability}\n`);
+    stdout.write(`Evidence:       ${model.evidence} (verified at ${model.verifiedAt})\n`);
+    stdout.write(`Source:         ${model.source}\n`);
+
+    stdout.write("\nPricing:\n");
+    if (model.pricing) {
+      stdout.write(`  Currency:     ${model.pricing.currency}\n`);
+      stdout.write(
+        `  Input:        ${model.pricing.inputPerM !== null ? `$${model.pricing.inputPerM}/M` : "unknown"}\n`,
+      );
+      stdout.write(
+        `  Output:       ${model.pricing.outputPerM !== null ? `$${model.pricing.outputPerM}/M` : "unknown"}\n`,
+      );
+      if (model.pricing.cachedInputPerM !== undefined && model.pricing.cachedInputPerM !== null) {
+        stdout.write(`  Cached Input: $${model.pricing.cachedInputPerM}/M\n`);
+      }
+      stdout.write(`  As Of:        ${model.pricing.asOf} (${model.pricing.source})\n`);
+    } else if (model.freeTier?.available) {
+      stdout.write("  Free tier available ($0 / token)\n");
+    } else {
+      stdout.write("  Pricing unknown\n");
+    }
+
+    if (model.freeTier) {
+      stdout.write("\nFree Tier:\n");
+      stdout.write(`  Available:    ${model.freeTier.available ? "Yes" : "No"}\n`);
+      stdout.write(
+        `  Data Use:     ${model.freeTier.dataUsedForTraining ? "Used for training (requires user consent)" : "Not used for training"}\n`,
+      );
+      stdout.write(`  Limits:       ${model.freeTier.limitsNote}\n`);
+    }
+
+    stdout.write("\nCapabilities:\n");
+    stdout.write(`  Tools:        ${model.caps.tools ? "Supported" : "No"}\n`);
+    stdout.write(`  Parallel:     ${model.caps.parallelTools ? "Supported" : "No"}\n`);
+    stdout.write(`  Vision:       ${model.caps.vision ? "Supported" : "No"}\n`);
+    stdout.write(`  JSON Schema:  ${model.caps.jsonSchema ? "Supported" : "No"}\n`);
+    stdout.write(`  Prompt Cache: ${model.caps.promptCache}\n`);
+
+    if (typeof model.caps.reasoning === "object" && model.caps.reasoning !== null) {
+      stdout.write(
+        `  Reasoning:    Param '${model.caps.reasoning.param}' (Default: ${model.caps.reasoning.default})\n`,
+      );
+      const levels = Object.entries(model.caps.reasoning.levels)
+        .filter(([, v]) => v !== null)
+        .map(([k, v]) => `${k}->${v}`)
+        .join(", ");
+      stdout.write(`  Levels:       ${levels}\n`);
+    }
+
+    stdout.write("\n");
+    return 0;
+  }
+
+  if (subcommand === "set") {
+    const ref = args.positionals[1];
+    if (!ref) {
+      stdout.write("Error: Missing model reference.\nUsage: rylow model set <provider/model>\n");
+      return 1;
+    }
+
+    const model = catalog.getModel(ref);
+    if (!model) {
+      stdout.write(`Warning: Model '${ref}' is unlisted. Pinned to user settings.\n`);
+    }
+
+    try {
+      const settingsPath = path.join(os.homedir(), ".rylow", "settings.json");
+      let settings: Record<string, unknown> = {};
+      if (fs.existsSync(settingsPath)) {
+        settings = JSON.parse(fs.readFileSync(settingsPath, "utf-8")) as Record<string, unknown>;
+      } else {
+        const dir = path.dirname(settingsPath);
+        if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      }
+
+      const modelConfig = (settings.model ?? {}) as Record<string, unknown>;
+      modelConfig.main = ref;
+      settings.model = modelConfig;
+
+      fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2), "utf-8");
+      stdout.write(`Default model set to ${ref}\n`);
+      return 0;
+    } catch (err) {
+      stdout.write(`Failed to update settings: ${(err as Error).message}\n`);
+      return 1;
+    }
+  }
+
+  if (subcommand === "refresh") {
+    const providerId = args.positionals[1];
+    stdout.write(
+      providerId
+        ? `Refreshing model catalog for ${providerId}...\n`
+        : "Refreshing model catalog...\n",
+    );
+
+    const result = await catalog.refresh(providerId, {
+      force: true,
+      offline: Boolean(args.flags.offline),
+    });
+
+    stdout.write(`Catalog refreshed: ${result.count} model(s) available.\n`);
+    return 0;
+  }
+
+  stdout.write(
+    `Unknown model subcommand: ${subcommand}\nUsage: rylow model [list|info|set|refresh] [model-ref]\n`,
+  );
+  return 1;
+}

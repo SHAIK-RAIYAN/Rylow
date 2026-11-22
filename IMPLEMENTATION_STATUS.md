@@ -100,6 +100,7 @@
 | M3-T08 | xAI provider (Responses family; strip stop/penalties; effort mapping) | S | done | M3-T01 | id: xai, family: openai-responses, F3 parameter stripping (PA-5), include: [reasoning.encrypted_content], xhigh effort mapping |
 | M3-T09 | Mistral, Qwen, Moonshot, Z.ai, Groq, Together, Fireworks, Cerebras defs + fixtures | M | done | None | 8 provider defs, regional baseUrls (Qwen intl/cn, Moonshot coding), Z.ai PAYG, honest User-Agent, contract tests |
 | M3-T10 | Local defs (llamacpp, vLLM, LM Studio) + native Ollama /api/tags discovery | M | done | None | llamacpp/vLLM/LM Studio defs, native Ollama /api/tags discovery, ModelInfo conversion, fixture tests |
+| M3-T11 | Seed catalog with verifiedAt + list-models refresh + overrides + rylow model | M | done | None | Seed catalog (2026-11-15), 4-tier precedence merger, freshness audit (MC-1), offline guard (MC-3), rylow model list/info/set/refresh |
 
 ---
 
@@ -107,5 +108,5 @@
 - **Milestone 0 (Foundation & Architecture):** 15/15 tasks complete (100%).
 - **Milestone 1 (Vertical Slices & Core CLI):** 24/24 tasks complete (100%).
 - **Milestone 2 (Reliable Harness & Context):** 15/15 tasks complete (100%).
-- **Milestone 3 (Provider Expansion):** 10/15 tasks complete (67%).
-- **All 669 offline tests passing cleanly across 91 test files with zero lint and zero typecheck errors.**
+- **Milestone 3 (Provider Expansion):** 11/15 tasks complete (73%).
+- **All 680 offline tests passing cleanly across 93 test files with zero lint and zero typecheck errors.**

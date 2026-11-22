@@ -1,6 +1,7 @@
 export const AI_LAYER = "ai";
 
 export * from "./auth/index.js";
+export * from "./catalog/index.js";
 export * from "./client.js";
 export * from "./codecs/anthropic-messages.js";
 export * from "./codecs/google-genai.js";

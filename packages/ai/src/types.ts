@@ -1,6 +1,30 @@
-import type { ContentBlock, Message, RylowError } from "@rylow/protocol";
+import type {
+  ContentBlock,
+  EffortMapping,
+  Message,
+  ModelAvailability,
+  ModelEvidence,
+  ModelFreeTier,
+  ModelLifecycle,
+  ModelPricing,
+  ModelSource,
+  RylowError,
+  SeedCatalog,
+} from "@rylow/protocol";
 
-export type { ContentBlock, Message, RylowError };
+export type {
+  ContentBlock,
+  EffortMapping,
+  Message,
+  ModelAvailability,
+  ModelEvidence,
+  ModelFreeTier,
+  ModelLifecycle,
+  ModelPricing,
+  ModelSource,
+  RylowError,
+  SeedCatalog,
+};
 
 export type ProtocolFamily =
   | "openai-chat"
@@ -12,13 +36,16 @@ export type ProtocolFamily =
 export interface ModelCaps {
   tools: boolean;
   parallelTools: boolean;
-  reasoning: boolean | null;
+  reasoning: boolean | EffortMapping | null;
   toolChoice?: boolean | undefined;
   samplingParams?: boolean | undefined;
   prefill?: boolean | undefined;
   thinkingDisable?: boolean | undefined;
   streaming?: boolean | undefined;
   forcedToolChoice?: boolean | undefined;
+  vision?: boolean | undefined;
+  jsonSchema?: boolean | undefined;
+  promptCache?: "none" | "implicit" | "explicit" | undefined;
 }
 
 export interface ModelCost {
@@ -33,11 +60,20 @@ export interface ModelInfo {
   name: string;
   provider: string;
   family: ProtocolFamily;
-  contextWindow: number;
-  maxOutput: number;
+  contextWindow: number | null;
+  maxOutput: number | null;
   caps: ModelCaps;
   cost?: ModelCost | undefined;
   tier?: "free" | "paid" | undefined;
+  ref?: string | undefined;
+  displayName?: string | undefined;
+  pricing?: ModelPricing | null | undefined;
+  freeTier?: ModelFreeTier | null | undefined;
+  availability?: ModelAvailability | undefined;
+  lifecycle?: ModelLifecycle | undefined;
+  evidence?: ModelEvidence | undefined;
+  verifiedAt?: string | undefined;
+  source?: ModelSource | undefined;
 }
 
 export interface SystemPart {

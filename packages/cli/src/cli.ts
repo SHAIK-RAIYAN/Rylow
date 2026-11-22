@@ -20,6 +20,7 @@ Usage:
 Commands:
   auth [status|login|logout] Manage API keys, credentials, and OS keychain storage
   doctor                     Probe and report terminal capabilities and system diagnostics
+  model [list|info|set|refresh] Inspect, select, and refresh AI model catalog
   provider [list]            Inspect and list configured AI LLM providers and endpoints
   resume [session-id]        Resume previous session and recover from interrupted tool calls
   run [prompt]               Run coding agent in headless or interactive mode
@@ -101,6 +102,11 @@ export async function runCli(
 
   if (parsed.command === "provider") {
     return runProviderCommand(parsed, io);
+  }
+
+  if (parsed.command === "model") {
+    const { runModelCommand } = await import("./commands/model.js");
+    return runModelCommand(parsed, io);
   }
 
   if (parsed.command === "resume") {
