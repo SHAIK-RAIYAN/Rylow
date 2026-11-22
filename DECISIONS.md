@@ -709,6 +709,17 @@ ADR-lite log of architectural and technical decisions made during implementation
   4. Added unit and integration tests in `packages/bench/test/guard-and-compare.test.ts` (6 tests) and `packages/cli/test/bench-cmd.test.ts` (3 tests).
 - **Consequences:** Completes M5-T10. Enforces strict zero-cost benchmark safety and provides clear regression detection.
 
+## DEC-0085: 2026-11-22 — Optional Semantic Index, Hybrid Vector Store & `semantic_search` Tool (M5-T11)
+- **Context:** M5-T11 requires optional semantic code search (`semantic_search` tool, R0). Per `CONTEXT_ENGINEERING.md §2, §6`, `CANONICAL_SPEC §7`, and `SETTINGS.md`, semantic search is off by default (`context.semanticIndex.enabled: false`) to avoid unapproved paid embedding costs. Embeddings come from a local model (Ollama `nomic-embed-text`) or user-configured provider, stored in SQLite (`node:sqlite DatabaseSync`) as BLOB vectors with brute-force cosine similarity (< 200k chunks), and reciprocal rank fusion (RRF with $k=60$) alongside BM25 FTS5. When disabled or unindexed, it transparently falls back to BM25.
+- **Decision:**
+  1. Updated `packages/protocol/src/settings.ts`: added `context.semanticIndex` schema (`enabled: boolean = false`, `provider: string | null = null`, `model: string = "nomic-embed-text"`).
+  2. Implemented `cosineSimilarity`, `serializeVector`, and `deserializeVector` in `packages/tools/src/search/semantic.ts`.
+  3. Implemented `reciprocalRankFusion` combining vector cosine rankings and SQLite FTS5 BM25 rankings.
+  4. Implemented `SemanticVectorIndex` in `packages/tools/src/search/semantic.ts` with `code_chunks` and `code_fts` tables, incremental hash-based indexing, and hybrid search.
+  5. Implemented `executeSemanticSearch` R0 tool conforming to `semanticSearchContract`, enforcing workspace path jail and transparently falling back to BM25 when vector index is disabled.
+  6. Added comprehensive unit tests in `packages/tools/test/semantic-search.test.ts` (8 tests).
+- **Consequences:** Completes M5-T11. Delivers zero-cost opt-in semantic code search with seamless BM25 fallback.
+
 
 
 

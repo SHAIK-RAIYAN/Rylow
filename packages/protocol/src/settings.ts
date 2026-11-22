@@ -79,8 +79,19 @@ export const settingsSchema = z.object({
     .object({
       maxTokens: z.number().int().positive().nullable().default(200000),
       compactAt: z.number().min(0.1).max(0.95).default(0.8),
+      semanticIndex: z
+        .object({
+          enabled: z.boolean().default(false),
+          provider: z.string().nullable().default(null),
+          model: z.string().default("nomic-embed-text"),
+        })
+        .default({ enabled: false, provider: null, model: "nomic-embed-text" }),
     })
-    .default({ maxTokens: 200000, compactAt: 0.8 }),
+    .default({
+      maxTokens: 200000,
+      compactAt: 0.8,
+      semanticIndex: { enabled: false, provider: null, model: "nomic-embed-text" },
+    }),
 
   // Checkpoints
   checkpoints: z

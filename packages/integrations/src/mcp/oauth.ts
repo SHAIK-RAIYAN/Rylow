@@ -173,25 +173,30 @@ export async function discoverAuthorizationServerMetadata(
   } | null = null;
 
   for (const url of candidates) {
-    try {
-      const res = await fetchFn(url, {
-        headers: { Accept: "application/json" },
-      });
-      if (res.ok) {
-        doc = (await res.json()) as {
-          issuer?: string;
-          authorization_endpoint?: string;
-          token_endpoint?: string;
-          revocation_endpoint?: string;
-          registration_endpoint?: string;
-          code_challenge_methods_supported?: string[];
-          scopes_supported?: string[];
-        };
-        break;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const res = await fetchFn(url, {
+          headers: { Accept: "application/json" },
+        });
+        if (res.ok) {
+          doc = (await res.json()) as {
+            issuer?: string;
+            authorization_endpoint?: string;
+            token_endpoint?: string;
+            revocation_endpoint?: string;
+            registration_endpoint?: string;
+            code_challenge_methods_supported?: string[];
+            scopes_supported?: string[];
+          };
+          break;
+        }
+      } catch {
+        if (attempt < 2) {
+          await new Promise((r) => setTimeout(r, 25));
+        }
       }
-    } catch {
-      // Try next
     }
+    if (doc) break;
   }
 
   const asDoc: {
