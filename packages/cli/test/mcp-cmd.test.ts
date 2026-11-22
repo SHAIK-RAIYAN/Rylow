@@ -107,4 +107,32 @@ describe("/mcp Manager & CLI Commands (M4-T12)", () => {
     expect(res.handled).toBe(true);
     expect(res.message).toBeDefined();
   });
+
+  it("lists tested MCP recipes via rylow mcp presets and adds a preset", async () => {
+    let presetsOut = "";
+    const listRes = await runMcpCommand(parseArgs(["mcp", "presets"]), {
+      stdout: { write: (msg: string) => (presetsOut += msg) } as unknown as NodeJS.WritableStream,
+      env: { HOME: tmpHome },
+    });
+    expect(listRes).toBe(0);
+    expect(presetsOut).toContain("docker");
+    expect(presetsOut).toContain("postgres");
+    expect(presetsOut).toContain("redis");
+
+    let addOut = "";
+    const addRes = await runMcpCommand(parseArgs(["mcp", "add", "my-pg", "--preset", "postgres"]), {
+      stdout: { write: (msg: string) => (addOut += msg) } as unknown as NodeJS.WritableStream,
+      env: { HOME: tmpHome },
+    });
+    expect(addRes).toBe(0);
+    expect(addOut).toContain("Added MCP server 'my-pg'");
+
+    // Check list
+    let listOut = "";
+    await runMcpCommand(parseArgs(["mcp", "list"]), {
+      stdout: { write: (msg: string) => (listOut += msg) } as unknown as NodeJS.WritableStream,
+      env: { HOME: tmpHome },
+    });
+    expect(listOut).toContain("my-pg");
+  });
 });

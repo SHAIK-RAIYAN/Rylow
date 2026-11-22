@@ -632,6 +632,24 @@ ADR-lite log of architectural and technical decisions made during implementation
   5. Added comprehensive offline tests in `packages/integrations/test/lsp.test.ts` (5 tests covering framing split-chunk decoding, document lifecycle, diagnostic publishing/waiting, compact formatting, and tool contracts).
 - **Consequences:** Completes M5-T06. Provides fast, offline-capable language intelligence and immediate diagnostic self-correction after edits.
 
+## DEC-0081: 2026-11-22 — Tested MCP Server Recipes for Docker, Postgres, and Redis (M5-T07)
+- **Context:**
+  1. Developers need reliable, production-tested MCP server recipes for databases (PostgreSQL, Redis), containers (Docker), and developer cloud platforms (GitHub, Vercel) without trial-and-error configurations.
+  2. Strict read-only safety: infrastructure inspectors must operate in strict read-only mode by default (`--read-only`), with tool allowlists (`read_query`, `docker_ps`, `get`, `keys`) and strict denylists blocking all mutating and destructive commands (`docker_rm`, `drop_*`, `truncate_*`, `delete_*`, `flushall`, `del`).
+  3. Secret protection: database and cache connection strings must be resolved dynamically at runtime from the OS keychain via variable interpolation (`${secret:postgres-url}`, `${secret:redis-url}`) rather than stored in plain text configuration files.
+- **Decision:**
+  1. Defined `MCP_RECIPES` and preset helpers (`getMcpPreset`, `listMcpPresets`) in `packages/integrations/src/mcp/presets.ts`:
+     - `docker`: local container & image read-only inspection.
+     - `postgres`: read-only database query & schema inspection.
+     - `redis`: read-only cache key & value inspection.
+     - `github`: remote Copilot/official GitHub MCP.
+     - `vercel`: remote Vercel project & deployment management.
+  2. Updated CLI command `rylow mcp presets` and `rylow mcp add <name> --preset <id>` in `packages/cli/src/commands/mcp.ts` to enable one-step preset addition.
+  3. Authored living documentation in `docs/blueprint/integrations/MCP_RECIPES.md` detailing configurations, permissions, tool filtering, and keychain variable resolution.
+  4. Added comprehensive unit tests in `packages/integrations/test/mcp-presets.test.ts` and `packages/cli/test/mcp-cmd.test.ts`.
+- **Consequences:** Completes M5-T07. Delivers hardened, tested infrastructure inspection recipes with zero plain-text credential leaks.
+
+
 
 
 

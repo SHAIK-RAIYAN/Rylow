@@ -1,6 +1,11 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { McpManager, type McpServerConfig } from "@rylow/integrations";
+import {
+  getMcpPreset,
+  listMcpPresets,
+  McpManager,
+  type McpServerConfig,
+} from "@rylow/integrations";
 import type { ParsedArgs } from "../args.js";
 import type { CliIO } from "../cli.js";
 
@@ -32,6 +37,8 @@ async function saveUserSettings(filePath: string, settings: McpSettingsFile): Pr
 export function formatMcpHelp(): string {
   return `Usage:
   rylow mcp [list]                       List configured MCP servers
+  rylow mcp presets                      List tested MCP server recipes (docker, postgres, redis, github, vercel)
+  rylow mcp add <name> --preset <id>     Add pre-configured tested recipe
   rylow mcp add <name> --stdio "<cmd>"   Add a stdio server
   rylow mcp add <name> --http <url>      Add an HTTP server
   rylow mcp remove <name>                Remove an MCP server
@@ -95,47 +102,84 @@ export async function runMcpCommand(args: ParsedArgs, io: CliIO = {}): Promise<n
     return 0;
   }
 
+  // 1b. Presets / Recipes
+  if (subcmd === "presets" || subcmd === "recipes") {
+    const presets = listMcpPresets();
+    stdout.write("Tested MCP Recipes & Presets:\n\n");
+    stdout.write(`${"ID".padEnd(12)}${"NAME".padEnd(30)}${"MODE".padEnd(14)}DESCRIPTION\n`);
+    stdout.write(`${"-".repeat(80)}\n`);
+
+    for (const p of presets) {
+      const modeStr = p.readOnly ? "read-only" : "read-write";
+      stdout.write(`${p.id.padEnd(12)}${p.name.padEnd(30)}${modeStr.padEnd(14)}${p.description}\n`);
+    }
+    stdout.write("\nAdd a recipe: rylow mcp add <name> --preset <id>\n");
+    return 0;
+  }
+
   // 2. Add
   if (subcmd === "add") {
-    const name = targetName;
+    const presetFlag = args.flags.preset as string | undefined;
+    let name = targetName;
+
+    if (!name && presetFlag) {
+      name = presetFlag;
+    }
+
     if (!name) {
       stderr.write("Error: Missing server name. Usage: rylow mcp add <name> [flags]\n");
       return 1;
     }
 
-    const stdioCmd = args.flags.stdio as string | undefined;
-    const httpUrl = args.flags.http as string | undefined;
-
-    if (!stdioCmd && !httpUrl) {
-      stderr.write("Error: Must specify either --stdio '<command>' or --http '<url>'\n");
-      return 1;
-    }
-
     let serverConfig: McpServerConfig;
-    if (stdioCmd) {
-      const parts = stdioCmd.trim().split(/\s+/);
-      const command = parts[0] ?? "";
-      const sArgs = parts.slice(1);
-      serverConfig = {
-        type: "stdio",
-        command,
-        args: sArgs,
-        permission: "ask",
-      };
-    } else if (httpUrl) {
-      serverConfig = {
-        type: "http",
-        url: httpUrl,
-        auth: args.flags.oauth
-          ? { type: "oauth" }
-          : args.flags["bearer-env"]
-            ? { type: "bearer", tokenEnv: String(args.flags["bearer-env"]) }
-            : undefined,
-        permission: "ask",
-      };
+
+    if (presetFlag) {
+      const preset = getMcpPreset(presetFlag);
+      if (!preset) {
+        stderr.write(
+          `Error: Unknown MCP preset '${presetFlag}'. Available presets: ${listMcpPresets()
+            .map((p) => p.id)
+            .join(", ")}\n`,
+        );
+        return 1;
+      }
+      serverConfig = { ...preset.config };
     } else {
-      stderr.write("Error: Invalid server configuration\n");
-      return 1;
+      const stdioCmd = args.flags.stdio as string | undefined;
+      const httpUrl = args.flags.http as string | undefined;
+
+      if (!stdioCmd && !httpUrl) {
+        stderr.write(
+          "Error: Must specify either --preset <id>, --stdio '<command>', or --http '<url>'\n",
+        );
+        return 1;
+      }
+
+      if (stdioCmd) {
+        const parts = stdioCmd.trim().split(/\s+/);
+        const command = parts[0] ?? "";
+        const sArgs = parts.slice(1);
+        serverConfig = {
+          type: "stdio",
+          command,
+          args: sArgs,
+          permission: "ask",
+        };
+      } else if (httpUrl) {
+        serverConfig = {
+          type: "http",
+          url: httpUrl,
+          auth: args.flags.oauth
+            ? { type: "oauth" }
+            : args.flags["bearer-env"]
+              ? { type: "bearer", tokenEnv: String(args.flags["bearer-env"]) }
+              : undefined,
+          permission: "ask",
+        };
+      } else {
+        stderr.write("Error: Invalid server configuration\n");
+        return 1;
+      }
     }
 
     servers[name] = serverConfig;
