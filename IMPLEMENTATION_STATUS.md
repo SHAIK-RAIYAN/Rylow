@@ -101,6 +101,7 @@
 | M3-T09 | Mistral, Qwen, Moonshot, Z.ai, Groq, Together, Fireworks, Cerebras defs + fixtures | M | done | None | 8 provider defs, regional baseUrls (Qwen intl/cn, Moonshot coding), Z.ai PAYG, honest User-Agent, contract tests |
 | M3-T10 | Local defs (llamacpp, vLLM, LM Studio) + native Ollama /api/tags discovery | M | done | None | llamacpp/vLLM/LM Studio defs, native Ollama /api/tags discovery, ModelInfo conversion, fixture tests |
 | M3-T11 | Seed catalog with verifiedAt + list-models refresh + overrides + rylow model | M | done | None | Seed catalog (2026-11-15), 4-tier precedence merger, freshness audit (MC-1), offline guard (MC-3), rylow model list/info/set/refresh |
+| M3-T12 | Usage/cost meter + /cost + budgets + budget events | M | done | None | calculateTokenCost (scheduled/tiered/cache/stale), UsageMeter, preflight checks, /cost slash command, budget events |
 
 ---
 
@@ -108,5 +109,5 @@
 - **Milestone 0 (Foundation & Architecture):** 15/15 tasks complete (100%).
 - **Milestone 1 (Vertical Slices & Core CLI):** 24/24 tasks complete (100%).
 - **Milestone 2 (Reliable Harness & Context):** 15/15 tasks complete (100%).
-- **Milestone 3 (Provider Expansion):** 11/15 tasks complete (73%).
-- **All 680 offline tests passing cleanly across 93 test files with zero lint and zero typecheck errors.**
+- **Milestone 3 (Provider Expansion):** 12/15 tasks complete (80%).
+- **All 690 offline tests passing cleanly across 95 test files with zero lint and zero typecheck errors.**

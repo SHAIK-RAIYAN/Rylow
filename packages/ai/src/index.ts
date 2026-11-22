@@ -9,6 +9,7 @@ export * from "./codecs/openai-chat.js";
 export * from "./codecs/openai-responses.js";
 export * from "./convert.js";
 export * from "./error-taxonomy.js";
+export * from "./meter.js";
 export * from "./privacy-gate.js";
 export * from "./providers/index.js";
 export * from "./quirks.js";

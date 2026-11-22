@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { defaultRegistry, type ProviderDef } from "@rylow/ai";
+import { defaultRegistry, type ProviderDef, UsageMeter } from "@rylow/ai";
 import {
   CheckpointManager,
   type MemoryFactKind,
@@ -39,6 +39,7 @@ export async function executeSlashCommand(
         "Commands:",
         "  /help                Show available commands and keybindings",
         "  /model [id]          Show or switch the active LLM model",
+        "  /cost                Show token usage, costs, cache hit rate, and budget status",
         "  /platform, /provider List configured AI providers and endpoints",
         "  /mode [mode]         Show or switch approval mode (plan | ask | auto-edit | auto | yolo)",
         "  /tasks, /todo        Show current task ledger plan, status, and changed files",
@@ -88,6 +89,37 @@ export async function executeSlashCommand(
         return { handled: true, message: `Active model switched to: ${modelArg}` };
       }
       return { handled: true, message: `Current model: ${state.model}` };
+    }
+
+    case "/cost": {
+      const meter = new UsageMeter();
+      if (state.session) {
+        const events = state.session.getEvents();
+        for (const ev of events) {
+          if (ev.type === "usage.recorded" && ev.data) {
+            const d = ev.data as Record<string, unknown>;
+            meter.record({
+              agent: ev.agent ?? "main",
+              role: (d.role as string) ?? "main",
+              modelRef: (d.model as string) ?? state.model,
+              inputTokens: Number(d.inputTokens ?? 0),
+              outputTokens: Number(d.outputTokens ?? 0),
+              cacheReadTokens: Number(d.cachedInputTokens ?? 0),
+              cacheWriteTokens: Number(d.cacheWriteTokens ?? 0),
+              reasoningTokens: Number(d.reasoningTokens ?? 0),
+              costUsd: d.costUsd !== undefined && d.costUsd !== null ? Number(d.costUsd) : null,
+              costSource:
+                (d.costSource as "catalog" | "provider-reported" | "unknown" | "free") ??
+                (d.costUsd !== undefined ? "catalog" : "unknown"),
+              latencyMs: Number(d.latencyMs ?? 0),
+              ttftMs: Number(d.ttftMs ?? 0),
+              estimated: Boolean(d.estimated),
+              timestamp: ev.ts,
+            });
+          }
+        }
+      }
+      return { handled: true, message: meter.formatCostSummary() };
     }
 
     case "/platform":
