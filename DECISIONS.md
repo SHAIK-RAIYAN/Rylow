@@ -284,6 +284,12 @@ ADR-lite log of architectural and technical decisions made during implementation
 - **Decision:** Implemented dedicated provider definitions in `packages/ai/src/providers/` (`mistralProvider`, `qwenProvider`, `moonshotProvider`, `zaiProvider`, `groqProvider`, `togetherProvider`, `fireworksProvider`, `cerebrasProvider`) and registered all 15 core providers in `ProviderRegistry`. Enhanced `openai-chat` stream stop reason determination to default to `tool_use` when tool calls are present. Added 10 unit and contract tests in `packages/ai/test/providers/adapters-m3.test.ts` verifying registry completeness, regional URL constants, honest User-Agent headers, and streaming tool call round-trips.
 - **Consequences:** Expands Rylow's provider ecosystem to 15 registered providers with zero unverified subscriptions or security regressions. All 661 tests pass offline.
 
+## DEC-0054: 2026-11-22 — Local Provider Definitions (llama.cpp, vLLM, LM Studio) & Native Ollama Discovery (M3-T10)
+- **Context:** Local LLM runtimes enable offline, zero-cost, private inference without external network calls (CANONICAL_SPEC §6, PROVIDER_NOTES §llamacpp, PROVIDER_MATRIX §2, TASK_BREAKDOWN M3-T10). Presets for llama.cpp server (port 8080), vLLM (port 8000), and LM Studio (port 1234) must operate with `openai-chat` on localhost with appropriate quirks (`toolCallIdsMissing`, `streamUsage`). Ollama local instances expose a native model discovery endpoint at `GET /api/tags` returning installed models, tags, parameter sizes, and quantization levels, which must be parsed into canonical `ModelInfo` representations without external network dependencies.
+- **Decision:** Implemented `packages/ai/src/providers/llamacpp.ts`, `packages/ai/src/providers/vllm.ts`, and `packages/ai/src/providers/lmstudio.ts`, and registered them in `ProviderRegistry`. Implemented `convertOllamaTagToModelInfo` and `fetchOllamaModels` in `packages/ai/src/providers/ollama.ts`, mapping parameter sizes and quantization into descriptive model names, detecting tool and reasoning capabilities, and setting zero token cost. Added fixture `packages/ai/fixtures/ollama/tags.json` and 8 unit/contract tests in `packages/ai/test/providers/local-discovery.test.ts`.
+- **Consequences:** Enables instantaneous local inference and offline tag discovery across Ollama, llama.cpp, vLLM, and LM Studio. All 669 tests pass offline.
+
+
 
 
 

@@ -1,0 +1,49 @@
+{
+  "models": [
+    {
+      "name": "llama3.2:latest",
+      "model": "llama3.2:latest",
+      "modified_at": "2024-10-25T12:00:00Z",
+      "size": 2019393189,
+      "digest": "a80c4f17acd55265feec403c7a3002208231225752e455a53632fb86db07b1d2",
+      "details": {
+        "parent_model": "",
+        "format": "gguf",
+        "family": "llama",
+        "families": ["llama"],
+        "parameter_size": "3.2B",
+        "quantization_level": "Q4_K_M"
+      }
+    },
+    {
+      "name": "deepseek-r1:7b",
+      "model": "deepseek-r1:7b",
+      "modified_at": "2025-01-20T10:00:00Z",
+      "size": 4683075276,
+      "digest": "0a8c26691023a8872e455a53632fb86db07b1d2a80c4f17acd55265feec403c7",
+      "details": {
+        "parent_model": "",
+        "format": "gguf",
+        "family": "deepseek",
+        "families": ["deepseek"],
+        "parameter_size": "7B",
+        "quantization_level": "Q4_K_M"
+      }
+    },
+    {
+      "name": "qwen2.5-coder:7b",
+      "model": "qwen2.5-coder:7b",
+      "modified_at": "2024-11-15T08:30:00Z",
+      "size": 4683075200,
+      "digest": "b12c4f17acd55265feec403c7a3002208231225752e455a53632fb86db07b1d9",
+      "details": {
+        "parent_model": "",
+        "format": "gguf",
+        "family": "qwen2",
+        "families": ["qwen2"],
+        "parameter_size": "7B",
+        "quantization_level": "Q4_K_M"
+      }
+    }
+  ]
+}
