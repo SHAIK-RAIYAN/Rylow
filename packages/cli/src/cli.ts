@@ -151,6 +151,11 @@ export async function runCli(
     return runUpdateCommand(parsed, io);
   }
 
+  if (parsed.command === "uninstall") {
+    const { runUninstallCommand } = await import("./commands/uninstall.js");
+    return runUninstallCommand(parsed, io);
+  }
+
   if (parsed.flags["internal-background-worker"]) {
     const sessionId =
       typeof parsed.flags["internal-background-worker"] === "string"

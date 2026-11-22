@@ -788,6 +788,20 @@ ADR-lite log of architectural and technical decisions made during implementation
   6. Added automated unit tests in `packages/cli/test/update.test.ts` (5 tests) verifying SemVer comparison, install detection, daily cache expiration, and CLI formatting.
 - **Consequences:** Completes M6-T05. Provides users with non-intrusive update awareness without auto-installing.
 
+## DEC-0092: 2026-11-22 — User Documentation, Troubleshooting Guide, and Data Purge Uninstall (M6-T06)
+- **Context:** M6-T06 requires comprehensive user documentation (`docs/user/`), troubleshooting guides, and `rylow uninstall --purge` cleaning credentials, sessions, and cache prior to package removal.
+- **Decision:**
+  1. Created structured user documentation suite in `docs/user/`:
+     - `INSTALLATION.md`: Global installation, Node >= 22.19 prerequisites, OS compatibility, API key setup, and uninstallation.
+     - `COMMANDS.md`: Complete reference of CLI commands and interactive slash commands (`/review`, `/model`, `/effort`, `/cost`, `/undo`, `/skills`, `/mcp`).
+     - `SETTINGS.md`: Global and project settings schemas, approval modes (`auto-edit`, `ask`, `plan`, `yolo`), and subagent budgets.
+     - `THEMES.md`: Theme tokens (`dark`, `light`, `mono`), color depth downsampling, and ASCII fallback.
+     - `TROUBLESHOOTING.md`: Common diagnostic issues, Windows approval-gated sandbox rationale, headless keychain fallbacks, and session resumption.
+  2. Implemented `runUninstallCommand` in `packages/cli/src/commands/uninstall.ts` supporting `--purge`, `--dry-run`, `--yes`, and `--json`.
+  3. Purges keychain entries and `~/.rylow/credentials.json`, `cache`, and `sessions`, while strictly preserving project-level `.rylow/` directories.
+  4. Added automated unit tests in `packages/cli/test/uninstall.test.ts` (4 tests).
+- **Consequences:** Completes M6-T06. Provides thorough end-user guidance and clean, compliant uninstallation workflows.
+
 
 
 
