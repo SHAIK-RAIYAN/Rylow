@@ -17,7 +17,8 @@
     "test:golden": "vitest run -t golden",
     "check:deps": "node scripts/check-deps.mjs --run",
     "gen:schema": "npm run typecheck && node scripts/gen-schema.mjs",
-    "gen:fixtures": "node scripts/gen-fixtures.mjs"
+    "gen:fixtures": "node scripts/gen-fixtures.mjs",
+    "gen:matrix": "node scripts/gen-provider-matrix.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.8",

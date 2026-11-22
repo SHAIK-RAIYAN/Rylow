@@ -309,6 +309,11 @@ ADR-lite log of architectural and technical decisions made during implementation
 - **Decision:** Implemented `runProviderCommand` subcommands `show`, `test`, `add`, and `remove` in `packages/cli/src/commands/provider.ts` with dependency injection (`options.fetchFn`). Built 5-stage diagnostic pipeline: (1) Cost/paid guard, (2) Authentication resolution via credential manager without secret exposure, (3) Connectivity & model discovery probe, (4) NormalizedRequest streaming TTFT probe, and (5) Tool-calling probe with runtime flag hints. Enforced loopback/private IP restrictions on unencrypted HTTP URLs. Added 11 unit and CLI acceptance tests in `packages/cli/test/provider-cmd.test.ts` verifying all subcommands offline.
 - **Consequences:** Provides complete self-diagnostic and troubleshooting capability for all 18 supported providers and custom endpoints without making paid network calls in CI. All tests run offline with mock fetch.
 
+## DEC-0059: 2026-11-22 — Dynamic Provider Matrix Generator from Seed Catalog (M3-T15)
+- **Context:** `PROVIDER_MATRIX.md` captures comparative capabilities, pricing, free tiers, and login constraints across all 18 providers. Because models and provider capabilities evolve rapidly, maintaining static markdown tables by hand introduces drift. Task M3-T15 requires an automated script to regenerate the provider matrix markdown directly from the seed catalog and provider registry data.
+- **Decision:** Implemented `scripts/gen-provider-matrix.mjs` exporting `generateProviderMatrix` and supporting CLI flags `--write` and `--output`. The generator aggregates models by provider, computes capabilities coverage (tools, streaming, reasoning, vision), and formats Markdown tables across Hosted First-Party, Aggregators, Local Inference, and Catalog Summary sections. Added `npm run gen:matrix` to `package.json` scripts and created automated test suite `packages/ai/test/gen-provider-matrix.test.ts`.
+- **Consequences:** Completes Milestone 3 (15/15 tasks, 100%). Enables single-command regeneration of living provider documentation directly from catalog data. All 708 tests pass offline.
+
 
 
 

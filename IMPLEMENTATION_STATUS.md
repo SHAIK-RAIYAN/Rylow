@@ -104,6 +104,7 @@
 | M3-T12 | Usage/cost meter + /cost + budgets + budget events | M | done | None | calculateTokenCost (scheduled/tiered/cache/stale), UsageMeter, preflight checks, /cost slash command, budget events |
 | M3-T13 | Effort mapping per model + /effort UI | S | done | None | getModelEffortInfo, validateEffortLevel, MC-4 level hiding, native extras (xhigh), /effort slash command, prompt cache warning |
 | M3-T14 | `rylow provider test` (user-run live check, never in CI) | S | done | None | 5-stage diagnostic (auth, connectivity, streaming TTFT, tools, discovery), paid cost guard (--allow-paid), TLS enforcement, show/add/remove |
+| M3-T15 | Regenerate PROVIDER_MATRIX from catalog (script) | S | done | None | Dynamic generator scripts/gen-provider-matrix.mjs, npm run gen:matrix, offline tests |
 
 ---
 
@@ -111,5 +112,5 @@
 - **Milestone 0 (Foundation & Architecture):** 15/15 tasks complete (100%).
 - **Milestone 1 (Vertical Slices & Core CLI):** 24/24 tasks complete (100%).
 - **Milestone 2 (Reliable Harness & Context):** 15/15 tasks complete (100%).
-- **Milestone 3 (Provider Expansion):** 14/15 tasks complete (93%).
-- **All 706 offline tests passing cleanly across 97 test files with zero lint and zero typecheck errors.**
+- **Milestone 3 (Provider Expansion):** 15/15 tasks complete (100%).
+- **All 708 offline tests passing cleanly across 98 test files with zero lint and zero typecheck errors.**
