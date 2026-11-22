@@ -7,6 +7,7 @@ import {
   parseMcpToolName,
 } from "./bridge.js";
 import { HttpMcpConnection } from "./http.js";
+import type { McpOAuthStorage } from "./oauth.js";
 import { StdioMcpConnection } from "./stdio.js";
 import type {
   McpConnection,
@@ -23,6 +24,8 @@ export interface McpManagerOptions {
     server: string,
     requests: unknown[],
   ) => Promise<unknown[] | Record<string, unknown>> | unknown[] | Record<string, unknown>;
+  oauthStorage?: McpOAuthStorage | undefined;
+  onAuthorizeUrl?: ((server: string, url: string) => void) | undefined;
 }
 
 export class McpManager {
@@ -59,11 +62,12 @@ export class McpManager {
       conn = new StdioMcpConnection(name, config);
     } else if (config.type === "http") {
       const inputHandler = this._options.onInputRequired;
-      conn = new HttpMcpConnection(
-        name,
-        config,
-        inputHandler ? { onInputRequired: (reqs) => inputHandler(name, reqs) } : {},
-      );
+      const authUrlHandler = this._options.onAuthorizeUrl;
+      conn = new HttpMcpConnection(name, config, {
+        ...(inputHandler ? { onInputRequired: (reqs) => inputHandler(name, reqs) } : {}),
+        ...(this._options.oauthStorage ? { oauthStorage: this._options.oauthStorage } : {}),
+        ...(authUrlHandler ? { onAuthorizeUrl: (url) => authUrlHandler(name, url) } : {}),
+      });
     } else {
       throw new Error(
         `Unsupported MCP server transport type: ${(config as { type: string }).type}`,

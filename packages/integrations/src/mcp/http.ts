@@ -1,4 +1,13 @@
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import {
+  discoverAuthorizationServerMetadata,
+  discoverProtectedResourceMetadata,
+  InMemoryMcpOAuthStorage,
+  type McpAuthorizationServerMetadata,
+  type McpOAuthStorage,
+  performOAuthFlow,
+  refreshOAuthTokens,
+} from "./oauth.js";
 import type {
   McpCallResult,
   McpConnection,
@@ -14,6 +23,8 @@ export interface HttpMcpConnectionOptions {
         requests: unknown[],
       ) => Promise<unknown[] | Record<string, unknown>> | unknown[] | Record<string, unknown>)
     | undefined;
+  oauthStorage?: McpOAuthStorage | undefined;
+  onAuthorizeUrl?: ((url: string) => void) | undefined;
 }
 
 /**
@@ -30,11 +41,15 @@ export class HttpMcpConnection implements McpConnection {
   private _transport?: StreamableHTTPClientTransport | undefined;
   private _nextRequestId = 1;
   private _options: HttpMcpConnectionOptions;
+  private _oauthStorage: McpOAuthStorage;
+  private _asMetadata?: McpAuthorizationServerMetadata | undefined;
+  private _canonicalResource?: string | undefined;
 
   constructor(name: string, config: McpHttpConfig, options: HttpMcpConnectionOptions = {}) {
     this.name = name;
     this.config = config;
     this._options = options;
+    this._oauthStorage = options.oauthStorage ?? new InMemoryMcpOAuthStorage();
   }
 
   get state(): McpConnectionState {
@@ -43,6 +58,71 @@ export class HttpMcpConnection implements McpConnection {
 
   get revision(): McpProtocolRevision | undefined {
     return this._revision;
+  }
+
+  private async _getAuthHeaders(): Promise<Record<string, string>> {
+    if (this.config.auth?.type === "bearer" && this.config.auth.tokenEnv) {
+      const token = process.env[this.config.auth.tokenEnv];
+      if (token) {
+        return { Authorization: `Bearer ${token}` };
+      }
+    }
+
+    if (this.config.auth?.type === "oauth") {
+      if (!this._asMetadata || !this._canonicalResource) {
+        const prm = await discoverProtectedResourceMetadata(this.config.url);
+        this._canonicalResource = prm.resource;
+        const asUrl = prm.authorizationServers[0];
+        if (!asUrl) {
+          throw new Error(
+            `No authorization servers found in Protected Resource Metadata for '${this.config.url}'`,
+          );
+        }
+        this._asMetadata = await discoverAuthorizationServerMetadata(asUrl);
+      }
+
+      const existing = await this._oauthStorage.getTokens(
+        this._asMetadata.issuer,
+        this._canonicalResource,
+      );
+
+      if (existing) {
+        const isExpired =
+          existing.expiresAt && new Date(existing.expiresAt).getTime() <= Date.now() + 30000;
+        if (isExpired && existing.refreshToken) {
+          try {
+            const refreshed = await refreshOAuthTokens({
+              asMetadata: this._asMetadata,
+              canonicalResource: this._canonicalResource,
+              refreshToken: existing.refreshToken,
+              clientId: this.config.auth.clientId,
+              clientSecret: this.config.auth.clientSecret,
+              storage: this._oauthStorage,
+            });
+            return { Authorization: `Bearer ${refreshed.accessToken}` };
+          } catch {
+            // Refresh failed, proceed to re-auth
+          }
+        } else if (!isExpired) {
+          return { Authorization: `Bearer ${existing.accessToken}` };
+        }
+      }
+
+      const tokens = await performOAuthFlow({
+        serverUrl: this.config.url,
+        asMetadata: this._asMetadata,
+        canonicalResource: this._canonicalResource,
+        clientId: this.config.auth.clientId,
+        clientSecret: this.config.auth.clientSecret,
+        scope: this.config.auth.scope,
+        storage: this._oauthStorage,
+        onAuthorizeUrl: this._options.onAuthorizeUrl,
+      });
+
+      return { Authorization: `Bearer ${tokens.accessToken}` };
+    }
+
+    return {};
   }
 
   /**
@@ -62,17 +142,12 @@ export class HttpMcpConnection implements McpConnection {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), Math.min(timeoutMs, 5000));
 
+      const authHeaders = await this._getAuthHeaders();
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
         "MCP-Protocol-Version": "2026-07-28",
+        ...authHeaders,
       };
-
-      if (this.config.auth?.type === "bearer" && this.config.auth.tokenEnv) {
-        const token = process.env[this.config.auth.tokenEnv];
-        if (token) {
-          headers.Authorization = `Bearer ${token}`;
-        }
-      }
 
       const res = await fetch(targetUrl.href, {
         method: "POST",
@@ -108,13 +183,8 @@ export class HttpMcpConnection implements McpConnection {
 
     // 2. Fall back to 2025-11-25 handshake via SDK Client and StreamableHTTPClientTransport
     try {
-      const headers: Record<string, string> = {};
-      if (this.config.auth?.type === "bearer" && this.config.auth.tokenEnv) {
-        const token = process.env[this.config.auth.tokenEnv];
-        if (token) {
-          headers.Authorization = `Bearer ${token}`;
-        }
-      }
+      const authHeaders = await this._getAuthHeaders();
+      const headers: Record<string, string> = { ...authHeaders };
 
       this._transport = new StreamableHTTPClientTransport(targetUrl, {
         requestInit: {
@@ -158,14 +228,12 @@ export class HttpMcpConnection implements McpConnection {
 
     // 2026-07-28 stateless listTools
     if (this._revision === "2026-07-28") {
+      const authHeaders = await this._getAuthHeaders();
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
         "MCP-Protocol-Version": "2026-07-28",
+        ...authHeaders,
       };
-      if (this.config.auth?.type === "bearer" && this.config.auth.tokenEnv) {
-        const token = process.env[this.config.auth.tokenEnv];
-        if (token) headers.Authorization = `Bearer ${token}`;
-      }
 
       const res = await fetch(this.config.url, {
         method: "POST",
@@ -302,14 +370,12 @@ export class HttpMcpConnection implements McpConnection {
       name.startsWith("list_") ||
       name.startsWith("search_");
 
+    const authHeaders = await this._getAuthHeaders();
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       "MCP-Protocol-Version": "2026-07-28",
+      ...authHeaders,
     };
-    if (this.config.auth?.type === "bearer" && this.config.auth.tokenEnv) {
-      const token = process.env[this.config.auth.tokenEnv];
-      if (token) headers.Authorization = `Bearer ${token}`;
-    }
 
     let currentPayload: Record<string, unknown> = {
       jsonrpc: "2.0",

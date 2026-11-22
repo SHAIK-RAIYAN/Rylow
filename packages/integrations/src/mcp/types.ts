@@ -35,6 +35,9 @@ export interface McpHttpConfig {
     | {
         type: "oauth" | "bearer";
         tokenEnv?: string | undefined;
+        clientId?: string | undefined;
+        clientSecret?: string | undefined;
+        scope?: string | undefined;
       }
     | undefined;
   timeoutMs?: number | undefined;

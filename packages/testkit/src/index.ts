@@ -6,3 +6,4 @@ export * from "./ids.js";
 export * from "./mcp-fake.js";
 export * from "./mock-provider/index.js";
 export * from "./mock-summarizer.js";
+export * from "./oauth-fake.js";

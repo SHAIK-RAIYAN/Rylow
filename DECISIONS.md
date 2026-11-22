@@ -428,6 +428,22 @@ ADR-lite log of architectural and technical decisions made during implementation
   4. Created test suite `packages/integrations/test/mcp-http.test.ts` (10 tests) verifying dual-revision negotiation, MRTR loops, stream break behavior, untrusted wrapping via `McpManager`, and Bearer authentication.
 - **Consequences:** Completes M4-T10. All 817 tests pass offline across 114 test files. Zero paid APIs used.
 
+## DEC-0071: 2026-11-22 — MCP OAuth Implementation (M4-T11)
+- **Context:** `rylow-blueprint/integrations/MCP.md` §1, §3, §7, §11 and `TASK_BREAKDOWN.md` M4-T11 require OAuth 2.0 PKCE client implementation for remote Streamable HTTP MCP servers with Protected Resource Metadata discovery, RFC 8707 audience binding, RFC 9207 callback issuer validation, and issuer-keyed token storage.
+- **Decision:**
+  1. Implemented OAuth discovery and protocol execution in `packages/integrations/src/mcp/oauth.ts`:
+     - **RFC 9728 Discovery:** `discoverProtectedResourceMetadata` extracts `resource_metadata` URI from `WWW-Authenticate` header or queries standard well-known URIs (`<server>/.well-known/oauth-protected-resource` and origin-level).
+     - **RFC 8414 & OIDC Discovery:** `discoverAuthorizationServerMetadata` probes AS endpoints and verifies that `code_challenge_methods_supported` includes `"S256"`.
+     - **Mandatory Security Invariant:** In accordance with MCP security specifications, authorization is strictly refused (`InsecureAuthorizationServerError`) if `code_challenge_methods_supported` is absent or does not include `"S256"`.
+     - **PKCE S256 & Ephemeral Loopback:** `performOAuthFlow` generates cryptographically random 32-byte base64url `code_verifier`, SHA-256 `code_challenge`, and 16-byte `state`. Spawns an ephemeral single-callback loopback HTTP server on `127.0.0.1:<random-port>/callback`.
+     - **RFC 8707 & RFC 9207 Validation:** Sends canonical server URI via `resource` parameter on authorization and token requests. Validates callback `iss` parameter matches AS `issuer` (throwing `IssuerMismatchError` on mismatch).
+     - **Token Storage Keying:** Persists tokens keyed by `mcp:<issuer>:<canonicalResourceUrl>` per MCP.md §7.
+     - **Token Refresh & Revocation:** `refreshOAuthTokens` performs refresh grant; `logoutMcpOAuth` revokes active tokens at AS `revocation_endpoint` and clears storage.
+  2. Integrated OAuth into `HttpMcpConnection` (`packages/integrations/src/mcp/http.ts`) and `McpManager` (`packages/integrations/src/mcp/manager.ts`).
+  3. Created in-process mock OAuth AS and PRM server fixture `createFakeOAuthServer` in `@rylow/testkit/src/oauth-fake.ts`.
+  4. Added test suite `packages/integrations/test/mcp-oauth.test.ts` (9 tests) verifying PRM discovery, AS discovery, S256 refusal, PKCE loopback flow, RFC 9207 `iss` validation, token refresh, token revocation on logout, and transparent `HttpMcpConnection` bearer injection.
+- **Consequences:** Completes M4-T11. All 826 tests pass offline across 115 test files with zero lint or typecheck errors. Zero paid APIs used.
+
 
 
 
