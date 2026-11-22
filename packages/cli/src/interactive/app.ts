@@ -35,6 +35,7 @@ import {
   selectorComponent,
 } from "@rylow/tui";
 import { executeSlashCommand } from "./commands.js";
+import { formatActionableError } from "./errors.js";
 import { runOnboardingWizard, shouldRunOnboarding } from "./onboarding.js";
 import { buildFrame, reduceEvent } from "./reducer.js";
 import { createDefaultToolRegistry } from "./tools.js";
@@ -127,8 +128,10 @@ export class InteractiveApp {
       status: {
         model: initialModel,
         mode: initialMode,
-        contextPercent: 0,
-        costUsd: 0,
+        contextPercent: undefined,
+        costUsd: undefined,
+        isFree: initialModel.startsWith("ollama/"),
+        effort: undefined,
         gitBranch: undefined,
       },
       costUsd: 0,
@@ -399,8 +402,9 @@ export class InteractiveApp {
     if (this.state.isRunning && this.activeAbortController) {
       // First Ctrl+C during turn: abort current turn
       this.activeAbortController.abort();
+      this.state.lifecycleStatus = undefined;
       this.state.committedLines.push([
-        { text: "[Interrupted by user]", style: "status.segment.ctx.warn" },
+        { text: "⊘ [Interrupted by user]", style: "status.segment.ctx.warn" },
       ]);
       this.render();
       return;
@@ -501,11 +505,12 @@ export class InteractiveApp {
 
   async runTurn(prompt: string): Promise<void> {
     this.state.isRunning = true;
+    this.state.lifecycleStatus = "Thinking...";
     this.activeAbortController = new AbortController();
     this.render();
 
     try {
-      await runAgent(
+      const outcome = await runAgent(
         {
           prompt,
           projectRoot: this.workspaceRoot,
@@ -534,14 +539,41 @@ export class InteractiveApp {
           checkpointManager: this.checkpointManager,
         },
       );
+
+      if (outcome?.status === "cancelled") {
+        this.state.committedLines.push([
+          { text: "⊘ Turn cancelled by user", style: "tool.cancelled" },
+        ]);
+      } else if (outcome?.status === "blocked_checks") {
+        const errorLines = formatActionableError(
+          new Error(outcome.finalAnswer || "Verification checks failed"),
+          {
+            model: this.state.model,
+            workspaceRoot: this.workspaceRoot,
+            mode: this.state.mode,
+          },
+        );
+        this.state.committedLines.push(...errorLines);
+      }
     } catch (err) {
-      const errMsg = (err as Error).message || String(err);
-      this.state.committedLines.push([{ text: `[fatal] ${errMsg}`, style: "error" }]);
+      if (this.activeAbortController?.signal.aborted) {
+        this.state.committedLines.push([
+          { text: "⊘ Turn cancelled by user", style: "tool.cancelled" },
+        ]);
+      } else {
+        const errorLines = formatActionableError(err, {
+          model: this.state.model,
+          workspaceRoot: this.workspaceRoot,
+          mode: this.state.mode,
+        });
+        this.state.committedLines.push(...errorLines);
+      }
       if (process.env.DEBUG || process.env.RYLOW_DEBUG) {
         console.error("[Rylow Fatal Error]:", err);
       }
     } finally {
       this.state.isRunning = false;
+      this.state.lifecycleStatus = undefined;
       this.activeAbortController = null;
       this.render();
     }

@@ -14,6 +14,7 @@ export type ToolCardState =
 export interface ToolCardProps {
   name: string;
   state: ToolCardState;
+  actionDescription?: string | undefined;
   args?: string | Record<string, unknown> | undefined;
   durationMs?: number | undefined;
   risk?: "R0" | "R1" | "R2" | "R3" | undefined;
@@ -55,13 +56,15 @@ export const toolCardComponent: Component<ToolCardProps> = {
     }
 
     // 1. Header line
-    const headerLine: Line = [
-      { text: `  ${glyph} `, style: meta.token },
-      { text: props.name, style: "tool.name" },
-    ];
+    const headerLine: Line = [{ text: `  ${glyph} `, style: meta.token }];
 
-    if (argsSummary) {
-      headerLine.push({ text: `  ${argsSummary}`, style: "tool.args" });
+    if (props.actionDescription) {
+      headerLine.push({ text: props.actionDescription, style: "tool.name" });
+    } else {
+      headerLine.push({ text: props.name, style: "tool.name" });
+      if (argsSummary) {
+        headerLine.push({ text: `  ${argsSummary}`, style: "tool.args" });
+      }
     }
 
     if (props.state === "queued") {

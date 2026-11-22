@@ -15,15 +15,19 @@ import {
   toolCardComponent,
   userMessageComponent,
 } from "@rylow/tui";
+import { formatActionableError } from "./errors.js";
+import { getToolActionDescription, getToolResultSummary } from "./tool-feedback.js";
 import type { ActiveToolCard, InteractiveState } from "./types.js";
 
 function toToolCardProps(card: ActiveToolCard): ToolCardProps {
   return {
     name: card.name,
+    actionDescription: card.actionDescription ?? getToolActionDescription(card.name, card.args),
     state: card.status,
     args: card.args,
     risk: card.risk,
     durationMs: card.durationMs,
+    summary: card.summary,
     error: card.error,
     outputPreview: card.outputPreview ? [card.outputPreview] : undefined,
   };
@@ -40,11 +44,13 @@ export function reduceEvent(
   switch (event.type) {
     case "turn.started": {
       state.isRunning = true;
+      state.lifecycleStatus = "Thinking...";
       break;
     }
 
     case "turn.completed": {
       state.isRunning = false;
+      state.lifecycleStatus = undefined;
       break;
     }
 
@@ -57,6 +63,7 @@ export function reduceEvent(
 
     case "assistant.delta": {
       state.currentAssistantStreaming += event.data.textDelta;
+      state.lifecycleStatus = undefined;
       break;
     }
 
@@ -72,6 +79,7 @@ export function reduceEvent(
         state.committedLines.push(...lines);
       }
       state.currentAssistantStreaming = "";
+      state.lifecycleStatus = undefined;
       break;
     }
 
@@ -79,11 +87,16 @@ export function reduceEvent(
       const card: ActiveToolCard = {
         callId: event.data.callId,
         name: event.data.name,
+        actionDescription: getToolActionDescription(
+          event.data.name,
+          (event.data.args as Record<string, unknown>) ?? {},
+        ),
         args: (event.data.args as Record<string, unknown>) ?? {},
         risk: event.data.risk,
         status: "queued",
       };
       state.activeToolCards.set(event.data.callId, card);
+      state.lifecycleStatus = undefined;
       break;
     }
 
@@ -93,6 +106,7 @@ export function reduceEvent(
         card.status = "running";
         card.startTime = Date.now();
       }
+      state.lifecycleStatus = undefined;
       break;
     }
 
@@ -109,6 +123,9 @@ export function reduceEvent(
       if (card) {
         card.status = "succeeded";
         card.durationMs = card.startTime ? Date.now() - card.startTime : undefined;
+        card.summary = getToolResultSummary(card.name, {
+          content: event.data.content,
+        });
         const lines = toolCardComponent.render(toToolCardProps(card), renderCtx);
         state.committedLines.push(...lines);
         state.activeToolCards.delete(event.data.callId);
@@ -139,13 +156,28 @@ export function reduceEvent(
       break;
     }
 
+    case "provider.fallback": {
+      state.committedLines.push([
+        {
+          text: `  ↻ Provider fallback: ${event.data.fromProvider} → ${event.data.toProvider} (${event.data.reason || "retrying with backoff"})`,
+          style: "status.segment.ctx.warn",
+        },
+      ]);
+      state.lifecycleStatus = `Switching to ${event.data.toModel}...`;
+      break;
+    }
+
     case "usage.recorded": {
       if (event.data.costUsd !== undefined) {
         state.costUsd += event.data.costUsd;
         state.status.costUsd = state.costUsd;
+        state.status.isFree =
+          event.data.costUsd === 0 &&
+          (state.model.startsWith("ollama/") || state.model.includes("free"));
       }
       if (event.data.inputTokens !== undefined || event.data.outputTokens !== undefined) {
         state.totalTokens += (event.data.inputTokens ?? 0) + (event.data.outputTokens ?? 0);
+        state.status.contextPercent = Math.min(100, Math.round((state.totalTokens / 128000) * 100));
       }
       break;
     }
@@ -153,6 +185,7 @@ export function reduceEvent(
     case "model.switched": {
       state.model = event.data.newModel;
       state.status.model = event.data.newModel;
+      state.status.isFree = event.data.newModel.startsWith("ollama/");
       break;
     }
 
@@ -167,9 +200,12 @@ export function reduceEvent(
     }
 
     case "error.raised": {
-      state.committedLines.push([
-        { text: `[error] ${event.data.error.userMessage}`, style: "error" },
-      ]);
+      const errorLines = formatActionableError(event.data.error, {
+        model: state.model,
+        workspaceRoot: state.workspaceRoot,
+        mode: state.mode,
+      });
+      state.committedLines.push(...errorLines);
       break;
     }
   }
@@ -182,12 +218,22 @@ export function buildFrame(state: InteractiveState, renderCtx: RenderCtx): Frame
   const live: Line[] = [];
   let frameCursor: { row: number; col: number } | null = null;
 
-  // 1. Any active (queued or running) tool cards
+  // 1. Lifecycle status indicator if running and waiting for model
+  if (
+    state.isRunning &&
+    state.lifecycleStatus &&
+    state.activeToolCards.size === 0 &&
+    !state.currentAssistantStreaming
+  ) {
+    live.push([{ text: `  ◐ ${state.lifecycleStatus}`, style: "status.segment.ctx.ok" }]);
+  }
+
+  // 2. Any active (queued or running) tool cards
   for (const card of state.activeToolCards.values()) {
     live.push(...toolCardComponent.render(toToolCardProps(card), renderCtx));
   }
 
-  // 2. Live streaming assistant delta preview
+  // 3. Live streaming assistant delta preview
   if (state.currentAssistantStreaming) {
     live.push(
       ...assistantMessageComponent.render(
@@ -197,7 +243,7 @@ export function buildFrame(state: InteractiveState, renderCtx: RenderCtx): Frame
     );
   }
 
-  // 3. Approval card if currently prompting user
+  // 4. Approval card if currently prompting user
   if (state.approvalPrompt) {
     live.push(
       ...approvalCardComponent.render(
@@ -218,11 +264,11 @@ export function buildFrame(state: InteractiveState, renderCtx: RenderCtx): Frame
     } else if (state.selector) {
       live.push(...selectorComponent.render(state.selector, renderCtx));
     } else {
-      // 3c. Autocomplete suggestions popup above composer
+      // 4c. Autocomplete suggestions popup above composer
       if (state.autocomplete && state.autocomplete.items.length > 0) {
         live.push(...autocompleteComponent.render(state.autocomplete, renderCtx));
       }
-      // 4. Composer prompt when awaiting user input
+      // 5. Composer prompt when awaiting user input
       const composerStartRow = live.length;
       live.push(...composerComponent.render(state.composer, renderCtx));
       const pos = getComposerCursorPosition(state.composer, renderCtx);
@@ -232,7 +278,10 @@ export function buildFrame(state: InteractiveState, renderCtx: RenderCtx): Frame
     }
   }
 
-  // 5. Status line at bottom of live region
+  // 6. Visual separator line between composer/content and status line
+  live.push([{ text: "", style: "text" }]);
+
+  // 7. Status line at bottom of live region
   live.push(...statusLineComponent.render(state.status, renderCtx));
 
   return {

@@ -8,6 +8,7 @@ export interface StatusLineProps {
   effort?: string | undefined;
   contextPercent?: number | undefined;
   costUsd?: number | undefined;
+  isFree?: boolean | undefined;
   gitBranch?: string | undefined;
   subagents?: number | undefined;
 }
@@ -52,12 +53,20 @@ export const statusLineComponent: Component<StatusLineProps> = {
     }
 
     // 4. Cost segment (shown if width >= 45)
-    if (width >= 45 && props.costUsd !== undefined) {
-      spans.push({ text: sep, style: "status.text" });
-      spans.push({
-        text: `$${props.costUsd.toFixed(2)}`,
-        style: "status.segment.cost",
-      });
+    // Do not display misleading zero values when information is unavailable.
+    if (width >= 45) {
+      if (props.isFree) {
+        spans.push({ text: sep, style: "status.text" });
+        spans.push({ text: "free", style: "status.segment.ctx.ok" });
+      } else if (props.costUsd !== undefined && props.costUsd > 0) {
+        spans.push({ text: sep, style: "status.text" });
+        const costStr =
+          props.costUsd < 0.01 ? `$${props.costUsd.toFixed(4)}` : `$${props.costUsd.toFixed(2)}`;
+        spans.push({
+          text: costStr,
+          style: "status.segment.cost",
+        });
+      }
     }
 
     // 5. Git branch (shown if width >= 80)

@@ -69,7 +69,7 @@ export const DEFAULT_SLASH_COMMANDS: AutocompleteItem[] = [
   {
     command: "/mcp",
     args: "[subcmd]",
-    description: "Inspect and manage Model Context Protocol servers",
+    description: "Inspect and manage MCP tool servers",
   },
   { command: "/context", description: "Show token budget and context allocation" },
   { command: "/compact", args: "[focus]", description: "Trigger context history compaction (T1)" },

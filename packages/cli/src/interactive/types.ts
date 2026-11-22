@@ -44,11 +44,13 @@ export interface InteractiveAppOptions {
 export interface ActiveToolCard {
   callId: string;
   name: string;
+  actionDescription?: string | undefined;
   args: Record<string, unknown>;
   risk: RiskLevel;
   status: "queued" | "running" | "awaiting-approval" | "succeeded" | "failed" | "cancelled";
   outputPreview?: string | undefined;
   durationMs?: number | undefined;
+  summary?: string | undefined;
   error?: string | undefined;
   startTime?: number | undefined;
 }
@@ -78,6 +80,7 @@ export interface InteractiveState {
   composer: ComposerState;
   approvalPrompt: PendingApproval | null;
   status: StatusLineProps;
+  lifecycleStatus?: string | undefined;
   costUsd: number;
   totalTokens: number;
   theme?: string | undefined;
