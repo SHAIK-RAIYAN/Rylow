@@ -215,6 +215,76 @@ export const settingsSchema = z.object({
       fetchTimeoutMs: 20000,
     }),
 
+  // LSP Settings
+  lsp: z
+    .object({
+      enabled: z.boolean().default(true),
+      servers: z
+        .record(
+          z.string(),
+          z.object({
+            command: z.array(z.string()),
+            extensions: z.array(z.string()),
+            rootMarkers: z.array(z.string()),
+          }),
+        )
+        .default({
+          typescript: {
+            command: ["typescript-language-server", "--stdio"],
+            extensions: [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"],
+            rootMarkers: ["tsconfig.json", "package.json"],
+          },
+          python: {
+            command: ["pyright-langserver", "--stdio"],
+            extensions: [".py"],
+            rootMarkers: ["pyproject.toml", "setup.py"],
+          },
+          go: {
+            command: ["gopls"],
+            extensions: [".go"],
+            rootMarkers: ["go.mod"],
+          },
+          rust: {
+            command: ["rust-analyzer"],
+            extensions: [".rs"],
+            rootMarkers: ["Cargo.toml"],
+          },
+        }),
+      diagnosticsAfterEdit: z.boolean().default(true),
+      diagnosticsWaitMs: z.number().int().positive().default(1500),
+      maxDiagnosticsPerFile: z.number().int().positive().default(20),
+      idleShutdownMs: z.number().int().positive().default(600000),
+    })
+    .default({
+      enabled: true,
+      servers: {
+        typescript: {
+          command: ["typescript-language-server", "--stdio"],
+          extensions: [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"],
+          rootMarkers: ["tsconfig.json", "package.json"],
+        },
+        python: {
+          command: ["pyright-langserver", "--stdio"],
+          extensions: [".py"],
+          rootMarkers: ["pyproject.toml", "setup.py"],
+        },
+        go: {
+          command: ["gopls"],
+          extensions: [".go"],
+          rootMarkers: ["go.mod"],
+        },
+        rust: {
+          command: ["rust-analyzer"],
+          extensions: [".rs"],
+          rootMarkers: ["Cargo.toml"],
+        },
+      },
+      diagnosticsAfterEdit: true,
+      diagnosticsWaitMs: 1500,
+      maxDiagnosticsPerFile: 20,
+      idleShutdownMs: 600000,
+    }),
+
   telemetry: z
     .object({
       enabled: z.literal(false).default(false),

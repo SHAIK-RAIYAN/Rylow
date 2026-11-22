@@ -615,6 +615,24 @@ ADR-lite log of architectural and technical decisions made during implementation
   4. Added comprehensive ACP conformance tests in `packages/integrations/test/acp.test.ts` (8 tests covering initialize, authenticate, new session, mode set, streaming prompts, approval delegation, cancel, session load replay, and JSON-RPC error handling).
 - **Consequences:** Completes M5-T05. Enables seamless, robust editor integration with ACP v1-compatible IDEs like Zed.
 
+## DEC-0080: 2026-11-22 — LSP Client, Header-Framed Stream Protocol, Diagnostics-After-Edit & Symbol Navigation (M5-T06)
+- **Context:**
+  1. Developers and agents need ground-truth language intelligence (diagnostics, definitions, references, document & workspace symbols) without hallucinated types or blind guesses.
+  2. Protocol boundaries: Rylow acts as an **LSP client** speaking the standard Language Server Protocol over header-framed JSON-RPC streams (`Content-Length: <n>\r\n\r\n`).
+  3. Ground-truth feedback after edits: after an R1 file edit (`edit_file`, `write_file`, `apply_patch`), if `lsp.diagnosticsAfterEdit` is enabled, the agent waits up to `diagnosticsWaitMs` (default 1500 ms) for `textDocument/publishDiagnostics` on changed files and appends a compact diagnostic summary block (`diagnostics (<server>): <file>:<line>:<col> <severity> <code> <message>`), sorted errors first and capped at `maxDiagnosticsPerFile` (default 20).
+  4. Non-intrusive server lifecycle: servers are never auto-installed in M5; conventional servers on PATH (e.g. `typescript-language-server`, `pyright-langserver`, `gopls`, `rust-analyzer`) are lazily initialized when a matching file is touched and shut down after `idleShutdownMs`. If no servers are found, tools are gracefully omitted with zero errors.
+- **Decision:**
+  1. Updated `settingsSchema` in `packages/protocol/src/settings.ts` with `lsp` settings (`enabled`, `servers`, `diagnosticsAfterEdit`, `diagnosticsWaitMs`, `maxDiagnosticsPerFile`, `idleShutdownMs`).
+  2. Implemented `LspFramer` in `packages/integrations/src/lsp/framing.ts` for standard LSP `Content-Length: ...\r\n\r\n` message framing and buffering.
+  3. Implemented `LspClient` in `packages/integrations/src/lsp/client.ts` supporting `initialize`, `didOpen`, `didChange`, `didClose`, `publishDiagnostics` listening, `waitForDiagnostics`, `documentSymbol`, `definition`, `references`, `workspaceSymbol`, and graceful shutdown (`shutdown`/`exit`).
+  4. Implemented `LspManager` in `packages/integrations/src/lsp/manager.ts`:
+     - Extension-to-server mapping and lazy client pooling.
+     - `formatDiagnosticsAfterEdit`: sorts errors before warnings and produces compact diagnostic feedback.
+     - Canonical tool contracts (R0, concurrencySafe: true): `lsp_symbols`, `lsp_definition`, `lsp_references`, `lsp_workspace_symbols`.
+  5. Added comprehensive offline tests in `packages/integrations/test/lsp.test.ts` (5 tests covering framing split-chunk decoding, document lifecycle, diagnostic publishing/waiting, compact formatting, and tool contracts).
+- **Consequences:** Completes M5-T06. Provides fast, offline-capable language intelligence and immediate diagnostic self-correction after edits.
+
+
 
 
 
