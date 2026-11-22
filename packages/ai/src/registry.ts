@@ -1,6 +1,11 @@
 import { type CredentialManager, defaultCredentialManager } from "./auth/credentials.js";
 import type { ProviderDef } from "./providers/index.js";
-import { ollamaProvider, openaiProvider, openrouterProvider } from "./providers/index.js";
+import {
+  anthropicProvider,
+  ollamaProvider,
+  openaiProvider,
+  openrouterProvider,
+} from "./providers/index.js";
 
 export interface ResolvedProvider {
   def: ProviderDef;
@@ -20,6 +25,7 @@ export class ProviderRegistry {
     this.credentialManager = options?.credentialManager ?? defaultCredentialManager;
     this.register(ollamaProvider);
     this.register(openaiProvider);
+    this.register(anthropicProvider);
     this.register(openrouterProvider);
   }
 

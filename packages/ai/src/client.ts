@@ -1,5 +1,10 @@
 import process from "node:process";
 import {
+  buildAnthropicRequest,
+  parseAnthropicError,
+  parseAnthropicStream,
+} from "./codecs/anthropic-messages.js";
+import {
   buildOpenAIChatRequest,
   parseOpenAIChatError,
   parseOpenAIChatStream,
@@ -146,6 +151,50 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
         }
 
         yield* parseOpenAIChatStream(res.body as unknown as AsyncIterable<Uint8Array | string>, {
+          model: req.model.id,
+          quirks,
+        });
+        return;
+      }
+
+      // Case 3: anthropic-messages
+      if (def.family === "anthropic-messages") {
+        const messagesUrl = `${def.baseUrl.replace(/\/+$/, "")}/messages`;
+        const payload = buildAnthropicRequest(req, quirks);
+
+        const anthropicHeaders: Record<string, string> = {
+          ...baseHeaders,
+          "anthropic-version": "2023-06-01",
+        };
+
+        const hasPromptCaching =
+          payload.system?.some((s) => s.cache_control) ||
+          payload.tools?.some((t) => t.cache_control) ||
+          payload.messages.some(
+            (m) => Array.isArray(m.content) && m.content.some((b) => "cache_control" in b),
+          );
+
+        if (hasPromptCaching) {
+          anthropicHeaders["anthropic-beta"] = "prompt-caching-2024-07-31";
+        }
+
+        const res = await fetchFn(messagesUrl, {
+          method: "POST",
+          headers: anthropicHeaders,
+          body: JSON.stringify(payload),
+          ...(signal ? { signal } : {}),
+        });
+
+        if (!res.ok) {
+          const bodyText = await res.text();
+          throw parseAnthropicError(res, bodyText);
+        }
+
+        if (!res.body) {
+          throw new Error("Anthropic Messages API returned empty response body");
+        }
+
+        yield* parseAnthropicStream(res.body as unknown as AsyncIterable<Uint8Array | string>, {
           model: req.model.id,
           quirks,
         });

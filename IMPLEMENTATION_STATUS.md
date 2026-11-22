@@ -93,6 +93,7 @@
 | M3-T01 | openai-responses codec (+ encrypted reasoning replay, same model only) | L | done | None | Stateless store: false, include: ["reasoning.encrypted_content"], same-model reasoning replay, xAI F3 quirks |
 | M3-T02 | OpenAI provider on Responses; chat fallback | S | done | M3-T01 | Default Responses family, automated 404 Chat Completions fallback, createHttpModelClient |
 | M3-T03 | anthropic-messages codec (thinking blocks + signatures, cache_control markers) | L | done | None | Strict alternating turn coalescing, ephemeral prompt caching (up to 4 boundaries), thinking + signature preservation, F5 caps negotiation |
+| M3-T04 | Anthropic provider (api-key only; reject oauth/subscription per AUTH_AND_CREDENTIALS §1) | S | done | M3-T03 | API-key authenticated via x-api-key, anthropic-version 2023-06-01, anthropic-beta prompt-caching-2024-07-31, 0 oauth paths |
 
 ---
 
@@ -100,5 +101,5 @@
 - **Milestone 0 (Foundation & Architecture):** 15/15 tasks complete (100%).
 - **Milestone 1 (Vertical Slices & Core CLI):** 24/24 tasks complete (100%).
 - **Milestone 2 (Reliable Harness & Context):** 15/15 tasks complete (100%).
-- **Milestone 3 (Provider Expansion):** 3/15 tasks complete (20%).
-- **All 612 offline tests passing cleanly across 84 test files with zero lint and zero typecheck errors.**
+- **Milestone 3 (Provider Expansion):** 4/15 tasks complete (27%).
+- **All 615 offline tests passing cleanly across 85 test files with zero lint and zero typecheck errors.**
