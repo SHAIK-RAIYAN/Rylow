@@ -8,5 +8,6 @@ export * from "./ids.js";
 export * from "./ledger.js";
 export * from "./messages.js";
 export * from "./settings.js";
+export * from "./subagent.js";
 export * from "./summary.js";
 export * from "./tools.js";

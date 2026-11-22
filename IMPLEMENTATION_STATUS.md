@@ -107,6 +107,12 @@
 | M3-T15 | Regenerate PROVIDER_MATRIX from catalog (script) | S | done | None | Dynamic generator scripts/gen-provider-matrix.mjs, npm run gen:matrix, offline tests |
 | M3-T16 | `rylow completion <bash\|zsh\|fish\|powershell>` + hidden `__complete` | S | done | None | Shell completion scripts, COMMAND_REGISTRY, <100ms dynamic completions via __complete |
 
+## Milestone 4 — Subagents, skills, MCP
+
+| Task ID | Name | Size | Status | Depends | Notes |
+|---|---|---|---|---|---|
+| M4-T01 | Orchestrator: delegate/agent_wait/agent_cancel, budgets, concurrency 3, depth 1 | L | done | None | Orchestrator engine, DAG cycle detection, maxConcurrent: 3, maxDepth: 1, maxPerTask: 6, maxPerSession: 30, delegate/agent_wait/agent_cancel tools |
+
 ---
 
 ## Milestone Summary
@@ -114,4 +120,5 @@
 - **Milestone 1 (Vertical Slices & Core CLI):** 24/24 tasks complete (100%).
 - **Milestone 2 (Reliable Harness & Context):** 15/15 tasks complete (100%).
 - **Milestone 3 (Provider Expansion):** 16/16 tasks complete (100%).
-- **All 717 offline tests passing cleanly across 99 test files with zero lint and zero typecheck errors.**
+- **Milestone 4 (Subagents, Skills, MCP):** 1/14 tasks complete (7%).
+- **All 732 offline tests passing cleanly across 100 test files with zero lint and zero typecheck errors.**
