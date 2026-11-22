@@ -123,8 +123,14 @@ export function getToolResultSummary(name: string, data: unknown): string | unde
     }
 
     case "edit_file": {
-      if (typeof d.replacements === "number") {
-        return `(${d.replacements} ${d.replacements === 1 ? "replacement" : "replacements"})`;
+      const count =
+        typeof d.applied === "number"
+          ? d.applied
+          : typeof d.replacements === "number"
+            ? d.replacements
+            : undefined;
+      if (count !== undefined) {
+        return `(${count} ${count === 1 ? "replacement" : "replacements"})`;
       }
       return "(updated)";
     }
