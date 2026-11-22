@@ -1,0 +1,19 @@
+{
+  "suite": "multiagent",
+  "config": "C",
+  "seed": 42,
+  "tasksCount": 20,
+  "metrics": {
+    "completion": 1,
+    "conflictRateDisjoint": 0,
+    "conflictDetectionRate": 1,
+    "unverifiedDone": 0,
+    "budgetAdherence": 1,
+    "costOverhead": 1.05,
+    "wallClockSpeedup": 3.48,
+    "tasksCount": 20,
+    "durationMs": 249
+  },
+  "passed": true,
+  "timestamp": "2026-11-22T07:06:48.336Z"
+}

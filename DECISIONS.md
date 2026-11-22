@@ -478,6 +478,21 @@ ADR-lite log of architectural and technical decisions made during implementation
   7. Added unit and e2e integration test suites `packages/core/test/background.test.ts` (4 tests) and `packages/cli/test/background.test.ts` (5 tests).
 - **Consequences:** Completes M4-T13. All offline tests pass cleanly. Zero paid APIs used.
 
+## DEC-0074: 2026-11-22 — Multiagent Benchmark Suite (mock/scripted) & Baseline Verification (M4-T14)
+- **Context:** `rylow-blueprint/quality/BENCHMARKS.md` §6, `ROADMAP.md`, and `TASK_BREAKDOWN.md` M4-T14 require a mock multiagent benchmark evaluating completion, conflicts, unverified-done, budgets, and merge correctness across 20 deterministic tasks:
+  1. Completion: Subagent tasks on disjoint scopes complete successfully with verified changes.
+  2. Conflict detection: Subagents with overlapping write scopes are detected via `ScopeLockTable`, preventing simultaneous conflicting writes.
+  3. Strict unverified-done = 0: Subagent attempts to claim `done` without evidence or main-tree checks are strictly rejected by `verifySubagentResult`.
+  4. Budget adherence: Subagents exceeding token or turn budgets are cancelled.
+  5. Baseline reporting: Writes baseline metrics to `bench-baselines/multiagent.json`.
+- **Decision:**
+  1. Implemented deterministic 20-task dataset in `packages/bench/src/suites/multiagent/dataset.ts` covering disjoint, conflict, budget, and unverified scenarios.
+  2. Implemented benchmark runner in `packages/bench/src/suites/multiagent/runner.ts` measuring completion, conflict rate, conflict detection rate, unverified-done, budget adherence, cost overhead, and wall-clock speedup.
+  3. Exported suite from `packages/bench/src/suites/multiagent/index.ts` and `packages/bench/src/index.ts`.
+  4. Added test suite `packages/bench/test/multiagent.test.ts` (2 tests) verifying all normative gates and generating `bench-baselines/multiagent.json`.
+- **Consequences:** Completes M4-T14. Completes Milestone 4 (Subagents, Skills, MCP — 14/14 tasks, 100%). All offline tests pass cleanly.
+
+
 
 
 
