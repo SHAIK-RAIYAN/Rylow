@@ -4,6 +4,7 @@ import {
   parseAnthropicError,
   parseAnthropicStream,
 } from "./codecs/anthropic-messages.js";
+import { buildGeminiRequest, parseGeminiError, parseGeminiStream } from "./codecs/google-genai.js";
 import {
   buildOpenAIChatRequest,
   parseOpenAIChatError,
@@ -195,6 +196,34 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
         }
 
         yield* parseAnthropicStream(res.body as unknown as AsyncIterable<Uint8Array | string>, {
+          model: req.model.id,
+          quirks,
+        });
+        return;
+      }
+
+      // Case 4: google-genai
+      if (def.family === "google-genai") {
+        const { urlPath, body } = buildGeminiRequest(req, quirks);
+        const googleUrl = `${def.baseUrl.replace(/\/+$/, "")}${urlPath}`;
+
+        const res = await fetchFn(googleUrl, {
+          method: "POST",
+          headers: baseHeaders,
+          body: JSON.stringify(body),
+          ...(signal ? { signal } : {}),
+        });
+
+        if (!res.ok) {
+          const bodyText = await res.text();
+          throw parseGeminiError(res.status, bodyText);
+        }
+
+        if (!res.body) {
+          throw new Error("Google GenAI API returned empty response body");
+        }
+
+        yield* parseGeminiStream(res.body as unknown as AsyncIterable<Uint8Array | string>, {
           model: req.model.id,
           quirks,
         });

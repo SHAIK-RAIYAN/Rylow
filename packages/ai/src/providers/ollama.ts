@@ -12,6 +12,9 @@ export interface ProviderDef {
   apiKeyEnv?: string | undefined;
   quirks?: Quirks | undefined;
   defaultModel?: string | undefined;
+  tier?: "free" | "paid" | undefined;
+  dataPolicyNote?: string | undefined;
+  docUrl?: string | undefined;
 }
 
 export const ollamaProvider: ProviderDef = {
