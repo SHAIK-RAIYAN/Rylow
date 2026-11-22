@@ -148,6 +148,7 @@
 | Task ID | Name | Size | Status | Depends | Notes |
 |---|---|---|---|---|---|
 | M6-T01 | Threat-model review; map every risk to SEC tests | M | done | None | THREAT_MODEL_REGISTRY (18 threats, 12 categories, 46 mapped tests), verifyThreatModelCoverage (100% critical/high coverage), SECURITY_MATRIX.md |
+| M6-T02 | Windows sandbox evaluation (srt alpha, Docker, WSL2) → decision | M | done | None | WINDOWS_SANDBOX_EVALUATION (5 backends evaluated), NoneSandboxProvider approval-gated default on Win32, WSL2 recommended alternative, doctor diagnostics |
 
 ---
 
@@ -158,5 +159,5 @@
 - **Milestone 3 (Provider Expansion):** 16/16 tasks complete (100%).
 - **Milestone 4 (Subagents, Skills, MCP):** 14/14 tasks complete (100%).
 - **Milestone 5 (Ecosystem Integrations):** 12/12 tasks complete (100%).
-- **Milestone 6 (Hardening & 1.0):** 1/8 tasks complete (13%).
+- **Milestone 6 (Hardening & 1.0):** 2/8 tasks complete (25%).
 - **All 953 offline tests passing cleanly across 135 test files with zero lint and zero typecheck errors.**

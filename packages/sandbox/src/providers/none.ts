@@ -25,8 +25,8 @@ export class NoneSandboxProvider implements SandboxProvider {
         ? "No OS sandbox active on Windows (approval-gated passthrough)"
         : "No sandbox active (passthrough with approvals)",
       fixHint: isWindows
-        ? "Windows does not run an OS sandbox by default. Commands are approval-gated (R1-R3 ask) unless opt-in container mode is enabled."
-        : "Enable an OS sandbox or use container mode.",
+        ? "Windows does not run an OS sandbox by default. Commands are approval-gated (R1-R3 prompt for user approval). For kernel sandboxing on Windows, run Rylow inside WSL2 with bubblewrap or use opt-in container mode."
+        : "Enable an OS sandbox (Seatbelt on macOS, bubblewrap on Linux) or use container mode.",
     };
   }
 

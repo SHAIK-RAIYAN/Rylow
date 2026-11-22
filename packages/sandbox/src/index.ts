@@ -15,6 +15,7 @@ export * from "./redact.js";
 export * from "./runner.js";
 export * from "./threat-matrix.js";
 export * from "./types.js";
+export * from "./windows-eval.js";
 
 /**
  * Creates the appropriate sandbox provider based on configured kind and host platform
