@@ -151,6 +151,7 @@
 | M6-T02 | Windows sandbox evaluation (srt alpha, Docker, WSL2) → decision | M | done | None | WINDOWS_SANDBOX_EVALUATION (5 backends evaluated), NoneSandboxProvider approval-gated default on Win32, WSL2 recommended alternative, doctor diagnostics |
 | M6-T03 | Performance pass to budgets on all OS | L | done | None | runPerfBenchmark (P16 token estimation, P15 context assembly, P18 tool dispatch, P5 frame render time, P6 bytes/token, P9 heap slope), rylow bench perf runner |
 | M6-T04 | Terminal matrix manual verification + fixes | L | done | None | TERMINAL_COMPATIBILITY_MATRIX (13 environments across Tier 1-3), packages/bench/terminal-matrix.md, validateTerminalCapsAgainstMatrix, toAscii fallback |
+| M6-T05 | `rylow update` + update notice (opt-out, daily cache) | S | done | None | checkForUpdate with 24h update.json cache, detectInstallMethod (npm/bun/npx), rylow update [--check/--force/--json] |
 
 ---
 
@@ -161,5 +162,5 @@
 - **Milestone 3 (Provider Expansion):** 16/16 tasks complete (100%).
 - **Milestone 4 (Subagents, Skills, MCP):** 14/14 tasks complete (100%).
 - **Milestone 5 (Ecosystem Integrations):** 12/12 tasks complete (100%).
-- **Milestone 6 (Hardening & 1.0):** 4/8 tasks complete (50%).
+- **Milestone 6 (Hardening & 1.0):** 5/8 tasks complete (63%).
 - **All 953 offline tests passing cleanly across 135 test files with zero lint and zero typecheck errors.**

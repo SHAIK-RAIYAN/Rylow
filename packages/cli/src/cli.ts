@@ -146,6 +146,11 @@ export async function runCli(
     return runBenchCommand(parsed, io);
   }
 
+  if (parsed.command === "update") {
+    const { runUpdateCommand } = await import("./commands/update.js");
+    return runUpdateCommand(parsed, io);
+  }
+
   if (parsed.flags["internal-background-worker"]) {
     const sessionId =
       typeof parsed.flags["internal-background-worker"] === "string"

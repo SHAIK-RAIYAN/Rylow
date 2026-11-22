@@ -296,6 +296,12 @@ export const settingsSchema = z.object({
       idleShutdownMs: 600000,
     }),
 
+  update: z
+    .object({
+      checkOnStartup: z.boolean().default(true),
+    })
+    .default({ checkOnStartup: true }),
+
   telemetry: z
     .object({
       enabled: z.literal(false).default(false),

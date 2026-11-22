@@ -777,6 +777,17 @@ ADR-lite log of architectural and technical decisions made during implementation
   4. Added comprehensive automated tests in `packages/tui/test/terminal-matrix.test.ts` (5 tests) verifying color depth resolution, Unicode fallback, ASCII transformation, and matrix cap validation.
 - **Consequences:** Completes M6-T04. Guarantees predictable, flicker-free rendering and graceful degradation across all supported platforms.
 
+## DEC-0091: 2026-11-22 — Rylow Update Command & Daily Update Notice Cache (M6-T05)
+- **Context:** M6-T05 requires `rylow update` and an update notice mechanism cached daily (24h TTL) in `~/.rylow/cache/update.json`, with install method detection and `--check` mode.
+- **Decision:**
+  1. Added `update.checkOnStartup` setting to `packages/protocol/src/settings.ts` (default true).
+  2. Implemented `checkForUpdate` in `packages/cli/src/update/checker.ts` querying `https://registry.npmjs.org/-/package/@rylow/cli/dist-tags` with a 2s timeout and User-Agent `rylow/<version>`, caching results in `update.json` with 24-hour TTL.
+  3. Implemented `detectInstallMethod` identifying npm global (`npm install -g @rylow/cli@latest`), bun global (`bun add -g @rylow/cli@latest`), and npx (`npx @rylow/cli@latest`).
+  4. Implemented `runUpdateCommand` in `packages/cli/src/commands/update.ts` supporting `--check`, `--json`, and `--force`.
+  5. Wired `update` command routing in `packages/cli/src/cli.ts`.
+  6. Added automated unit tests in `packages/cli/test/update.test.ts` (5 tests) verifying SemVer comparison, install detection, daily cache expiration, and CLI formatting.
+- **Consequences:** Completes M6-T05. Provides users with non-intrusive update awareness without auto-installing.
+
 
 
 
