@@ -4,6 +4,7 @@ import type { ApprovalMode, RiskLevel } from "@rylow/protocol";
 import type {
   AutocompleteState,
   ComposerState,
+  InputModalState,
   Line,
   SelectorItem,
   SelectorState,
@@ -83,8 +84,15 @@ export interface InteractiveState {
   setTheme?: ((themeName: string) => boolean) | undefined;
   selector?: SelectorState<unknown> | null | undefined;
   autocomplete?: AutocompleteState | null | undefined;
+  inputModal?: InputModalState | null | undefined;
   app?: unknown | undefined;
   openSelector?:
     | (<T = string>(title: string, items: SelectorItem<T>[]) => Promise<SelectorItem<T> | null>)
+    | undefined;
+  openTextInput?:
+    | ((
+        title: string,
+        options?: { placeholder?: string; masked?: boolean },
+      ) => Promise<string | null>)
     | undefined;
 }

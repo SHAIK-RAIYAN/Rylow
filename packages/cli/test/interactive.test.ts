@@ -316,16 +316,50 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
 
     it("runs first-time onboarding wizard through provider, model, and effort selection", async () => {
       const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-cmd-test-"));
+      const savedEnv = { ...process.env };
+      delete process.env.GEMINI_API_KEY;
+      delete process.env.GOOGLE_API_KEY;
+      delete process.env.OPENAI_API_KEY;
+      delete process.env.ANTHROPIC_API_KEY;
+      delete process.env.DEEPSEEK_API_KEY;
+      delete process.env.XAI_API_KEY;
+      delete process.env.MISTRAL_API_KEY;
       try {
         const { io } = createMockIo();
         const app = new InteractiveApp({ workspaceRoot: tmpDir, io, plain: false });
         await app.init();
 
+        const { CredentialManager } = await import("@rylow/ai");
+        const store = new Map<string, string>();
+        const credManager = new CredentialManager({
+          rylowHome: tmpDir,
+          credentialsPath: path.join(tmpDir, "credentials.json"),
+          keyring: {
+            isAvailable: () => true,
+            getPassword: async (_service, account) => store.get(account) ?? null,
+            setPassword: async (_service, account, password) => {
+              store.set(account, password);
+            },
+            deletePassword: async (_service, account) => {
+              store.delete(account);
+            },
+          },
+        });
+
         const { runOnboardingWizard } = await import("../src/interactive/onboarding.js");
-        const wizardPromise = runOnboardingWizard(app);
+        const wizardPromise = runOnboardingWizard(app, credManager);
+
+        // Helper to wait for selector with expected title
+        const waitForSelector = async (expected: string) => {
+          for (let i = 0; i < 150; i++) {
+            if (app.getState().selector?.title.includes(expected)) return;
+            await new Promise((r) => setTimeout(r, 10));
+          }
+        };
 
         // Step 1: Provider selection
-        expect(app.getState().selector?.title).toContain("Step 1/3: Choose AI Provider");
+        await waitForSelector("Step 1/4");
+        expect(app.getState().selector?.title).toContain("Step 1/4: Choose AI Provider");
         // Press Enter to pick first provider (Google Gemini)
         app.handleInput({
           type: "key",
@@ -338,8 +372,8 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
         });
 
         // Step 2: Model selection
-        await new Promise((r) => setTimeout(r, 10));
-        expect(app.getState().selector?.title).toContain("Step 2/3: Choose Model");
+        await waitForSelector("Step 2/4");
+        expect(app.getState().selector?.title).toContain("Step 2/4: Choose Model");
         // Press Enter to pick first model (gemini-2.5-flash)
         app.handleInput({
           type: "key",
@@ -352,9 +386,34 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
         });
 
         // Step 3: Effort selection
-        await new Promise((r) => setTimeout(r, 10));
-        expect(app.getState().selector?.title).toContain("Step 3/3: Reasoning Effort");
+        await waitForSelector("Step 3/4");
+        expect(app.getState().selector?.title).toContain("Step 3/4: Reasoning Effort");
         // Press Enter to pick medium effort
+        app.handleInput({
+          type: "key",
+          key: "enter",
+          ctrl: false,
+          alt: false,
+          shift: false,
+          meta: false,
+          kind: "press",
+        });
+
+        // Step 4: Auth configuration
+        await waitForSelector("Step 4/4");
+        expect(app.getState().selector?.title).toContain(
+          "Step 4/4: Configure Google Gemini Authentication",
+        );
+        // Navigate down to "I'll set GEMINI_API_KEY in environment" and press enter
+        app.handleInput({
+          type: "key",
+          key: "down",
+          ctrl: false,
+          alt: false,
+          shift: false,
+          meta: false,
+          kind: "press",
+        });
         app.handleInput({
           type: "key",
           key: "enter",
@@ -372,6 +431,7 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
         expect(app.getState().model).toBe("google/gemini-2.5-flash");
         expect(app.getState().status.effort).toBe("medium");
       } finally {
+        process.env = savedEnv;
         await fs.rm(tmpDir, { recursive: true, force: true });
       }
     });

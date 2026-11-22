@@ -3,6 +3,7 @@ export * from "./approval.js";
 export * from "./autocomplete.js";
 export * from "./composer.js";
 export * from "./diff-view.js";
+export * from "./input-modal.js";
 export * from "./markdown.js";
 export * from "./message.js";
 export * from "./selector.js";

@@ -19,11 +19,13 @@ import {
   autocompleteComponent,
   composerComponent,
   createComposerState,
+  createInputModalState,
   createRenderer,
   createSelectorState,
   detectCaps,
   getFilteredSuggestions,
   type InputEvent,
+  inputModalComponent,
   type RenderCtx,
   type Renderer,
   renderBanner,
@@ -57,6 +59,7 @@ export class InteractiveApp {
   private isExiting = false;
   private exitPromiseResolve?: (code: number) => void;
   private selectorResolve?: ((item: SelectorItem<unknown> | null) => void) | undefined;
+  private inputModalResolve?: ((val: string | null) => void) | undefined;
 
   constructor(options: InteractiveAppOptions = {}) {
     this.options = options;
@@ -153,6 +156,15 @@ export class InteractiveApp {
           ): Promise<SelectorItem<T> | null> => {
             return this.openSelector(title, items);
           },
+      openTextInput: this.options.plain
+        ? undefined
+        : async (
+            title: string,
+            opts?: { placeholder?: string; masked?: boolean },
+          ): Promise<string | null> => {
+            return this.openTextInput(title, opts);
+          },
+      inputModal: null,
       app: this,
     };
 
@@ -220,6 +232,17 @@ export class InteractiveApp {
     });
   }
 
+  async openTextInput(
+    title: string,
+    options?: { placeholder?: string; masked?: boolean },
+  ): Promise<string | null> {
+    return new Promise<string | null>((resolve) => {
+      this.state.inputModal = createInputModalState(title, options);
+      this.inputModalResolve = resolve;
+      this.render();
+    });
+  }
+
   /**
    * Dispatches input events (keys, paste) to approval dialog, selector, autocomplete, or composer.
    */
@@ -229,6 +252,29 @@ export class InteractiveApp {
     // Handle Ctrl+C
     if (ev.type === "key" && ev.key === "char" && ev.ctrl && ev.text === "c") {
       this.handleCtrlC();
+      return;
+    }
+
+    // 0. Input Modal mode (e.g. API key entry)
+    if (this.state.inputModal) {
+      const choice = inputModalComponent.handleInput?.(ev, this.state.inputModal);
+      if (choice === "cancel") {
+        const resolve = this.inputModalResolve;
+        this.inputModalResolve = undefined;
+        this.state.inputModal = null;
+        resolve?.(null);
+        this.render();
+        return;
+      }
+      if (typeof choice === "string") {
+        const resolve = this.inputModalResolve;
+        this.inputModalResolve = undefined;
+        this.state.inputModal = null;
+        resolve?.(choice);
+        this.render();
+        return;
+      }
+      this.render();
       return;
     }
 
@@ -507,7 +553,11 @@ export class InteractiveApp {
     this.render();
 
     // Check if first-run onboarding wizard should run
-    if (shouldRunOnboarding(Boolean(this.options.plain))) {
+    if (
+      shouldRunOnboarding(Boolean(this.options.plain), {
+        hasExplicitModel: Boolean(this.options.model),
+      })
+    ) {
       await runOnboardingWizard(this);
       this.render();
     }

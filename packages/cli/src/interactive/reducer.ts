@@ -6,6 +6,7 @@ import {
   composerComponent,
   type Frame,
   getComposerCursorPosition,
+  inputModalComponent,
   type Line,
   type RenderCtx,
   selectorComponent,
@@ -210,8 +211,11 @@ export function buildFrame(state: InteractiveState, renderCtx: RenderCtx): Frame
       ),
     );
   } else if (!state.isRunning) {
-    // 3b. Interactive Selector if open
-    if (state.selector) {
+    if (state.inputModal) {
+      const modalStartRow = live.length;
+      live.push(...inputModalComponent.render(state.inputModal, renderCtx));
+      frameCursor = { row: modalStartRow + 1, col: 4 + state.inputModal.cursor };
+    } else if (state.selector) {
       live.push(...selectorComponent.render(state.selector, renderCtx));
     } else {
       // 3c. Autocomplete suggestions popup above composer
