@@ -691,6 +691,24 @@ ADR-lite log of architectural and technical decisions made during implementation
   7. Added unit and integration tests in `packages/core/test/review.test.ts` (9 tests) and `packages/cli/test/review-cmd.test.ts` (1 test).
 - **Consequences:** Completes M5-T09. Delivers robust parallel multi-model code review with consensus tracking and offline verification.
 
+## DEC-0084: 2026-11-22 — Benchmark Cost Guard, Paid Gate & Comparative Reporting (M5-T10)
+- **Context:** M5-T10 requires implementing the benchmark cost guard (`rylow bench --allow-paid`) and comparative delta reporting (`--compare`, `--baseline`). Per `BENCHMARKS.md §1, §8, §9`, benchmark suites run offline with zero cost by default. Any run against real hosted models requires the explicit `--allow-paid` flag, enforces `--max-cost <usd>` ceilings, and supports delta comparison against recorded baselines in `bench-baselines/`.
+- **Decision:**
+  1. Implemented `isPaidModelRef`, `estimateSuiteCostUsd`, and `evaluateCostGuard` in `packages/bench/src/guard.ts`:
+     - Distinguishes free/local model refs (`mock/*`, `ollama/*`, `llamacpp/*`, `vllm/*`, `lmstudio/*`) from hosted paid models.
+     - Rejects any hosted paid run without explicit `--allow-paid` with nominal estimated cost.
+     - Enforces `--max-cost <usd>` budget limits.
+  2. Implemented `compareBenchmarkResults` and `formatComparisonReport` in `packages/bench/src/compare.ts`:
+     - Computes baseline, current, delta, and percentage delta across all suite metrics.
+     - Classifies metric deltas into `PASS`, `IMPROVED`, and `REGRESSION` (e.g. drop in recall/exactness/retention or increase in duration/unverified-done).
+     - Renders Markdown delta tables with clear indicators.
+  3. Implemented `runBenchCommand` in `packages/cli/src/commands/bench.ts` and wired `bench` in `packages/cli/src/cli.ts`:
+     - `rylow bench list` displaying suite catalog, descriptions, and offline vs paid costs.
+     - `rylow bench [suite]` enforcing cost guard and executing benchmarks.
+     - `rylow bench --compare <result.json> [--baseline <base.json>]` comparing results and exiting with code 1 on regressions.
+  4. Added unit and integration tests in `packages/bench/test/guard-and-compare.test.ts` (6 tests) and `packages/cli/test/bench-cmd.test.ts` (3 tests).
+- **Consequences:** Completes M5-T10. Enforces strict zero-cost benchmark safety and provides clear regression detection.
+
 
 
 

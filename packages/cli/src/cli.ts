@@ -141,6 +141,11 @@ export async function runCli(
     return runAcpCommand(parsed, io);
   }
 
+  if (parsed.command === "bench") {
+    const { runBenchCommand } = await import("./commands/bench.js");
+    return runBenchCommand(parsed, io);
+  }
+
   if (parsed.flags["internal-background-worker"]) {
     const sessionId =
       typeof parsed.flags["internal-background-worker"] === "string"
