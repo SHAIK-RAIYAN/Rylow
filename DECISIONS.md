@@ -508,6 +508,35 @@ ADR-lite log of architectural and technical decisions made during implementation
   5. Added comprehensive test suite `packages/integrations/test/web-search.test.ts` (6 tests).
 - **Consequences:** Completes M5-T01. Delivers provider-agnostic web search with strict secret exfiltration defense and untrusted content wrapping.
 
+## DEC-0076: 2026-11-22 — `web_fetch` Tool with SSRF Protection and In-House HTML to Markdown Converter (M5-T02)
+- **Context:**
+  1. Agents frequently need to inspect documentation, APIs, issues, and articles via direct URLs (`web_fetch`).
+  2. Severe security risks: SSRF to cloud metadata endpoints (`169.254.169.254`), loopback services (`127.0.0.1`), private networks (`10/8`, `172.16/12`, `192.168/16`), DNS rebinding attacks, secret exfiltration via URL parameters, and prompt injections in fetched content.
+  3. External dependency consideration: `turndown` was evaluated in GITHUB_VERCEL_WEB.md §7; an in-house zero-dependency HTML-to-Markdown converter was specified to eliminate supply chain risks and minimize bundle size.
+- **Decision:**
+  1. Created `isPrivateOrReservedIP` and `checkUrlSafety` in `packages/integrations/src/web/fetch/ssrf.ts`:
+     - Checks direct IP (IPv4 private, carrier-grade NAT, loopback, link-local metadata, multicast, reserved; IPv6 loopback, ULA, link-local, multicast, and IPv4-mapped IPv6).
+     - Checks DNS resolution to prevent rebinding to private IPs.
+     - Validates and blocks unsafe targets on every redirect hop (max 5 redirects).
+     - Enforces `allowedDomains` and `deniedDomains` lists.
+     - Supports `web.allowPrivateNetwork: true` override for user-authorized local network access.
+  2. Implemented `htmlToMarkdown` in `packages/integrations/src/web/fetch/html-to-md.ts`:
+     - In-house zero-dependency converter.
+     - Strips `<script>`, `<style>`, `<noscript>`, `<svg>`, `<nav>`, `<header>`, `<footer>`, `<aside>`, `<iframe>`, and `<template>`.
+     - Preserves headings, links, code blocks (with syntax highlighting languages), inline code, lists, blockquotes, bold/italics, and decodes HTML entities.
+  3. Implemented `WebFetchCache` in `packages/integrations/src/web/fetch/cache.ts`:
+     - In-memory session cache with 15-minute TTL per URL.
+  4. Implemented `fetchUrl` and `createWebFetchTool` in `packages/integrations/src/web/fetch/`:
+     - Tool contract: `name: "web_fetch"`, `risk: "R2"`, `concurrencySafe: true`.
+     - Scans URL for credentials; rejects with `POLICY_SECRET_IN_URL` if present.
+     - Sends honest `User-Agent: Rylow/0.1.0 (+https://github.com/rylow/rylow)` (no impersonation).
+     - Truncates content exceeding `maxBytes` (default 200,000) and marks `truncated: true`.
+     - Runs `redactSecrets` on fetched content.
+     - Wraps output in `<untrusted source="web_fetch:<host>">`.
+  5. Added comprehensive offline tests in `packages/integrations/test/web-fetch.test.ts` (15 tests covering direct SSRF, DNS resolution SSRF, redirect SSRF, secret in URL, format conversion, truncation, secret redaction, and caching).
+- **Consequences:** Completes M5-T02. Delivers safe, zero-dependency web content fetching with multi-layered SSRF guards.
+
+
 
 
 
