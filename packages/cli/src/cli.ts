@@ -9,6 +9,7 @@ export const RYLOW_VERSION = CLI_VERSION;
 
 export interface CliIO extends DoctorIO {
   stdin?: NodeJS.ReadableStream | undefined;
+  cwd?: (() => string) | undefined;
 }
 
 export function formatHelp(): string {
@@ -123,6 +124,11 @@ export async function runCli(
   if (parsed.command === "__complete") {
     const { runCompleteHiddenCommand } = await import("./commands/completion.js");
     return runCompleteHiddenCommand(parsed, io);
+  }
+
+  if (parsed.command === "skills") {
+    const { runSkillsCommand } = await import("./commands/skills.js");
+    return runSkillsCommand(parsed, io);
   }
 
   // Headless runner: rylow run "prompt" or rylow -p "prompt"

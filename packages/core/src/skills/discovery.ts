@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { getLockfilePath, readSkillsLockfile } from "./lockfile.js";
 import type { SkillDiscoveryOptions, SkillMeta, SkillSource, SkillTrust } from "./types.js";
 import { validateSkill } from "./validator.js";
 
@@ -58,6 +59,13 @@ export async function discoverSkills(options: SkillDiscoveryOptions): Promise<{
   const blocked = new Set(options.blockedSkills ?? []);
   const trustedHashes = options.trustedHashes ?? {};
 
+  const projectLock = await readSkillsLockfile(
+    getLockfilePath({ scope: "project", workspaceRoot, userHome }),
+  );
+  const userLock = await readSkillsLockfile(
+    getLockfilePath({ scope: "user", workspaceRoot, userHome }),
+  );
+
   for (const loc of locations) {
     if (!existsSync(loc.dir)) continue;
 
@@ -99,9 +107,22 @@ export async function discoverSkills(options: SkillDiscoveryOptions): Promise<{
 
       // Determine trust status
       let trust: SkillTrust = "untrusted";
-      if (blocked.has(skill.name)) {
+      const lockEntry =
+        loc.source === "project"
+          ? projectLock.skills[skill.name]
+          : loc.source === "user"
+            ? userLock.skills[skill.name]
+            : undefined;
+
+      if (blocked.has(skill.name) || lockEntry?.trust === "blocked") {
         trust = "blocked";
       } else if (loc.source === "builtin") {
+        trust = "trusted";
+      } else if (
+        lockEntry &&
+        lockEntry.trust === "trusted" &&
+        lockEntry.contentHash === skill.contentHash
+      ) {
         trust = "trusted";
       } else if (trustedHashes[skill.name] === skill.contentHash) {
         trust = "trusted";

@@ -384,6 +384,22 @@ ADR-lite log of architectural and technical decisions made during implementation
   4. Added integration test suite `packages/core/test/integration/scenario-14-skills.test.ts` (Scenario 14.1, 14.2, 14.3) and CLI test `packages/cli/test/skills-cmd.test.ts`.
 - **Consequences:** Completes M4-T07. Enables seamless on-demand loading of full skill instructions and auxiliary assets with operator safety guardrails. All 778 tests pass offline.
 
+## DEC-0068: 2026-11-22 — rylow skills install/remove/update/trust & Lockfile Safety (M4-T08)
+- **Context:** Rylow users need a safe, robust CLI command (`rylow skills`) and programmatic API for managing skills across local directories, git repositories, and npm packages (CANONICAL_SPEC §3, §8, SKILLS.md §5, §6, §11, TASK_BREAKDOWN M4-T08). Per acceptance criteria:
+  1. Default untrusted: skills installed via `rylow skills install` are untrusted by default unless the operator explicitly passes `--trust`.
+  2. Safe extraction: npm packages are packed via `npm pack --ignore-scripts` and extracted via `tar -xzf`, never executing `npm install` or any lifecycle scripts (such as `postinstall` or `preinstall`).
+  3. Pinned lockfile: `skills-lock.json` is maintained per scope (`<root>/.rylow/skills-lock.json` or `~/.rylow/skills/skills-lock.json`), pinning source, resolved commit SHA / version, contentHash (`sha256:`), installation timestamp, and trust.
+  4. Updating skills: `rylow skills update` detects content changes, re-computes `contentHash`, and reverts trust to `untrusted` upon content modification per SKILLS.md §5 Rule 5.
+  5. Lifecycle controls: `removeSkill`, `trustSkill`, `blockSkill`, and `validateSkill` provide complete operator lifecycle control.
+- **Decision:**
+  1. Implemented lockfile management (`getLockfilePath`, `getSkillsDirectory`, `readSkillsLockfile`, `writeSkillsLockfile`, `updateLockfileEntry`, `removeLockfileEntry`, `setLockfileTrust`) in `packages/core/src/skills/lockfile.ts`.
+  2. Implemented installer and lifecycle engine (`parseSkillSource`, `installSkill`, `removeSkill`, `updateSkills`, `trustSkill`, `blockSkill`) in `packages/core/src/skills/installer.ts`.
+  3. Integrated lockfile trust resolution into `discoverSkills` in `packages/core/src/skills/discovery.ts`.
+  4. Implemented CLI command handler `runSkillsCommand` in `packages/cli/src/commands/skills.ts` and wired into `packages/cli/src/cli.ts` (`rylow skills [list|install|remove|update|trust|block|validate]`).
+  5. Added comprehensive test suites across `packages/core/test/skills-lockfile.test.ts`, `packages/core/test/skills-install.test.ts`, and `packages/cli/test/skills-cli.test.ts` (17 tests total).
+- **Consequences:** Completes M4-T08. Delivers a zero-cost, secure skills installation and lifecycle management subsystem with strict auto-trust prevention and lifecycle script sandboxing.
+
+
 
 
 
