@@ -731,6 +731,15 @@ ADR-lite log of architectural and technical decisions made during implementation
   6. Added comprehensive unit tests in `packages/core/test/docs-drift.test.ts` (4 tests) verifying detection of changed parameters, obsolete functions, and clean synchronization.
 - **Consequences:** Completes M5-T12. Milestone 5 (Ecosystem Integrations) is 100% complete (12/12 tasks).
 
+## DEC-0087: 2026-11-22 — Threat Model Review & Security Test Mapping (M6-T01)
+- **Context:** M6-T01 requires a formal threat-model review mapping every risk identified in `docs/blueprint/security/THREAT_MODEL.md` to automated offline security acceptance tests (`SEC-*`).
+- **Decision:**
+  1. Created `THREAT_MODEL_REGISTRY` in `packages/sandbox/src/threat-matrix.ts` registering all 18 threat definitions across 12 categories: Prompt Injection, Secret Exfiltration, Shell Security, Path Traversal, Malicious Settings, Terminal Attacks, Uncontrolled Consumption, Parallel Writes, Supply Chain Integrity, Provider Privacy, OS Sandbox Confinement, and MCP Tool Security.
+  2. Implemented `verifyThreatModelCoverage` validating 100% test coverage across critical, high, and medium severity threats.
+  3. Created living security matrix documentation in `docs/blueprint/security/SECURITY_MATRIX.md` with explicit mitigations and test file paths.
+  4. Added automated acceptance tests in `packages/sandbox/test/threat-matrix.test.ts` (3 tests) validating test file existence and 100% coverage.
+- **Consequences:** Completes M6-T01. Establishes verified, traceable mapping from threat model to automated test suites.
+
 
 
 

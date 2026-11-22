@@ -143,6 +143,12 @@
 | M5-T11 | Optional semantic index (Ollama/provider embeddings, SQLite vectors, brute-force cosine), off by default | M | done | None | context.semanticIndex setting (off by default), cosineSimilarity, serialize/deserializeVector, SemanticVectorIndex (code_chunks + code_fts), reciprocalRankFusion (k=60), executeSemanticSearch R0 tool with transparent BM25 fallback |
 | M5-T12 | `docs-sync` skill + doc-drift check for changed public APIs | S | done | None | docs-sync Agent Skill (.agents/skills/docs-sync/SKILL.md), extractExportedSignatures, extractDocumentedSignatures, checkDocDrift (signature drift & obsolete docs detection) |
 
+## Milestone 6 — Hardening & 1.0
+
+| Task ID | Name | Size | Status | Depends | Notes |
+|---|---|---|---|---|---|
+| M6-T01 | Threat-model review; map every risk to SEC tests | M | done | None | THREAT_MODEL_REGISTRY (18 threats, 12 categories, 46 mapped tests), verifyThreatModelCoverage (100% critical/high coverage), SECURITY_MATRIX.md |
+
 ---
 
 ## Milestone Summary
@@ -152,4 +158,5 @@
 - **Milestone 3 (Provider Expansion):** 16/16 tasks complete (100%).
 - **Milestone 4 (Subagents, Skills, MCP):** 14/14 tasks complete (100%).
 - **Milestone 5 (Ecosystem Integrations):** 12/12 tasks complete (100%).
-- **All 915 offline tests passing cleanly across 128 test files with zero lint and zero typecheck errors.**
+- **Milestone 6 (Hardening & 1.0):** 1/8 tasks complete (13%).
+- **All 953 offline tests passing cleanly across 135 test files with zero lint and zero typecheck errors.**

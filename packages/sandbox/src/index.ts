@@ -13,6 +13,7 @@ export * from "./providers/none.js";
 export * from "./providers/seatbelt-srt.js";
 export * from "./redact.js";
 export * from "./runner.js";
+export * from "./threat-matrix.js";
 export * from "./types.js";
 
 /**
