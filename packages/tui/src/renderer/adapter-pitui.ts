@@ -16,6 +16,7 @@ export class PiTuiRenderer implements Renderer {
   private inputHandler?: ((chunk: Buffer | string) => void) | undefined;
   private resolver: ThemeResolver;
   private lastLiveLines: string[] = [];
+  private lastCursorRow = -1;
   private committedRenderedCount = 0;
   private isStarted = false;
   private resizeListeners = new Set<(size: { cols: number; rows: number }) => void>();
@@ -163,17 +164,44 @@ export class PiTuiRenderer implements Renderer {
     if (newCommittedLines.length > 0) {
       // Erase existing live lines first to commit above them
       if (this.lastLiveLines.length > 0) {
-        buffer += `\x1b[${this.lastLiveLines.length}A\r\x1b[0J`;
+        const cursorRow =
+          this.lastCursorRow >= 0 ? this.lastCursorRow : this.lastLiveLines.length - 1;
+        if (cursorRow > 0) {
+          buffer += `\x1b[${cursorRow}A\r`;
+        } else {
+          buffer += "\r";
+        }
+        buffer += "\x1b[0J";
       }
       for (const line of newCommittedLines) {
         buffer += `${this.resolver.formatLine(line)}\r\n`;
       }
       this.committedRenderedCount = frame.committed.length;
       this.lastLiveLines = [];
+      this.lastCursorRow = -1;
     }
 
     // 2. Differential live region rendering
     const newLiveLines = frame.live.map((line) => this.resolver.formatLine(line));
+
+    if (newLiveLines.length === 0) {
+      if (this.lastLiveLines.length > 0) {
+        const cursorRow =
+          this.lastCursorRow >= 0 ? this.lastCursorRow : this.lastLiveLines.length - 1;
+        if (cursorRow > 0) {
+          buffer += `\x1b[${cursorRow}A\r`;
+        } else {
+          buffer += "\r";
+        }
+        buffer += "\x1b[0J";
+        this.lastLiveLines = [];
+        this.lastCursorRow = -1;
+      }
+      if (buffer.length > 0) {
+        this.write(this.wrapSync(buffer));
+      }
+      return;
+    }
 
     if (this.lastLiveLines.length === 0) {
       // Fresh live draw
@@ -181,35 +209,59 @@ export class PiTuiRenderer implements Renderer {
         buffer += `\x1b[2K${newLiveLines[i]}${i < newLiveLines.length - 1 ? "\r\n" : ""}`;
       }
     } else {
-      // Line-by-line diff
+      // Line-by-line diff check
       const count = Math.max(newLiveLines.length, this.lastLiveLines.length);
-      let firstDiff = -1;
+      let hasDiff = false;
 
       for (let i = 0; i < count; i++) {
         if (newLiveLines[i] !== this.lastLiveLines[i]) {
-          if (firstDiff === -1) firstDiff = i;
+          hasDiff = true;
+          break;
         }
       }
 
-      // If unchanged, zero writes!
-      if (firstDiff === -1) {
+      // If unchanged and cursor hasn't moved, zero writes!
+      if (!hasDiff && (!frame.cursor || this.lastCursorRow === frame.cursor.row)) {
         if (buffer.length > 0) {
           this.write(this.wrapSync(buffer));
         }
         return;
       }
 
-      // Move up to the start of previous live region
-      buffer += `\x1b[${this.lastLiveLines.length}A\r`;
+      // Move up to the start of previous live region (row 0)
+      const cursorRow =
+        this.lastCursorRow >= 0 ? this.lastCursorRow : this.lastLiveLines.length - 1;
+      if (cursorRow > 0) {
+        buffer += `\x1b[${cursorRow}A\r`;
+      } else {
+        buffer += "\r";
+      }
+
       // Redraw live region
       for (let i = 0; i < newLiveLines.length; i++) {
         buffer += `\x1b[2K${newLiveLines[i]}${i < newLiveLines.length - 1 ? "\r\n" : ""}`;
       }
+
       // If previous live region was taller, clear remaining lines
       if (this.lastLiveLines.length > newLiveLines.length) {
         buffer += "\r\n\x1b[0J";
-        buffer += `\x1b[${this.lastLiveLines.length - newLiveLines.length}A`;
+        buffer += `\x1b[${this.lastLiveLines.length - newLiveLines.length}A\r`;
       }
+    }
+
+    // 3. Hardware cursor positioning inside live region
+    if (frame.cursor && frame.cursor.row >= 0 && frame.cursor.row < newLiveLines.length) {
+      const targetRow = frame.cursor.row;
+      const targetCol = Math.max(0, frame.cursor.col);
+      const linesUp = newLiveLines.length - 1 - targetRow;
+      if (linesUp > 0) {
+        buffer += `\x1b[${linesUp}A`;
+      }
+      buffer += `\r\x1b[${targetCol + 1}G\x1b[?25h`;
+      this.lastCursorRow = targetRow;
+    } else {
+      buffer += "\x1b[?25l";
+      this.lastCursorRow = newLiveLines.length - 1;
     }
 
     this.lastLiveLines = newLiveLines;

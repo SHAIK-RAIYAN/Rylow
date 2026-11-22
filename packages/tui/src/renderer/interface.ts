@@ -26,6 +26,7 @@ export type KeyName =
   | "enter"
   | "escape"
   | "backspace"
+  | "delete"
   | "tab"
   | "up"
   | "down"
@@ -35,6 +36,7 @@ export type KeyName =
   | "pagedown"
   | "home"
   | "end"
+  | "insert"
   | "char";
 
 export type InputEvent =

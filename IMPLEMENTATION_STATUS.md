@@ -2,7 +2,7 @@
 
 **Current Milestone:** M2 — Reliable Harness & Context  
 **Active Task:** M2-T06 — SQLite FTS5 index + recall tool + /recall (`packages/core/src/session/index-sqlite.ts`, `packages/tools/src/search/recall.ts`)  
-**Last Verified Test Run:** 2026-11-22 (`npx biome check . && npm run check:deps && npm run typecheck && npm test` — 459/459 passed across 63 test files, 0 lint errors, 0 type errors)  
+**Last Verified Test Run:** 2026-11-22 (`npx biome check . && npm run check:deps && npm run typecheck && npm test` — 1019/1019 passed across 144 test files, 0 lint errors, 0 type errors)  
 **Next Task:** M2-T06 — SQLite FTS5 index + recall tool + /recall (`packages/core/src/session/index-sqlite.ts`, `packages/tools/src/search/recall.ts`)  
 
 ---

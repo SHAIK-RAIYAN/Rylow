@@ -5,6 +5,7 @@ import {
   autocompleteComponent,
   composerComponent,
   type Frame,
+  getComposerCursorPosition,
   type Line,
   type RenderCtx,
   selectorComponent,
@@ -178,6 +179,7 @@ export function reduceEvent(
  */
 export function buildFrame(state: InteractiveState, renderCtx: RenderCtx): Frame {
   const live: Line[] = [];
+  let frameCursor: { row: number; col: number } | null = null;
 
   // 1. Any active (queued or running) tool cards
   for (const card of state.activeToolCards.values()) {
@@ -217,7 +219,12 @@ export function buildFrame(state: InteractiveState, renderCtx: RenderCtx): Frame
         live.push(...autocompleteComponent.render(state.autocomplete, renderCtx));
       }
       // 4. Composer prompt when awaiting user input
+      const composerStartRow = live.length;
       live.push(...composerComponent.render(state.composer, renderCtx));
+      const pos = getComposerCursorPosition(state.composer, renderCtx);
+      if (pos) {
+        frameCursor = { row: composerStartRow + pos.row, col: pos.col };
+      }
     }
   }
 
@@ -227,5 +234,6 @@ export function buildFrame(state: InteractiveState, renderCtx: RenderCtx): Frame
   return {
     committed: state.committedLines,
     live,
+    cursor: frameCursor,
   };
 }

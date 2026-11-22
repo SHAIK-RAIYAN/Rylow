@@ -77,47 +77,67 @@ export function decodeInput(data: string | Buffer): InputEvent[] {
         const seqMatch = str.slice(i).match(/^\x1b\[([0-9;]*)([A-Za-z~])/);
         if (seqMatch) {
           const finalChar = seqMatch[2];
-          const code = seqMatch[1];
+          const code = seqMatch[1] ?? "";
           let key: KeyName = "char";
+          let shift = finalChar === "Z";
+          let ctrl = false;
+          let alt = false;
 
-          switch (finalChar) {
-            case "A":
-              key = "up";
-              break;
-            case "B":
-              key = "down";
-              break;
-            case "C":
-              key = "right";
-              break;
-            case "D":
-              key = "left";
-              break;
-            case "H":
-              key = "home";
-              break;
-            case "F":
-              key = "end";
-              break;
-            case "Z":
-              key = "tab"; // Shift-tab
-              break;
-            case "~":
-              if (code === "1" || code === "7") key = "home";
-              else if (code === "4" || code === "8") key = "end";
-              else if (code === "3")
-                key = "backspace"; // Delete key treated as backspace in composer
-              else if (code === "5") key = "pageup";
-              else if (code === "6") key = "pagedown";
-              break;
+          // Parse modifiers like 1;2A (shift up), 1;5A (ctrl up)
+          if (code.includes(";")) {
+            const parts = code.split(";");
+            const mod = Number.parseInt(parts[parts.length - 1] ?? "1", 10) - 1;
+            shift = (mod & 1) !== 0 || shift;
+            alt = (mod & 2) !== 0;
+            ctrl = (mod & 4) !== 0;
+          }
+
+          if (code === "27;2;13" || code === "13;2") {
+            key = "enter";
+            shift = true;
+          } else {
+            switch (finalChar) {
+              case "A":
+                key = "up";
+                break;
+              case "B":
+                key = "down";
+                break;
+              case "C":
+                key = "right";
+                break;
+              case "D":
+                key = "left";
+                break;
+              case "H":
+                key = "home";
+                break;
+              case "F":
+                key = "end";
+                break;
+              case "Z":
+                key = "tab";
+                shift = true; // Shift-tab
+                break;
+              case "~":
+                if (code === "1" || code.startsWith("1;")) key = "home";
+                else if (code === "4" || code.startsWith("4;")) key = "end";
+                else if (code === "7" || code.startsWith("7;")) key = "home";
+                else if (code === "8" || code.startsWith("8;")) key = "end";
+                else if (code === "3" || code.startsWith("3;")) key = "delete";
+                else if (code === "2" || code.startsWith("2;")) key = "insert";
+                else if (code === "5" || code.startsWith("5;")) key = "pageup";
+                else if (code === "6" || code.startsWith("6;")) key = "pagedown";
+                break;
+            }
           }
 
           events.push({
             type: "key",
             key,
-            ctrl: false,
-            alt: false,
-            shift: finalChar === "Z",
+            ctrl,
+            alt,
+            shift,
             meta: false,
             kind: "press",
           });
@@ -277,6 +297,10 @@ function kittyCodepointToKey(cp: number): KeyName {
     case 127:
     case 8:
       return "backspace";
+    case 57376:
+      return "delete";
+    case 57375:
+      return "insert";
     case 9:
       return "tab";
     case 57358:

@@ -306,6 +306,18 @@ export class InteractiveApp {
       }
     }
 
+    // Handle Ctrl+D on empty buffer (EOF exit)
+    if (
+      ev.type === "key" &&
+      ev.key === "char" &&
+      ev.ctrl &&
+      ev.text === "d" &&
+      this.state.composer.buffer === ""
+    ) {
+      this.exit(0);
+      return;
+    }
+
     // 4. Normal composer mode
     const submitted = composerComponent.handleInput?.(ev, this.state.composer) as
       | string
