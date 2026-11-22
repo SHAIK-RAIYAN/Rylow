@@ -339,6 +339,17 @@ ADR-lite log of architectural and technical decisions made during implementation
   5. Tested with golden frame benchmarks across 24-bit truecolor, 256-color, 16-color, ASCII, and NO_COLOR PlainRenderer, plus end-to-end slash command integration tests.
 - **Consequences:** Provides comprehensive subagent monitoring and cancellation in the TUI. All 749 tests pass offline.
 
+## DEC-0064: 2026-11-22 — git_worktree Tool & Writer Subagents with File Scopes (M4-T04)
+- **Context:** Subagents that modify files can easily produce conflicting edits or clobber the operator's working tree if run in the main workspace (CANONICAL_SPEC §8, MULTI_AGENT §8.1, TASK_BREAKDOWN M4-T04). Per acceptance criteria MA-5 and MA-6, writer subagents MUST declare their file scopes (`scope.files`), MUST execute in isolated git worktrees (`.rylow-worktrees/<hash>/<agentId>`), and the orchestrator must reject concurrent writers with overlapping file patterns (`POLICY_DENIED`). If a writer modifies any file outside its declared scope, it must be marked failed and denied.
+- **Decision:**
+  1. Implemented `git_worktree` tool contract and executor (`executeGitWorktree`) in `packages/tools/src/git/worktree.ts` with actions `add`, `list`, `diff`, `remove`, `prune`, dynamically reporting R0 for list/diff and R1 for add/remove/prune.
+  2. Implemented `ScopeLockTable`, `doPatternsOverlap`, and `isFileInScope` in `packages/core/src/orchestrator/scope-lock.ts` supporting exact paths, subtree prefixes (`src/**`), extension wildcards (`*.ts`), and universal wildcards.
+  3. Implemented `WorktreeManager` in `packages/core/src/orchestrator/worktree.ts` managing branch creation (`rylow/<agentId>`), `.rylow-agent` provenance metadata markers, diff generation, and clean deletion/pruning.
+  4. Wired scope checking into `Orchestrator.delegate()` and `Orchestrator.runNode()`, acquiring locks before execution, redirecting execution `cwd` to the isolated worktree directory, inspecting git diffs post-run, and failing subagents that modify files outside their declared scope.
+  5. Added 11 unit and integration tests across `packages/tools/test/git-worktree.test.ts` and `packages/core/test/worktree-scope.test.ts`.
+- **Consequences:** Guarantees strong workspace isolation and concurrency safety for writer subagents. Main working tree remains clean and untouched until explicit merge.
+
+
 
 
 

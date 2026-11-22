@@ -12,6 +12,7 @@ import {
   executeGitDiff,
   executeGitLog,
   executeGitStatus,
+  executeGitWorktree,
   executeGlob,
   executeGrep,
   executeListDir,
@@ -28,6 +29,7 @@ import {
   gitDiffContract,
   gitLogContract,
   gitStatusContract,
+  gitWorktreeContract,
   globContract,
   grepContract,
   listDirContract,
@@ -117,6 +119,11 @@ export function createDefaultToolRegistry(): ToolRegistry {
   registry.register({
     contract: gitLogContract,
     execute: (input, ctx) => executeGitLog(input, ctx.projectRoot),
+  });
+
+  registry.register({
+    contract: gitWorktreeContract,
+    execute: (input, ctx) => executeGitWorktree(input, ctx.projectRoot),
   });
 
   registry.register({

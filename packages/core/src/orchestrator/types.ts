@@ -14,6 +14,8 @@ export interface OrchestratorSettings {
   defaultTimeoutSec: number;
   defaultMaxTurns: number;
   allowWritersWithoutWorktree: boolean;
+  worktreeDir?: string | undefined;
+  keepWorktrees?: boolean | undefined;
 }
 
 export type SubagentNodeStatus =
@@ -39,12 +41,14 @@ export interface SubagentNode {
   tokensUsed: number;
   costUsedUsd: number;
   turnsUsed: number;
-  currentTool?: string | undefined;
   startTime?: number | undefined;
   endTime?: number | undefined;
   abortController: AbortController;
   result?: SubagentResult | undefined;
   error?: string | undefined;
+  worktreePath?: string | undefined;
+  baseSha?: string | undefined;
+  currentTool?: string | undefined;
 }
 
 export interface SubagentExecutionContext {

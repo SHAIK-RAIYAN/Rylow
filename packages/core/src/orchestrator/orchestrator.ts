@@ -8,6 +8,7 @@ import type {
 } from "@rylow/protocol";
 import { generateEventId, generateId } from "@rylow/protocol";
 import { isNodeReady, shouldSkipNode, validateSubagentDag } from "./dag.js";
+import { doPatternsOverlap, ScopeLockTable } from "./scope-lock.js";
 import type {
   OrchestratorOptions,
   OrchestratorSettings,
@@ -16,6 +17,7 @@ import type {
   SubagentRunnerFn,
   SubagentSummary,
 } from "./types.js";
+import { WorktreeManager } from "./worktree.js";
 
 export const DEFAULT_ORCHESTRATOR_SETTINGS: OrchestratorSettings = {
   enabled: true,
@@ -27,6 +29,7 @@ export const DEFAULT_ORCHESTRATOR_SETTINGS: OrchestratorSettings = {
   defaultTimeoutSec: 900,
   defaultMaxTurns: 40,
   allowWritersWithoutWorktree: false,
+  keepWorktrees: false,
 };
 
 /**
@@ -48,6 +51,8 @@ export class Orchestrator {
   private readonly activeNodes = new Map<string, SubagentNode>();
   private readonly completedResults = new Map<string, SubagentResult>();
   private runningCount = 0;
+  private readonly scopeLocks = new ScopeLockTable();
+  private readonly worktreeManager: WorktreeManager;
 
   constructor(options: OrchestratorOptions = {}) {
     this.settings = { ...DEFAULT_ORCHESTRATOR_SETTINGS, ...(options.settings ?? {}) };
@@ -58,6 +63,15 @@ export class Orchestrator {
     this.remainingSessionTokens = options.remainingSessionTokens ?? 5_000_000;
     this.remainingSessionCostUsd = options.remainingSessionCostUsd ?? 50.0;
     this.workspaceRoot = options.workspaceRoot ?? process.cwd();
+    this.worktreeManager = new WorktreeManager(this.workspaceRoot, this.settings.worktreeDir);
+  }
+
+  getWorktreeManager(): WorktreeManager {
+    return this.worktreeManager;
+  }
+
+  getScopeLocks(): ScopeLockTable {
+    return this.scopeLocks;
   }
 
   getSettings(): OrchestratorSettings {
@@ -112,25 +126,58 @@ export class Orchestrator {
 
     // 5. Writer scope checks
     const writerSpecs = input.agents.filter((a) => a.scope?.write);
+
+    // If a writer explicitly disables worktree isolation, reject immediately
     for (const w of writerSpecs) {
-      if (!w.scope?.worktree && !this.settings.allowWritersWithoutWorktree) {
+      if (w.scope?.worktree === false && !this.settings.allowWritersWithoutWorktree) {
         throw new Error(
           `POLICY_DENIED: Writer subagent '${w.role}' requires git worktree isolation (agents.allowWritersWithoutWorktree=false).`,
         );
       }
     }
 
-    // Check for overlapping write scopes between writers
-    const seenPatterns = new Set<string>();
-    for (const w of writerSpecs) {
-      const files = w.scope?.files ?? [];
-      for (const f of files) {
-        if (seenPatterns.has(f)) {
-          throw new Error(
-            `POLICY_DENIED: Conflicting write scopes detected between subagents on pattern '${f}'.`,
-          );
+    // Check for declared files and conflicts between writers and active locks
+    for (let i = 0; i < writerSpecs.length; i++) {
+      const w1 = writerSpecs[i];
+      if (!w1) continue;
+      const files1 = w1.scope?.files ?? [];
+      if (files1.length === 0) {
+        throw new Error(
+          `POLICY_DENIED: Writer subagent '${w1.role}' must declare at least one file pattern in scope.files.`,
+        );
+      }
+
+      // Check conflict against already active locks in this.scopeLocks
+      const conflict = this.scopeLocks.findConflict(w1.id ?? "new", files1);
+      if (conflict) {
+        throw new Error(
+          `POLICY_DENIED: Conflicting write scopes detected between subagents on pattern '${conflict.pattern}' (overlaps with '${conflict.conflictPattern}' locked by subagent '${conflict.agentId}').`,
+        );
+      }
+
+      // Check conflict against other writers in the same delegate call
+      for (let j = i + 1; j < writerSpecs.length; j++) {
+        const w2 = writerSpecs[j];
+        if (!w2) continue;
+        const files2 = w2.scope?.files ?? [];
+        for (const f1 of files1) {
+          for (const f2 of files2) {
+            if (doPatternsOverlap(f1, f2)) {
+              throw new Error(
+                `POLICY_DENIED: Conflicting write scopes detected between subagents on pattern '${f1}' (overlaps with '${f2}').`,
+              );
+            }
+          }
         }
-        seenPatterns.add(f);
+      }
+    }
+
+    // Require git worktree isolation unless allowWritersWithoutWorktree is set
+    for (const w of writerSpecs) {
+      if (!w.scope?.worktree && !this.settings.allowWritersWithoutWorktree) {
+        throw new Error(
+          `POLICY_DENIED: Writer subagent '${w.role}' requires git worktree isolation (agents.allowWritersWithoutWorktree=false).`,
+        );
       }
     }
 
@@ -328,8 +375,32 @@ export class Orchestrator {
       node.abortController.abort("Subagent execution timed out");
     }, timeoutSec * 1000);
 
+    const isWriter = Boolean(node.spec.scope?.write);
+    if (isWriter) {
+      this.scopeLocks.acquire(node.id, node.spec.scope?.files ?? []);
+    }
+
+    if (isWriter && node.spec.scope?.worktree) {
+      try {
+        const wt = await this.worktreeManager.createWorktree({
+          agentId: node.id,
+          sessionId: this.sessionId,
+          scope: node.spec.scope,
+          worktreeDir: this.settings.worktreeDir,
+        });
+        node.worktreePath = wt.path;
+        node.baseSha = wt.baseSha;
+      } catch (err: unknown) {
+        if (!this.settings.allowWritersWithoutWorktree) {
+          if (isWriter) this.scopeLocks.release(node.id);
+          throw err;
+        }
+      }
+    }
+
+    const effectiveCwd = node.worktreePath ?? this.workspaceRoot;
     const execContext: SubagentExecutionContext = {
-      cwd: this.workspaceRoot,
+      cwd: effectiveCwd,
       depth: this.currentDepth + 1,
       parentSessionId: this.sessionId,
       signal: node.abortController.signal,
@@ -348,6 +419,31 @@ export class Orchestrator {
         result = await this.runnerFn(node, execContext);
       } else {
         result = await this.defaultRunNode(node, execContext);
+      }
+
+      if (node.worktreePath) {
+        const diffRes = await this.worktreeManager.getWorktreeDiff(node.worktreePath, node.baseSha);
+        const changedFiles = diffRes.files.map((f) => f.path);
+
+        // Verify that all changed files are within declared scope
+        const allowedPatterns = node.spec.scope?.files ?? [];
+        const violations = changedFiles.filter(
+          (f) => !this.scopeLocks.isFileInScope(allowedPatterns, f),
+        );
+
+        if (violations.length > 0) {
+          result.status = "failed";
+          result.summary = `POLICY_DENIED: Subagent '${node.spec.role}' modified files outside declared scope: ${violations.join(", ")}`;
+        } else {
+          result.filesChanged = changedFiles;
+          if (diffRes.diff) {
+            result.artifacts.push({
+              kind: "patch",
+              ref: `patches/${node.id}.patch`,
+              bytes: Buffer.byteLength(diffRes.diff, "utf8"),
+            });
+          }
+        }
       }
 
       clearTimeout(timeoutTimer);
@@ -447,6 +543,14 @@ export class Orchestrator {
       node.result = failRes;
       this.completedResults.set(node.id, failRes);
       this.emitEvent("agent.failed", { agentId: node.id, error: node.error });
+    } finally {
+      clearTimeout(timeoutTimer);
+      if (isWriter) {
+        this.scopeLocks.release(node.id);
+      }
+      if (node.worktreePath && !this.settings.keepWorktrees) {
+        await this.worktreeManager.removeWorktree(node.worktreePath, node.id).catch(() => {});
+      }
     }
   }
 
