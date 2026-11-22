@@ -92,7 +92,16 @@ export type ToolChoice = "auto" | "none" | { required: true } | { name: string }
 
 export type Effort = "minimal" | "low" | "medium" | "high" | "max";
 
-export type ModelRole = "main" | "subagent" | "verifier" | "compact" | "router";
+export type ModelRole =
+  | "main"
+  | "plan"
+  | "subagent"
+  | "review"
+  | "summarize"
+  | "title"
+  | "verifier"
+  | "compact"
+  | "router";
 
 export interface RequestMetadata {
   sessionId: string;

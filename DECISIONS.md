@@ -649,6 +649,27 @@ ADR-lite log of architectural and technical decisions made during implementation
   4. Added comprehensive unit tests in `packages/integrations/test/mcp-presets.test.ts` and `packages/cli/test/mcp-cmd.test.ts`.
 - **Consequences:** Completes M5-T07. Delivers hardened, tested infrastructure inspection recipes with zero plain-text credential leaks.
 
+## DEC-0082: 2026-11-22 — Model Routing, Per-Role Models, Task Suggest Mode & Automatic Provider Fallbacks (M5-T08)
+- **Context:**
+  1. Different models excel at different roles: planning, subagents, code review, conversation summarization, and title generation.
+  2. Developers want cost-performance trade-offs without sacrificing quality: using cheaper, faster models (`gemini-2.0-flash`, `gpt-4o-mini`) for utility/trivial tasks while reserving flagship models (`claude-3-5-sonnet`, `gpt-4o`, `o1`) for complex multi-file engineering and deep invariant proofs.
+  3. Resilience against outages & rate limits: when a provider returns 429 RateLimit, 503 Overloaded, or network failures, the CLI must automatically resolve the next available candidate in the cross-provider fallback chain, emit a `provider.fallback` event, and surface a notification in the UI without losing session context.
+- **Decision:**
+  1. Implemented per-role model resolution (`resolveModelForRole`) in `packages/ai/src/routing/router.ts`:
+     - Roles supported: `main`, `plan`, `subagent`, `review`, `summarize`, `title`.
+     - Explicit settings override per role, falling back to `settings.model.main`.
+  2. Implemented task complexity classification & routing recommendations (`evaluateRouting`):
+     - Classifies tasks into `trivial`, `standard`, `complex`, and `reasoning`.
+     - `routing.mode`: `off` (keep configured model), `suggest` (prompt user before switching with estimated cost ratio), `auto` (automatically switch).
+     - Recommends lightweight models for trivial/summarize/title tasks; recommends reasoning models for concurrency, formal proofs, and complex algorithms.
+  3. Implemented `FallbackManager` in `packages/ai/src/routing/fallback.ts`:
+     - Configured cross-provider fallback chains (Anthropic -> OpenAI -> Google -> Ollama).
+     - Identifies transient fallback triggers (429, 503, quota, network errors).
+     - Resolves next available model and formats user-facing `[FALLBACK]` notification.
+  4. Added comprehensive unit tests in `packages/ai/test/routing.test.ts` (8 tests).
+- **Consequences:** Completes M5-T08. Delivers intelligent, cost-effective model routing and automated provider resilience.
+
+
 
 
 

@@ -137,6 +137,7 @@
 | M5-T05 | `rylow acp` (stable v1) + event/permission mapping | L | done | None | ACP v1 Agent Server, JSON-RPC 2.0 NDJSON over stdio, session/new, session/prompt, session/request_permission delegation, session/load replay, rylow acp CLI |
 | M5-T06 | LSP client + diagnostics-after-edit + symbol lookup | L | done | None | LSP Content-Length framed JSON-RPC, LspClient, LspManager, formatDiagnosticsAfterEdit (compact feedback), lsp_symbols/definition/references/workspace_symbols (R0) |
 | M5-T07 | MCP recipes doc + tested configs for Docker/Postgres/Redis (read-only) | S | done | None | Tested read-only recipes for Docker, Postgres, Redis, GitHub, Vercel, rylow mcp presets, rylow mcp add --preset, MCP_RECIPES.md |
+| M5-T08 | Routing: per-role models, suggest mode, fallback UI | M | done | None | resolveModelForRole, task complexity classifier, evaluateRouting (suggest/auto), FallbackManager (cross-provider chains, triggers, UI notice) |
 
 ---
 
@@ -146,5 +147,5 @@
 - **Milestone 2 (Reliable Harness & Context):** 15/15 tasks complete (100%).
 - **Milestone 3 (Provider Expansion):** 16/16 tasks complete (100%).
 - **Milestone 4 (Subagents, Skills, MCP):** 14/14 tasks complete (100%).
-- **Milestone 5 (Ecosystem Integrations):** 7/12 tasks complete (58%).
-- **All 907 offline tests passing cleanly across 127 test files with zero lint and zero typecheck errors.**
+- **Milestone 5 (Ecosystem Integrations):** 8/12 tasks complete (67%).
+- **All 915 offline tests passing cleanly across 128 test files with zero lint and zero typecheck errors.**

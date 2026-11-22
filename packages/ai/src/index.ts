@@ -16,5 +16,6 @@ export * from "./providers/index.js";
 export * from "./quirks.js";
 export * from "./registry.js";
 export * from "./retry.js";
+export * from "./routing/index.js";
 export * from "./sse.js";
 export * from "./types.js";
