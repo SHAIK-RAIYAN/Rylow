@@ -592,6 +592,30 @@ ADR-lite log of architectural and technical decisions made during implementation
   6. Added comprehensive unit, integration, and classifier tests in `packages/integrations/test/vercel.test.ts` and `packages/sandbox/test/classifier.test.ts`.
 - **Consequences:** Completes M5-T04. Delivers safe Vercel integration with mandatory R3 approvals on deployments and destructive operations.
 
+## DEC-0079: 2026-11-22 — `rylow acp` Agent Server, NDJSON JSON-RPC 2.0 Transport & Permission Delegation (M5-T05)
+- **Context:**
+  1. Editors (such as Zed) communicate with coding agents using ACP (Agent Client Protocol v1) over standard I/O streams using JSON-RPC 2.0 (NDJSON).
+  2. Protocol role boundaries: Rylow acts as the **Agent** (server) responding to editor requests (`initialize`, `session/new`, `session/prompt`, `session/set_mode`, `session/load`), streaming turn deltas via `session/update` notifications, and delegating tool permissions via `session/request_permission` requests to the editor.
+  3. Output discipline: stdout must contain **only** valid NDJSON protocol lines; stderr is reserved for fatal crashes, and logs go to log files or stderr to avoid corrupting editor communication.
+  4. Security: raw API keys are never accepted over ACP messages (which could end up in editor logs); users configure keys via CLI or environment variables. `yolo` approval mode is forbidden over ACP.
+- **Decision:**
+  1. Implemented JSON-RPC 2.0 stream protocol in `packages/integrations/src/acp/jsonrpc.ts`:
+     - Line-delimited JSON parser over `NodeJS.ReadableStream` and `NodeJS.WritableStream`.
+     - Request/response matching with ID tracking and timeouts.
+     - Notifications dispatch and error handling per JSON-RPC 2.0.
+  2. Implemented `AcpAgentServer` in `packages/integrations/src/acp/server.ts`:
+     - `initialize`: returns protocolVersion 1, agent capabilities (`loadSession`, `embeddedContext`, `image`), and auth methods.
+     - `authenticate`: provides safe guidance for external authentication without accepting raw keys.
+     - `session/new`: creates session contexts with working directory (`cwd`) and user-provided MCP servers.
+     - `session/set_mode`: maps to approval modes (`plan`, `ask`, `auto-edit`, `auto`), rejecting `yolo`.
+     - `session/load`: replays session history events as `session/update` notifications.
+     - `session/cancel`: aborts active turn controller via notification.
+     - `session/prompt`: executes agent turn with streaming deltas (`agent_message_delta`), tool events (`tool_call_started`, `tool_call_completed`), and permission requests (`session/request_permission`).
+  3. Implemented CLI command `rylow acp` in `packages/cli/src/commands/acp.ts` and connected routing in `packages/cli/src/cli.ts`.
+  4. Added comprehensive ACP conformance tests in `packages/integrations/test/acp.test.ts` (8 tests covering initialize, authenticate, new session, mode set, streaming prompts, approval delegation, cancel, session load replay, and JSON-RPC error handling).
+- **Consequences:** Completes M5-T05. Enables seamless, robust editor integration with ACP v1-compatible IDEs like Zed.
+
+
 
 
 

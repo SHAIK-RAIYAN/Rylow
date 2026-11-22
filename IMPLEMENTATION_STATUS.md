@@ -134,6 +134,7 @@
 | M5-T02 | web_fetch (HTML→MD, size cap, untrusted wrapper) | M | done | None | Zero-dep in-house HTML to Markdown, SSRF guard (direct IP, DNS, redirect hops), 15m cache, secret redaction, untrusted boundary |
 | M5-T03 | GitHub native read ops + approved mutations | L | done | None | gh CLI + REST fallback, gh_pr_view (R2), gh_issue_view (R2), gh_checks (R0), gh_pr_create (R3), gh_issue_comment (R3), untrusted wrappers |
 | M5-T04 | Vercel read ops + deploy (R3) | M | done | None | vercel CLI + REST fallback, vercel_projects (R2), vercel_deployments (R2), vercel_deploy (R3), command classifier R3 deploy/rm rules |
+| M5-T05 | `rylow acp` (stable v1) + event/permission mapping | L | done | None | ACP v1 Agent Server, JSON-RPC 2.0 NDJSON over stdio, session/new, session/prompt, session/request_permission delegation, session/load replay, rylow acp CLI |
 
 ---
 
@@ -143,5 +144,5 @@
 - **Milestone 2 (Reliable Harness & Context):** 15/15 tasks complete (100%).
 - **Milestone 3 (Provider Expansion):** 16/16 tasks complete (100%).
 - **Milestone 4 (Subagents, Skills, MCP):** 14/14 tasks complete (100%).
-- **Milestone 5 (Ecosystem Integrations):** 4/12 tasks complete (33%).
-- **All 888 offline tests passing cleanly across 124 test files with zero lint and zero typecheck errors.**
+- **Milestone 5 (Ecosystem Integrations):** 5/12 tasks complete (42%).
+- **All 896 offline tests passing cleanly across 125 test files with zero lint and zero typecheck errors.**

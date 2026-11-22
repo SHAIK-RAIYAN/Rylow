@@ -136,6 +136,11 @@ export async function runCli(
     return runMcpCommand(parsed, io);
   }
 
+  if (parsed.command === "acp") {
+    const { runAcpCommand } = await import("./commands/acp.js");
+    return runAcpCommand(parsed, io);
+  }
+
   if (parsed.flags["internal-background-worker"]) {
     const sessionId =
       typeof parsed.flags["internal-background-worker"] === "string"
