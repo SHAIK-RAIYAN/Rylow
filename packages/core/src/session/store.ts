@@ -171,7 +171,20 @@ export class SessionStore {
     }
 
     const onWarning = options.onWarning ?? (() => {});
-    const rawContent = await fs.readFile(eventsPath, "utf8");
+    const rawBuffer = await fs.readFile(eventsPath);
+    const hasTornTail = rawBuffer.length > 0 && rawBuffer[rawBuffer.length - 1] !== 0x0a;
+    let contentToParseBuffer = rawBuffer;
+    let truncateOffset: number | null = null;
+    let tornTailLine = "";
+
+    if (hasTornTail) {
+      const lastNewlineIdx = rawBuffer.lastIndexOf(0x0a);
+      truncateOffset = lastNewlineIdx === -1 ? 0 : lastNewlineIdx + 1;
+      contentToParseBuffer = rawBuffer.subarray(0, truncateOffset);
+      tornTailLine = rawBuffer.subarray(truncateOffset).toString("utf8").trim();
+    }
+
+    const rawContent = contentToParseBuffer.toString("utf8");
     const rawLines = rawContent.split(/\r?\n/);
 
     const validEvents: RylowEvent[] = [];
@@ -180,7 +193,7 @@ export class SessionStore {
       const line = rawLines[i]?.trim();
       if (!line) continue;
 
-      const isLastLine = i === rawLines.length - 1;
+      const isLastLine = i === rawLines.length - 1 && !hasTornTail;
 
       let parsedJson: unknown;
       try {
@@ -201,6 +214,21 @@ export class SessionStore {
       }
 
       validEvents.push(parseResult.data);
+    }
+
+    if (truncateOffset !== null) {
+      if (tornTailLine.length > 0) {
+        let parseDetail = "missing trailing newline";
+        try {
+          JSON.parse(tornTailLine);
+        } catch (err: unknown) {
+          parseDetail = (err as Error).message;
+        }
+        onWarning(
+          `Ignoring truncated tail line in events.jsonl: ${parseDetail} (repaired at byte offset ${truncateOffset})`,
+        );
+      }
+      await fs.truncate(eventsPath, truncateOffset);
     }
 
     // Attempt to load latest snapshot for fast resume
