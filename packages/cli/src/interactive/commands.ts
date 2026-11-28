@@ -937,62 +937,9 @@ export async function executeSlashCommand(
     }
 
     case "/compact": {
-      const focus = args.length > 0 ? args.join(" ") : undefined;
-      const session = state.session;
-      const sessionState = session.getState();
-      const events = session.getEvents();
-
-      const { executeCompactionT1 } = await import("@rylow/core");
-      const { createMockSummarizer } = await import("@rylow/testkit");
-
-      const summarizer = createMockSummarizer();
-      const result = await executeCompactionT1({
-        events,
-        ledger: sessionState.ledger,
-        summarizer,
-        config: { focus, recentTurns: 3 },
-      });
-
-      if (!result) {
-        return {
-          handled: true,
-          message:
-            "No uncompacted history eligible for compaction (requires more than 3 recent turns).",
-        };
-      }
-
-      await session.append({
-        v: 1,
-        id: generateEventId(),
-        ts: new Date().toISOString(),
-        session: session.sessionId ?? session.getState().meta.id,
-        agent: "main",
-        type: "context.compacted",
-        data: {
-          tier: "T1",
-          beforeTokens: result.span.tokensBefore,
-          afterTokens: Math.max(0, result.span.tokensBefore - result.tokensSaved),
-          summaryArtifactId: result.summary.id,
-        },
-      });
-
-      const focusNote = focus ? ` with focus: "${focus}"` : "";
-      const lines = [
-        `✓ Compacted ${result.span.turns} turns (${result.span.from}..${result.span.to})${focusNote}.`,
-        `  Tokens before:          ${result.span.tokensBefore.toLocaleString()}`,
-        `  Estimated tokens saved: ${result.tokensSaved.toLocaleString()}`,
-        `  Summary ID:             ${result.summary.id} (model: ${result.summary.model})`,
-      ];
-      if (result.warnings.length > 0) {
-        lines.push(`  Warnings (${result.warnings.length}):`);
-        for (const w of result.warnings) {
-          lines.push(`    - ${w}`);
-        }
-      }
-
       return {
         handled: true,
-        message: lines.join("\n"),
+        message: "Compaction requires a model summarizer — coming in Phase 10 (see KNOWN_ISSUES).",
       };
     }
 

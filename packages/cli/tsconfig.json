@@ -12,7 +12,8 @@
     { "path": "../tools" },
     { "path": "../sandbox" },
     { "path": "../integrations" },
-    { "path": "../tui" }
+    { "path": "../tui" },
+    { "path": "../bench" }
   ],
   "include": ["src/**/*"]
 }

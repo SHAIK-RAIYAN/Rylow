@@ -40,6 +40,7 @@
     "@rylow/tools": "*",
     "@rylow/sandbox": "*",
     "@rylow/integrations": "*",
-    "@rylow/tui": "*"
+    "@rylow/tui": "*",
+    "@rylow/bench": "*"
   }
 }

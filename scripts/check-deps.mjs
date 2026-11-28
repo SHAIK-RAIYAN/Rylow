@@ -20,7 +20,6 @@ export const ALLOWED_DEPENDENCIES = {
     "@rylow/tools",
     "@rylow/integrations",
     "@rylow/tui",
-    "@rylow/testkit",
     "@rylow/bench",
   ],
 };
@@ -55,28 +54,34 @@ export function checkPackageDependencies(packagesDir) {
     // 2. Scan source files in src/
     const srcDir = path.join(packagesDir, pkgName, "src");
     if (fs.existsSync(srcDir)) {
-      scanSourceDir(srcDir, pkgName, allowed, errors);
+      scanSourceDir(srcDir, pkgName, allowed, deps, errors);
     }
   }
 
   return errors;
 }
 
-function scanSourceDir(dir, pkgName, allowed, errors) {
+function scanSourceDir(dir, pkgName, allowed, declaredDeps, errors) {
   const entries = fs.readdirSync(dir, { withFileTypes: true });
   for (const entry of entries) {
     const fullPath = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      scanSourceDir(fullPath, pkgName, allowed, errors);
+      scanSourceDir(fullPath, pkgName, allowed, declaredDeps, errors);
     } else if (entry.isFile() && (entry.name.endsWith(".ts") || entry.name.endsWith(".js"))) {
       const content = fs.readFileSync(fullPath, "utf-8");
-      // Check for forbidden @rylow/* imports
-      const importMatches = content.matchAll(/from\s+["'](@rylow\/[^"']+)["']/g);
+      // Check for forbidden or undeclared @rylow/* static and dynamic imports (including subpaths)
+      const importMatches = content.matchAll(
+        /(?:from\s+|import\s*\(\s*)["'](@rylow\/[a-z-]+)(?:\/[^"']*)?["']/g,
+      );
       for (const match of importMatches) {
         const imported = match[1];
         if (!allowed.includes(imported)) {
           errors.push(
             `[Forbidden import] ${fullPath} imports '${imported}', which violates layer ordering.`,
+          );
+        } else if (!Object.hasOwn(declaredDeps, imported)) {
+          errors.push(
+            `[Undeclared dependency] ${fullPath} imports '${imported}' without declaring it in ${pkgName}/package.json.`,
           );
         }
       }
@@ -117,7 +122,12 @@ if (isDirectRun || process.argv.includes("--run")) {
     }
     process.exit(1);
   } else {
-    console.log("✓ Dependency direction check passed: all 10 packages conform to layer rules.");
+    const pkgCount = fs
+      .readdirSync(pkgsDir, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && ALLOWED_DEPENDENCIES[e.name]).length;
+    console.log(
+      `✓ Dependency direction check passed: all ${pkgCount} packages conform to layer rules.`,
+    );
     process.exit(0);
   }
 }

@@ -8,6 +8,7 @@
   "dependencies": {
     "@rylow/protocol": "*",
     "@rylow/sandbox": "*",
-    "picomatch": "4.0.7"
+    "picomatch": "4.0.7",
+    "zod": "4.6.7"
   }
 }
