@@ -1,5 +1,7 @@
-import { exec, spawn } from "node:child_process";
+import { exec, execFileSync, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import * as path from "node:path";
+import process from "node:process";
 import { promisify } from "node:util";
 import { createSandboxProvider } from "./index.js";
 import { resolveInJail } from "./path-jail.js";
@@ -7,6 +9,72 @@ import { redactSecrets } from "./redact.js";
 import { buildDefaultSandboxPolicy, type SandboxPolicy, type SandboxProvider } from "./types.js";
 
 const execAsync = promisify(exec);
+
+export interface ShellInfo {
+  name: string;
+  path: string;
+  supportsAndAnd: boolean;
+}
+
+let cachedWinShell: string | undefined;
+let cachedPosixLoginPath: string | undefined;
+let posixLoginPathResolved = false;
+
+function resolveWindowsShell(): string {
+  if (cachedWinShell) return cachedWinShell;
+  const pathVar = process.env.Path ?? process.env.PATH ?? "";
+  for (const rawDir of pathVar.split(";")) {
+    const dir = rawDir.trim().replace(/^"(.*)"$/, "$1");
+    if (!dir) continue;
+    const candidate = path.join(dir, "pwsh.exe");
+    if (existsSync(candidate)) {
+      cachedWinShell = candidate;
+      return cachedWinShell;
+    }
+  }
+  cachedWinShell = "powershell.exe";
+  return cachedWinShell;
+}
+
+function resolvePosixLoginPath(shellPath: string): string | undefined {
+  if (posixLoginPathResolved) return cachedPosixLoginPath;
+  posixLoginPathResolved = true;
+  try {
+    const captured = execFileSync(shellPath, ["-lc", 'printf %s "$PATH"'], {
+      timeout: 3000,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    if (captured.trim().length > 0) {
+      cachedPosixLoginPath = captured;
+    }
+  } catch {
+    // Fall back to process.env.PATH
+  }
+  return cachedPosixLoginPath;
+}
+
+/**
+ * Returns metadata about the default interactive/script shell on the current platform.
+ */
+export function getShellInfo(): ShellInfo {
+  if (process.platform === "win32") {
+    const shellPath = resolveWindowsShell();
+    const name = path.basename(shellPath, ".exe").toLowerCase() === "pwsh" ? "pwsh" : "powershell";
+    return {
+      name,
+      path: shellPath,
+      supportsAndAnd: name === "pwsh",
+    };
+  }
+  const shellPath = process.env.SHELL || "/bin/sh";
+  const name = path.basename(shellPath) || "sh";
+  return {
+    name,
+    path: shellPath,
+    supportsAndAnd: true,
+  };
+}
 
 export interface ProcessRunOptions {
   command: string | string[];
@@ -225,15 +293,32 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
   } else {
     const isWindows = process.platform === "win32";
     if (isWindows) {
-      file = "powershell.exe";
-      args = ["-NoProfile", "-NonInteractive", "-Command", options.command];
+      file = resolveWindowsShell();
+      const prefix =
+        "[Console]::OutputEncoding=[Text.Encoding]::UTF8;$OutputEncoding=[Text.Encoding]::UTF8;$ErrorActionPreference='Continue';";
+      const suffix = "\nif ($LASTEXITCODE) { exit $LASTEXITCODE } elseif (-not $?) { exit 1 }";
+      args = [
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-Command",
+        `${prefix}${options.command}${suffix}`,
+      ];
     } else {
       file = process.env.SHELL || "/bin/sh";
-      args = ["-lc", options.command];
+      args = ["-c", options.command];
     }
   }
 
   let childEnv = buildChildEnvironment(options.env, options.envPassthrough);
+  if (process.platform !== "win32" && !options.env?.PATH) {
+    const loginPath = resolvePosixLoginPath(process.env.SHELL || "/bin/sh");
+    if (loginPath) {
+      childEnv.PATH = loginPath;
+    }
+  }
   let wrappedCleanup: (() => Promise<void>) | null = null;
   let isSandboxed = false;
 
@@ -268,6 +353,7 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
         env: childEnv,
         stdio: ["ignore", "pipe", "pipe"],
         detached: process.platform !== "win32",
+        windowsHide: true,
       });
     } catch (err: unknown) {
       if (wrappedCleanup) {
