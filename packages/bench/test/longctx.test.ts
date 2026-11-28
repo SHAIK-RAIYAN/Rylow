@@ -1,4 +1,5 @@
 import * as fs from "node:fs/promises";
+import * as os from "node:os";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -46,37 +47,42 @@ describe("Long-Context Benchmark Suite (M2-T14)", () => {
   });
 
   it("passes all BENCHMARKS §5.6 gates across 4 compaction cycles and writes baseline", async () => {
-    const baselineOutPath = path.resolve(process.cwd(), "bench-baselines", "m2.json");
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-bench-"));
+    const baselineOutPath = path.join(tmpDir, "m2.json");
 
-    const result = await runLongContextBenchmark({
-      seed: 42,
-      cycles: 4,
-      outBaselinePath: baselineOutPath,
-    });
+    try {
+      const result = await runLongContextBenchmark({
+        seed: 42,
+        cycles: 4,
+        outBaselinePath: baselineOutPath,
+      });
 
-    // Verify all BENCHMARKS §5.6 gates
-    expect(result.suite).toBe("longctx");
-    expect(result.config).toBe("C");
-    expect(result.cycles).toBe(4);
-    expect(result.passed).toBe(true);
+      // Verify all BENCHMARKS §5.6 gates
+      expect(result.suite).toBe("longctx");
+      expect(result.config).toBe("C");
+      expect(result.cycles).toBe(4);
+      expect(result.passed).toBe(true);
 
-    expect(result.metrics.filesChangedExactness).toBe(1.0);
-    expect(result.metrics.taskStateRetention).toBe(1.0);
-    expect(result.metrics.recallAt10).toBeGreaterThanOrEqual(0.95);
-    expect(result.metrics.noEventLost).toBe(true);
-    expect(result.metrics.plantedFactsCount).toBe(60);
-    expect(result.metrics.retentionPerCycle.length).toBe(4);
+      expect(result.metrics.filesChangedExactness).toBe(1.0);
+      expect(result.metrics.taskStateRetention).toBe(1.0);
+      expect(result.metrics.recallAt10).toBeGreaterThanOrEqual(0.95);
+      expect(result.metrics.noEventLost).toBe(true);
+      expect(result.metrics.plantedFactsCount).toBe(60);
+      expect(result.metrics.retentionPerCycle.length).toBe(4);
 
-    // Verify baseline file was written
-    const exists = await fs
-      .stat(baselineOutPath)
-      .then(() => true)
-      .catch(() => false);
-    expect(exists).toBe(true);
+      // Verify baseline file was written
+      const exists = await fs
+        .stat(baselineOutPath)
+        .then(() => true)
+        .catch(() => false);
+      expect(exists).toBe(true);
 
-    const baselineContent = JSON.parse(await fs.readFile(baselineOutPath, "utf-8"));
-    expect(baselineContent.suite).toBe("longctx");
-    expect(baselineContent.passed).toBe(true);
-    expect(baselineContent.metrics.recallAt10).toBeGreaterThanOrEqual(0.95);
+      const baselineContent = JSON.parse(await fs.readFile(baselineOutPath, "utf-8"));
+      expect(baselineContent.suite).toBe("longctx");
+      expect(baselineContent.passed).toBe(true);
+      expect(baselineContent.metrics.recallAt10).toBeGreaterThanOrEqual(0.95);
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
   }, 15000);
 });
