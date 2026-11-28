@@ -1,4 +1,4 @@
-import { rylowUserAgent } from "@rylow/protocol";
+import { ErrorCode, RylowError, rylowUserAgent } from "@rylow/protocol";
 import { ModelCatalog } from "./catalog/catalog.js";
 import {
   buildAnthropicRequest,
@@ -320,24 +320,21 @@ export function createAutoModelClient(options: AutoModelClientOptions = {}): Mod
 
       if (!resolved || (!resolved.apiKey && !isLocal)) {
         const envName = def?.apiKeyEnv ?? "API_KEY";
+        const targetProvider = providerId ?? "unknown";
 
-        yield { type: "start", model: modelRef };
-        const msg =
-          `No credentials found for ${provName} (model: ${modelRef}).\n\n` +
-          `To use this model:\n` +
-          `  1. Set ${envName} in your .env file or environment, or run /login\n` +
-          `  2. Or switch to another model using /model <id> (e.g. /model google/gemini-2.5-flash)\n` +
-          `  3. Or run a local model via Ollama (e.g. /model ollama/qwen2.5-coder:7b)`;
-        yield { type: "text.delta", text: msg };
-        yield {
-          type: "end",
-          stopReason: "end_turn",
-          message: {
-            role: "assistant",
-            content: [{ type: "text", text: msg }],
+        throw new RylowError({
+          code: ErrorCode.PROVIDER_AUTH_MISSING,
+          class: "auth",
+          retryable: false,
+          userMessage: `No API key for ${targetProvider}. Run "rylow auth login ${targetProvider}" or set ${envName}. (PROVIDER_AUTH_MISSING)`,
+          hint: `Run /login ${targetProvider}, or run "rylow auth login ${targetProvider}", or set ${envName}.`,
+          audience: "user",
+          cause: {
+            code: ErrorCode.PROVIDER_AUTH_MISSING,
+            provider: targetProvider,
+            message: `Missing credentials for ${targetProvider} (model: ${modelRef})`,
           },
-        };
-        return;
+        });
       }
 
       const client = createHttpModelClient({

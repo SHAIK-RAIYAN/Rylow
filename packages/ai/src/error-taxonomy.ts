@@ -53,6 +53,36 @@ export function classifyProviderError(
     }
   }
 
+  // Extract code if present
+  const rawCode =
+    err && typeof err === "object" && "code" in err
+      ? String((err as { code: unknown }).code)
+      : undefined;
+
+  // 1a. Missing API credentials
+  if (
+    rawCode === ErrorCode.PROVIDER_AUTH_MISSING ||
+    lowerMsg.includes("provider_auth_missing") ||
+    lowerMsg.includes("no api key for")
+  ) {
+    return createRylowError({
+      code: ErrorCode.PROVIDER_AUTH_MISSING,
+      class: "auth",
+      retryable: false,
+      userMessage:
+        rawMessage ||
+        `No API key configured for provider '${context?.provider ?? "unknown"}'. Run /login to configure your API key.`,
+      detail: rawMessage,
+      hint: `Run /login${context?.provider ? ` ${context.provider}` : ""} or set your provider API key env var.`,
+      audience: "user",
+      cause: {
+        code: ErrorCode.PROVIDER_AUTH_MISSING,
+        message: rawMessage,
+        provider: context?.provider,
+      },
+    });
+  }
+
   // 1. Authentication (401, 403)
   if (status === 401 || status === 403) {
     return createRylowError({

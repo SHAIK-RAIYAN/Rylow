@@ -451,11 +451,38 @@ describe("Headless Runner & NDJSON Streaming (M1-T20 / Integration Scenario 13)"
       expect(getStderr()).toContain("Error: missing required prompt");
     });
 
-    it("routes 'rylow -p' flag alias through runCli", async () => {
-      const { io, getStdout } = createMockIo();
-      const code = await runCli(["-p", "hello world"], io);
-      expect(code).toBe(0);
-      expect(getStdout()).toMatch(/No credentials found|Rylow headless run completed/);
+    it("routes 'rylow -p' flag alias through runCli and reports missing auth cleanly", async () => {
+      const tmpHome = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-cli-p-home-"));
+      try {
+        const { io, getStderr } = createMockIo({ RYLOW_HOME: tmpHome, PATH: process.env.PATH });
+        const code = await runCli(["-p", "hello world", "--model", "openai/gpt-4o"], io);
+        expect(code).not.toBe(0);
+        expect(getStderr()).toContain("PROVIDER_AUTH_MISSING");
+      } finally {
+        await fs.rm(tmpHome, { recursive: true, force: true });
+      }
+    });
+
+    it("emits PROVIDER_AUTH_MISSING in NDJSON error.raised when running headless without an API key", async () => {
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-headless-auth-missing-"));
+      const tmpHome = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-headless-auth-home-"));
+      try {
+        const { io, getStdout } = createMockIo({ RYLOW_HOME: tmpHome, PATH: process.env.PATH });
+        const result = await runHeadless({
+          prompt: "hello",
+          workspaceRoot: tmpDir,
+          model: "openai/gpt-4o",
+          json: true,
+          io,
+        });
+
+        expect(result.exitCode).toBe(1);
+        expect(result.status).toBe("error");
+        expect(getStdout()).toContain("PROVIDER_AUTH_MISSING");
+      } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
+        await fs.rm(tmpHome, { recursive: true, force: true });
+      }
     });
   });
 });

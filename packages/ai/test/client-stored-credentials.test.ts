@@ -99,4 +99,41 @@ describe("Stored Credentials at Runtime (P00-T03)", () => {
     expect(combinedText).toBe("ok");
     expect(combinedText).not.toContain("No credentials");
   });
+
+  it("throws RylowError PROVIDER_AUTH_MISSING instead of fake success when key is missing", async () => {
+    delete process.env.OPENAI_API_KEY;
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rylow-client-missing-cred-"));
+    const credManager = new CredentialManager({
+      rylowHome: tmpDir,
+      keyring: new MockKeyringAdapter(),
+    });
+    const registry = new ProviderRegistry({ credentialManager: credManager });
+    const client = createAutoModelClient({ registry });
+
+    await expect(async () => {
+      for await (const _ of client.stream({
+        model: {
+          id: "openai/gpt-4o",
+          name: "GPT-4o",
+          provider: "openai",
+          family: "openai-responses",
+          contextWindow: 128000,
+          maxOutput: 16384,
+          caps: { tools: true, parallelTools: true, reasoning: false },
+        },
+        system: [],
+        messages: [{ id: "m1", role: "user", content: [{ type: "text", text: "hi" }] }],
+        tools: [],
+        toolChoice: "auto",
+        maxOutputTokens: 256,
+        metadata: { sessionId: "s1", agentId: "a1", role: "main" },
+      })) {
+        // consumes stream
+      }
+    }).rejects.toMatchObject({
+      code: "PROVIDER_AUTH_MISSING",
+      class: "auth",
+      retryable: false,
+    });
+  });
 });

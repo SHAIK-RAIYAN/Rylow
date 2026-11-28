@@ -38,15 +38,27 @@ export function classifyInteractiveError(
         : String(err ?? "Unknown error");
   const lowerMsg = rawMsg.toLowerCase();
 
-  // 1. Missing or invalid credentials / Authentication (401, 403)
+  const errCode =
+    err && typeof err === "object" && "code" in err ? String((err as { code: unknown }).code) : "";
+  const errClass =
+    err && typeof err === "object" && "class" in err
+      ? String((err as { class: unknown }).class)
+      : "";
+
+  // 1. Missing or invalid credentials / Authentication (401, 403, PROVIDER_AUTH_MISSING)
   if (
     lowerMsg.includes("401") ||
     lowerMsg.includes("403") ||
     lowerMsg.includes("unauthorized") ||
     lowerMsg.includes("invalid api key") ||
+    lowerMsg.includes("no api key for") ||
+    lowerMsg.includes("provider_auth_missing") ||
     lowerMsg.includes("api key not configured") ||
     lowerMsg.includes("credential") ||
     lowerMsg.includes("authentication failed") ||
+    errClass === "auth" ||
+    errCode === "PROVIDER_AUTH" ||
+    errCode === "PROVIDER_AUTH_MISSING" ||
     (isRylowError(err) && (err.class === "auth" || err.code === ("PROVIDER_AUTH" as ErrorCode)))
   ) {
     const envVar =
