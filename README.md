@@ -1,36 +1,207 @@
-# Rylow
+<div align="center">
 
-A terminal-native, multi-provider AI coding agent CLI.
+<img src="./assets/rylow-banner.svg" alt="RYLOW — Terminal AI Coding Agent" width="760" />
 
-## Monorepo Packages
+<br />
 
-- `@rylow-ai/cli`: Command-line executable and interactive terminal application.
-- `@rylow/protocol`: Core event, message, and schema definitions.
-- `@rylow/ai`: Multi-provider LLM adapters, streaming codecs, and credential management.
-- `@rylow/core`: Pure event-sourced session store, agent turn runner, and settings manager.
-- `@rylow/tools`: Canonical filesystem, grep, and git tool implementations.
-- `@rylow/sandbox`: Path jail, command classifier, and process confinement runner.
-- `@rylow/tui`: Terminal renderer, color capabilities, and UI components.
-- `@rylow/bench`: Benchmark suites and golden frame verifications.
-- `@rylow/testkit`: Test fixtures, scenarios, and mock providers.
+**A terminal-native, multi-provider AI coding agent built for speed, safety, and control.**
 
-## Development
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](./LICENSE)
+[![Node.js >= 22.19](https://img.shields.io/badge/Node.js-%3E%3D22.19.0-339933.svg)](https://nodejs.org/)
+[![npm package](https://img.shields.io/npm/v/%40rylow-ai%2Fcli?color=9D7CFF&label=%40rylow-ai%2Fcli)](https://www.npmjs.com/package/@rylow-ai/cli)
+
+</div>
+
+---
+
+## Install & Run
+
+Requires **Node.js >= 22.19.0**.
 
 ```bash
-# Install dependencies
+# Run immediately without installing globally
+npx -y @rylow-ai/cli@next
+
+# Or install globally with npm
+npm install -g @rylow-ai/cli@next
+rylow
+
+# Or run with Bun
+bunx @rylow-ai/cli@next
+```
+
+---
+
+## What Rylow Is and What It Solves
+
+Most terminal AI coding tools either lock you into a single model vendor, dump unformatted text into your shell, or run file edits and shell commands without clear safety boundaries.
+
+**Rylow** is a cross-platform terminal AI coding agent designed to work reliably in Windows Terminal (PowerShell 7), macOS, and Linux terminals:
+
+1. **No Provider Lock-In**: Switch freely between 19 cloud and local AI providers mid-session without losing your conversation history. Run completely offline with Ollama, LM Studio, llama.cpp, or vLLM.
+2. **Safe by Default**: Every file edit is backed up automatically in a hidden shadow-git checkpoint so `/undo` restores your workspace cleanly without touching your real git history. Every tool action is classified by risk (`R0`–`R3`) and confined to a strict workspace path jail.
+3. **Reliable Terminal UI**: Built with a custom differential terminal renderer, an enclosed multiline input box, arrow-key menus for `/model`, `/effort`, and `/theme`, and live slash-command autocomplete.
+4. **Long-Session Memory**: Uses Node's built-in `node:sqlite` FTS5 engine for fast full-text event recall, structured context compaction, and workspace repository mapping.
+
+---
+
+## Key Features
+
+### Multi-Provider AI & Reasoning Control
+- **19 Supported Providers**: OpenAI, Anthropic, Google Gemini, DeepSeek, xAI (Grok), Mistral, Groq, Fireworks, Together, Cerebras, OpenRouter, Qwen, Moonshot, Z.ai, Ollama, LM Studio, llama.cpp, vLLM, and custom OpenAI-compatible endpoints.
+- **Live Switching**: Run `/model` to open an interactive arrow-key selector or `/model <provider>/<model-id>` to switch directly.
+- **Reasoning Effort**: Adjust thinking budgets via `/effort` (`minimal`, `low`, `medium`, `high`, `max`) where supported by the active model.
+
+### Terminal Interface & Experience
+- **First-Run Onboarding Wizard**: Guides new users through provider selection, model selection, reasoning effort, and masked API key entry with format checks.
+- **Contained Input Composer**: Bordered prompt box with multiline editing (`Shift+Enter`), grapheme-aware cursor navigation, word wrapping, and paste handling.
+- **Slash Autocomplete**: Typing `/` displays a filterable command popup above the composer with `Tab` completion and arrow-key selection.
+- **8 Built-in Themes**: `rylow-dark` (default), `rylow-light`, `tokyo-night`, `nord`, `solarized-dark`, `solarized-light`, `high-contrast`, and `rylow-mono`, with automatic color-depth downsampling.
+
+### Safety, Sandboxing & Recovery
+- **Workspace Path Jail**: Blocks path traversal, symlink escapes, and access to protected secret files (such as `.env` or SSH keys).
+- **Risk Classification (`R0`–`R3`)**:
+  - `R0`: Read-only inspection (`read_file`, `list_dir`, `glob`, `grep`, `git_status`, `git_diff`, `git_log`).
+  - `R1`: Local workspace modifications (`edit_file`, `write_file`, `apply_patch`, `move_path`, `delete_path`, `run_check`).
+  - `R2` / `R3`: Shell command execution and external actions.
+- **5 Approval Modes (`/mode`)**: `ask` (default), `plan` (read-only), `auto-edit`, `auto`, and `yolo`.
+- **Shadow-Git Checkpoints (`/undo`)**: Snapshots workspace state before edits so you can revert unintended changes without polluting your project's git commits.
+- **Secret Redaction**: Automatically scrubs API keys and tokens from logs, session files, and tool outputs.
+
+### Context, Tools & Extensibility
+- **22 Canonical Tools**: Filesystem operations, regex/ripgrep search, git inspection, AST-backed `repo_map`, `run_check`, `batch`, `todo_write`, `memory_write`, `recall`, and `skill_load`.
+- **MCP Support (`/mcp`)**: Connect stdio and Streamable HTTP Model Context Protocol servers with OAuth PKCE support.
+- **Agent Skills (`/skills`)**: Load, trust, or block workspace and user skills (`.agents/skills/`).
+- **Parallel Code Review (`/review`)**: Run multi-model reviews against your uncommitted git diff.
+- **ACP Mode (`rylow acp`)**: Expose Rylow over stdio using the Agent Client Protocol for editor integrations.
+
+---
+
+## How to Use Rylow
+
+### Interactive Mode
+
+Launch Rylow in any project directory:
+
+```bash
+rylow
+```
+
+On first launch, the setup wizard helps you pick a provider, model, and API key (or select **Ollama** for zero-key local execution). After setup, type your coding request directly or use slash commands:
+
+| Command | Description |
+| :--- | :--- |
+| `/help [topic]` | Open interactive help topics or print command reference |
+| `/setup` | Re-run the guided onboarding wizard |
+| `/model [id]` | Open the interactive model selector or switch directly |
+| `/effort [level]` | Adjust reasoning effort (`minimal`, `low`, `medium`, `high`, `max`) |
+| `/theme [name]` | Switch terminal color theme live |
+| `/mode [mode]` | Change approval policy (`ask`, `plan`, `auto-edit`, `auto`, `yolo`) |
+| `/login [provider]` | Configure and save an API key securely |
+| `/logout [provider]` | Remove stored credentials for a provider |
+| `/undo` | Revert the latest file edits using shadow-git checkpoints |
+| `/git` | View workspace git status and diff summary |
+| `/review` | Run code review against the current git diff |
+| `/compact [focus]` | Compress conversation history to free context window space |
+| `/recall <query>` | Full-text search across past session tool outputs and messages |
+| `/resume [id]` | Resume a previous session |
+| `/mcp` | Manage Model Context Protocol servers |
+| `/skills` | List, trust, or block Agent Skills |
+| `/cost` | Inspect token usage and estimated session cost |
+| `/quit`, `/exit` | Exit Rylow |
+
+**Essential Keybindings:**
+- `Enter`: Submit prompt or confirm menu selection
+- `Shift+Enter`: Insert a newline for multiline prompts
+- `Tab`: Accept slash-command autocomplete suggestion
+- `Up` / `Down`: Navigate suggestions, menus, or prompt history
+- `Escape`: Dismiss popups or close selectors
+- `Ctrl+C`: Cancel a running turn or clear the input box (press twice to exit)
+
+### Headless & Scripting Mode
+
+Run Rylow non-interactively in scripts or CI pipelines:
+
+```bash
+# Single prompt execution
+rylow run "Add unit tests for src/utils.ts"
+
+# Structured NDJSON streaming output
+rylow run --json "Summarize uncommitted changes"
+
+# Auto-approve edits in a controlled sandbox
+rylow run --yes --mode auto-edit "Fix lint errors in src/"
+```
+
+### CLI Utility Subcommands
+
+```bash
+rylow doctor              # Probe terminal capabilities (color depth, Unicode, TTY)
+rylow auth status         # Check configured providers and credential sources
+rylow model list          # List available models from the catalog
+rylow provider list       # List configured LLM providers
+rylow resume              # List and resume saved sessions
+rylow completion bash     # Generate shell completions (bash, zsh, fish, powershell)
+```
+
+---
+
+## Configuration & Credentials
+
+Rylow resolves configuration hierarchically:
+
+1. **Global Settings**: `~/.rylow/settings.json`
+2. **Project Settings**: `.rylow/settings.json`
+3. **Project Instructions**: `AGENTS.md` in your workspace root (run `/init` to generate a starter file)
+
+Credentials are resolved from environment variables (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `DEEPSEEK_API_KEY`, etc.), the OS keychain, or permission-restricted local storage (`0600`) inside `~/.rylow/`.
+
+---
+
+## How It Is Built (Architecture)
+
+Rylow is written in strict TypeScript (`Node >= 22.19.0`) as a layered monorepo with zero circular dependencies and minimal runtime dependencies (`zod`, `yaml`, `picomatch`, `web-tree-sitter`, `@modelcontextprotocol/client`). It uses Node's built-in `node:sqlite` module rather than native C++ addons so installation works cleanly across Windows, macOS, and Linux.
+
+### Monorepo Packages
+
+| Package | Responsibility |
+| :--- | :--- |
+| [`@rylow-ai/cli`](./packages/cli) | Bundled CLI entry point (`tsdown`), interactive loop, onboarding, slash commands, headless runner |
+| [`@rylow/core`](./packages/core) | Agent turn state machine, policy engine, session store, shadow-git checkpoints, context compaction, orchestrator |
+| [`@rylow/ai`](./packages/ai) | Protocol codecs (`openai-chat`, `openai-responses`, `anthropic-messages`, `google-genai`), SSE streaming, model catalog, auth |
+| [`@rylow/tui`](./packages/tui) | Differential terminal renderer, capability detection, theme tokens, composer, selectors, diff & tool cards |
+| [`@rylow/tools`](./packages/tools) | Canonical built-in filesystem, search, git, shell, and verification tools |
+| [`@rylow/sandbox`](./packages/sandbox) | Workspace path jail, shell command risk classifier, secret redaction, OS sandbox adapters |
+| [`@rylow/integrations`](./packages/integrations) | MCP client (stdio & Streamable HTTP), OAuth PKCE, ACP server, LSP client, web fetch/search |
+| [`@rylow/protocol`](./packages/protocol) | Shared Zod schemas, event types, error taxonomy, and tool contracts |
+| [`@rylow/bench`](./packages/bench) | Offline benchmark suites (long-context, multi-agent, TUI performance) |
+| [`@rylow/testkit`](./packages/testkit) | Deterministic mock providers, fake clocks, and repository fixtures |
+
+### Building and Testing from Source
+
+```bash
+# Clone and install dependencies
+git clone https://github.com/SHAIK-RAIYAN/Rylow.git
+cd Rylow
 npm ci
 
-# Run build
+# Build the CLI bundle
 npm run build
 
-# Run tests
+# Run full offline test suite (148 files, 1,096 tests)
 npm test
 
-# Run lint and typecheck
+# Verify lint, types, and layer boundaries
 npm run lint
 npm run typecheck
+npm run check:deps
+
+# Run Rylow locally from source
+node packages/cli/dist/cli.mjs
 ```
+
+---
 
 ## License
 
-Apache-2.0
+[Apache-2.0](./LICENSE)
