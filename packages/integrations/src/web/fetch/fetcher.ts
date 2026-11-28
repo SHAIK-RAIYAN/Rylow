@@ -1,10 +1,11 @@
 import { redactSecrets } from "@rylow/core";
+import { rylowUserAgent } from "@rylow/protocol";
 import type { WebFetchCache } from "./cache.js";
 import { htmlToMarkdown } from "./html-to-md.js";
 import { checkUrlSafety } from "./ssrf.js";
 import type { WebFetchInput, WebFetchOptions, WebFetchOutput } from "./types.js";
 
-const DEFAULT_USER_AGENT = "Rylow/0.1.0 (+https://github.com/shaik-raiyan/rylow)";
+const DEFAULT_USER_AGENT = rylowUserAgent();
 const MAX_REDIRECTS = 5;
 
 /**

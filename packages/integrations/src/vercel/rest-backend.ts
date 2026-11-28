@@ -1,4 +1,5 @@
 import process from "node:process";
+import { rylowUserAgent } from "@rylow/protocol";
 import type {
   VercelBackend,
   VercelDeployInput,
@@ -40,7 +41,7 @@ export class VercelRestBackend implements VercelBackend {
     const headers = new Headers(options.headers);
     headers.set("Authorization", `Bearer ${this.token}`);
     headers.set("Content-Type", "application/json");
-    headers.set("User-Agent", "Rylow/0.1.0 (+https://github.com/shaik-raiyan/rylow)");
+    headers.set("User-Agent", rylowUserAgent());
 
     const res = await this.fetchFn(url, {
       ...options,

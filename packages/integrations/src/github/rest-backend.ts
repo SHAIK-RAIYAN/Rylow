@@ -1,4 +1,5 @@
 import process from "node:process";
+import { rylowUserAgent } from "@rylow/protocol";
 import type {
   GhCheckItem,
   GhChecksInput,
@@ -57,7 +58,7 @@ export class GhRestBackend implements GitHubBackend {
     headers.set("Authorization", `Bearer ${this.token}`);
     headers.set("Accept", "application/vnd.github+json");
     headers.set("X-GitHub-Api-Version", "2022-11-28");
-    headers.set("User-Agent", "Rylow/0.1.0 (+https://github.com/shaik-raiyan/rylow)");
+    headers.set("User-Agent", rylowUserAgent());
 
     const res = await this.fetchFn(url, {
       ...options,

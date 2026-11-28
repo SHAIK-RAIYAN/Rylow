@@ -1,4 +1,5 @@
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { RYLOW_VERSION } from "@rylow/protocol";
 import {
   discoverAuthorizationServerMetadata,
   discoverProtectedResourceMetadata,
@@ -192,7 +193,7 @@ export class HttpMcpConnection implements McpConnection {
         },
       });
 
-      this._client = new Client({ name: "rylow", version: "0.1.0" });
+      this._client = new Client({ name: "rylow", version: RYLOW_VERSION });
 
       const connectPromise = this._client.connect(this._transport);
       let timer: NodeJS.Timeout | undefined;

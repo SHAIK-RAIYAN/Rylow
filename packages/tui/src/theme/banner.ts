@@ -1,3 +1,4 @@
+import { RYLOW_VERSION } from "@rylow/protocol";
 import type { RenderCtx } from "../components/types.js";
 import type { Line } from "../renderer/interface.js";
 
@@ -22,7 +23,7 @@ const RYLOW_WORDMARK = [
  * and safety disclaimer.
  */
 export function renderBanner(options: BannerOptions = {}, ctx?: RenderCtx): Line[] {
-  const version = options.version ?? "0.1.0-alpha";
+  const version = options.version ?? RYLOW_VERSION;
   const model = options.model ?? "openai/gpt-4o";
   const mode = options.mode ?? "ask";
   const isAscii = ctx?.caps?.unicode === "ascii";

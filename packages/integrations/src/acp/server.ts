@@ -1,5 +1,5 @@
 import type { Readable, Writable } from "node:stream";
-import { generateSessionId } from "@rylow/protocol";
+import { generateSessionId, RYLOW_VERSION } from "@rylow/protocol";
 import { JsonRpcConnection } from "./jsonrpc.js";
 import {
   ACP_METHODS,
@@ -64,7 +64,7 @@ export class AcpAgentServer {
   constructor(input: Readable, output: Writable, options: AcpServerOptions = {}) {
     this.connection = new JsonRpcConnection(input, output);
     this.agentName = options.agentName ?? "rylow";
-    this.agentVersion = options.agentVersion ?? "0.1.0";
+    this.agentVersion = options.agentVersion ?? RYLOW_VERSION;
     this.turnRunner =
       options.turnRunner ??
       (async (prompt, ctx) => {

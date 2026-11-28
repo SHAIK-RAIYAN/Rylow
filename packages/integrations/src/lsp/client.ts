@@ -1,6 +1,7 @@
 import * as path from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { pathToFileURL } from "node:url";
+import { RYLOW_VERSION } from "@rylow/protocol";
 import { LspFramer, type LspMessage } from "./framing.js";
 import type { LspDiagnostic, LspDocumentSymbol, LspLocation, LspWorkspaceSymbol } from "./types.js";
 
@@ -152,7 +153,7 @@ export class LspClient {
           symbol: { dynamicRegistration: false },
         },
       },
-      clientInfo: { name: "rylow", version: "0.1.0" },
+      clientInfo: { name: "rylow", version: RYLOW_VERSION },
     });
 
     this.sendNotification("initialized", {});

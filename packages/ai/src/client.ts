@@ -1,4 +1,4 @@
-import process from "node:process";
+import { rylowUserAgent } from "@rylow/protocol";
 import { ModelCatalog } from "./catalog/catalog.js";
 import {
   buildAnthropicRequest,
@@ -23,9 +23,7 @@ import type { ModelClient, NormalizedRequest, StreamEvent } from "./types.js";
  * Constructs an honest, non-spoofed Rylow User-Agent header (PROVIDER_ADAPTERS §1 F8).
  */
 export function getRylowUserAgent(): string {
-  const nodeVersion = process.version;
-  const platform = process.platform;
-  return `rylow/0.1.0-alpha.1 (${platform}; node/${nodeVersion})`;
+  return rylowUserAgent();
 }
 
 export function cleanModelId(modelId: string, providerId?: string): string {

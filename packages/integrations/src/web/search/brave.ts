@@ -1,4 +1,5 @@
 import process from "node:process";
+import { rylowUserAgent } from "@rylow/protocol";
 import type {
   SearchResultItem,
   WebSearchAdapter,
@@ -69,7 +70,7 @@ export class BraveSearchAdapter implements WebSearchAdapter {
       headers: {
         Accept: "application/json",
         "X-Subscription-Token": this.apiKey,
-        "User-Agent": "Rylow/0.1.0 (+https://github.com/shaik-raiyan/rylow)",
+        "User-Agent": rylowUserAgent(),
       },
       signal: combinedSignal,
     });

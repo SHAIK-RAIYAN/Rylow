@@ -1,3 +1,4 @@
+import { rylowUserAgent } from "@rylow/protocol";
 import { type CredentialManager, defaultCredentialManager } from "./auth/credentials.js";
 import type { ProviderDef } from "./providers/index.js";
 import {
@@ -133,7 +134,7 @@ export class ProviderRegistry {
     const apiKey = this.resolveApiKey(providerId, explicitKey);
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
-      "User-Agent": `rylow/0.1.0-alpha.1 (${process.platform}; node/${process.version})`,
+      "User-Agent": rylowUserAgent(),
     };
 
     if (apiKey) {
@@ -165,7 +166,7 @@ export class ProviderRegistry {
     const apiKey = await this.resolveApiKeyAsync(providerId, explicitKey, profile);
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
-      "User-Agent": `rylow/0.1.0-alpha.1 (${process.platform}; node/${process.version})`,
+      "User-Agent": rylowUserAgent(),
     };
 
     if (apiKey) {

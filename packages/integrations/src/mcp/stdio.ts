@@ -1,5 +1,6 @@
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { RYLOW_VERSION } from "@rylow/protocol";
 import { buildMcpStdioEnv } from "./env.js";
 import type {
   McpCallResult,
@@ -70,7 +71,7 @@ export class StdioMcpConnection implements McpConnection {
         });
       }
 
-      this._client = new Client({ name: "rylow", version: "0.1.0" });
+      this._client = new Client({ name: "rylow", version: RYLOW_VERSION });
 
       const timeoutMs = this.config.timeoutMs ?? 20000;
       const connectPromise = this._client.connect(this._transport);

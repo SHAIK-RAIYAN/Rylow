@@ -1,4 +1,5 @@
 import process from "node:process";
+import { rylowUserAgent } from "@rylow/protocol";
 import type {
   SearchResultItem,
   WebSearchAdapter,
@@ -70,7 +71,7 @@ export class ExaSearchAdapter implements WebSearchAdapter {
         "Content-Type": "application/json",
         Accept: "application/json",
         "x-api-key": this.apiKey,
-        "User-Agent": "Rylow/0.1.0 (+https://github.com/shaik-raiyan/rylow)",
+        "User-Agent": rylowUserAgent(),
       },
       body: JSON.stringify(body),
       signal: combinedSignal,

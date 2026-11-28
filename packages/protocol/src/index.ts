@@ -11,3 +11,4 @@ export * from "./settings.js";
 export * from "./subagent.js";
 export * from "./summary.js";
 export * from "./tools.js";
+export * from "./version.js";

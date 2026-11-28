@@ -1,11 +1,12 @@
+import { RYLOW_VERSION } from "@rylow/protocol";
 import { parseArgs } from "./args.js";
 import { runAuthCommand } from "./commands/auth.js";
 import { type DoctorIO, runDoctor } from "./commands/doctor.js";
 import { runProviderCommand } from "./commands/provider.js";
 
 export const CLI_NAME = "rylow";
-export const CLI_VERSION = "0.1.0-alpha.1";
-export const RYLOW_VERSION = CLI_VERSION;
+export const CLI_VERSION = RYLOW_VERSION;
+export { RYLOW_VERSION };
 
 export interface CliIO extends DoctorIO {
   stdin?: NodeJS.ReadableStream | undefined;

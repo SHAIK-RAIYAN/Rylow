@@ -5,6 +5,7 @@ import {
   type ProtocolFamily,
   type ProviderRegistry,
 } from "@rylow/ai";
+import { rylowUserAgent } from "@rylow/protocol";
 import type { ParsedArgs } from "../args.js";
 import type { DoctorIO } from "./doctor.js";
 
@@ -245,7 +246,7 @@ export async function runProviderCommand(
           : `${def.baseUrl.replace(/\/+$/, "")}/models`;
 
       const probeHeaders: Record<string, string> = {
-        "User-Agent": "rylow/0.1.0-alpha.1",
+        "User-Agent": rylowUserAgent(),
       };
       if (apiKey) {
         if (def.authType === "bearer") {
