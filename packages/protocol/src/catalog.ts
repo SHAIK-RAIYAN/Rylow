@@ -140,8 +140,8 @@ export function normalizeModelInfo(raw: Record<string, unknown>): ModelInfo {
   const ref =
     rawRef ?? (rawProvider && rawId ? `${rawProvider}/${rawId}` : (rawId ?? "unknown/model"));
   const parts = ref.split("/");
-  const provider = rawProvider ?? parts[0] ?? "";
-  const id = rawId ?? parts.slice(1).join("/") ?? ref;
+  const provider = rawProvider ?? (parts.length > 1 ? parts[0] : "") ?? "";
+  const id = rawId ?? (parts.slice(1).join("/") || ref);
   const displayName = typeof raw.displayName === "string" ? raw.displayName : undefined;
   const rawName = typeof raw.name === "string" ? raw.name : undefined;
   const name = displayName ?? rawName ?? id;

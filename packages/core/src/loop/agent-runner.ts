@@ -52,7 +52,10 @@ function normalizeLoopModelInfo(
   requestedModel: string,
 ): ModelInfo {
   if (provided) {
-    const rawId = provided.id ?? provided.ref ?? requestedModel;
+    const rawId =
+      provided.ref ||
+      (requestedModel.includes("/") ? requestedModel : provided.id) ||
+      requestedModel;
     const slashProvider = rawId.includes("/")
       ? rawId.slice(0, rawId.indexOf("/")).toLowerCase()
       : undefined;

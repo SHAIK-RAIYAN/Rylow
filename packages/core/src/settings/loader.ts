@@ -268,16 +268,13 @@ export async function loadSettings(options: LoadSettingsOptions = {}): Promise<R
   // 5. Environment variables
   const envOverrides: Record<string, unknown> = {};
   if (env.RYLOW_MODEL) {
-    envOverrides.model = { ...(merged.model as Record<string, unknown>), main: env.RYLOW_MODEL };
+    envOverrides.model = { main: env.RYLOW_MODEL };
   }
   if (env.RYLOW_MODE) {
-    envOverrides.permissions = {
-      ...(merged.permissions as Record<string, unknown>),
-      mode: env.RYLOW_MODE,
-    };
+    envOverrides.permissions = { mode: env.RYLOW_MODE };
   }
   if (env.RYLOW_THEME) {
-    envOverrides.ui = { ...(merged.ui as Record<string, unknown>), theme: env.RYLOW_THEME };
+    envOverrides.ui = { theme: env.RYLOW_THEME };
   }
   if (env.RYLOW_EFFORT) {
     envOverrides.effort = env.RYLOW_EFFORT;
@@ -285,7 +282,7 @@ export async function loadSettings(options: LoadSettingsOptions = {}): Promise<R
   if (env.RYLOW_MAX_TOKENS) {
     const val = Number.parseInt(env.RYLOW_MAX_TOKENS, 10);
     if (!Number.isNaN(val)) {
-      envOverrides.context = { ...(merged.context as Record<string, unknown>), maxTokens: val };
+      envOverrides.context = { maxTokens: val };
     }
   }
   if (Object.keys(envOverrides).length > 0) {
@@ -297,16 +294,13 @@ export async function loadSettings(options: LoadSettingsOptions = {}): Promise<R
   const flagOverrides: Record<string, unknown> = {};
   const flags = options.flags ?? {};
   if (typeof flags.model === "string") {
-    flagOverrides.model = { ...(merged.model as Record<string, unknown>), main: flags.model };
+    flagOverrides.model = { main: flags.model };
   }
   if (typeof flags.mode === "string") {
-    flagOverrides.permissions = {
-      ...(merged.permissions as Record<string, unknown>),
-      mode: flags.mode,
-    };
+    flagOverrides.permissions = { mode: flags.mode };
   }
   if (typeof flags.theme === "string") {
-    flagOverrides.ui = { ...(merged.ui as Record<string, unknown>), theme: flags.theme };
+    flagOverrides.ui = { theme: flags.theme };
   }
   if (typeof flags.effort === "string") {
     flagOverrides.effort = flags.effort;
