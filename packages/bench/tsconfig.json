@@ -2,7 +2,8 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "rootDir": "src",
-    "outDir": "dist"
+    "outDir": "../../.tsbuild/bench",
+    "tsBuildInfoFile": "../../.tsbuild/bench.tsbuildinfo"
   },
   "references": [
     { "path": "../testkit" },

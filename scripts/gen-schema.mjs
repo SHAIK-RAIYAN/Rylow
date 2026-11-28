@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
-import { getSettingsJsonSchema } from "../packages/protocol/dist/settings.js";
+import { getSettingsJsonSchema } from "../.tsbuild/protocol/settings.js";
 
 const rootDir = process.cwd();
 const schemasDir = path.join(rootDir, "schemas");

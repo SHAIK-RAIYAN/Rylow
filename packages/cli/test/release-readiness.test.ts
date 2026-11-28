@@ -20,7 +20,7 @@ describe("1.0 Release Readiness & Verification Checklist (M6-T08)", () => {
     expect(pkg.bin).toBeDefined();
     expect(pkg.bin.rylow).toBeDefined();
     expect(pkg.engines?.node).toContain(">=22.19");
-    expect(pkg.files).toContain("dist");
+    expect(pkg.files).toContain("dist/**/*.mjs");
     expect(pkg.license).toBe("Apache-2.0");
   });
 

@@ -7,11 +7,11 @@
   "bin": {
     "rylow": "dist/cli.mjs"
   },
-  "main": "./dist/index.mjs",
-  "types": "./dist/index.d.ts",
   "files": [
-    "dist",
-    "README.md"
+    "dist/**/*.mjs",
+    "dist/**/*.wasm",
+    "README.md",
+    "LICENSE"
   ],
   "scripts": {
     "build": "tsdown"
