@@ -52,6 +52,12 @@ describe("Settings Merge & Precedence Matrix (M1-T23)", () => {
         comment: "// not a comment",
       });
     });
+
+    it("preserves comma-brace sequences inside string literals while stripping real trailing commas", () => {
+      const jsonc = `{"a": "x,}",}`;
+      const parsed = parseJsonc(jsonc);
+      expect(parsed).toEqual({ a: "x,}" });
+    });
   });
 
   describe("Precedence Matrix: Defaults -> User -> Project -> Local -> Session -> Env -> Flags", () => {
@@ -348,6 +354,71 @@ describe("Settings Merge & Precedence Matrix (M1-T23)", () => {
       expect(resolved.warnings.some((w) => w.includes("permissions.allowYolo"))).toBe(true);
       expect(resolved.warnings.some((w) => w.includes("shell.safeCommands"))).toBe(true);
       expect(resolved.settings.permissions.allowYolo).toBe(false);
+    });
+  });
+
+  describe("Parse Errors, Partial Key Sanitization & Fail-Closed Managed Layer (P03-T06)", () => {
+    it("skips broken user settings with warning while preserving valid project settings", async () => {
+      await fs.writeFile(
+        path.join(userHomeDir, "settings.json"),
+        '{\n  "model": broken\n}',
+        "utf8",
+      );
+      await fs.mkdir(path.join(workspaceRoot, ".rylow"), { recursive: true });
+      await fs.writeFile(
+        path.join(workspaceRoot, ".rylow", "settings.json"),
+        JSON.stringify({ model: { main: "google/gemini-2.5-flash" }, ui: { theme: "nord" } }),
+        "utf8",
+      );
+
+      const resolved = await loadSettings({
+        workspaceRoot,
+        homeDir: userHomeDir,
+        env: {},
+        flags: {},
+      });
+
+      expect(resolved.settings.model.main).toBe("google/gemini-2.5-flash");
+      expect(resolved.settings.ui.theme).toBe("nord");
+      expect(resolved.warnings).toHaveLength(1);
+      expect(resolved.warnings[0]).toContain("is invalid JSON");
+    });
+
+    it("drops only invalid keys in a layer and retains valid siblings and managed rules", async () => {
+      await fs.writeFile(
+        path.join(userHomeDir, "settings.json"),
+        JSON.stringify({
+          ui: { theme: "nord", maxFps: -5 },
+          effort: "invalid-effort-level",
+        }),
+        "utf8",
+      );
+
+      const resolved = await loadSettings({
+        workspaceRoot,
+        homeDir: userHomeDir,
+        env: {},
+        flags: {},
+      });
+
+      expect(resolved.settings.ui.theme).toBe("nord");
+      expect(resolved.settings.ui.maxFps).toBe(30); // default retained
+      expect(resolved.settings.effort).toBe("high"); // default retained
+      expect(resolved.warnings.some((w) => w.includes("ui.maxFps"))).toBe(true);
+      expect(resolved.warnings.some((w) => w.includes("effort"))).toBe(true);
+    });
+
+    it("fails closed by throwing SETTINGS_MANAGED_INVALID when managed settings cannot parse", async () => {
+      const managedPath = path.join(tmpDir, "managed-settings.json");
+      await fs.writeFile(managedPath, "{ invalid json", "utf8");
+
+      await expect(
+        loadSettings({
+          workspaceRoot,
+          homeDir: userHomeDir,
+          managedPath,
+        }),
+      ).rejects.toMatchObject({ code: "SETTINGS_MANAGED_INVALID" });
     });
   });
 });

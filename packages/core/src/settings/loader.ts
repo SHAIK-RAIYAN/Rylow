@@ -3,12 +3,59 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import process from "node:process";
-import { DEFAULT_SETTINGS, migrateAndValidateSettings, type Settings } from "@rylow/protocol";
+import {
+  DEFAULT_SETTINGS,
+  ErrorCode,
+  migrateAndValidateSettings,
+  RylowError,
+  type Settings,
+  settingsSchema,
+} from "@rylow/protocol";
 import { mergeLayer } from "./merge.js";
-import type { LoadSettingsOptions, ResolvedSettings, SettingsOrigin } from "./types.js";
+import type {
+  LoadSettingsOptions,
+  ResolvedSettings,
+  SettingsOrigin,
+  SettingsScope,
+} from "./types.js";
+
+function findNextSignificantCharIndex(text: string, startIdx: number): number {
+  let i = startIdx;
+  while (i < text.length) {
+    const ch = text[i];
+    const next = text[i + 1];
+    if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
+      i++;
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      i += 2;
+      while (i < text.length && text[i] !== "\n" && text[i] !== "\r") i++;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 2;
+      while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) i++;
+      i += 2;
+      continue;
+    }
+    return i;
+  }
+  return -1;
+}
+
+function lineNumberAtOffset(text: string, offset: number): number {
+  let line = 1;
+  const bounded = Math.min(Math.max(0, offset), text.length);
+  for (let i = 0; i < bounded; i++) {
+    if (text[i] === "\n") line++;
+  }
+  return line;
+}
 
 /**
- * Strips single-line (`// ...`) and multi-line (`/* ... * /`) comments and trailing commas from JSONC.
+ * Strips single-line (`// ...`) and multi-line (`/* ... * /`) comments and trailing commas from JSONC
+ * inside the single-pass tokenizer so string contents (like `"x,}"`) are preserved untouched.
  */
 export function parseJsonc(text: string): Record<string, unknown> {
   let insideString = false;
@@ -35,41 +82,117 @@ export function parseJsonc(text: string): Record<string, unknown> {
         stringChar = ch;
         result += ch;
       } else if (ch === "/" && next === "/") {
-        // Skip till newline
         i += 1;
         while (i < text.length && text[i] !== "\n" && text[i] !== "\r") {
           i++;
         }
         if (i < text.length) result += text[i];
       } else if (ch === "/" && next === "*") {
-        // Skip till */
         i += 2;
         while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) {
           i++;
         }
         i += 1; // skip /
+      } else if (ch === ",") {
+        const nextIdx = findNextSignificantCharIndex(text, i + 1);
+        const nextSig = nextIdx >= 0 ? text[nextIdx] : undefined;
+        if (nextSig === "}" || nextSig === "]") {
+          // Skip trailing comma outside string
+          continue;
+        }
+        result += ch;
       } else {
         result += ch;
       }
     }
   }
 
-  // Remove trailing commas before } or ]
-  const sanitized = result.replace(/,\s*([}\]])/g, "$1").trim();
-  if (!sanitized) {
+  const trimmed = result.trim();
+  if (!trimmed) {
     return {};
   }
-  return JSON.parse(sanitized) as Record<string, unknown>;
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("Root JSON value must be an object");
+    }
+    return parsed as Record<string, unknown>;
+  } catch (err) {
+    const msg = (err as Error).message;
+    const posMatch = /position (\d+)/i.exec(msg);
+    const lineMatch = /line (\d+)/i.exec(msg);
+    const lineNum = lineMatch
+      ? Number(lineMatch[1])
+      : posMatch
+        ? lineNumberAtOffset(trimmed, Number(posMatch[1]))
+        : 1;
+    const wrapped = new Error(`line ${lineNum}: ${msg}`);
+    throw wrapped;
+  }
 }
 
-async function tryReadJsonc(filePath: string): Promise<Record<string, unknown> | null> {
-  if (!existsSync(filePath)) return null;
+type ReadJsoncResult =
+  | { exists: false }
+  | { exists: true; value: Record<string, unknown> }
+  | { exists: true; error: string };
+
+async function tryReadJsonc(filePath: string): Promise<ReadJsoncResult> {
+  if (!existsSync(filePath)) return { exists: false };
   try {
     const raw = await fs.readFile(filePath, "utf8");
-    return parseJsonc(raw);
-  } catch {
-    return null;
+    return { exists: true, value: parseJsonc(raw) };
+  } catch (err) {
+    return { exists: true, error: (err as Error).message };
   }
+}
+
+function deleteNestedKey(obj: Record<string, unknown>, pathSegments: PropertyKey[]): boolean {
+  if (pathSegments.length === 0) return false;
+  let curr: unknown = obj;
+  for (let i = 0; i < pathSegments.length - 1; i++) {
+    const seg = pathSegments[i];
+    if (typeof curr !== "object" || curr === null || seg === undefined) return false;
+    curr = (curr as Record<PropertyKey, unknown>)[seg];
+  }
+  const last = pathSegments[pathSegments.length - 1];
+  if (typeof curr === "object" && curr !== null && last !== undefined) {
+    if (Array.isArray(curr) && typeof last === "number") {
+      curr.splice(last, 1);
+      return true;
+    }
+    delete (curr as Record<PropertyKey, unknown>)[last];
+    return true;
+  }
+  return false;
+}
+
+function sanitizeLayer(
+  rawLayer: Record<string, unknown>,
+  scope: SettingsScope,
+  notifyWarning: (w: string) => void,
+): Record<string, unknown> {
+  const copy = JSON.parse(JSON.stringify(rawLayer)) as Record<string, unknown>;
+  for (let pass = 0; pass < 25; pass++) {
+    const candidate = { ...copy };
+    if (typeof candidate.settingsVersion !== "number") {
+      candidate.settingsVersion = 1;
+    }
+    const parsed = settingsSchema.safeParse(candidate);
+    if (parsed.success) {
+      return copy;
+    }
+    let removedAny = false;
+    for (const issue of parsed.error.issues) {
+      if (issue.path.length === 0) continue;
+      const keyPath = issue.path.map(String).join(".");
+      notifyWarning(`settings (${scope}): invalid key '${keyPath}' dropped (${issue.message})`);
+      if (deleteNestedKey(copy, issue.path)) {
+        removedAny = true;
+      }
+    }
+    if (!removedAny) break;
+  }
+  return copy;
 }
 
 /**
@@ -98,36 +221,48 @@ export async function loadSettings(options: LoadSettingsOptions = {}): Promise<R
 
   // 1. User settings: ~/.rylow/settings.json
   const userSettingsPath = path.join(homeDir, "settings.json");
-  const userRaw = await tryReadJsonc(userSettingsPath);
-  if (userRaw) {
-    mergeLayer(merged, userRaw, "user", userSettingsPath, origins, warnings, true);
+  const userRead = await tryReadJsonc(userSettingsPath);
+  if (userRead.exists) {
+    if ("error" in userRead) {
+      notifyWarning(`settings: ${userSettingsPath} is invalid JSON (${userRead.error})`);
+    } else {
+      const sanitized = sanitizeLayer(userRead.value, "user", notifyWarning);
+      mergeLayer(merged, sanitized, "user", userSettingsPath, origins, warnings, true);
+    }
   }
 
   // 2. Project settings: <root>/.rylow/settings.json
   const projectSettingsPath = path.join(workspaceRoot, ".rylow", "settings.json");
-  const projectRaw = await tryReadJsonc(projectSettingsPath);
-  if (projectRaw) {
-    mergeLayer(merged, projectRaw, "project", projectSettingsPath, origins, warnings, isTrusted);
+  const projectRead = await tryReadJsonc(projectSettingsPath);
+  if (projectRead.exists) {
+    if ("error" in projectRead) {
+      notifyWarning(`settings: ${projectSettingsPath} is invalid JSON (${projectRead.error})`);
+    } else {
+      const sanitized = sanitizeLayer(projectRead.value, "project", notifyWarning);
+      mergeLayer(merged, sanitized, "project", projectSettingsPath, origins, warnings, isTrusted);
+    }
   }
 
   // 3. Project Local settings: <root>/.rylow/settings.local.json
   const localSettingsPath = path.join(workspaceRoot, ".rylow", "settings.local.json");
-  const localRaw = await tryReadJsonc(localSettingsPath);
-  if (localRaw) {
-    mergeLayer(merged, localRaw, "local", localSettingsPath, origins, warnings, isTrusted);
+  const localRead = await tryReadJsonc(localSettingsPath);
+  if (localRead.exists) {
+    if ("error" in localRead) {
+      notifyWarning(`settings: ${localSettingsPath} is invalid JSON (${localRead.error})`);
+    } else {
+      const sanitized = sanitizeLayer(localRead.value, "local", notifyWarning);
+      mergeLayer(merged, sanitized, "local", localSettingsPath, origins, warnings, isTrusted);
+    }
   }
 
   // 4. Session overrides
   if (options.sessionOverrides) {
-    mergeLayer(
-      merged,
+    const sanitized = sanitizeLayer(
       options.sessionOverrides as Record<string, unknown>,
       "session",
-      undefined,
-      origins,
-      warnings,
-      true,
+      notifyWarning,
     );
+    mergeLayer(merged, sanitized, "session", undefined, origins, warnings, true);
   }
 
   // 5. Environment variables
@@ -154,7 +289,8 @@ export async function loadSettings(options: LoadSettingsOptions = {}): Promise<R
     }
   }
   if (Object.keys(envOverrides).length > 0) {
-    mergeLayer(merged, envOverrides, "env", undefined, origins, warnings, true);
+    const sanitized = sanitizeLayer(envOverrides, "env", notifyWarning);
+    mergeLayer(merged, sanitized, "env", undefined, origins, warnings, true);
   }
 
   // 6. CLI flags
@@ -176,10 +312,11 @@ export async function loadSettings(options: LoadSettingsOptions = {}): Promise<R
     flagOverrides.effort = flags.effort;
   }
   if (Object.keys(flagOverrides).length > 0) {
-    mergeLayer(merged, flagOverrides, "flags", undefined, origins, warnings, true);
+    const sanitized = sanitizeLayer(flagOverrides, "flags", notifyWarning);
+    mergeLayer(merged, sanitized, "flags", undefined, origins, warnings, true);
   }
 
-  // 7. Managed settings (if present)
+  // 7. Managed settings (if present) - fail closed on parse error
   let managedPath = options.managedPath;
   if (!managedPath) {
     if (process.platform === "win32") {
@@ -193,26 +330,23 @@ export async function loadSettings(options: LoadSettingsOptions = {}): Promise<R
   }
 
   if (existsSync(managedPath)) {
-    try {
-      const managedRaw = await tryReadJsonc(managedPath);
-      if (managedRaw) {
-        mergeLayer(merged, managedRaw, "managed", managedPath, origins, warnings, true);
+    const managedRead = await tryReadJsonc(managedPath);
+    if (managedRead.exists) {
+      if ("error" in managedRead) {
+        throw new RylowError({
+          code: ErrorCode.SETTINGS_MANAGED_INVALID,
+          class: "config",
+          retryable: false,
+          userMessage: `SETTINGS_MANAGED_INVALID: Managed settings file '${managedPath}' is invalid JSON (${managedRead.error}).`,
+          audience: "user",
+        });
       }
-    } catch {
-      // Managed file fails closed per CANONICAL_SPEC
-      notifyWarning(`Managed policy file ${managedPath} failed to parse; failing closed.`);
-      merged.permissions = {
-        ...(merged.permissions as Record<string, unknown>),
-        mode: "plan",
-      };
-      merged.shell = {
-        ...(merged.shell as Record<string, unknown>),
-        enabled: false,
-      };
+      const sanitized = sanitizeLayer(managedRead.value, "managed", notifyWarning);
+      mergeLayer(merged, sanitized, "managed", managedPath, origins, warnings, true);
     }
   }
 
-  // Validate final object
+  // Validate final object (each layer was already sanitized so merged stays intact)
   let finalSettings: Settings;
   try {
     finalSettings = migrateAndValidateSettings(merged);

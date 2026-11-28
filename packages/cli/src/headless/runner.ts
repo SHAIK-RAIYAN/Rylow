@@ -56,6 +56,10 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
   }
 
   try {
+    for (const warning of runtime.settingsWarnings) {
+      stderr.write(`Warning: ${warning}\n`);
+    }
+
     if ((options.io?.env ?? process.env).RYLOW_DEBUG_PROMPT === "1") {
       stderr.write(`${runtime.systemPrompt}\n`);
       return {

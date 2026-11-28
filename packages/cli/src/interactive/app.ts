@@ -213,6 +213,10 @@ export class InteractiveApp {
     );
     this.state.committedLines.push(...bannerLines);
 
+    for (const warning of this.runtime.settingsWarnings) {
+      this.state.committedLines.push([{ text: `⚠ ${warning}`, style: "status.segment.ctx.warn" }]);
+    }
+
     await this.renderer.start();
   }
 
