@@ -63,4 +63,29 @@ describe("ProcessRunner Platform Shell Resolution (P02-T01)", () => {
     expect(res.ok).toBe(true);
     expect(res.exitCode).toBe(4);
   });
+
+  it.runIf(isWindows)(
+    "resolves and executes .cmd shims like npm --version on Windows",
+    async () => {
+      const res = await runProcess({
+        command: ["npm", "--version"],
+        workspaceRoot,
+      });
+
+      expect(res.ok).toBe(true);
+      expect(res.exitCode).toBe(0);
+      expect(res.stdout).toMatch(/\d+\.\d+/);
+    },
+  );
+
+  it.runIf(isWindows)("rejects unsafe cmd metacharacters in array-form .cmd args", async () => {
+    const res = await runProcess({
+      command: ["npm", "run", "build&calc.exe"],
+      workspaceRoot,
+    });
+
+    expect(res.ok).toBe(false);
+    expect(res.code).toBe("INVALID_CMD_ARGUMENT");
+    expect(res.error).toContain("unsafe cmd metacharacter");
+  });
 });

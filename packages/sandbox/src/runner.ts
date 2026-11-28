@@ -54,6 +54,82 @@ function resolvePosixLoginPath(shellPath: string): string | undefined {
   return cachedPosixLoginPath;
 }
 
+const UNSAFE_CMD_METACHARS = /["&|<>^%\r\n]/;
+
+/**
+ * Resolves a command name on Windows across PATH directories and PATHEXT extensions.
+ * Returns the original command if it already specifies an extension or no match is found.
+ */
+export function resolveWindowsCommand(
+  file: string,
+  env: Record<string, string | undefined> = process.env,
+): string {
+  if (!file) return file;
+  const trimmed = file.trim();
+  const hasSep = trimmed.includes("\\") || trimmed.includes("/");
+  const ext = path.extname(trimmed);
+  const pathExtRaw = env.PATHEXT ?? process.env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD";
+  const pathExts = pathExtRaw
+    .split(";")
+    .map((e) => e.trim())
+    .filter(Boolean);
+
+  if (ext) {
+    return trimmed;
+  }
+
+  if (hasSep) {
+    for (const candidateExt of pathExts) {
+      const candidate = `${trimmed}${candidateExt}`;
+      if (existsSync(candidate)) return candidate;
+    }
+    if (existsSync(trimmed)) return trimmed;
+    return trimmed;
+  }
+
+  const pathVar = env.Path ?? env.PATH ?? process.env.Path ?? process.env.PATH ?? "";
+  const dirs = pathVar
+    .split(";")
+    .map((d) => d.trim().replace(/^"(.*)"$/, "$1"))
+    .filter(Boolean);
+
+  for (const dir of dirs) {
+    for (const candidateExt of pathExts) {
+      const candidate = path.join(dir, `${trimmed}${candidateExt}`);
+      if (existsSync(candidate)) {
+        return candidate;
+      }
+    }
+  }
+
+  return trimmed;
+}
+
+/**
+ * Quotes argv entries for `cmd.exe /d /s /c`, rejecting shell metacharacters.
+ */
+export function quoteCmdArgs(
+  argv: string[],
+): { ok: true; commandLine: string } | { ok: false; error: string } {
+  const parts: string[] = [];
+  for (const arg of argv) {
+    if (UNSAFE_CMD_METACHARS.test(arg)) {
+      return {
+        ok: false,
+        error: `INVALID_CMD_ARGUMENT: Refusing unsafe cmd metacharacter in argument '${arg}'`,
+      };
+    }
+    if (arg.length === 0) {
+      parts.push('""');
+    } else if (/[\s\t]/.test(arg)) {
+      parts.push(`"${arg}"`);
+    } else {
+      parts.push(arg);
+    }
+  }
+  return { ok: true, commandLine: parts.join(" ") };
+}
+
 /**
  * Returns metadata about the default interactive/script shell on the current platform.
  */
@@ -367,10 +443,41 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
   // Resolve spawn parameters
   let file: string;
   let args: string[];
+  let windowsVerbatimArguments = false;
 
   if (Array.isArray(options.command)) {
-    file = options.command[0] ?? "";
-    args = options.command.slice(1);
+    const rawFile = options.command[0] ?? "";
+    const rawArgs = options.command.slice(1);
+    if (process.platform === "win32") {
+      const resolved = resolveWindowsCommand(rawFile, options.env);
+      if (/\.(cmd|bat)$/i.test(resolved)) {
+        const quoted = quoteCmdArgs([resolved, ...rawArgs]);
+        if (!quoted.ok) {
+          return {
+            ok: false,
+            exitCode: null,
+            signal: null,
+            timedOut: false,
+            stdout: "",
+            stderr: quoted.error,
+            truncated: false,
+            durationMs: Date.now() - start,
+            sandboxed: false,
+            error: quoted.error,
+            code: "INVALID_CMD_ARGUMENT",
+          };
+        }
+        file = process.env.ComSpec ?? process.env.COMSPEC ?? "cmd.exe";
+        args = ["/d", "/s", "/c", `"${quoted.commandLine}"`];
+        windowsVerbatimArguments = true;
+      } else {
+        file = resolved;
+        args = rawArgs;
+      }
+    } else {
+      file = rawFile;
+      args = rawArgs;
+    }
   } else {
     const isWindows = process.platform === "win32";
     if (isWindows) {
@@ -435,6 +542,7 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
         stdio: ["ignore", "pipe", "pipe"],
         detached: process.platform !== "win32",
         windowsHide: true,
+        windowsVerbatimArguments,
       });
     } catch (err: unknown) {
       if (wrappedCleanup) {

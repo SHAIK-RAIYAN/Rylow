@@ -99,30 +99,11 @@ export async function executeRunCheck(
     }
   }
 
-  let cmdToRun: string[];
-  if (process.platform === "win32") {
-    const bin = (finalArgv[0] ?? "").toLowerCase();
-    const isBatchTool =
-      bin === "npm" ||
-      bin === "npx" ||
-      bin === "pnpm" ||
-      bin === "yarn" ||
-      bin.endsWith(".cmd") ||
-      bin.endsWith(".bat");
-    if (isBatchTool) {
-      cmdToRun = [process.env.ComSpec || "cmd.exe", "/d", "/s", "/c", ...finalArgv];
-    } else {
-      cmdToRun = finalArgv;
-    }
-  } else {
-    cmdToRun = finalArgv;
-  }
-
   const start = Date.now();
   const timeoutMs = options?.timeoutMs ?? 120_000;
 
   const runRes = await runProcess({
-    command: cmdToRun,
+    command: finalArgv,
     workspaceRoot: projectRoot,
     timeoutMs,
     signal: options?.signal,
