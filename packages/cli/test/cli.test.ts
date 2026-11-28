@@ -62,12 +62,31 @@ describe("CLI Engine & Arguments (M0-T10)", () => {
       expect(getStdout()).toBe(`rylow ${RYLOW_VERSION}\n`);
     });
 
-    it("shows help on --help or -h", async () => {
+    it("shows help on --help or -h with all routed commands", async () => {
       const { io, getStdout } = createMockIo();
       const exitCode = await runCli(["--help"], io);
       expect(exitCode).toBe(0);
-      expect(getStdout()).toContain("Rylow — Fast, Beautiful, Resilient");
-      expect(getStdout()).toContain("doctor");
+      const out = getStdout();
+      expect(out).toContain("Rylow — Fast, Beautiful, Resilient");
+      for (const cmd of [
+        "acp",
+        "auth",
+        "bench",
+        "completion",
+        "doctor",
+        "help",
+        "mcp",
+        "model",
+        "provider",
+        "resume",
+        "run",
+        "skills",
+        "uninstall",
+        "update",
+        "version",
+      ]) {
+        expect(out).toContain(cmd);
+      }
     });
 
     it("shows help when no arguments provided", async () => {
@@ -104,6 +123,15 @@ describe("CLI Engine & Arguments (M0-T10)", () => {
       const exitCode = await runCli(["unknown-command"], io);
       expect(exitCode).toBe(1);
       expect(getStdout()).toContain("Unknown command: unknown-command");
+    });
+
+    it("rejects unrouted placeholder commands in non-TTY mode", async () => {
+      for (const cmd of ["sessions", "config", "theme", "audit"]) {
+        const { io, getStdout } = createMockIo();
+        const exitCode = await runCli([cmd], io);
+        expect(exitCode).toBe(1);
+        expect(getStdout()).toContain(`Unknown command: ${cmd}`);
+      }
     });
   });
 });

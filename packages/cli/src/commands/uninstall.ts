@@ -122,7 +122,7 @@ export async function runUninstallCommand(args: ParsedArgs, io: CliIO = {}): Pro
     );
   }
 
-  stdout.write("To completely remove the @rylow/cli binary, run:\n\n");
+  stdout.write("To completely remove the @rylow-ai/cli binary, run:\n\n");
   stdout.write(`  ${uninstallCmd}\n\n`);
   return 0;
 }

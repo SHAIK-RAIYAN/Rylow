@@ -20,18 +20,29 @@ Usage:
   rylow [command] [flags]
 
 Commands:
-  auth [status|login|logout] Manage API keys, credentials, and OS keychain storage
-  doctor                     Probe and report terminal capabilities and system diagnostics
-  model [list|info|set|refresh] Inspect, select, and refresh AI model catalog
-  provider [list]            Inspect and list configured AI LLM providers and endpoints
-  resume [session-id]        Resume previous session and recover from interrupted tool calls
-  run [prompt]               Run coding agent in headless or interactive mode
+  acp                             Run Agent Client Protocol server over stdio
+  auth [status|login|logout]      Manage API keys, credentials, and OS keychain storage
+  bench                           Run offline benchmark suites
+  completion [shell]              Generate shell completion scripts (bash, zsh, fish, pwsh)
+  doctor                          Probe and report terminal capabilities and system diagnostics
+  help                            Show command help
+  mcp                             Inspect and manage configured MCP servers
+  model [list|info|set|refresh]   Inspect, select, and refresh AI model catalog
+  provider [list]                 Inspect and list configured AI LLM providers and endpoints
+  resume [session-id]             Resume previous session and recover from interrupted tool calls
+  run [prompt]                    Run coding agent in headless, background, or interactive mode
+  skills                          List, inspect, trust, or block workspace/user skills
+  uninstall                       Cleanly remove Rylow configuration, sessions, and binary hints
+  update                          Check for and install CLI updates
+  version                         Show Rylow version
 
 Flags:
-  -v, --version              Show Rylow version
-  -h, --help                 Show command help
-  --json                     Output responses or diagnostics in JSON format
-  --plain                    Disable colors, animations, and alternate screen
+  -v, --version                   Show Rylow version
+  -h, --help                      Show command help
+  -p <prompt>                     Run single-turn headless prompt
+  --background                    Detach headless run as a background session
+  --json                          Output responses or diagnostics in JSON format
+  --plain                         Disable colors, animations, and alternate screen
 `;
 }
 
@@ -41,15 +52,11 @@ const KNOWN_COMMANDS = new Set([
   "provider",
   "run",
   "resume",
-  "sessions",
   "model",
-  "config",
-  "theme",
   "skills",
   "mcp",
   "completion",
   "__complete",
-  "audit",
   "uninstall",
   "update",
   "acp",

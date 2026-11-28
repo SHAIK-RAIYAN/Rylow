@@ -225,8 +225,15 @@ const isMain = process.argv[1] && fileURLToPath(import.meta.url) === path.resolv
 if (isMain) {
   const content = generateProviderMatrix();
   const writeFlag = process.argv.includes("--write");
+  const eqArg = process.argv.find((arg) => arg.startsWith("--output="));
+  const outputIndex = process.argv.indexOf("--output");
+  const nextArg = outputIndex !== -1 ? process.argv[outputIndex + 1] : undefined;
+  if (outputIndex !== -1 && (!nextArg || nextArg.startsWith("-"))) {
+    throw new Error("--output requires a file path argument");
+  }
   const outputPath =
-    process.argv[process.argv.indexOf("--output") + 1] ||
+    (eqArg ? eqArg.slice("--output=".length) : undefined) ||
+    nextArg ||
     path.join(rootDir, "docs", "blueprint", "providers", "PROVIDER_MATRIX.md");
 
   if (writeFlag) {
