@@ -143,6 +143,7 @@ export class InteractiveApp {
       costUsd: 0,
       totalTokens: 0,
       theme: initialTheme,
+      rylowHome: env.RYLOW_HOME?.trim() ? env.RYLOW_HOME.trim() : undefined,
       orchestrator: this.options.orchestrator,
       refreshSystemPrompt: (overrides) => this.runtime.refreshSystemPrompt(overrides),
       setTheme: (themeName: string) => {

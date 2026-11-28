@@ -4,7 +4,10 @@ import * as path from "node:path";
 import { computeProjectId } from "@rylow/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runHeadless } from "../src/headless/runner.js";
+import { InteractiveApp } from "../src/interactive/app.js";
+import { executeSlashCommand } from "../src/interactive/commands.js";
 import { createRuntime } from "../src/runtime/bootstrap.js";
+import { updateUserSettings } from "../src/runtime/settings-io.js";
 
 describe("Runtime Bootstrap (P03-T01)", () => {
   let tmpWorkspace: string;
@@ -122,6 +125,54 @@ describe("Runtime Bootstrap (P03-T01)", () => {
       expect(idLower).toBe(idUpper);
     } else {
       expect(idLower).toHaveLength(16);
+    }
+  });
+
+  it("persists /theme nord atomically and reloads ui.theme in a new runtime", async () => {
+    const app = new InteractiveApp({
+      workspaceRoot: tmpWorkspace,
+      plain: true,
+      io: {
+        stdout: { write: () => {} },
+        stderr: { write: () => {} },
+        env: cleanEnv(),
+      },
+    });
+    await app.init();
+
+    const res = await executeSlashCommand("/theme nord", app.getState());
+    expect(res.handled).toBe(true);
+    expect(res.message).toContain("nord");
+
+    const reloaded = await createRuntime({
+      cwd: tmpWorkspace,
+      env: cleanEnv(),
+    });
+    try {
+      expect(reloaded.theme).toBe("nord");
+      expect(reloaded.settings.ui.theme).toBe("nord");
+    } finally {
+      await reloaded.dispose();
+    }
+  });
+
+  it("persists /effort and keeps --theme override precedence over persisted ui.theme", async () => {
+    const writeRes = updateUserSettings(
+      { ui: { theme: "nord" }, model: { effort: "max" }, effort: "max" },
+      { settingsDir: tmpHome },
+    );
+    expect(writeRes.ok).toBe(true);
+
+    const runtime = await createRuntime({
+      cwd: tmpWorkspace,
+      env: cleanEnv(),
+      flags: { theme: "tokyo-night" },
+    });
+    try {
+      expect(runtime.theme).toBe("tokyo-night");
+      expect(runtime.effort).toBe("max");
+    } finally {
+      await runtime.dispose();
     }
   });
 });

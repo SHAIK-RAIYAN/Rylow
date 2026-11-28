@@ -22,6 +22,7 @@ export const settingsSchema = z.object({
   model: z
     .object({
       main: z.string().default("openai/gpt-4o"),
+      effort: effortLevelSchema.optional(),
       plan: z.string().optional(),
       subagent: z.string().optional(),
       review: z.string().optional(),

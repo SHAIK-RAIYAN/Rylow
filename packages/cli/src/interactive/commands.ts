@@ -23,6 +23,7 @@ import {
   type SubagentMonitorItem,
   type SubagentStatus,
 } from "@rylow/tui";
+import { updateUserSettings } from "../runtime/settings-io.js";
 import { getHelpSummary, getHelpTopicItems, HELP_TOPICS } from "./help.js";
 import { persistUserSettings, validateKeyFormat } from "./onboarding.js";
 import type { InteractiveState } from "./types.js";
@@ -352,7 +353,16 @@ export async function executeSlashCommand(
           const picked = await state.openSelector("Select Terminal Theme", themeItems);
           if (picked?.id) {
             state.setTheme?.(picked.id);
-            return { handled: true, message: `✓ Active theme switched to: ${picked.id}` };
+            const saveRes = updateUserSettings(
+              { ui: { theme: picked.id } },
+              state.rylowHome ? { settingsDir: state.rylowHome } : undefined,
+            );
+            return {
+              handled: true,
+              message: saveRes.ok
+                ? `✓ Active theme switched to: ${picked.id}`
+                : `✓ Active theme switched to: ${picked.id} (warning: failed to persist settings: ${saveRes.error})`,
+            };
           }
           return { handled: true };
         }
@@ -374,11 +384,18 @@ export async function executeSlashCommand(
       }
 
       const switched = state.setTheme?.(themeArg);
+      const saveRes = updateUserSettings(
+        { ui: { theme: themeArg } },
+        state.rylowHome ? { settingsDir: state.rylowHome } : undefined,
+      );
+      const baseMsg = switched
+        ? `✓ Active theme switched to: ${themeArg}`
+        : `Theme preference set to: ${themeArg}`;
       return {
         handled: true,
-        message: switched
-          ? `✓ Active theme switched to: ${themeArg}`
-          : `Theme preference set to: ${themeArg}`,
+        message: saveRes.ok
+          ? baseMsg
+          : `${baseMsg} (warning: failed to persist settings: ${saveRes.error})`,
       };
     }
 
@@ -471,11 +488,16 @@ export async function executeSlashCommand(
           );
           if (picked?.id) {
             state.status.effort = picked.id;
-            persistUserSettings({
-              model: state.model,
-              effort: picked.id,
-            });
-            return { handled: true, message: `✓ Reasoning effort updated to: ${picked.id}` };
+            const saveRes = updateUserSettings(
+              { model: { effort: picked.id }, effort: picked.id },
+              state.rylowHome ? { settingsDir: state.rylowHome } : undefined,
+            );
+            return {
+              handled: true,
+              message: saveRes.ok
+                ? `✓ Reasoning effort updated to: ${picked.id}`
+                : `✓ Reasoning effort updated to: ${picked.id} (warning: failed to persist settings: ${saveRes.error})`,
+            };
           }
           return { handled: true };
         }
@@ -516,12 +538,15 @@ export async function executeSlashCommand(
       }
 
       state.status.effort = effortArg;
-      persistUserSettings({
-        model: state.model,
-        effort: effortArg,
-      });
+      const saveRes = updateUserSettings(
+        { model: { effort: effortArg }, effort: effortArg },
+        state.rylowHome ? { settingsDir: state.rylowHome } : undefined,
+      );
 
       let respMsg = `✓ Reasoning effort updated to: ${effortArg} (native: ${val.mappedNative})`;
+      if (!saveRes.ok) {
+        respMsg += `\nWarning: failed to persist settings: ${saveRes.error}`;
+      }
       if (currentModel?.provider === "anthropic") {
         respMsg += "\nNote: changing effort may reduce prompt cache hits for the next request.";
       }
@@ -763,6 +788,56 @@ export async function executeSlashCommand(
           handled: true,
           message: `Invalid mode '${modeArg}'. Valid modes: ${VALID_MODES.join(", ")}`,
         };
+      }
+      if (state.openSelector) {
+        const modeItems: SelectorItem<ApprovalMode>[] = VALID_MODES.map((m) => ({
+          id: m,
+          label: m,
+          badge: state.mode === m ? "★ current" : undefined,
+          description:
+            m === "plan"
+              ? "Read-only exploration & planning"
+              : m === "ask"
+                ? "Prompt before edits and shell commands"
+                : m === "auto-edit"
+                  ? "Auto-approve workspace edits; prompt for shell"
+                  : m === "auto"
+                    ? "Auto-approve most actions; prompt on high-risk R3"
+                    : "Auto-approve all actions",
+        }));
+        const pickedMode = await state.openSelector("Select Approval Mode", modeItems);
+        if (!pickedMode?.id) return { handled: true };
+
+        const scopeChoice = await state.openSelector(`Apply '${pickedMode.id}' mode for:`, [
+          {
+            id: "session",
+            label: "Session only (default)",
+            description: "Applies only until Rylow exits",
+          },
+          {
+            id: "remember",
+            label: "Remember as default",
+            description: "Save permissions.mode in ~/.rylow/settings.json",
+          },
+        ]);
+
+        state.mode = pickedMode.id;
+        state.status.mode = pickedMode.id;
+        await state.refreshSystemPrompt?.({ mode: pickedMode.id });
+
+        if (scopeChoice?.id === "remember") {
+          const saveRes = updateUserSettings(
+            { permissions: { mode: pickedMode.id } },
+            state.rylowHome ? { settingsDir: state.rylowHome } : undefined,
+          );
+          return {
+            handled: true,
+            message: saveRes.ok
+              ? `Approval mode updated to '${pickedMode.id}' and remembered in user settings.`
+              : `Approval mode updated to '${pickedMode.id}' (warning: failed to persist: ${saveRes.error})`,
+          };
+        }
+        return { handled: true, message: `Approval mode updated to: ${pickedMode.id}` };
       }
       return { handled: true, message: `Current approval mode: ${state.mode}` };
     }

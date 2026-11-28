@@ -86,6 +86,7 @@ export interface InteractiveState {
   costUsd: number;
   totalTokens: number;
   theme?: string | undefined;
+  rylowHome?: string | undefined;
   orchestrator?: Orchestrator | undefined;
   refreshSystemPrompt?:
     | ((overrides?: {

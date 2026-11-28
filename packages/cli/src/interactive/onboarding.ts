@@ -4,6 +4,7 @@ import * as path from "node:path";
 import process from "node:process";
 import { defaultCredentialManager, formatFingerprint, PROVIDER_ENV_VARS } from "@rylow/ai";
 import type { SelectorItem } from "@rylow/tui";
+import { updateUserSettings } from "../runtime/settings-io.js";
 import type { InteractiveApp } from "./app.js";
 
 export interface OnboardingResult {
@@ -132,39 +133,22 @@ export function validateKeyFormat(
 export function persistUserSettings(
   settings: { model: string; effort: string; completed?: boolean },
   homeDir?: string,
-): void {
-  const home = homeDir ?? os.homedir();
-  const dir = path.join(home, ".rylow");
-  const settingsPath = path.join(dir, "settings.json");
-
-  try {
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
-
-    let existing: Record<string, unknown> = {};
-    if (fs.existsSync(settingsPath)) {
-      try {
-        existing = JSON.parse(fs.readFileSync(settingsPath, "utf-8")) as Record<string, unknown>;
-      } catch {
-        existing = {};
-      }
-    }
-
-    const modelObj = (existing.model as Record<string, unknown> | undefined) ?? {};
-    modelObj.main = settings.model;
-    modelObj.effort = settings.effort;
-    existing.model = modelObj;
-
-    const onboardingObj = (existing.onboarding as Record<string, unknown> | undefined) ?? {};
-    onboardingObj.completed = settings.completed ?? true;
-    onboardingObj.completedAt = new Date().toISOString();
-    existing.onboarding = onboardingObj;
-
-    fs.writeFileSync(settingsPath, JSON.stringify(existing, null, 2), "utf-8");
-  } catch {
-    // Non-fatal if settings write fails
-  }
+): { ok: boolean; error?: string | undefined } {
+  const result = updateUserSettings(
+    {
+      model: {
+        main: settings.model,
+        effort: settings.effort,
+      },
+      effort: settings.effort,
+      onboarding: {
+        completed: settings.completed ?? true,
+        completedAt: new Date().toISOString(),
+      },
+    },
+    homeDir ? { homeDir } : undefined,
+  );
+  return result.ok ? { ok: true } : { ok: false, error: result.error };
 }
 
 /**

@@ -246,10 +246,14 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
   }
 
   const model = resolvedModel ?? "";
-  const effortOrigin = origins.get("effort");
+  const modelEffortOrigin = origins.get("model.effort");
+  const topEffortOrigin = origins.get("effort");
   const effort =
     flags.effort?.trim() ||
-    (effortOrigin && effortOrigin.scope !== "defaults" ? settings.effort : undefined);
+    (modelEffortOrigin && modelEffortOrigin.scope !== "defaults"
+      ? settings.model.effort
+      : undefined) ||
+    (topEffortOrigin && topEffortOrigin.scope !== "defaults" ? settings.effort : undefined);
 
   const themeOrigin = origins.get("ui.theme");
   const theme =
