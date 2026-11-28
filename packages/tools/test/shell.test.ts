@@ -72,17 +72,33 @@ describe("Shell Tool (M1-T13)", () => {
     }
   });
 
-  it("handles execution timeouts properly", async () => {
+  it("preserves partial output and reports timeout metadata when command exceeds timeout", async () => {
+    const streamed: string[] = [];
     const res = await executeShell(
       {
-        command: ["node", "-e", "setTimeout(() => {}, 10000);"],
+        command: [
+          "node",
+          "-e",
+          'process.stdout.write("partial line\\n"); setTimeout(() => {}, 10000);',
+        ],
         description: "long running process",
-        timeoutMs: 300,
+        timeoutMs: 1000,
       },
       workspaceRoot,
+      {
+        onOutput: (_stream, text) => {
+          streamed.push(text);
+        },
+      },
     );
 
-    expect(res.ok).toBe(false);
-    expect(res.code).toBe("COMMAND_TIMEOUT");
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.data.timedOut).toBe(true);
+      expect(res.data.exitCode).toBeNull();
+      expect(res.data.stdout).toContain("partial line");
+      expect(res.data.hint).toContain("Command timed out after 1s");
+      expect(streamed.join("")).toContain("partial line");
+    }
   });
 });

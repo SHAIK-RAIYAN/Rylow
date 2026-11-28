@@ -2,6 +2,7 @@ import { exec, execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import * as path from "node:path";
 import process from "node:process";
+import { StringDecoder } from "node:string_decoder";
 import { promisify } from "node:util";
 import { createSandboxProvider } from "./index.js";
 import { resolveInJail } from "./path-jail.js";
@@ -164,6 +165,7 @@ export interface ProcessRunOptions {
   sandboxProvider?: SandboxProvider | undefined;
   sandboxPolicy?: SandboxPolicy | undefined;
   signal?: AbortSignal | undefined;
+  onOutput?: ((stream: "stdout" | "stderr", text: string) => void) | undefined;
 }
 
 export interface ProcessRunResult {
@@ -378,6 +380,70 @@ export function truncateOutput(
 }
 
 /**
+ * Streaming bounded buffer keeping first 30% (head) and last 70% (tail) within maxBytes.
+ */
+class BoundedOutputBuffer {
+  private readonly maxBytes: number;
+  private readonly headCap: number;
+  private readonly tailCap: number;
+  private readonly headChunks: Buffer[] = [];
+  private headLen = 0;
+  private tailBuf: Buffer = Buffer.alloc(0);
+  private totalBytes = 0;
+
+  constructor(maxBytes: number) {
+    this.maxBytes = Math.max(0, maxBytes);
+    this.headCap = Math.floor(this.maxBytes * 0.3);
+    this.tailCap = Math.max(0, this.maxBytes - this.headCap);
+  }
+
+  push(chunk: Buffer): void {
+    if (chunk.length === 0) return;
+    this.totalBytes += chunk.length;
+
+    let rest = chunk;
+    if (this.headLen < this.headCap) {
+      const take = Math.min(this.headCap - this.headLen, rest.length);
+      this.headChunks.push(Buffer.from(rest.subarray(0, take)));
+      this.headLen += take;
+      rest = rest.subarray(take);
+    }
+
+    if (rest.length === 0 || this.tailCap === 0) return;
+
+    if (rest.length >= this.tailCap) {
+      this.tailBuf = Buffer.from(rest.subarray(rest.length - this.tailCap));
+    } else {
+      const combinedLen = this.tailBuf.length + rest.length;
+      if (combinedLen <= this.tailCap) {
+        this.tailBuf = Buffer.concat([this.tailBuf, rest]);
+      } else {
+        const dropFromOld = combinedLen - this.tailCap;
+        this.tailBuf = Buffer.concat([this.tailBuf.subarray(dropFromOld), rest]);
+      }
+    }
+  }
+
+  finalize(): { text: string; truncated: boolean } {
+    const headBuf = Buffer.concat(this.headChunks, this.headLen);
+    if (this.totalBytes <= this.maxBytes) {
+      return {
+        text: Buffer.concat([headBuf, this.tailBuf]).toString("utf8"),
+        truncated: false,
+      };
+    }
+
+    const droppedBytes = Math.max(0, this.totalBytes - headBuf.length - this.tailBuf.length);
+    const headText = headBuf.toString("utf8");
+    const tailText = this.tailBuf.toString("utf8");
+    return {
+      text: `${headText}\n…[${droppedBytes} bytes omitted]…\n${tailText}`,
+      truncated: true,
+    };
+  }
+}
+
+/**
  * Kills a process and all its child processes across platforms.
  */
 export async function killProcessTree(pid: number): Promise<void> {
@@ -437,6 +503,22 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
       sandboxed: false,
       error: `CWD_OUTSIDE_WORKSPACE: '${targetCwd}' resolves outside the allowed root`,
       code: "CWD_OUTSIDE_WORKSPACE",
+    };
+  }
+
+  if (options.signal?.aborted) {
+    return {
+      ok: false,
+      exitCode: null,
+      signal: null,
+      timedOut: false,
+      stdout: "",
+      stderr: "Command aborted before start",
+      truncated: false,
+      durationMs: Date.now() - start,
+      sandboxed: false,
+      error: "ABORTED: Command aborted before start",
+      code: "ABORTED",
     };
   }
 
@@ -529,10 +611,14 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
   }
 
   return new Promise<ProcessRunResult>((resolve) => {
-    let stdoutRaw = "";
-    let stderrRaw = "";
+    const stdoutBuffer = new BoundedOutputBuffer(maxOutputBytes);
+    const stderrBuffer = new BoundedOutputBuffer(maxOutputBytes);
+    const stdoutDecoder = new StringDecoder("utf8");
+    const stderrDecoder = new StringDecoder("utf8");
     let timedOut = false;
+    let aborted = false;
     let timer: NodeJS.Timeout | null = null;
+    let abortHandler: (() => void) | null = null;
 
     let child: import("node:child_process").ChildProcess;
     try {
@@ -566,35 +652,45 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
     }
 
     if (timeoutMs > 0) {
-      timer = setTimeout(async () => {
+      timer = setTimeout(() => {
         timedOut = true;
         if (child.pid) {
-          await killProcessTree(child.pid);
+          void killProcessTree(child.pid);
         }
       }, timeoutMs);
     }
 
     if (options.signal) {
-      options.signal.addEventListener(
-        "abort",
-        async () => {
-          if (child.pid) {
-            await killProcessTree(child.pid);
-          }
-        },
-        { once: true },
-      );
+      abortHandler = () => {
+        aborted = true;
+        if (child.pid) {
+          void killProcessTree(child.pid);
+        }
+      };
+      options.signal.addEventListener("abort", abortHandler, { once: true });
     }
 
     child.stdout?.on("data", (chunk: Buffer) => {
-      stdoutRaw += chunk.toString("utf8");
+      stdoutBuffer.push(chunk);
+      const decoded = stdoutDecoder.write(chunk);
+      if (decoded.length > 0 && options.onOutput) {
+        options.onOutput("stdout", decoded);
+      }
     });
 
     child.stderr?.on("data", (chunk: Buffer) => {
-      stderrRaw += chunk.toString("utf8");
+      stderrBuffer.push(chunk);
+      const decoded = stderrDecoder.write(chunk);
+      if (decoded.length > 0 && options.onOutput) {
+        options.onOutput("stderr", decoded);
+      }
     });
 
     child.on("close", async (exitCode, signal) => {
+      if (timer) clearTimeout(timer);
+      if (options.signal && abortHandler) {
+        options.signal.removeEventListener("abort", abortHandler);
+      }
       if (wrappedCleanup) {
         try {
           await wrappedCleanup();
@@ -602,45 +698,65 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
           // ignore
         }
       }
-      if (timer) clearTimeout(timer);
+
+      const trailingOut = stdoutDecoder.end();
+      if (trailingOut.length > 0 && options.onOutput) {
+        options.onOutput("stdout", trailingOut);
+      }
+      const trailingErr = stderrDecoder.end();
+      if (trailingErr.length > 0 && options.onOutput) {
+        options.onOutput("stderr", trailingErr);
+      }
+
       const durationMs = Date.now() - start;
 
-      const cleanStdout = redactSecrets(stripAnsi(stdoutRaw));
-      const cleanStderr = redactSecrets(stripAnsi(stderrRaw));
+      const stdoutFinal = stdoutBuffer.finalize();
+      const stderrFinal = stderrBuffer.finalize();
 
-      const stdoutTrunc = truncateOutput(cleanStdout, maxOutputBytes);
-      const stderrTrunc = truncateOutput(cleanStderr, maxOutputBytes);
-      const isTruncated = stdoutTrunc.truncated || stderrTrunc.truncated;
+      // Run ANSI stripping and secret redaction only on bounded outputs
+      const cleanStdout = redactSecrets(stripAnsi(stdoutFinal.text));
+      const cleanStderr = redactSecrets(stripAnsi(stderrFinal.text));
+      const isTruncated = stdoutFinal.truncated || stderrFinal.truncated;
 
+      const timeoutSecondsLabel = `${Number((timeoutMs / 1000).toFixed(2))}s`;
       let hint: string | undefined;
       const combined = (cleanStdout + cleanStderr).trim();
-      if (
-        timedOut &&
-        (/(\?|:|>|\(y\/n\))\s*$/i.test(combined) ||
+      if (timedOut) {
+        hint = `Command timed out after ${timeoutSecondsLabel}`;
+        if (
+          /(\?|:|>|\(y\/n\))\s*$/i.test(combined) ||
           /password/i.test(combined) ||
-          /username/i.test(combined))
-      ) {
-        hint = "Command may be waiting for interactive input; use non-interactive flags";
+          /username/i.test(combined)
+        ) {
+          hint += "; command may be waiting for interactive input; use non-interactive flags";
+        }
       }
 
       resolve({
-        ok: !timedOut,
-        exitCode,
+        ok: !timedOut && !aborted,
+        exitCode: timedOut ? null : exitCode,
         signal,
         timedOut,
-        stdout: stdoutTrunc.text,
-        stderr: stderrTrunc.text,
+        stdout: cleanStdout,
+        stderr: cleanStderr,
         truncated: isTruncated,
-        fullOutput: isTruncated ? cleanStdout + cleanStderr : undefined,
         durationMs,
         sandboxed: isSandboxed,
         hint,
-        error: timedOut ? `COMMAND_TIMEOUT: Exceeded ${timeoutMs}ms` : undefined,
-        code: timedOut ? "COMMAND_TIMEOUT" : undefined,
+        error: timedOut
+          ? `Command timed out after ${timeoutSecondsLabel}`
+          : aborted
+            ? "Command aborted"
+            : undefined,
+        code: timedOut ? "COMMAND_TIMEOUT" : aborted ? "ABORTED" : undefined,
       });
     });
 
     child.on("error", async (err) => {
+      if (timer) clearTimeout(timer);
+      if (options.signal && abortHandler) {
+        options.signal.removeEventListener("abort", abortHandler);
+      }
       if (wrappedCleanup) {
         try {
           await wrappedCleanup();
@@ -648,16 +764,16 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
           // ignore
         }
       }
-      if (timer) clearTimeout(timer);
       const durationMs = Date.now() - start;
+      const stdoutFinal = stdoutBuffer.finalize();
       resolve({
         ok: false,
         exitCode: null,
         signal: null,
         timedOut: false,
-        stdout: stdoutRaw,
+        stdout: redactSecrets(stripAnsi(stdoutFinal.text)),
         stderr: err.message,
-        truncated: false,
+        truncated: stdoutFinal.truncated,
         durationMs,
         sandboxed: isSandboxed,
         error: err.message,

@@ -109,7 +109,8 @@ export function createDefaultToolRegistry(): ToolRegistry {
 
   registry.register({
     contract: shellContract,
-    execute: (input, ctx) => executeShell(input, ctx.projectRoot, { signal: ctx.signal }),
+    execute: (input, ctx) =>
+      executeShell(input, ctx.projectRoot, { signal: ctx.signal, onOutput: ctx.onOutput }),
   });
 
   registry.register({

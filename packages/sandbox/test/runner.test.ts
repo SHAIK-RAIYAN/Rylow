@@ -170,7 +170,54 @@ describe("ProcessRunner (M1-T13 — Confinement & Safety)", () => {
 
       expect(res.ok).toBe(false);
       expect(res.timedOut).toBe(true);
+      expect(res.exitCode).toBeNull();
       expect(res.code).toBe("COMMAND_TIMEOUT");
+    });
+
+    it("bounds multi-megabyte streaming output to 30KB cap and marks truncated", async () => {
+      const res = await runProcess({
+        command: ["node", "-e", "for(let i=0;i<200;i++)process.stdout.write('x'.repeat(1e5))"],
+        workspaceRoot,
+      });
+
+      const cap = 30 * 1024;
+      expect(res.ok).toBe(true);
+      expect(res.truncated).toBe(true);
+      expect(res.stdout.length).toBeLessThanOrEqual(cap + 200);
+      expect(res.stdout).toContain("bytes omitted");
+    });
+
+    it("decodes split multi-byte UTF-8 sequences cleanly via StringDecoder", async () => {
+      const streamed: string[] = [];
+      const res = await runProcess({
+        command: [
+          "node",
+          "-e",
+          "process.stdout.write(Buffer.from([0xe2]));setTimeout(()=>process.stdout.write(Buffer.from([0x9c,0x93])),50)",
+        ],
+        workspaceRoot,
+        onOutput: (stream, text) => {
+          if (stream === "stdout") streamed.push(text);
+        },
+      });
+
+      expect(res.ok).toBe(true);
+      expect(res.stdout).toBe("✓");
+      expect(streamed.join("")).toBe("✓");
+    });
+
+    it("returns aborted immediately when AbortSignal is already aborted", async () => {
+      const ac = new AbortController();
+      ac.abort();
+      const res = await runProcess({
+        command: ["node", "-e", "console.log('never')"],
+        workspaceRoot,
+        signal: ac.signal,
+      });
+
+      expect(res.ok).toBe(false);
+      expect(res.code).toBe("ABORTED");
+      expect(res.stdout).toBe("");
     });
   });
 });

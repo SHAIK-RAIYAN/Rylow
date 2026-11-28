@@ -8,6 +8,7 @@ export interface ToolExecutionContext {
   callId: string;
   projectRoot: string;
   sessionIndex?: import("../session/index-sqlite.js").SqliteSessionIndex | undefined;
+  onOutput?: ((stream: "stdout" | "stderr", text: string) => void) | undefined;
 }
 
 export interface RegisteredTool<TInput = unknown, TOutput = unknown> {

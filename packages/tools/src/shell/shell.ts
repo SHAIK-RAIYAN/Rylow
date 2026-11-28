@@ -43,6 +43,7 @@ export interface ExecuteShellOptions {
   sandboxed?: boolean | undefined;
   envPassthrough?: string[] | undefined;
   signal?: AbortSignal | undefined;
+  onOutput?: ((stream: "stdout" | "stderr", text: string) => void) | undefined;
 }
 
 export async function executeShell(
@@ -59,9 +60,10 @@ export async function executeShell(
     envPassthrough: options?.envPassthrough,
     sandboxed: options?.sandboxed ?? false,
     signal: options?.signal,
+    onOutput: options?.onOutput,
   });
 
-  if (!runRes.ok) {
+  if (!runRes.ok && !runRes.timedOut) {
     return {
       ok: false,
       error: runRes.error || runRes.stderr || "Process execution failed",
@@ -72,7 +74,7 @@ export async function executeShell(
   return {
     ok: true,
     data: {
-      exitCode: runRes.exitCode,
+      exitCode: runRes.timedOut ? null : runRes.exitCode,
       signal: runRes.signal,
       timedOut: runRes.timedOut,
       stdout: runRes.stdout,
