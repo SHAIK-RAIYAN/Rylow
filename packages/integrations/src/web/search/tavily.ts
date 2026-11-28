@@ -67,7 +67,7 @@ export class TavilySearchAdapter implements WebSearchAdapter {
       headers: {
         "Content-Type": "application/json",
         Accept: "application/json",
-        "User-Agent": "Rylow/0.1.0 (+https://github.com/rylow/rylow)",
+        "User-Agent": "Rylow/0.1.0 (+https://github.com/shaik-raiyan/rylow)",
       },
       body: JSON.stringify(body),
       signal: combinedSignal,

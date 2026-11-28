@@ -25,7 +25,7 @@ jobs:
           cache: npm
 
       - name: Ensure npm floor for trusted publishing
-        run: npm install -g npm@^11.5.1
+        run: npm install -g npm@11.6.2
 
       - name: Install dependencies
         run: npm ci
@@ -42,8 +42,14 @@ jobs:
       - name: Run offline tests
         run: npm test
 
+      - name: Golden frame TUI tests
+        run: npm run test:golden
+
       - name: Build @rylow-ai/cli
         run: npm run build
+
+      - name: Run pack & install smoke test
+        run: node scripts/pack-smoke.mjs
 
       - name: Verify package tarball and size (P19 budget <= 10MB)
         run: |
@@ -59,6 +65,13 @@ jobs:
               process.exit(1);
             }
           '
+
+      - name: Verify tag matches package version
+        shell: bash
+        run: |
+          PKG=$(node -p "require('./packages/cli/package.json').version")
+          TAG="${GITHUB_REF_NAME#v}"
+          [ "$PKG" = "$TAG" ] || { echo "Tag $TAG != package $PKG"; exit 1; }
 
       - name: Determine dist-tag
         id: dist_tag
@@ -81,11 +94,10 @@ jobs:
         run: |
           DIST_TAG="${{ steps.dist_tag.outputs.tag }}"
           echo "Publishing @rylow-ai/cli with dist-tag: ${DIST_TAG}"
-          npm publish --workspace @rylow-ai/cli --access public --tag "${DIST_TAG}" --provenance || {
-            echo "::warning::npm publish via trusted publishing did not complete (e.g. registry authentication or pending configuration)."
-          }
+          npm publish --workspace @rylow-ai/cli --access public --tag "${DIST_TAG}" --provenance
 
       - name: Create GitHub Release
+        if: steps.publish.outcome == 'success'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash

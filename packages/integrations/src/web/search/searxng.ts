@@ -58,7 +58,7 @@ export class SearxngSearchAdapter implements WebSearchAdapter {
       method: "GET",
       headers: {
         Accept: "application/json",
-        "User-Agent": "Rylow/0.1.0 (+https://github.com/rylow/rylow)",
+        "User-Agent": "Rylow/0.1.0 (+https://github.com/shaik-raiyan/rylow)",
       },
       signal: combinedSignal,
     });

@@ -18,7 +18,7 @@ export interface InstallMethod {
 }
 
 export const UPDATE_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
-export const CHANGELOG_BASE_URL = "https://github.com/rylow/rylow/releases";
+export const CHANGELOG_BASE_URL = "https://github.com/shaik-raiyan/rylow/releases";
 export const REGISTRY_DIST_TAGS_URL =
   "https://registry.npmjs.org/-/package/@rylow-ai/cli/dist-tags";
 

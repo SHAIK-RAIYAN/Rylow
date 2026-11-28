@@ -5,7 +5,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "bin": {
-    "rylow": "./dist/cli.mjs"
+    "rylow": "dist/cli.mjs"
   },
   "main": "./dist/index.mjs",
   "types": "./dist/index.d.ts",
@@ -25,8 +25,12 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/rylow/rylow.git",
+    "url": "git+https://github.com/shaik-raiyan/rylow.git",
     "directory": "packages/cli"
+  },
+  "homepage": "https://github.com/shaik-raiyan/rylow#readme",
+  "bugs": {
+    "url": "https://github.com/shaik-raiyan/rylow/issues"
   },
   "dependencies": {},
   "devDependencies": {
