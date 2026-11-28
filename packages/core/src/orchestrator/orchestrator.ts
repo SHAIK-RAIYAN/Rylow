@@ -56,6 +56,7 @@ export class Orchestrator {
   private readonly scopeLocks = new ScopeLockTable();
   private readonly worktreeManager: WorktreeManager;
   private readonly checkpointManager?: CheckpointManager | undefined;
+  private readonly onWarning?: ((message: string) => void) | undefined;
 
   constructor(options: OrchestratorOptions = {}) {
     this.settings = { ...DEFAULT_ORCHESTRATOR_SETTINGS, ...(options.settings ?? {}) };
@@ -64,6 +65,7 @@ export class Orchestrator {
     this.sessionStore = options.sessionStore;
     this.runnerFn = options.runnerFn;
     this.checkpointManager = options.checkpointManager;
+    this.onWarning = options.onWarning;
     this.remainingSessionTokens = options.remainingSessionTokens ?? 5_000_000;
     this.remainingSessionCostUsd = options.remainingSessionCostUsd ?? 50.0;
     this.workspaceRoot = options.workspaceRoot ?? process.cwd();
@@ -829,6 +831,13 @@ export class Orchestrator {
       data,
     } as unknown as RylowEvent;
 
-    this.sessionStore.append(event).catch(() => {});
+    this.sessionStore.append(event).catch((err: unknown) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (this.onWarning) {
+        this.onWarning(`Failed to persist orchestrator event "${type}": ${msg}`);
+      } else {
+        process.emitWarning(`Failed to persist orchestrator event "${type}": ${msg}`);
+      }
+    });
   }
 }

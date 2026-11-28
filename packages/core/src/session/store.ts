@@ -81,6 +81,7 @@ export class SessionStore {
   private writeBuffer: string = "";
   private events: RylowEvent[] = [];
   private state: SessionState;
+  private chain: Promise<void> = Promise.resolve();
 
   private constructor(
     sessionDir: string,
@@ -231,10 +232,23 @@ export class SessionStore {
     }
   }
 
+  private serialize<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.chain.then(fn, fn);
+    this.chain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
   /**
    * Saves an atomic snapshot of current session state and returns the snapshot metadata.
    */
   async saveSnapshot(): Promise<SessionSnapshot> {
+    return await this.serialize(() => this.saveSnapshotUnlocked());
+  }
+
+  private async saveSnapshotUnlocked(): Promise<SessionSnapshot> {
     const lastEventId = this.state.lastEventId ?? this.events[this.events.length - 1]?.id ?? "";
     return await writeSnapshot(this.sessionDir, this.state, lastEventId, this.events.length);
   }
@@ -244,6 +258,10 @@ export class SessionStore {
    * Flushes immediately and calls fsync if the event is a durability boundary.
    */
   async append(event: RylowEvent): Promise<void> {
+    return await this.serialize(() => this.appendUnlocked(event));
+  }
+
+  private async appendUnlocked(event: RylowEvent): Promise<void> {
     await this.openHandle();
 
     const line = `${JSON.stringify(event)}\n`;
@@ -252,11 +270,11 @@ export class SessionStore {
     applyEvent(this.state, event);
 
     if (this.snapshotInterval > 0 && this.events.length % this.snapshotInterval === 0) {
-      await this.saveSnapshot();
+      await this.saveSnapshotUnlocked();
     }
 
     if (isFsyncBoundary(event.type)) {
-      await this.flush(true);
+      await this.flushUnlocked(true);
     }
   }
 
@@ -265,6 +283,10 @@ export class SessionStore {
    */
   async appendBatch(events: RylowEvent[]): Promise<void> {
     if (events.length === 0) return;
+    return await this.serialize(() => this.appendBatchUnlocked(events));
+  }
+
+  private async appendBatchUnlocked(events: RylowEvent[]): Promise<void> {
     await this.openHandle();
 
     const oldLength = this.events.length;
@@ -283,19 +305,24 @@ export class SessionStore {
       this.snapshotInterval > 0 &&
       Math.floor(newLength / this.snapshotInterval) > Math.floor(oldLength / this.snapshotInterval)
     ) {
-      await this.saveSnapshot();
+      await this.saveSnapshotUnlocked();
     }
 
-    await this.flush(requiresSync);
+    await this.flushUnlocked(requiresSync);
   }
 
   /**
    * Flush write buffer to disk and optionally sync.
    */
   async flush(sync = false): Promise<void> {
+    return await this.serialize(() => this.flushUnlocked(sync));
+  }
+
+  private async flushUnlocked(sync = false): Promise<void> {
     if (this.writeBuffer.length > 0 && this.fileHandle) {
-      await this.fileHandle.write(this.writeBuffer);
+      const buf = this.writeBuffer;
       this.writeBuffer = "";
+      await this.fileHandle.write(buf);
     }
 
     if (sync && this.fileHandle) {
@@ -370,10 +397,12 @@ export class SessionStore {
    * Close file handle and sync remaining data.
    */
   async close(): Promise<void> {
-    await this.flush(true);
-    if (this.fileHandle) {
-      await this.fileHandle.close();
-      this.fileHandle = null;
-    }
+    return await this.serialize(async () => {
+      await this.flushUnlocked(true);
+      if (this.fileHandle) {
+        await this.fileHandle.close();
+        this.fileHandle = null;
+      }
+    });
   }
 }

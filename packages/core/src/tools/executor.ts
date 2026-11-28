@@ -60,7 +60,7 @@ export class ToolExecutor {
 
   constructor(registry: ToolRegistry, options?: ToolExecutorOptions) {
     this.registry = registry;
-    this.maxConcurrency = options?.maxConcurrency ?? 8;
+    this.maxConcurrency = Math.max(1, options?.maxConcurrency ?? 4);
   }
 
   /**
@@ -72,8 +72,8 @@ export class ToolExecutor {
     session: SessionStore,
     projectRoot: string,
     signal: AbortSignal,
-    onCallStart?: (call: ScheduledToolCall) => void,
-    onCallComplete?: (result: ExecutedToolResult) => void,
+    onCallStart?: (call: ScheduledToolCall) => void | Promise<void>,
+    onCallComplete?: (result: ExecutedToolResult) => void | Promise<void>,
   ): Promise<ExecutedToolResult[]> {
     if (calls.length === 0) return [];
 
@@ -93,20 +93,43 @@ export class ToolExecutor {
             cancelled: true,
           };
           resultsMap.set(call.callId, cancelledResult);
-          onCallComplete?.(cancelledResult);
+          await onCallComplete?.(cancelledResult);
         }
         continue;
       }
 
       // Execute this group (either concurrent R0 batch up to maxConcurrency, or single barrier)
-      const executionPromises = group.map(async (call) => {
-        onCallStart?.(call);
-        const result = await this.executeSingle(call, session, projectRoot, signal);
-        resultsMap.set(call.callId, result);
-        onCallComplete?.(result);
+      const workerCount = Math.min(this.maxConcurrency, group.length);
+      let nextIndex = 0;
+
+      const workers = Array.from({ length: workerCount }, async () => {
+        while (nextIndex < group.length) {
+          const idx = nextIndex++;
+          const call = group[idx];
+          if (!call) continue;
+
+          if (signal.aborted) {
+            const cancelledResult: ExecutedToolResult = {
+              callId: call.callId,
+              name: call.name,
+              ok: false,
+              content: "Tool execution cancelled",
+              error: "Tool execution cancelled",
+              cancelled: true,
+            };
+            resultsMap.set(call.callId, cancelledResult);
+            await onCallComplete?.(cancelledResult);
+            continue;
+          }
+
+          await onCallStart?.(call);
+          const result = await this.executeSingle(call, session, projectRoot, signal);
+          resultsMap.set(call.callId, result);
+          await onCallComplete?.(result);
+        }
       });
 
-      await Promise.all(executionPromises);
+      await Promise.all(workers);
     }
 
     // Return in original call order

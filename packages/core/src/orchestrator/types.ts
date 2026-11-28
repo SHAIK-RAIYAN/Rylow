@@ -76,6 +76,7 @@ export interface OrchestratorOptions {
   remainingSessionCostUsd?: number | undefined;
   workspaceRoot?: string | undefined;
   checkpointManager?: CheckpointManager | undefined;
+  onWarning?: ((message: string) => void) | undefined;
 }
 
 export interface SubagentSummary {
