@@ -10,7 +10,6 @@
     "@rylow/protocol": "*",
     "@rylow/sandbox": "*",
     "picomatch": "4.0.7",
-    "web-tree-sitter": "0.27.2",
     "yaml": "^2.9.1"
   }
 }

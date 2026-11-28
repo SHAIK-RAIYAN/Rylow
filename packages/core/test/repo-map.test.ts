@@ -11,12 +11,10 @@ import {
   isBinaryBuffer,
   isMinifiedContent,
   RepoMapIndex,
-  TreeSitterGrammarLoader,
   walkWorkspaceFiles,
 } from "../src/context/repo-map.js";
 
-describe("RepoMap & Tree-sitter (Spike S5 & M2-T09)", () => {
-  let loader: TreeSitterGrammarLoader | null = null;
+describe("RepoMap & Regex Symbol Extraction (M2-T09)", () => {
   let tmpDir: string;
 
   beforeEach(async () => {
@@ -24,10 +22,6 @@ describe("RepoMap & Tree-sitter (Spike S5 & M2-T09)", () => {
   });
 
   afterEach(async () => {
-    if (loader) {
-      loader.dispose();
-      loader = null;
-    }
     await fs.rm(tmpDir, { recursive: true, force: true });
   });
 
@@ -216,20 +210,17 @@ public class PipelineRunner {
     );
   });
 
-  it("measures tree-sitter WASM lazy-load timing within startup budget (<50ms)", async () => {
-    loader = new TreeSitterGrammarLoader();
-    expect(loader.isReady()).toBe(false);
+  it("reports regex parsing engine when building a repo map via RepoMapIndex", async () => {
+    const srcDir = path.join(tmpDir, "src");
+    await fs.mkdir(srcDir, { recursive: true });
+    await fs.writeFile(path.join(srcDir, "index.ts"), "export function test() {}\n");
 
-    const durationMs = await loader.init();
-    expect(loader.isReady()).toBe(true);
-    expect(durationMs).toBeLessThan(100); // Under budget
-    expect(loader.getInitDurationMs()).toBe(durationMs);
-
-    // Symbols extraction degrades gracefully to regex
-    const result = await loader.extractSymbols("export function test() {}", "typescript");
-    expect(result.symbols.length).toBe(1);
-    expect(result.symbols[0]?.name).toBe("test");
-    expect(result.source).toBe("regex");
+    const index = new RepoMapIndex();
+    const result = await index.buildRepoMap(tmpDir);
+    expect(result.engine).toBe("regex");
+    expect(result.files).toBe(1);
+    expect(result.map).toContain("function test()");
+    index.dispose();
   });
 
   it("correctly identifies binary buffers and minified files", () => {

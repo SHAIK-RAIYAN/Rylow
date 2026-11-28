@@ -845,6 +845,14 @@ ADR-lite log of architectural and technical decisions made during implementation
   7. Added 18 comprehensive unit and regression tests in `packages/tui/test/composer-reliability.test.ts`.
 - **Consequences:** Resolves all Prompt 3 priorities. Every character typed appears strictly inside the bordered composer with accurate cursor tracking. All 1019 tests pass across 144 test files.
 
+## DEC-0097: 2026-11-29 — Remove Unused web-tree-sitter Stub from @rylow/core (P01-T07)
+- **Context:** Audit finding P01-T07 showed `TreeSitterGrammarLoader` in `packages/core/src/context/repo-map.ts` initialized `web-tree-sitter` WASM without loading any language grammars or running any AST parse — `extractSymbols()` immediately delegated to `extractSymbolsRegex()`, paying ~7–50ms WASM initialization overhead and bundling `web-tree-sitter` (which also emitted direct `eval` bundler warnings and lacked packaged `.wasm` assets).
+- **Decision:**
+  1. Removed `web-tree-sitter` from `packages/core/package.json` and removed `TreeSitterGrammarLoader` from `packages/core/src/context/repo-map.ts`, making `RepoMapIndex` invoke `extractSymbolsRegex()` directly and report `engine: "regex"`.
+  2. Updated `repo_map` tool contract metadata, `README.md`, and `IMPLEMENTATION_STATUS.md` to accurately state regex-based symbol extraction.
+  3. Re-adding tree-sitter in the future is permitted only if all three conditions are met: (a) `web-tree-sitter.wasm` is copied into the bundled CLI `dist/` via tsdown, (b) language `.wasm` grammars are fetched on demand (or explicitly packaged), and (c) an actual AST extraction path with parity/regression tests is wired in.
+- **Consequences:** Eliminates unused WASM dependency, removes bundler direct-eval warnings in `tsdown`, and aligns docs/tool descriptions with actual runtime behavior.
+
 
 
 

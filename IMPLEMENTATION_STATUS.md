@@ -24,7 +24,7 @@
 | M0-T11 | Spike S2: Pack & install smoke | M | done | tsdown standalone bundle & tarball smoke test |
 | M0-T12 | Spike S1: TUI renderer comparison | L | done | PiTuiRenderer selected (<15ms first frame, DEC 2026 sync output); Ink deleted |
 | M0-T13 | Spike S3: Sandbox runtime | M | done | Seatbelt (macOS), Bwrap (Linux), None (Windows passthrough) |
-| M0-T14 | Spikes S4 + S5: SQLite FTS5 & tree-sitter | M | done | node:sqlite FTS5 verified, tree-sitter WASM init ~7.3ms & repo-map PageRank |
+| M0-T14 | Spikes S4 + S5: SQLite FTS5 & repo-map | M | done | node:sqlite FTS5 verified; repo-map uses regex-based symbol extraction + PageRank |
 | M0-T14b | Reference & fact re-check | S | done | Fast-changing facts and primary sources re-verified in docs/REFERENCE_CHECK.md |
 | M0-T15 | M0 exit review | S | done | Milestone M0 exit review complete; all exit gates passed |
 
@@ -78,7 +78,7 @@
 | M2-T06 | SQLite FTS5 index + recall tool + /recall | M | done | M2-T04 | Recall@10 on planted facts (100% precision), rebuild from JSONL, /recall command |
 | M2-T07 | run_check + detect commands | M | done | None | Detect test/lint commands across 9 ecosystems, structured summaries & failures |
 | M2-T08 | Verify-after-edit, retry budget, doom-loop guard, Blocked report | M | done | M2-T07 | Scenarios 2, 3, 12 passing; false-done = 0; loop cycle detection |
-| M2-T09 | Repo map (tree-sitter + regex fallback) + repo_map tool | L | done | None | Multi-language symbols (TS, Py, Go, Rust, Java, C/C++, C#), PageRank, incremental P11/P12, repo_map tool |
+| M2-T09 | Repo map (regex symbol extraction) + repo_map tool | L | done | None | Multi-language symbols (TS, Py, Go, Rust, Java, C/C++, C#), PageRank, incremental P11/P12, repo_map tool |
 | M2-T10 | Model switch mid-session | M | done | None | Scenario 9, reasoning drop note, tool-pair integrity, convertHistory, model.switched |
 | M2-T11 | SandboxProvider + srt adapters + auto mode unlock | L | done | M1-T07 | S3 tests promoted to CI, SEC-SB-001–007, auto mode unlock, failClosed, doctor sandbox probe |
 | M2-T12 | Project memory + AGENTS.md chain + /memory + /init | M | done | None | Memory precedence, approval for untrusted memory, secret rejection, /memory and /init slash commands |

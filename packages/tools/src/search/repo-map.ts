@@ -23,7 +23,7 @@ export type RepoMapInput = z.infer<typeof repoMapInputSchema>;
 export const repoMapOutputSchema = z.object({
   map: z.string().describe("Formatted tree of ranked files and symbol signatures"),
   files: z.number().int().describe("Total number of files analyzed and indexed"),
-  engine: z.enum(["tree-sitter", "regex"]).describe("Parsing engine used"),
+  engine: z.enum(["regex"]).describe("Parsing engine used (regex-based symbol extraction)"),
   stale: z.boolean().describe("Whether the index was stale or freshly updated"),
 });
 export type RepoMapOutput = z.infer<typeof repoMapOutputSchema>;
@@ -31,7 +31,7 @@ export type RepoMapOutput = z.infer<typeof repoMapOutputSchema>;
 export const repoMapContract: ToolContract<RepoMapInput, RepoMapOutput> = defineToolContract({
   name: "repo_map",
   description:
-    "Returns a ranked repository symbol map for a path and optional query, showing top files and their symbol signatures within token budget.",
+    "Returns a ranked repository symbol map using regex-based symbol extraction for a path and optional query, showing top files and their symbol signatures within token budget.",
   inputSchema: repoMapInputSchema,
   outputSchema: repoMapOutputSchema,
   risk: "R0",

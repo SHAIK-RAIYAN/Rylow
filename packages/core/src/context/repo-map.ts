@@ -2,7 +2,6 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { isSecretPath } from "@rylow/sandbox";
 import picomatch from "picomatch";
-import { Parser } from "web-tree-sitter";
 
 export interface ExtractedSymbol {
   name: string;
@@ -35,7 +34,7 @@ export interface RepoMapBuildOptions {
 export interface RepoMapResult {
   map: string;
   files: number;
-  engine: "tree-sitter" | "regex";
+  engine: "regex";
   stale: boolean;
   durationMs: number;
 }
@@ -422,58 +421,6 @@ export function extractSymbolsRegex(
 }
 
 /**
- * Lazy Tree-sitter WASM loader and parser manager.
- * Normative reference: docs/blueprint/TECH_STACK_DECISION.md spike S5
- */
-export class TreeSitterGrammarLoader {
-  private parser: Parser | null = null;
-  private isInitialized = false;
-  private initDurationMs = 0;
-
-  async init(): Promise<number> {
-    if (this.isInitialized && this.parser) {
-      return this.initDurationMs;
-    }
-
-    const start = performance.now();
-    await Parser.init();
-    this.parser = new Parser();
-    this.initDurationMs = performance.now() - start;
-    this.isInitialized = true;
-    return this.initDurationMs;
-  }
-
-  getInitDurationMs(): number {
-    return this.initDurationMs;
-  }
-
-  isReady(): boolean {
-    return this.isInitialized && this.parser !== null;
-  }
-
-  async extractSymbols(
-    content: string,
-    lang: string,
-  ): Promise<{ symbols: ExtractedSymbol[]; imports: string[]; source: "tree-sitter" | "regex" }> {
-    // If not initialized or language grammar is not yet wired, fall back to regex
-    const regexResult = extractSymbolsRegex(content, lang);
-    return {
-      symbols: regexResult.symbols,
-      imports: regexResult.imports,
-      source: "regex",
-    };
-  }
-
-  dispose(): void {
-    if (this.parser) {
-      this.parser.delete();
-      this.parser = null;
-      this.isInitialized = false;
-    }
-  }
-}
-
-/**
  * File reference and dependency graph for personalized PageRank ranking.
  * Normative reference: docs/blueprint/agent/CONTEXT_ENGINEERING.md §6.4
  */
@@ -805,29 +752,15 @@ interface CachedFileInfo {
  */
 export class RepoMapIndex {
   private readonly fileCache = new Map<string, CachedFileInfo>();
-  private readonly loader = new TreeSitterGrammarLoader();
-  private isWasmInitialized = false;
-
-  async init(): Promise<void> {
-    if (!this.isWasmInitialized) {
-      try {
-        await this.loader.init();
-        this.isWasmInitialized = true;
-      } catch {
-        // Fall back to regex
-      }
-    }
-  }
 
   clear(): void {
     this.fileCache.clear();
   }
 
   /**
-   * Builds repo map slice with personalized PageRank.
+   * Builds repo map slice with personalized PageRank using regex-based symbol extraction.
    */
   async buildRepoMap(workspaceRoot: string, options?: RepoMapBuildOptions): Promise<RepoMapResult> {
-    await this.init();
     const startTime = performance.now();
 
     if (options?.forceFullRebuild) {
@@ -865,7 +798,7 @@ export class RepoMapIndex {
           continue;
         }
         const lang = detectLanguage(relPath);
-        const { symbols, imports } = await this.loader.extractSymbols(content, lang);
+        const { symbols, imports } = extractSymbolsRegex(content, lang);
         this.fileCache.set(relPath, {
           mtimeMs: stat.mtimeMs,
           size: stat.size,
@@ -974,7 +907,7 @@ export class RepoMapIndex {
     return {
       map: mapSlice,
       files: this.fileCache.size,
-      engine: this.loader.isReady() ? "tree-sitter" : "regex",
+      engine: "regex",
       stale: false,
       durationMs,
     };
@@ -982,7 +915,6 @@ export class RepoMapIndex {
 
   dispose(): void {
     this.clear();
-    this.loader.dispose();
   }
 }
 

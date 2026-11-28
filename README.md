@@ -69,7 +69,7 @@ Most terminal AI coding tools either lock you into a single model vendor, dump u
 - **Secret Redaction**: Automatically scrubs API keys and tokens from logs, session files, and tool outputs.
 
 ### Context, Tools & Extensibility
-- **22 Canonical Tools**: Filesystem operations, regex/ripgrep search, git inspection, AST-backed `repo_map`, `run_check`, `batch`, `todo_write`, `memory_write`, `recall`, and `skill_load`.
+- **22 Canonical Tools**: Filesystem operations, regex/ripgrep search, git inspection, regex-based `repo_map`, `run_check`, `batch`, `todo_write`, `memory_write`, `recall`, and `skill_load`.
 - **MCP Support (`/mcp`)**: Connect stdio and Streamable HTTP Model Context Protocol servers with OAuth PKCE support.
 - **Agent Skills (`/skills`)**: Load, trust, or block workspace and user skills (`.agents/skills/`).
 - **Parallel Code Review (`/review`)**: Run multi-model reviews against your uncommitted git diff.
@@ -160,7 +160,7 @@ Credentials are resolved from environment variables (`OPENAI_API_KEY`, `ANTHROPI
 
 ## How It Is Built (Architecture)
 
-Rylow is written in strict TypeScript (`Node >= 22.19.0`) as a layered monorepo with zero circular dependencies and minimal runtime dependencies (`zod`, `yaml`, `picomatch`, `web-tree-sitter`, `@modelcontextprotocol/client`). It uses Node's built-in `node:sqlite` module rather than native C++ addons so installation works cleanly across Windows, macOS, and Linux.
+Rylow is written in strict TypeScript (`Node >= 22.19.0`) as a layered monorepo with zero circular dependencies and minimal runtime dependencies (`zod`, `yaml`, `picomatch`, `@modelcontextprotocol/client`). It uses Node's built-in `node:sqlite` module rather than native C++ addons so installation works cleanly across Windows, macOS, and Linux.
 
 ### Monorepo Packages
 
