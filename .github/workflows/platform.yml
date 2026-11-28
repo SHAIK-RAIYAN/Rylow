@@ -65,8 +65,10 @@ jobs:
           TARBALL=$(npm pack)
           echo "tarball=packages/cli/${TARBALL}" >> $GITHUB_OUTPUT
 
-      - name: Test execution under Bun
+      - name: Test packed tarball execution under npx, bunx, and global install
         shell: bash
         run: |
-          bun run packages/cli/dist/cli.mjs --version
-          bun run packages/cli/dist/cli.mjs doctor --json
+          npx -y --package "./${{ steps.pack.outputs.tarball }}" rylow --version
+          bunx --package "./${{ steps.pack.outputs.tarball }}" rylow --version
+          npm install -g "./${{ steps.pack.outputs.tarball }}" --ignore-scripts
+          rylow doctor --json
