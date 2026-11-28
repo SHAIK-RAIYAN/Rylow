@@ -57,6 +57,12 @@ export function parseInlineMarkdown(text: string): StyledSpan[] {
       }
     }
 
+    if (nextSpecial === i) {
+      spans.push({ text: text.slice(i, i + 1) });
+      i++;
+      continue;
+    }
+
     spans.push({
       text: text.slice(i, nextSpecial),
     });
