@@ -1,15 +1,20 @@
 import {
   classifyProviderError,
   convertHistory,
+  defaultModelCatalog,
+  defaultRegistry,
   type ModelInfo,
   type NormalizedRequest,
   streamWithRetryAndFallback,
+  validateEffortLevel,
 } from "@rylow/ai";
 import {
   type ContentBlock,
   ErrorCode,
   generateEventId,
+  type ModelInfo as ProtocolModelInfo,
   type RiskLevel,
+  RylowError,
   type RylowEvent,
   type ToolCallBlock,
 } from "@rylow/protocol";
@@ -18,6 +23,95 @@ import { SessionStore } from "../session/store.js";
 import { type ScheduledToolCall, ToolExecutor } from "../tools/executor.js";
 import { DoomLoopGuard } from "./guards.js";
 import type { RunInput, RunnerDeps, RunOutcome } from "./types.js";
+
+function resolveProviderForModel(modelRef: string): string | undefined {
+  if (!modelRef) return undefined;
+  if (modelRef.includes("/")) {
+    const raw = modelRef.slice(0, modelRef.indexOf("/")).toLowerCase();
+    return raw === "gemini" ? "google" : raw;
+  }
+  const catalogMatch = defaultModelCatalog
+    .listModels({ includeUnlisted: true })
+    .find((m) => m.id === modelRef || m.ref === modelRef);
+  if (catalogMatch?.provider) {
+    return catalogMatch.provider;
+  }
+  if (
+    modelRef === "default" ||
+    modelRef === "mock-model" ||
+    modelRef === "scripted-mock" ||
+    modelRef.startsWith("mock")
+  ) {
+    return "mock";
+  }
+  return undefined;
+}
+
+function normalizeLoopModelInfo(
+  provided: ModelInfo | ProtocolModelInfo | undefined,
+  requestedModel: string,
+): ModelInfo {
+  if (provided) {
+    const rawId = provided.id ?? provided.ref ?? requestedModel;
+    const slashProvider = rawId.includes("/")
+      ? rawId.slice(0, rawId.indexOf("/")).toLowerCase()
+      : undefined;
+    const provider =
+      provided.provider ?? (slashProvider === "gemini" ? "google" : slashProvider) ?? "openai";
+    const family = provided.family ?? defaultRegistry.get(provider)?.family ?? "openai-chat";
+    return {
+      ...provided,
+      id: rawId,
+      name: provided.name ?? provided.displayName ?? rawId,
+      provider,
+      family,
+      contextWindow: provided.contextWindow ?? null,
+      maxOutput: provided.maxOutput ?? null,
+      cost: provided.cost as ModelInfo["cost"],
+      caps: {
+        tools: provided.caps?.tools ?? true,
+        parallelTools: provided.caps?.parallelTools ?? true,
+        reasoning: provided.caps?.reasoning ?? false,
+        toolChoice:
+          typeof provided.caps?.toolChoice === "boolean" ? provided.caps.toolChoice : undefined,
+        samplingParams: provided.caps?.samplingParams,
+        prefill: provided.caps?.prefill,
+        thinkingDisable: provided.caps?.thinkingDisable,
+        streaming: provided.caps?.streaming,
+        forcedToolChoice: provided.caps?.forcedToolChoice,
+        vision: provided.caps?.vision,
+        jsonSchema: provided.caps?.jsonSchema,
+        promptCache: provided.caps?.promptCache,
+      },
+    };
+  }
+
+  const provider = resolveProviderForModel(requestedModel);
+  if (!provider) {
+    throw new RylowError({
+      code: ErrorCode.MODEL_UNRESOLVED,
+      class: "config",
+      retryable: false,
+      userMessage: `MODEL_UNRESOLVED: Cannot determine provider for model '${requestedModel}'. Pass 'provider/model' or supply ModelInfo.`,
+      audience: "user",
+    });
+  }
+
+  const family = defaultRegistry.get(provider)?.family ?? "openai-chat";
+  return {
+    id: requestedModel,
+    name: requestedModel,
+    provider,
+    family,
+    contextWindow: 32768,
+    maxOutput: 8192,
+    caps: {
+      tools: true,
+      parallelTools: true,
+      reasoning: false,
+    },
+  };
+}
 
 /**
  * Runs the single-agent turn loop according to CANONICAL_SPEC §8 and AGENT_LOOP.md.
@@ -59,6 +153,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
 
   let turn = 1;
   let fixAttempts = 0;
+  let maxTokenContinuations = 0;
   let finalAnswer: string | undefined;
 
   while (turn <= maxTurns) {
@@ -96,19 +191,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
     const state = session.getState();
     const currentModel = state.model.main || "default";
     const requestedModel = input.model || currentModel;
-
-    const provider = requestedModel.includes("/") ? requestedModel.split("/")[0] : "openai";
-    const family = provider === "anthropic" ? "anthropic-messages" : "openai-chat";
-
-    const modelInfo: ModelInfo = {
-      id: requestedModel,
-      name: requestedModel,
-      provider: provider ?? "openai",
-      family,
-      contextWindow: 128000,
-      maxOutput: 4096,
-      caps: { tools: true, parallelTools: true, reasoning: provider === "anthropic" },
-    };
+    const modelInfo = normalizeLoopModelInfo(input.modelInfo, requestedModel);
 
     const toolSpecs = deps.toolRegistry.toToolSpecs();
 
@@ -138,6 +221,8 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
       await emit(switchEvt);
     }
 
+    const maxOutputTokens = input.maxOutputTokens ?? Math.min(modelInfo.maxOutput ?? 16384, 64000);
+
     const normalizedReq: NormalizedRequest = {
       model: modelInfo,
       system: [
@@ -150,7 +235,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
       tools: toolSpecs,
       toolChoice: toolSpecs.length > 0 ? "auto" : "none",
       stop: input.stop,
-      maxOutputTokens: 4096,
+      maxOutputTokens,
       metadata: {
         sessionId,
         agentId: "main",
@@ -158,8 +243,19 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
       },
     };
 
+    if (input.effort) {
+      const effortValidation = validateEffortLevel(
+        modelInfo as unknown as ProtocolModelInfo,
+        input.effort,
+      );
+      if (effortValidation.valid) {
+        normalizedReq.effort = input.effort as NormalizedRequest["effort"];
+      }
+    }
+
     let assistantContent: ContentBlock[] = [];
-    let _stopReason = "end_turn";
+    let stopReason = "end_turn";
+    let sawEnd = false;
 
     try {
       const routingConfig = input.routing ?? {
@@ -246,8 +342,20 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
           await emit(usageEvt);
         } else if (streamEvt.type === "end") {
           assistantContent = streamEvt.message.content;
-          _stopReason = streamEvt.stopReason;
+          stopReason = streamEvt.stopReason;
+          sawEnd = true;
         }
+      }
+
+      if (!sawEnd) {
+        throw new RylowError({
+          code: ErrorCode.PROVIDER_STREAM_TRUNCATED,
+          class: "provider",
+          retryable: true,
+          userMessage:
+            "Provider stream ended unexpectedly without a completion event (PROVIDER_STREAM_TRUNCATED).",
+          audience: "user",
+        });
       }
     } catch (err: unknown) {
       if (input.signal?.aborted) {
@@ -311,9 +419,75 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
     const toolCallBlocks = assistantContent.filter(
       (b): b is ToolCallBlock => b.type === "tool_call",
     );
+    const isLengthTruncated = stopReason === "max_tokens" || (stopReason as string) === "length";
+
+    // P3-T03: Handle output truncated mid-tool-call without executing partial args
+    if (isLengthTruncated && toolCallBlocks.length > 0) {
+      for (const call of toolCallBlocks) {
+        const failedEvt: RylowEvent = {
+          v: 1,
+          id: generateEventId(),
+          ts: new Date().toISOString(),
+          session: sessionId,
+          agent: "main",
+          type: "tool.failed",
+          data: {
+            callId: call.id,
+            name: call.name,
+            error:
+              "TOOL_ARGS_TRUNCATED: your output hit the token limit; split the content into smaller edits.",
+            code: "TOOL_ARGS_TRUNCATED",
+          },
+        };
+        await emit(failedEvt);
+      }
+
+      const turnTruncatedEvt: RylowEvent = {
+        v: 1,
+        id: generateEventId(),
+        ts: new Date().toISOString(),
+        session: sessionId,
+        agent: "main",
+        type: "turn.completed",
+        data: { turnId: `turn_${turn}`, status: "error" },
+      };
+      await emit(turnTruncatedEvt);
+      turn += 1;
+      continue;
+    }
 
     // P8 / P9: Final answer (no tool calls)
     if (toolCallBlocks.length === 0) {
+      if (isLengthTruncated && maxTokenContinuations < 2) {
+        maxTokenContinuations += 1;
+        const contEvt: RylowEvent = {
+          v: 1,
+          id: generateEventId(),
+          ts: new Date().toISOString(),
+          session: sessionId,
+          agent: "main",
+          type: "user.message",
+          data: {
+            text: "Continue exactly where you stopped. Do not repeat what you already wrote.",
+          },
+        };
+        await emit(contEvt);
+
+        const turnContEvt: RylowEvent = {
+          v: 1,
+          id: generateEventId(),
+          ts: new Date().toISOString(),
+          session: sessionId,
+          agent: "main",
+          type: "turn.completed",
+          data: { turnId: `turn_${turn}`, status: "success" },
+        };
+        await emit(turnContEvt);
+        turn += 1;
+        continue;
+      }
+
+      maxTokenContinuations = 0;
       finalAnswer = assistantContent
         .filter((b): b is Extract<ContentBlock, { type: "text" }> => b.type === "text")
         .map((b) => b.text)

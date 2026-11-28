@@ -31,7 +31,7 @@ import {
   type SelectorState,
   selectorComponent,
 } from "@rylow/tui";
-import { createRuntime, type Runtime } from "../runtime/bootstrap.js";
+import { createRuntime, type Runtime, synthesizeFallbackModelInfo } from "../runtime/bootstrap.js";
 import { executeSlashCommand } from "./commands.js";
 import { formatActionableError } from "./errors.js";
 import { runOnboardingWizard, shouldRunOnboarding } from "./onboarding.js";
@@ -516,12 +516,23 @@ export class InteractiveApp {
     this.render();
 
     try {
+      const currentModelInfo =
+        this.state.model && this.state.model === this.runtime.model
+          ? this.runtime.modelInfo
+          : this.state.model
+            ? (this.runtime.catalog.getModel(this.state.model) ??
+              synthesizeFallbackModelInfo(this.state.model, this.runtime.registry))
+            : this.runtime.modelInfo;
+
       const outcome = await runAgent(
         {
           prompt,
           projectRoot: this.workspaceRoot,
           session: this.state.session,
           model: this.state.model,
+          modelInfo: currentModelInfo,
+          effort: this.state.status.effort ?? this.runtime.effort,
+          systemPrompt: this.runtime.systemPrompt,
           mode: this.state.mode,
           signal: this.activeAbortController.signal,
           onEvent: (event: RylowEvent) => {

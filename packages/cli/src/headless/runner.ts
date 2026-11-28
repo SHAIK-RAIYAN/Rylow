@@ -98,6 +98,9 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
       toolRegistry,
       modelClient,
       mode,
+      modelInfo,
+      effort,
+      systemPrompt,
     } = runtime;
     const model = runtime.model || session.getState().model.main || "mock/scripted";
     const sessionId = session.getState().meta.id;
@@ -201,6 +204,9 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
         projectRoot: workspaceRoot,
         session,
         model,
+        modelInfo,
+        effort,
+        systemPrompt,
         mode,
         maxTurns: options.maxTurns ?? 50,
         onEvent,

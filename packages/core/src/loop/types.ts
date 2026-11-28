@@ -1,5 +1,10 @@
-import type { ModelClient } from "@rylow/ai";
-import type { ApprovalMode, RiskLevel, RylowEvent } from "@rylow/protocol";
+import type { ModelClient, ModelInfo } from "@rylow/ai";
+import type {
+  ApprovalMode,
+  ModelInfo as ProtocolModelInfo,
+  RiskLevel,
+  RylowEvent,
+} from "@rylow/protocol";
 import type { PolicyEngine } from "../policy/engine.js";
 import type { PolicyRule, SandboxContext } from "../policy/types.js";
 import type { CheckpointManager } from "../session/checkpoints.js";
@@ -33,6 +38,9 @@ export interface RunInput {
   projectRoot: string;
   session?: SessionStore | undefined;
   model?: string | undefined;
+  modelInfo?: ModelInfo | ProtocolModelInfo | undefined;
+  effort?: string | undefined;
+  maxOutputTokens?: number | undefined;
   mode?: ApprovalMode | undefined;
   maxTurns?: number | undefined;
   systemPrompt?: string | undefined;

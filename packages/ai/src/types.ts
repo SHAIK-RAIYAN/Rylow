@@ -90,7 +90,7 @@ export interface ToolSpec {
 
 export type ToolChoice = "auto" | "none" | { required: true } | { name: string };
 
-export type Effort = "minimal" | "low" | "medium" | "high" | "max";
+export type Effort = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
 export type ModelRole =
   | "main"
