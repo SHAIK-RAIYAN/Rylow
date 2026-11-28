@@ -9,6 +9,7 @@
     "node": ">=22.19.0"
   },
   "scripts": {
+    "prebuild": "node -e \"require('fs').copyFileSync('LICENSE','packages/cli/LICENSE')\"",
     "build": "npm run build -w @rylow-ai/cli",
     "typecheck": "tsc -b",
     "lint": "biome check .",
