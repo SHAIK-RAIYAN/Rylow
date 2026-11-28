@@ -119,6 +119,7 @@ export async function executeSlashCommand(
           });
         }
 
+        await state.refreshSystemPrompt?.({ model: modelArg });
         return { handled: true, message: `✓ Active model switched to: ${modelArg}` };
       }
 
@@ -252,6 +253,7 @@ export async function executeSlashCommand(
               data: { previousModel, newModel: picked.id },
             });
           }
+          await state.refreshSystemPrompt?.({ model: picked.id });
           return { handled: true, message: `✓ Active model switched to: ${picked.id}` };
         }
         return { handled: true };
@@ -754,6 +756,7 @@ export async function executeSlashCommand(
         if (VALID_MODES.includes(modeArg)) {
           state.mode = modeArg;
           state.status.mode = modeArg;
+          await state.refreshSystemPrompt?.({ mode: modeArg });
           return { handled: true, message: `Approval mode updated to: ${modeArg}` };
         }
         return {
@@ -1515,6 +1518,7 @@ export async function executeSlashCommand(
           autoAccept: true,
         });
 
+        await state.refreshSystemPrompt?.();
         return {
           handled: true,
           message: `Added memory fact [${res.fact.id}] (${res.fact.kind}): ${res.fact.text}`,
@@ -1528,6 +1532,7 @@ export async function executeSlashCommand(
         }
         try {
           const accepted = await ProjectMemoryManager.acceptFact(state.workspaceRoot, id);
+          await state.refreshSystemPrompt?.();
           return { handled: true, message: `Accepted memory fact [${accepted.id}] as active.` };
         } catch (err) {
           return { handled: true, message: `Error accepting fact: ${(err as Error).message}` };
@@ -1541,6 +1546,7 @@ export async function executeSlashCommand(
         }
         try {
           const rejected = await ProjectMemoryManager.rejectFact(state.workspaceRoot, id);
+          await state.refreshSystemPrompt?.();
           return { handled: true, message: `Rejected memory fact [${rejected.id}].` };
         } catch (err) {
           return { handled: true, message: `Error rejecting fact: ${(err as Error).message}` };
@@ -1645,6 +1651,7 @@ export async function executeSlashCommand(
       ].join("\n");
 
       await fs.writeFile(agentsPath, generated, "utf-8");
+      await state.refreshSystemPrompt?.();
 
       return {
         handled: true,

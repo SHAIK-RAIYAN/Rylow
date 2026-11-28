@@ -56,6 +56,17 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
   }
 
   try {
+    if ((options.io?.env ?? process.env).RYLOW_DEBUG_PROMPT === "1") {
+      stderr.write(`${runtime.systemPrompt}\n`);
+      return {
+        exitCode: 0,
+        status: "success",
+        summary: "Printed system prompt via RYLOW_DEBUG_PROMPT=1",
+        turns: 0,
+        eventsEmitted: 0,
+      };
+    }
+
     if (!runtime.model && !options.modelClient) {
       const noModelMsg =
         'No model configured. Run "rylow" to set up, or pass --model provider/model.';

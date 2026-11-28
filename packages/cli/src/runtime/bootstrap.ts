@@ -9,8 +9,10 @@ import {
   ProviderRegistry,
 } from "@rylow/ai";
 import {
+  buildSystemPrompt,
   CheckpointManager,
   computeProjectId,
+  gatherSystemPromptInput,
   loadSettings,
   SessionStore,
   type ToolRegistry,
@@ -87,7 +89,10 @@ export interface Runtime {
   session: SessionStore;
   checkpoints: CheckpointManager;
   systemPrompt: string;
-  refreshSystemPrompt: () => Promise<string>;
+  refreshSystemPrompt: (overrides?: {
+    mode?: ApprovalMode | undefined;
+    model?: string | undefined;
+  }) => Promise<string>;
   dispose(): Promise<void>;
 }
 
@@ -284,9 +289,27 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
       projectId,
     });
 
-  let systemPrompt = `You are Rylow, a terminal coding agent running in ${workspaceRoot} (mode: ${mode}).`;
-  const refreshSystemPrompt = async (): Promise<string> => {
-    systemPrompt = `You are Rylow, a terminal coding agent running in ${workspaceRoot} (mode: ${mode}).`;
+  let currentMode = mode;
+  let currentModel = model;
+  const buildCurrentPrompt = async (): Promise<string> => {
+    const toolNames = toolRegistry.toToolSpecs().map((spec) => spec.name);
+    const promptInput = await gatherSystemPromptInput(
+      workspaceRoot,
+      currentMode,
+      currentModel,
+      toolNames,
+    );
+    return buildSystemPrompt(promptInput);
+  };
+
+  let systemPrompt = await buildCurrentPrompt();
+  const refreshSystemPrompt = async (overrides?: {
+    mode?: ApprovalMode | undefined;
+    model?: string | undefined;
+  }): Promise<string> => {
+    if (overrides?.mode) currentMode = overrides.mode;
+    if (overrides?.model !== undefined) currentModel = overrides.model;
+    systemPrompt = await buildCurrentPrompt();
     return systemPrompt;
   };
 

@@ -87,6 +87,12 @@ export interface InteractiveState {
   totalTokens: number;
   theme?: string | undefined;
   orchestrator?: Orchestrator | undefined;
+  refreshSystemPrompt?:
+    | ((overrides?: {
+        mode?: ApprovalMode | undefined;
+        model?: string | undefined;
+      }) => Promise<string>)
+    | undefined;
   setTheme?: ((themeName: string) => boolean) | undefined;
   selector?: SelectorState<unknown> | null | undefined;
   autocomplete?: AutocompleteState | null | undefined;

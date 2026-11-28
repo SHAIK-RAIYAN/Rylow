@@ -144,6 +144,7 @@ export class InteractiveApp {
       totalTokens: 0,
       theme: initialTheme,
       orchestrator: this.options.orchestrator,
+      refreshSystemPrompt: (overrides) => this.runtime.refreshSystemPrompt(overrides),
       setTheme: (themeName: string) => {
         this.state.theme = themeName;
         if (this.renderer.setTheme) {
