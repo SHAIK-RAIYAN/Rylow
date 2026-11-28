@@ -28,11 +28,12 @@ export function getRylowUserAgent(): string {
   return `rylow/0.1.0-alpha.1 (${platform}; node/${nodeVersion})`;
 }
 
-export function cleanModelId(modelId: string): string {
-  if (modelId.includes("/")) {
-    return modelId.split("/")[1] ?? modelId;
+export function cleanModelId(modelId: string, providerId?: string): string {
+  if (providerId && modelId.startsWith(`${providerId}/`)) {
+    return modelId.slice(providerId.length + 1);
   }
-  return modelId;
+  const i = modelId.indexOf("/");
+  return i >= 0 ? modelId.slice(i + 1) : modelId;
 }
 
 export interface HttpModelClientOptions {
@@ -68,7 +69,7 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
       }
 
       // Prepare wire request with provider prefix stripped (e.g. google/gemini-2.5-flash -> gemini-2.5-flash)
-      const targetModelId = cleanModelId(req.model.id);
+      const targetModelId = cleanModelId(req.model.id, def.id);
       const wireReq: NormalizedRequest = {
         ...req,
         model: {
@@ -276,9 +277,13 @@ export function createAutoModelClient(options: AutoModelClientOptions = {}): Mod
 
       if (modelRef.includes("/")) {
         const slashIdx = modelRef.indexOf("/");
-        providerId = modelRef.slice(0, slashIdx).toLowerCase();
-        if (providerId === "gemini") providerId = "google";
-      } else {
+        const candidate = modelRef.slice(0, slashIdx).toLowerCase();
+        if (registry.has(candidate)) {
+          providerId = candidate === "gemini" ? "google" : candidate;
+        }
+      }
+
+      if (!providerId) {
         const mInfo = catalog.getModel(modelRef);
         if (mInfo?.provider) {
           providerId = mInfo.provider;
@@ -350,7 +355,7 @@ export function createAutoModelClient(options: AutoModelClientOptions = {}): Mod
           yield { type: "start", model: modelRef };
           const localNotice =
             `Cannot connect to local ${provName} server at ${resolved.def.baseUrl}.\n` +
-            `Ensure the local server is running (e.g. 'ollama serve' or 'ollama run ${cleanModelId(modelRef)}').`;
+            `Ensure the local server is running (e.g. 'ollama serve' or 'ollama run ${cleanModelId(modelRef, providerId)}').`;
           yield { type: "text.delta", text: localNotice };
           yield {
             type: "end",

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { ModelClient, NormalizedRequest, StreamEvent } from "../src/index.js";
-import { AI_LAYER } from "../src/index.js";
+import {
+  AI_LAYER,
+  cleanModelId,
+  type ModelClient,
+  type NormalizedRequest,
+  type StreamEvent,
+} from "../src/index.js";
 
 describe("@rylow/ai module (M0-T09)", () => {
   it("exports AI_LAYER identifier", () => {
@@ -52,5 +57,16 @@ describe("@rylow/ai module (M0-T09)", () => {
     }
     expect(events.length).toBe(4);
     expect(events[0]?.type).toBe("start");
+  });
+
+  it("strips only the provider prefix in cleanModelId for slash-containing model ids (P00-T04)", () => {
+    expect(cleanModelId("openrouter/anthropic/claude-sonnet-4.5", "openrouter")).toBe(
+      "anthropic/claude-sonnet-4.5",
+    );
+    expect(cleanModelId("fireworks/accounts/fireworks/models/x", "fireworks")).toBe(
+      "accounts/fireworks/models/x",
+    );
+    expect(cleanModelId("ollama/hf.co/u/m:Q4", "ollama")).toBe("hf.co/u/m:Q4");
+    expect(cleanModelId("gpt-5")).toBe("gpt-5");
   });
 });
