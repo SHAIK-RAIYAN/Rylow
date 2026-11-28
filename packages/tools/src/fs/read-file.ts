@@ -9,9 +9,17 @@ import { isBinaryBuffer } from "./diff-util.js";
 import { defaultReadTracker, type ReadTracker } from "./read-tracker.js";
 
 export const readFileInputSchema = z.object({
-  path: z.string(),
-  offset: z.number().int().min(1).optional(),
-  limit: z.number().int().min(1).max(4000).optional(),
+  path: z
+    .string()
+    .describe("Workspace-relative file path. Forward slashes are fine on all platforms."),
+  offset: z.number().int().min(1).optional().describe("1-based line number to start reading from."),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(4000)
+    .optional()
+    .describe("Maximum number of lines to return (max 4000)."),
 });
 export type ReadFileInput = z.infer<typeof readFileInputSchema>;
 

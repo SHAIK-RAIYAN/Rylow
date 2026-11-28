@@ -6,14 +6,32 @@ export const readManyInputSchema = z.object({
   items: z
     .array(
       z.object({
-        path: z.string(),
-        offset: z.number().int().min(1).optional(),
-        limit: z.number().int().min(1).optional(),
+        path: z
+          .string()
+          .describe("Workspace-relative file path. Forward slashes are fine on all platforms."),
+        offset: z
+          .number()
+          .int()
+          .min(1)
+          .optional()
+          .describe("1-based line number to start reading from."),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .optional()
+          .describe("Maximum number of lines to read from this file."),
       }),
     )
     .min(1)
-    .max(20),
-  maxTotalLines: z.number().int().max(6000).default(3000),
+    .max(20)
+    .describe("List of 1 to 20 file read specifications."),
+  maxTotalLines: z
+    .number()
+    .int()
+    .max(6000)
+    .default(3000)
+    .describe("Shared total line budget across all files in the batch (default 3000, max 6000)."),
 });
 export type ReadManyInput = z.infer<typeof readManyInputSchema>;
 

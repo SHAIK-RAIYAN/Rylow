@@ -4,10 +4,22 @@ import { z } from "zod";
 import { execGit } from "./git-runner.js";
 
 export const gitDiffInputSchema = z.object({
-  base: z.union([z.enum(["HEAD", "staged", "session", "checkpoint"]), z.string()]).default("HEAD"),
-  paths: z.array(z.string()).optional(),
-  stat: z.boolean().default(false),
-  maxBytes: z.number().int().default(60000),
+  base: z
+    .union([z.enum(["HEAD", "staged", "session", "checkpoint"]), z.string()])
+    .default("HEAD")
+    .describe(
+      "Diff base: 'HEAD', 'staged', 'session', 'checkpoint', or a commit/branch ref (default 'HEAD').",
+    ),
+  paths: z
+    .array(z.string())
+    .optional()
+    .describe("Optional list of workspace-relative file paths to restrict the diff to."),
+  stat: z.boolean().default(false).describe("Include per-file summary line statistics when true."),
+  maxBytes: z
+    .number()
+    .int()
+    .default(60000)
+    .describe("Maximum byte size of returned unified diff before truncation (default 60000)."),
 });
 export type GitDiffInput = z.infer<typeof gitDiffInputSchema>;
 

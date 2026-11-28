@@ -10,6 +10,7 @@ import type { Settings } from "@rylow/protocol";
 import {
   applyPatchContract,
   batchContract,
+  buildShellContract,
   deletePathContract,
   editFileContract,
   executeApplyPatch,
@@ -47,7 +48,6 @@ import {
   recallContract,
   repoMapContract,
   runCheckContract,
-  shellContract,
   todoWriteContract,
   writeFileContract,
 } from "@rylow/tools";
@@ -114,7 +114,7 @@ export function createDefaultToolRegistry(_options: DefaultToolRegistryOptions =
   });
 
   registry.register({
-    contract: shellContract,
+    contract: buildShellContract(),
     execute: (input, ctx) =>
       executeShell(input, ctx.projectRoot, { signal: ctx.signal, onOutput: ctx.onOutput }),
   });

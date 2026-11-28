@@ -12,14 +12,43 @@ import { isBinaryBuffer } from "../fs/diff-util.js";
 const execFileAsync = promisify(execFile);
 
 export const grepInputSchema = z.object({
-  pattern: z.string(),
-  path: z.string().default("."),
-  glob: z.string().optional(),
-  regex: z.boolean().default(true),
-  caseInsensitive: z.boolean().default(false),
-  mode: z.enum(["files", "content", "count"]).default("files"),
-  context: z.number().int().min(0).max(10).default(0),
-  maxResults: z.number().int().max(2000).default(200),
+  pattern: z
+    .string()
+    .describe(
+      "Search pattern (regular expression by default, or literal string if regex is false).",
+    ),
+  path: z
+    .string()
+    .default(".")
+    .describe("Workspace-relative file or directory path to search (default '.')."),
+  glob: z.string().optional().describe("Optional glob filter for included files (e.g. '*.ts')."),
+  regex: z
+    .boolean()
+    .default(true)
+    .describe("Interpret pattern as a regular expression when true, or fixed string when false."),
+  caseInsensitive: z
+    .boolean()
+    .default(false)
+    .describe("Perform case-insensitive matching when true."),
+  mode: z
+    .enum(["files", "content", "count"])
+    .default("files")
+    .describe(
+      "Output mode: 'files' (matching paths), 'content' (matching lines), or 'count' (match counts).",
+    ),
+  context: z
+    .number()
+    .int()
+    .min(0)
+    .max(10)
+    .default(0)
+    .describe("Number of context lines before and after each content match (0 to 10)."),
+  maxResults: z
+    .number()
+    .int()
+    .max(2000)
+    .default(200)
+    .describe("Maximum number of matches to return (default 200, max 2000)."),
 });
 export type GrepInput = z.infer<typeof grepInputSchema>;
 

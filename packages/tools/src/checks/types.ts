@@ -4,9 +4,17 @@ export const checkKindSchema = z.enum(["test", "lint", "typecheck", "build", "fo
 export type CheckKind = z.infer<typeof checkKindSchema>;
 
 export const runCheckInputSchema = z.object({
-  kind: checkKindSchema,
-  target: z.string().optional(), // e.g. a test file or package; appended per runner rules
-  fix: z.boolean().default(false), // format/lint autofix (R1 semantics on files; still R2 exec)
+  kind: checkKindSchema.describe(
+    "Check category to execute: 'test', 'lint', 'typecheck', 'build', or 'format'.",
+  ),
+  target: z
+    .string()
+    .optional()
+    .describe("Optional file path or package name to scope the check to."),
+  fix: z
+    .boolean()
+    .default(false)
+    .describe("Apply safe autofixes for 'lint' or 'format' checks when supported."),
 });
 export type RunCheckInput = z.infer<typeof runCheckInputSchema>;
 

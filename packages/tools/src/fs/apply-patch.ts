@@ -10,8 +10,13 @@ import { detectEol, generateUnifiedDiff, hasUtf8Bom } from "./diff-util.js";
 import { defaultReadTracker, type ReadTracker } from "./read-tracker.js";
 
 export const applyPatchInputSchema = z.object({
-  patch: z.string(),
-  dryRun: z.boolean().default(false),
+  patch: z
+    .string()
+    .describe("Patch payload in Rylow Envelope format or standard Unified Diff format."),
+  dryRun: z
+    .boolean()
+    .default(false)
+    .describe("Validate hunks and return preview diff without writing files when true."),
 });
 export type ApplyPatchInput = z.infer<typeof applyPatchInputSchema>;
 

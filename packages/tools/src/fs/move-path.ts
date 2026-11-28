@@ -7,9 +7,12 @@ import { z } from "zod";
 import { defaultReadTracker, type ReadTracker } from "./read-tracker.js";
 
 export const movePathInputSchema = z.object({
-  from: z.string(),
-  to: z.string(),
-  overwrite: z.boolean().default(false),
+  from: z.string().describe("Workspace-relative source file or directory path."),
+  to: z.string().describe("Workspace-relative destination file or directory path."),
+  overwrite: z
+    .boolean()
+    .default(false)
+    .describe("Overwrite destination if it already exists when true."),
 });
 export type MovePathInput = z.infer<typeof movePathInputSchema>;
 

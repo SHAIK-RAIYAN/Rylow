@@ -10,17 +10,26 @@ import { detectEol, generateUnifiedDiff, hasUtf8Bom } from "./diff-util.js";
 import { defaultReadTracker, type ReadTracker } from "./read-tracker.js";
 
 export const editFileInputSchema = z.object({
-  path: z.string(),
+  path: z.string().describe("Workspace-relative file path. Must be read with read_file first."),
   edits: z
     .array(
       z.object({
-        old: z.string().min(1),
-        new: z.string(),
-        replaceAll: z.boolean().default(false),
+        old: z
+          .string()
+          .min(1)
+          .describe(
+            "Exact text to replace, copied from the file WITHOUT read_file line-number prefixes. Must match exactly once unless replaceAll is true.",
+          ),
+        new: z.string().describe("Replacement text to insert in place of 'old'."),
+        replaceAll: z
+          .boolean()
+          .default(false)
+          .describe("Replace every occurrence of 'old' when true instead of requiring uniqueness."),
       }),
     )
     .min(1)
-    .max(50),
+    .max(50)
+    .describe("Ordered list of 1 to 50 exact text replacements applied atomically."),
 });
 export type EditFileInput = z.infer<typeof editFileInputSchema>;
 

@@ -6,10 +6,27 @@ import { resolveInJail } from "@rylow/sandbox";
 import { z } from "zod";
 
 export const listDirInputSchema = z.object({
-  path: z.string().default("."),
-  depth: z.number().int().min(1).max(6).default(2),
-  includeHidden: z.boolean().default(false),
-  maxEntries: z.number().int().max(2000).default(500),
+  path: z
+    .string()
+    .default(".")
+    .describe("Workspace-relative directory path to list (default '.')."),
+  depth: z
+    .number()
+    .int()
+    .min(1)
+    .max(6)
+    .default(2)
+    .describe("Maximum recursion depth (1 to 6, default 2)."),
+  includeHidden: z
+    .boolean()
+    .default(false)
+    .describe("Include dotfiles and hidden directories when true."),
+  maxEntries: z
+    .number()
+    .int()
+    .max(2000)
+    .default(500)
+    .describe("Maximum number of directory entries to list (max 2000)."),
 });
 export type ListDirInput = z.infer<typeof listDirInputSchema>;
 

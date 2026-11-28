@@ -7,8 +7,13 @@ import { z } from "zod";
 import { defaultReadTracker, type ReadTracker } from "./read-tracker.js";
 
 export const deletePathInputSchema = z.object({
-  path: z.string(),
-  recursive: z.boolean().default(false),
+  path: z
+    .string()
+    .describe("Workspace-relative file or directory path to move into .rylow/trash/."),
+  recursive: z
+    .boolean()
+    .default(false)
+    .describe("Required to delete non-empty directories (max 200 files)."),
 });
 export type DeletePathInput = z.infer<typeof deletePathInputSchema>;
 

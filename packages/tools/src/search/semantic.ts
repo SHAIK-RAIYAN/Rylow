@@ -381,9 +381,22 @@ export function getOrCreateSemanticIndex(workspaceRoot: string): SemanticVectorI
 }
 
 export const semanticSearchInputSchema = z.object({
-  query: z.string().min(1).max(1000),
-  path: z.string().optional(),
-  k: z.number().int().min(1).max(50).default(10),
+  query: z
+    .string()
+    .min(1)
+    .max(1000)
+    .describe("Natural-language query or symbol/concept terms to search the repository for."),
+  path: z
+    .string()
+    .optional()
+    .describe("Optional workspace-relative subdirectory to restrict search scope."),
+  k: z
+    .number()
+    .int()
+    .min(1)
+    .max(50)
+    .default(10)
+    .describe("Maximum number of ranked hits to return (default 10, max 50)."),
 });
 export type SemanticSearchInput = z.infer<typeof semanticSearchInputSchema>;
 

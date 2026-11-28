@@ -5,12 +5,15 @@ export const batchInputSchema = z.object({
   calls: z
     .array(
       z.object({
-        tool: z.string(),
-        input: z.record(z.string(), z.unknown()),
+        tool: z.string().describe("Name of an R0 concurrency-safe read tool to invoke."),
+        input: z
+          .record(z.string(), z.unknown())
+          .describe("Input arguments object matching the target tool's schema."),
       }),
     )
     .min(1)
-    .max(12),
+    .max(12)
+    .describe("1 to 12 independent read-only R0 tool calls to execute concurrently."),
 });
 export type BatchInput = z.infer<typeof batchInputSchema>;
 

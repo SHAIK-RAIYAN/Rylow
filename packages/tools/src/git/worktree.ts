@@ -5,8 +5,14 @@ import { z } from "zod";
 import { execGit } from "./git-runner.js";
 
 export const gitWorktreeScopeSchema = z.object({
-  write: z.boolean().default(true),
-  files: z.array(z.string()).default([]),
+  write: z
+    .boolean()
+    .default(true)
+    .describe("Whether writes are enabled inside the worktree scope."),
+  files: z
+    .array(z.string())
+    .default([])
+    .describe("Allowed workspace-relative file paths for this subagent worktree."),
 });
 export type GitWorktreeScope = z.infer<typeof gitWorktreeScopeSchema>;
 
@@ -20,15 +26,25 @@ export const gitWorktreeMarkerSchema = z.object({
 export type GitWorktreeMarker = z.infer<typeof gitWorktreeMarkerSchema>;
 
 export const gitWorktreeInputSchema = z.object({
-  action: z.enum(["add", "remove", "list", "prune", "diff"]),
-  agentId: z.string().optional(),
-  path: z.string().optional(),
-  baseSha: z.string().optional(),
-  branch: z.string().optional(),
-  force: z.boolean().default(true),
-  worktreeDir: z.string().optional(),
-  scope: gitWorktreeScopeSchema.optional(),
-  sessionId: z.string().optional(),
+  action: z
+    .enum(["add", "remove", "list", "prune", "diff"])
+    .describe("Worktree operation: 'add', 'remove', 'list', 'prune', or 'diff'."),
+  agentId: z.string().optional().describe("Subagent ID associated with the worktree."),
+  path: z.string().optional().describe("Explicit filesystem path for the git worktree."),
+  baseSha: z.string().optional().describe("Base commit SHA to check out when creating a worktree."),
+  branch: z.string().optional().describe("Branch name to create or inspect for the worktree."),
+  force: z
+    .boolean()
+    .default(true)
+    .describe("Force creation/removal even with existing worktree state (default true)."),
+  worktreeDir: z.string().optional().describe("Base directory for managed subagent worktrees."),
+  scope: gitWorktreeScopeSchema
+    .optional()
+    .describe("Optional declared write/file scope stored in .rylow-agent marker."),
+  sessionId: z
+    .string()
+    .optional()
+    .describe("Optional session ID to record in the worktree marker."),
 });
 export type GitWorktreeInput = z.infer<typeof gitWorktreeInputSchema>;
 

@@ -7,9 +7,19 @@ import picomatch from "picomatch";
 import { z } from "zod";
 
 export const globInputSchema = z.object({
-  pattern: z.string(),
-  path: z.string().default("."),
-  maxResults: z.number().int().max(5000).default(500),
+  pattern: z
+    .string()
+    .describe("Glob pattern to match workspace file paths against (e.g. 'src/**/*.ts')."),
+  path: z
+    .string()
+    .default(".")
+    .describe("Workspace-relative root directory to search under (default '.')."),
+  maxResults: z
+    .number()
+    .int()
+    .max(5000)
+    .default(500)
+    .describe("Maximum number of matched paths to return (default 500, max 5000)."),
 });
 export type GlobInput = z.infer<typeof globInputSchema>;
 

@@ -4,9 +4,21 @@ import { z } from "zod";
 import { execGit } from "./git-runner.js";
 
 export const gitLogInputSchema = z.object({
-  maxCount: z.number().int().min(1).max(200).default(20),
-  path: z.string().optional(),
-  ref: z.string().optional(),
+  maxCount: z
+    .number()
+    .int()
+    .min(1)
+    .max(200)
+    .default(20)
+    .describe("Maximum number of commits to return (1 to 200, default 20)."),
+  path: z
+    .string()
+    .optional()
+    .describe("Optional workspace-relative file or directory path to filter commit history."),
+  ref: z
+    .string()
+    .optional()
+    .describe("Optional git ref or branch name to start log traversal from."),
 });
 export type GitLogInput = z.infer<typeof gitLogInputSchema>;
 

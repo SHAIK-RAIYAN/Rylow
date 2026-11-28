@@ -10,9 +10,14 @@ import { computeDiffStat, detectEol, hasUtf8Bom } from "./diff-util.js";
 import { defaultReadTracker, type ReadTracker } from "./read-tracker.js";
 
 export const writeFileInputSchema = z.object({
-  path: z.string(),
-  content: z.string(),
-  createDirs: z.boolean().default(true),
+  path: z
+    .string()
+    .describe("Workspace-relative file path. Forward slashes are fine on all platforms."),
+  content: z.string().describe("Full file content to write atomically."),
+  createDirs: z
+    .boolean()
+    .default(true)
+    .describe("Create missing parent directories when true (default true)."),
 });
 export type WriteFileInput = z.infer<typeof writeFileInputSchema>;
 

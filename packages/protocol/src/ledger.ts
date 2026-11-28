@@ -10,11 +10,16 @@ export const ledgerItemStatusSchema = z.enum([
 export type LedgerItemStatus = z.infer<typeof ledgerItemStatusSchema>;
 
 export const planItemSchema = z.object({
-  id: z.string(),
-  title: z.string().max(200),
-  status: ledgerItemStatusSchema,
-  acceptance: z.string().optional(),
-  evidence: z.array(z.string()).default([]),
+  id: z.string().describe("Unique short identifier for this plan step (e.g. 'step-1')."),
+  title: z.string().max(200).describe("Short imperative task title (max 200 chars)."),
+  status: ledgerItemStatusSchema.describe(
+    "Current step status: 'pending', 'in_progress', 'done', 'blocked', or 'dropped'.",
+  ),
+  acceptance: z.string().optional().describe("Optional verification criteria for marking done."),
+  evidence: z
+    .array(z.string())
+    .default([])
+    .describe("Observed command outputs or file paths proving completion."),
 });
 export type PlanItem = z.infer<typeof planItemSchema>;
 
