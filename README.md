@@ -20,14 +20,14 @@ Requires **Node.js >= 22.19.0**.
 
 ```bash
 # Run immediately without installing globally
-npx -y @rylow-ai/cli@next
+npx -y @rylow-ai/cli
 
 # Or install globally with npm
-npm install -g @rylow-ai/cli@next
+npm install -g @rylow-ai/cli
 rylow
 
 # Or run with Bun
-bunx @rylow-ai/cli@next
+bunx @rylow-ai/cli
 ```
 
 ---

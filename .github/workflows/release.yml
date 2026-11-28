@@ -78,11 +78,7 @@ jobs:
         shell: bash
         run: |
           TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" == *"alpha"* ]]; then
-            echo "tag=alpha" >> $GITHUB_OUTPUT
-          elif [[ "$TAG" == *"beta"* ]]; then
-            echo "tag=beta" >> $GITHUB_OUTPUT
-          elif [[ "$TAG" == *"next"* ]]; then
+          if [[ "$TAG" == *"-"* ]]; then
             echo "tag=next" >> $GITHUB_OUTPUT
           else
             echo "tag=latest" >> $GITHUB_OUTPUT
@@ -93,8 +89,13 @@ jobs:
         shell: bash
         run: |
           DIST_TAG="${{ steps.dist_tag.outputs.tag }}"
-          echo "Publishing @rylow-ai/cli with dist-tag: ${DIST_TAG}"
+          VER="${GITHUB_REF_NAME#v}"
+          echo "Publishing @rylow-ai/cli@${VER} with dist-tag: ${DIST_TAG}"
           npm publish --workspace @rylow-ai/cli --access public --tag "${DIST_TAG}" --provenance
+          if [[ "${DIST_TAG}" == "next" && "${VER}" == 0.* ]]; then
+            # Temporary until stable 0.1.0 / 1.0 exists — remove this line at 1.0
+            npm dist-tag add "@rylow-ai/cli@${VER}" latest
+          fi
 
       - name: Create GitHub Release
         if: steps.publish.outcome == 'success'

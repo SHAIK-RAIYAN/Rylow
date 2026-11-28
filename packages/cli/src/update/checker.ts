@@ -13,7 +13,7 @@ export interface UpdateCheckResult {
 }
 
 export interface InstallMethod {
-  method: "npm-global" | "bun-global" | "npx";
+  method: "npm-global" | "bun-global" | "npx" | "bunx";
   command: string;
 }
 
@@ -60,7 +60,15 @@ export function compareSemver(a: string, b: string): number {
 export function detectInstallMethod(execPath?: string): InstallMethod {
   const target = (execPath ?? process.argv[1] ?? "").toLowerCase();
 
-  // 1. Bun global install (~/.bun/install/global or bun bin)
+  // 1. bunx temporary cache execution
+  if (/[\\/]bunx-/.test(target)) {
+    return {
+      method: "bunx",
+      command: "bunx @rylow-ai/cli@latest",
+    };
+  }
+
+  // 2. Bun global install (~/.bun/install/global or bun bin)
   if (target.includes(".bun") || target.includes("bun/bin") || target.includes("bun\\bin")) {
     return {
       method: "bun-global",
@@ -154,9 +162,12 @@ export async function checkForUpdate(options: CheckUpdateOptions = {}): Promise<
     clearTimeout(timeout);
 
     if (response.ok) {
-      const data = (await response.json()) as { latest?: string };
-      if (typeof data.latest === "string") {
-        latestVersion = data.latest;
+      const data = (await response.json()) as { latest?: string; next?: string };
+      const targetTagVersion = currentVersion.includes("-")
+        ? (data.next ?? data.latest)
+        : data.latest;
+      if (typeof targetTagVersion === "string") {
+        latestVersion = targetTagVersion;
       }
     }
   } catch {
