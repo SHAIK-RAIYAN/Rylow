@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { defineToolContract, type ToolContract, type ToolExecutionResult } from "@rylow/protocol";
-import { isSecretPath, resolveInJail } from "@rylow/sandbox";
+import { canonicalWorkspaceRoot, isSecretPath, resolveInJail } from "@rylow/sandbox";
 import { z } from "zod";
 
 export const repoMapInputSchema = z.object({
@@ -113,7 +113,9 @@ export async function executeRepoMap(
           await walk(full);
         } else {
           fileCount++;
-          const rel = path.relative(workspaceRoot, full).replace(/\\/g, "/");
+          const rel = path
+            .relative(canonicalWorkspaceRoot(workspaceRoot), full)
+            .replace(/\\/g, "/");
           const cost = Math.ceil(rel.length / 4);
           if (tokensEstimate + cost <= maxTokens) {
             lines.push(rel);

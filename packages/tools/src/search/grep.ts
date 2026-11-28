@@ -4,7 +4,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { promisify } from "node:util";
 import { defineToolContract, type ToolContract, type ToolExecutionResult } from "@rylow/protocol";
-import { isSecretPath, resolveInJail } from "@rylow/sandbox";
+import { canonicalWorkspaceRoot, isSecretPath, resolveInJail } from "@rylow/sandbox";
 import picomatch from "picomatch";
 import { z } from "zod";
 import { isBinaryBuffer } from "../fs/diff-util.js";
@@ -127,7 +127,9 @@ export async function executeJsGrep(
         // Skip files > 1 MB in JS fallback
         if (stat.size > 1024 * 1024) continue;
 
-        const relToWorkspace = path.relative(workspaceRoot, fullPath).replace(/\\/g, "/");
+        const relToWorkspace = path
+          .relative(canonicalWorkspaceRoot(workspaceRoot), fullPath)
+          .replace(/\\/g, "/");
 
         if (globMatcher && !globMatcher(relToWorkspace) && !globMatcher(entry)) {
           continue;
@@ -293,13 +295,14 @@ export async function executeRipgrep(
     const rawPath = parsed.data?.path?.text;
     if (!rawPath) continue;
 
-    const fullPath = path.isAbsolute(rawPath) ? rawPath : path.resolve(workspaceRoot, rawPath);
+    const canonicalRoot = canonicalWorkspaceRoot(workspaceRoot);
+    const fullPath = path.isAbsolute(rawPath) ? rawPath : path.resolve(canonicalRoot, rawPath);
 
     if (isSecretPath(fullPath)) {
       continue;
     }
 
-    const relPath = path.relative(workspaceRoot, fullPath).replace(/\\/g, "/");
+    const relPath = path.relative(canonicalRoot, fullPath).replace(/\\/g, "/");
 
     if (type === "match") {
       const lineNum = parsed.data?.line_number;

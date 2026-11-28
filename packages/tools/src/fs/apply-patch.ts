@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { defineToolContract, type ToolContract, type ToolExecutionResult } from "@rylow/protocol";
-import { resolveInJail } from "@rylow/sandbox";
+import { canonicalWorkspaceRoot, resolveInJail } from "@rylow/sandbox";
 import { z } from "zod";
 import { atomicWriteFile } from "./atomic-write.js";
 import { detectEol, generateUnifiedDiff, hasUtf8Bom } from "./diff-util.js";
@@ -331,7 +331,9 @@ export async function executeApplyPatch(
     }
 
     const targetPath = check.resolvedPath;
-    const relPath = path.relative(workspaceRoot, targetPath).replace(/\\/g, "/");
+    const relPath = path
+      .relative(canonicalWorkspaceRoot(workspaceRoot), targetPath)
+      .replace(/\\/g, "/");
     const exists = existsSync(targetPath);
 
     if (patch.op === "add") {

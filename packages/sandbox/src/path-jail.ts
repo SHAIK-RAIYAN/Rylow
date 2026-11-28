@@ -23,6 +23,19 @@ const IS_DARWIN = process.platform === "darwin";
 const CASE_INSENSITIVE = IS_WINDOWS || IS_DARWIN;
 
 /**
+ * Canonicalizes a workspace root path using native realpath (resolves symlinks,
+ * junctions, subst drives, and Windows 8.3 short names).
+ */
+export function canonicalWorkspaceRoot(p: string): string {
+  const abs = path.resolve(p);
+  try {
+    return realpathSync.native(abs);
+  } catch {
+    return abs;
+  }
+}
+
+/**
  * Checks if a target path is safely contained within an allowed root.
  * Uses path.relative without naive startsWith string checks.
  */
@@ -40,8 +53,8 @@ export function isWithin(root: string, target: string): boolean {
   }
 
   const rel = path.relative(cmpRoot, cmpTarget);
-  // If rel starts with ".." or is absolute (different drive on Windows), it is outside
-  return !rel.startsWith("..") && !path.isAbsolute(rel);
+  // Outside if rel is "..", starts with "../" (or "..\\"), or is absolute (different Windows drive)
+  return rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 }
 
 /**
@@ -147,7 +160,7 @@ export function isProtectedPath(resolvedPath: string, workspaceRoot: string): bo
  * - Directory traversal (`../`)
  */
 export function resolveInJail(targetPath: string, options: PathJailOptions): JailResolutionResult {
-  const root = path.resolve(options.workspaceRoot);
+  const root = canonicalWorkspaceRoot(options.workspaceRoot);
 
   // 1. Null byte check
   if (targetPath.includes("\0")) {
@@ -230,7 +243,10 @@ export function resolveInJail(targetPath: string, options: PathJailOptions): Jai
   }
 
   // 6. Check jail containment
-  const allowedRoots = [root, ...(options.additionalDirectories ?? []).map((d) => path.resolve(d))];
+  const allowedRoots = [
+    root,
+    ...(options.additionalDirectories ?? []).map((d) => canonicalWorkspaceRoot(d)),
+  ];
   const inJail = allowedRoots.some((allowed) => isWithin(allowed, canonicalPath));
 
   if (!inJail && !options.allowOutside) {
@@ -277,8 +293,8 @@ export async function openInJail(
     if (existsSync(check.resolvedPath)) {
       const postOpenReal = realpathSync.native(check.resolvedPath);
       const allowedRoots = [
-        path.resolve(options.workspaceRoot),
-        ...(options.additionalDirectories ?? []).map((d) => path.resolve(d)),
+        canonicalWorkspaceRoot(options.workspaceRoot),
+        ...(options.additionalDirectories ?? []).map((d) => canonicalWorkspaceRoot(d)),
       ];
       const stillInJail = allowedRoots.some((allowed) => isWithin(allowed, postOpenReal));
 

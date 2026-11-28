@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { defineToolContract, type ToolContract, type ToolExecutionResult } from "@rylow/protocol";
-import { resolveInJail } from "@rylow/sandbox";
+import { canonicalWorkspaceRoot, resolveInJail } from "@rylow/sandbox";
 import { z } from "zod";
 import { isBinaryBuffer } from "./diff-util.js";
 import { defaultReadTracker, type ReadTracker } from "./read-tracker.js";
@@ -154,7 +154,9 @@ export async function executeReadFile(
 
   try {
     const stat = await fs.stat(check.resolvedPath);
-    const relPath = path.relative(workspaceRoot, check.resolvedPath).replace(/\\/g, "/");
+    const relPath = path
+      .relative(canonicalWorkspaceRoot(workspaceRoot), check.resolvedPath)
+      .replace(/\\/g, "/");
     (options?.readTracker ?? defaultReadTracker).record(relPath, sha256, stat.mtimeMs);
   } catch {
     // ignore stat error

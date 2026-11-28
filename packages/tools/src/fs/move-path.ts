@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { defineToolContract, type ToolContract, type ToolExecutionResult } from "@rylow/protocol";
-import { resolveInJail } from "@rylow/sandbox";
+import { canonicalWorkspaceRoot, resolveInJail } from "@rylow/sandbox";
 import { z } from "zod";
 import { defaultReadTracker, type ReadTracker } from "./read-tracker.js";
 
@@ -93,8 +93,9 @@ export async function executeMovePath(
     await fs.rm(fromCheck.resolvedPath, { recursive: true, force: true });
   }
 
-  const fromRel = path.relative(workspaceRoot, fromCheck.resolvedPath).replace(/\\/g, "/");
-  const toRel = path.relative(workspaceRoot, toCheck.resolvedPath).replace(/\\/g, "/");
+  const canonicalRoot = canonicalWorkspaceRoot(workspaceRoot);
+  const fromRel = path.relative(canonicalRoot, fromCheck.resolvedPath).replace(/\\/g, "/");
+  const toRel = path.relative(canonicalRoot, toCheck.resolvedPath).replace(/\\/g, "/");
 
   const tracker = options?.readTracker ?? defaultReadTracker;
   tracker.remove(fromRel);

@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { defineToolContract, type ToolContract, type ToolExecutionResult } from "@rylow/protocol";
-import { resolveInJail } from "@rylow/sandbox";
+import { canonicalWorkspaceRoot, resolveInJail } from "@rylow/sandbox";
 import { z } from "zod";
 import { defaultReadTracker, type ReadTracker } from "./read-tracker.js";
 
@@ -69,8 +69,9 @@ export async function executeDeletePath(
     };
   }
 
+  const canonicalRoot = canonicalWorkspaceRoot(workspaceRoot);
   const targetPath = check.resolvedPath;
-  const relPath = path.relative(workspaceRoot, targetPath).replace(/\\/g, "/");
+  const relPath = path.relative(canonicalRoot, targetPath).replace(/\\/g, "/");
 
   // Refuse deleting workspace root
   if (relPath === "." || relPath === "") {
@@ -110,7 +111,7 @@ export async function executeDeletePath(
   }
 
   // Move to .rylow/trash/
-  const trashDir = path.join(workspaceRoot, ".rylow", "trash");
+  const trashDir = path.join(canonicalRoot, ".rylow", "trash");
   await fs.mkdir(trashDir, { recursive: true });
   const ts = Date.now();
   const destName = `${ts}_${path.basename(targetPath)}`;
@@ -126,7 +127,7 @@ export async function executeDeletePath(
   const tracker = options?.readTracker ?? defaultReadTracker;
   tracker.remove(relPath);
 
-  const relTrashed = path.relative(workspaceRoot, trashDest).replace(/\\/g, "/");
+  const relTrashed = path.relative(canonicalRoot, trashDest).replace(/\\/g, "/");
 
   return {
     ok: true,
