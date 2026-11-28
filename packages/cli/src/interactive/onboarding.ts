@@ -454,7 +454,6 @@ export async function runOnboardingWizard(
           if (retryChoice?.id === "save_anyway") {
             try {
               const res = await credentialManager.store(provId, trimmed);
-              process.env[envVarName] = trimmed;
               authStatus = `Stored in ${res.source} (${res.fingerprint})`;
               keyEntered = true;
             } catch (err) {
@@ -470,7 +469,6 @@ export async function runOnboardingWizard(
         } else {
           try {
             const res = await credentialManager.store(provId, trimmed);
-            process.env[envVarName] = trimmed;
             authStatus = `Stored in ${res.source} (${res.fingerprint})`;
             keyEntered = true;
           } catch (err) {

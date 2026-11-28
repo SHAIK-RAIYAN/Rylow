@@ -34,18 +34,20 @@ export async function runProviderCommand(
     const providers = registry.list();
 
     if (args.flags.json) {
-      const jsonOutput = providers.map((p) => {
-        const apiKey = registry.resolveApiKey(p.id);
-        return {
-          id: p.id,
-          name: p.name,
-          family: p.family,
-          baseUrl: p.baseUrl,
-          authType: p.authType,
-          configured: p.authType === "none" || Boolean(apiKey),
-          defaultModel: p.defaultModel ?? null,
-        };
-      });
+      const jsonOutput = await Promise.all(
+        providers.map(async (p) => {
+          const apiKey = await registry.resolveApiKeyAsync(p.id);
+          return {
+            id: p.id,
+            name: p.name,
+            family: p.family,
+            baseUrl: p.baseUrl,
+            authType: p.authType,
+            configured: p.authType === "none" || Boolean(apiKey),
+            defaultModel: p.defaultModel ?? null,
+          };
+        }),
+      );
       stdout.write(`${JSON.stringify(jsonOutput, null, 2)}\n`);
       return 0;
     }
@@ -57,7 +59,7 @@ export async function runProviderCommand(
     stdout.write(`${"-".repeat(95)}\n`);
 
     for (const p of providers) {
-      const apiKey = registry.resolveApiKey(p.id);
+      const apiKey = await registry.resolveApiKeyAsync(p.id);
       const configured = p.authType === "none" || Boolean(apiKey);
       const statusStr =
         p.authType === "none" ? "Local / Ready" : configured ? "Ready" : "Missing Key";
@@ -87,7 +89,7 @@ export async function runProviderCommand(
       return 1;
     }
 
-    const apiKey = registry.resolveApiKey(id);
+    const apiKey = await registry.resolveApiKeyAsync(id);
     const credManager = registry.getCredentialManager();
     const cred = credManager.resolveSync(id) ?? (await credManager.resolve(id));
     const credSource = cred?.source ?? (apiKey ? "env" : "none");

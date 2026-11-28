@@ -584,9 +584,6 @@ export async function executeSlashCommand(
 
       try {
         const res = await defaultCredentialManager.store(provId, apiKey);
-        const envVars = PROVIDER_ENV_VARS[provId] ?? [];
-        const envVarName = envVars[0] ?? `${provId.toUpperCase()}_API_KEY`;
-        process.env[envVarName] = apiKey;
 
         return {
           handled: true,

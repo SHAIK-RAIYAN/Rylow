@@ -305,7 +305,7 @@ export function createAutoModelClient(options: AutoModelClientOptions = {}): Mod
         }
       }
 
-      const resolved = registry.resolveProvider(providerId);
+      const resolved = await registry.resolveProviderAsync(providerId);
       const isLocal =
         providerId === "ollama" ||
         providerId === "llamacpp" ||
