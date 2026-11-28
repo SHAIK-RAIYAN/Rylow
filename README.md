@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./assets/rylow-banner.svg" alt="RYLOW — Terminal AI Coding Agent" width="760" />
+<img src="./assets/rylow-banner.webp" alt="RYLOW — Terminal AI Coding Agent" width="760" />
 
 <br />
 
