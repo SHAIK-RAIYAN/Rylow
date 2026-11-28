@@ -108,30 +108,99 @@ export interface ProcessRunResult {
 
 const DEFAULT_ENV_ALLOWLIST = new Set([
   "PATH",
+  "PATHEXT",
+  "SYSTEMROOT",
+  "WINDIR",
+  "SYSTEMDRIVE",
+  "COMSPEC",
+  "TEMP",
+  "TMP",
+  "TMPDIR",
   "HOME",
   "USERPROFILE",
   "APPDATA",
   "LOCALAPPDATA",
-  "TEMP",
-  "TMP",
-  "TMPDIR",
+  "PROGRAMFILES",
+  "PROGRAMFILES(X86)",
+  "PROGRAMW6432",
+  "PROGRAMDATA",
+  "ALLUSERSPROFILE",
+  "COMMONPROGRAMFILES",
+  "PSMODULEPATH",
+  "PROCESSOR_ARCHITECTURE",
+  "NUMBER_OF_PROCESSORS",
+  "USERNAME",
+  "USERDOMAIN",
+  "HOMEDRIVE",
+  "HOMEPATH",
+  "OS",
+  "USER",
+  "LOGNAME",
+  "SHELL",
   "LANG",
   "LC_ALL",
   "LC_CTYPE",
   "LC_MESSAGES",
   "TERM",
-  "SHELL",
-  "COMSPEC",
-  "SystemRoot",
-  "PATHEXT",
+  "COLORTERM",
+  "TZ",
+  "SSH_AUTH_SOCK",
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "NO_PROXY",
+  "http_proxy",
+  "https_proxy",
+  "no_proxy",
+  "NODE_EXTRA_CA_CERTS",
+  "SSL_CERT_FILE",
+  "SSL_CERT_DIR",
+  "NODE_OPTIONS",
   "NODE_ENV",
   "CI",
+  "JAVA_HOME",
+  "GOPATH",
+  "GOROOT",
+  "CARGO_HOME",
+  "RUSTUP_HOME",
+  "NVM_DIR",
+  "PYENV_ROOT",
+  "VIRTUAL_ENV",
+  "CONDA_PREFIX",
+  "XDG_CONFIG_HOME",
+  "XDG_CACHE_HOME",
+  "XDG_DATA_HOME",
+  "XDG_RUNTIME_DIR",
+]);
+
+const PROVIDER_KEY_ENV_VARS = new Set([
+  "OPENAI_API_KEY",
+  "ANTHROPIC_API_KEY",
+  "GEMINI_API_KEY",
+  "GOOGLE_API_KEY",
+  "XAI_API_KEY",
+  "DEEPSEEK_API_KEY",
+  "MISTRAL_API_KEY",
+  "DASHSCOPE_API_KEY",
+  "MOONSHOT_API_KEY",
+  "ZAI_API_KEY",
+  "COHERE_API_KEY",
+  "GROQ_API_KEY",
+  "TOGETHER_API_KEY",
+  "FIREWORKS_API_KEY",
+  "CEREBRAS_API_KEY",
+  "OPENROUTER_API_KEY",
+  "OLLAMA_API_KEY",
+  "LLAMACPP_API_KEY",
+  "LMSTUDIO_API_KEY",
+  "VLLM_API_KEY",
 ]);
 
 const SECRET_ENV_PATTERNS = [
   /api[_-]?key/i,
-  /token/i,
+  /(^|_)KEY($|_)/i,
+  /(^|_)TOKEN($|_)/i,
   /secret/i,
+  /password/i,
   /^aws_/i,
   /^github_token$/i,
   /^openai_/i,
@@ -146,6 +215,7 @@ const SECRET_ENV_PATTERNS = [
  * Checks if an environment variable key is considered a secret.
  */
 export function isSecretEnvVar(key: string): boolean {
+  if (PROVIDER_KEY_ENV_VARS.has(key.toUpperCase())) return true;
   for (const pat of SECRET_ENV_PATTERNS) {
     if (pat.test(key)) return true;
   }
@@ -158,18 +228,29 @@ export function isSecretEnvVar(key: string): boolean {
 export function buildChildEnvironment(
   customEnv?: Record<string, string>,
   envPassthrough?: string[],
+  baseEnv: Record<string, string | undefined> = process.env,
+  platform: NodeJS.Platform = process.platform,
 ): Record<string, string> {
   const result: Record<string, string> = {};
-  const passthroughSet = new Set(envPassthrough ?? []);
+  const isWin = platform === "win32";
+  const passthroughExact = new Set(envPassthrough ?? []);
+  const passthroughUpper = new Set((envPassthrough ?? []).map((k) => k.toUpperCase()));
 
-  for (const [key, val] of Object.entries(process.env)) {
+  const isInPassthrough = (k: string): boolean =>
+    isWin ? passthroughUpper.has(k.toUpperCase()) : passthroughExact.has(k);
+
+  for (const [key, val] of Object.entries(baseEnv)) {
     if (val === undefined) continue;
 
-    const isAllowed = DEFAULT_ENV_ALLOWLIST.has(key) || passthroughSet.has(key);
+    const inAllowlist = isWin
+      ? DEFAULT_ENV_ALLOWLIST.has(key.toUpperCase())
+      : DEFAULT_ENV_ALLOWLIST.has(key);
+    const inPassthrough = isInPassthrough(key);
+    const isAllowed = inAllowlist || inPassthrough;
     const isSecret = isSecretEnvVar(key);
 
     if (isAllowed) {
-      if (isSecret && !passthroughSet.has(key)) {
+      if (isSecret && !inPassthrough) {
         continue; // Never pass secret variables unless explicitly in passthrough
       }
       result[key] = val;
@@ -179,7 +260,7 @@ export function buildChildEnvironment(
   // Merge custom caller environment (excluding secrets unless allowed)
   if (customEnv) {
     for (const [k, v] of Object.entries(customEnv)) {
-      if (isSecretEnvVar(k) && !passthroughSet.has(k)) {
+      if (isSecretEnvVar(k) && !isInPassthrough(k)) {
         continue;
       }
       result[k] = v;
