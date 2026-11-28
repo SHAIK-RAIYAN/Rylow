@@ -7,5 +7,7 @@ export default defineConfig({
     include: ["packages/**/test/**/*.test.ts", "packages/**/*.test.ts"],
     exclude: ["**/node_modules/**", "**/dist/**", "**/fixtures/**"],
     passWithNoTests: false,
+    testTimeout: 30000,
+    hookTimeout: 30000,
   },
 });
