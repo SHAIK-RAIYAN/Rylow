@@ -54,8 +54,8 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build @rylow/cli
-        run: npm run build -w @rylow/cli
+      - name: Build @rylow-ai/cli
+        run: npm run build -w @rylow-ai/cli
 
       - name: Pack tarball
         id: pack
