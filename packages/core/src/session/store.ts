@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import process from "node:process";
 import {
   type ApprovalMode,
   generateEventId,
@@ -9,6 +10,7 @@ import {
   type RylowEvent,
   rylowEventSchema,
 } from "@rylow/protocol";
+import { canonicalWorkspaceRoot } from "@rylow/sandbox";
 import {
   applyEvent,
   createInitialSessionState,
@@ -40,11 +42,12 @@ export interface OpenSessionOptions extends SessionStoreOptions {
 }
 
 /**
- * Computes project ID: first 16 hex chars of sha256(realpath).
+ * Computes project ID: first 16 hex chars of sha256(canonical realpath, lowercased on win32).
  */
 export function computeProjectId(projectRoot: string): string {
-  const resolved = path.resolve(projectRoot);
-  return createHash("sha256").update(resolved).digest("hex").slice(0, 16);
+  const canonical = canonicalWorkspaceRoot(projectRoot);
+  const normalized = process.platform === "win32" ? canonical.toLowerCase() : canonical;
+  return createHash("sha256").update(normalized).digest("hex").slice(0, 16);
 }
 
 /**

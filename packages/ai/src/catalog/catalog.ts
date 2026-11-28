@@ -153,6 +153,36 @@ export class ModelCatalog {
   }
 
   /**
+   * Returns the preferred default model ref ("provider/model") for a provider ID.
+   */
+  defaultFor(providerId: string): string | undefined {
+    const normalized = providerId.toLowerCase() === "gemini" ? "google" : providerId.toLowerCase();
+    const preferredRefs: Record<string, string> = {
+      openai: "openai/gpt-5.3-codex",
+      anthropic: "anthropic/claude-sonnet-5-5",
+      google: "google/gemini-3.8-flash",
+      xai: "xai/grok-4.7",
+      deepseek: "deepseek/deepseek-v4-pro",
+      zai: "zai/glm-5.2",
+      moonshot: "moonshot/kimi-for-coding",
+    };
+
+    const preferred = preferredRefs[normalized];
+    if (preferred && this.getModel(preferred)) {
+      return preferred;
+    }
+
+    for (const model of this.seedModels.values()) {
+      if (model.provider === normalized && model.ref) {
+        return model.ref;
+      }
+    }
+
+    const listed = this.listModels({ provider: normalized });
+    return listed[0]?.ref;
+  }
+
+  /**
    * Sets user model overrides (from ~/.rylow/settings.json).
    */
   setUserOverrides(overrides: Record<string, Partial<ModelInfo>>): void {

@@ -22,6 +22,8 @@ export interface InteractiveAppOptions {
   session?: SessionStore | undefined;
   model?: string | undefined;
   mode?: ApprovalMode | undefined;
+  effort?: string | undefined;
+  apiKey?: string | undefined;
   prompt?: string | undefined;
   theme?: string | undefined;
   plain?: boolean | undefined;

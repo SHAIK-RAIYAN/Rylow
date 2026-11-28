@@ -6,6 +6,7 @@ import {
   skillLoadContract,
   ToolRegistry,
 } from "@rylow/core";
+import type { Settings } from "@rylow/protocol";
 import {
   applyPatchContract,
   batchContract,
@@ -51,10 +52,15 @@ import {
   writeFileContract,
 } from "@rylow/tools";
 
+export interface DefaultToolRegistryOptions {
+  settings?: Settings | undefined;
+  workspaceRoot?: string | undefined;
+}
+
 /**
  * Creates a standard ToolRegistry populated with Rylow's canonical built-in tools.
  */
-export function createDefaultToolRegistry(): ToolRegistry {
+export function createDefaultToolRegistry(_options: DefaultToolRegistryOptions = {}): ToolRegistry {
   const registry = new ToolRegistry();
 
   registry.register({

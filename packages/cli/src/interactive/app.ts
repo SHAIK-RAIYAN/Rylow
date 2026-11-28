@@ -1,18 +1,15 @@
-import * as path from "node:path";
 import process from "node:process";
 import type { ModelClient } from "@rylow/ai";
-import { createAutoModelClient } from "@rylow/ai";
 import {
   ApprovalRuleManager,
-  CheckpointManager,
-  computeProjectId,
+  type CheckpointManager,
   runAgent,
-  SessionStore,
   type ToolApprovalPrompt,
   type ToolApprovalResponse,
   type ToolRegistry,
 } from "@rylow/core";
 import type { ApprovalMode, RylowEvent } from "@rylow/protocol";
+import { canonicalWorkspaceRoot } from "@rylow/sandbox";
 import {
   type AutocompleteItem,
   approvalCardComponent,
@@ -34,11 +31,11 @@ import {
   type SelectorState,
   selectorComponent,
 } from "@rylow/tui";
+import { createRuntime, type Runtime } from "../runtime/bootstrap.js";
 import { executeSlashCommand } from "./commands.js";
 import { formatActionableError } from "./errors.js";
 import { runOnboardingWizard, shouldRunOnboarding } from "./onboarding.js";
 import { buildFrame, reduceEvent } from "./reducer.js";
-import { createDefaultToolRegistry } from "./tools.js";
 import type { InteractiveAppOptions, InteractiveState } from "./types.js";
 
 /**
@@ -51,9 +48,10 @@ export class InteractiveApp {
   private renderer!: Renderer;
   private state!: InteractiveState;
   private ruleManager: ApprovalRuleManager;
-  private checkpointManager: CheckpointManager;
-  private toolRegistry: ToolRegistry;
-  private modelClient: ModelClient;
+  private runtime!: Runtime;
+  private checkpointManager!: CheckpointManager;
+  private toolRegistry!: ToolRegistry;
+  private modelClient!: ModelClient;
   private renderCtx!: RenderCtx;
   private activeAbortController: AbortController | null = null;
   private lastSigintTime = 0;
@@ -64,18 +62,8 @@ export class InteractiveApp {
 
   constructor(options: InteractiveAppOptions = {}) {
     this.options = options;
-    this.workspaceRoot = path.resolve(options.workspaceRoot ?? process.cwd());
+    this.workspaceRoot = canonicalWorkspaceRoot(options.workspaceRoot ?? process.cwd());
     this.ruleManager = new ApprovalRuleManager();
-    this.checkpointManager =
-      options.checkpointManager ??
-      new CheckpointManager({
-        workspaceRoot: this.workspaceRoot,
-        projectId: computeProjectId(this.workspaceRoot),
-      });
-    this.toolRegistry = options.toolRegistry ?? createDefaultToolRegistry();
-
-    // Auto-resolving model client (or scripted mock in tests)
-    this.modelClient = options.modelClient ?? createAutoModelClient();
   }
 
   async init(): Promise<void> {
@@ -86,31 +74,49 @@ export class InteractiveApp {
       process.env.RYLOW_TEST_TTY === "1" || (stdout as unknown as { isTTY?: boolean }).isTTY,
     );
 
+    this.runtime = await createRuntime({
+      cwd: this.workspaceRoot,
+      env,
+      flags: {
+        model: this.options.model,
+        mode: this.options.mode,
+        theme: this.options.theme,
+        effort: this.options.effort,
+        apiKey: this.options.apiKey,
+      },
+      session: this.options.session,
+      modelClient: this.options.modelClient,
+      toolRegistry: this.options.toolRegistry,
+      checkpoints: this.options.checkpointManager,
+    });
+
+    this.checkpointManager = this.runtime.checkpoints;
+    this.toolRegistry = this.runtime.toolRegistry;
+    this.modelClient = this.runtime.modelClient;
+
     const caps = detectCaps(env, {
       isTTY,
       overrideColorDepth: this.options.noColor ? 0 : undefined,
     });
 
     const rendererKind = this.options.plain ? "plain" : isTTY ? "pi-tui" : "plain";
+    const initialTheme = this.options.theme ?? this.runtime.theme ?? "dark";
 
     this.renderer = createRenderer(caps, {
       kind: rendererKind,
       stdout,
       stdin,
-      theme: this.options.theme,
+      theme: initialTheme,
     });
 
-    const session =
-      this.options.session ??
-      (await SessionStore.create({
-        projectRoot: this.workspaceRoot,
-        model: this.options.model ?? "openai/gpt-4o",
-        mode: this.options.mode ?? "ask",
-      }));
-
+    const session = this.runtime.session;
     const sessionState = session.getState();
-    const initialModel = this.options.model ?? sessionState.model.main ?? "openai/gpt-4o";
-    const initialMode: ApprovalMode = this.options.mode ?? sessionState.mode ?? "ask";
+    const explicitSessionModel =
+      sessionState.model.main && sessionState.model.main !== "unconfigured"
+        ? sessionState.model.main
+        : undefined;
+    const initialModel = this.options.model ?? explicitSessionModel ?? this.runtime.model;
+    const initialMode: ApprovalMode = this.options.mode ?? this.runtime.mode ?? "ask";
 
     this.state = {
       workspaceRoot: this.workspaceRoot,
@@ -126,17 +132,17 @@ export class InteractiveApp {
       composer: createComposerState("Ask Rylow or type /help..."),
       approvalPrompt: null,
       status: {
-        model: initialModel,
+        model: initialModel || "unconfigured",
         mode: initialMode,
         contextPercent: undefined,
         costUsd: undefined,
         isFree: initialModel.startsWith("ollama/"),
-        effort: undefined,
+        effort: this.runtime.effort,
         gitBranch: undefined,
       },
       costUsd: 0,
       totalTokens: 0,
-      theme: this.options.theme ?? "dark",
+      theme: initialTheme,
       orchestrator: this.options.orchestrator,
       setTheme: (themeName: string) => {
         this.state.theme = themeName;
@@ -198,7 +204,7 @@ export class InteractiveApp {
     // Welcome banner with RYLOW ASCII logo, version, tagline, and safety disclaimer
     const bannerLines = renderBanner(
       {
-        model: this.state.model,
+        model: this.state.model || "unconfigured",
         mode: this.state.mode,
         compact: Boolean(this.options.plain),
       },
@@ -609,7 +615,7 @@ export class InteractiveApp {
   exit(code = 0): void {
     if (this.isExiting) return;
     this.isExiting = true;
-    this.renderer.stop().finally(() => {
+    Promise.allSettled([this.renderer.stop(), this.runtime?.dispose()]).finally(() => {
       this.exitPromiseResolve?.(code);
     });
   }

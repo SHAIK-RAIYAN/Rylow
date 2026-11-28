@@ -121,6 +121,8 @@ export async function runCli(
           ? (parsed.flags.mode as import("@rylow/protocol").ApprovalMode)
           : undefined,
       model: typeof parsed.flags.model === "string" ? parsed.flags.model : undefined,
+      effort: typeof parsed.flags.effort === "string" ? parsed.flags.effort : undefined,
+      apiKey: typeof parsed.flags["api-key"] === "string" ? parsed.flags["api-key"] : undefined,
       io,
     });
     return res.exitCode;
@@ -135,6 +137,8 @@ export async function runCli(
         plain: parsed.flags.plain,
         theme: typeof parsed.flags.theme === "string" ? parsed.flags.theme : undefined,
         model: typeof parsed.flags.model === "string" ? parsed.flags.model : undefined,
+        effort: typeof parsed.flags.effort === "string" ? parsed.flags.effort : undefined,
+        apiKey: typeof parsed.flags["api-key"] === "string" ? parsed.flags["api-key"] : undefined,
         mode:
           typeof parsed.flags.mode === "string"
             ? (parsed.flags.mode as import("@rylow/protocol").ApprovalMode)
