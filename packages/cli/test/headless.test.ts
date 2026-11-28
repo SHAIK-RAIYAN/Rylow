@@ -414,13 +414,13 @@ describe("Headless Runner & NDJSON Streaming (M1-T20 / Integration Scenario 13)"
 
         const mockClient = new ScriptedMockModelClient([
           {
-            toolCalls: [
-              {
-                id: "m_1",
-                name: "mutate_code",
-                args: {},
-              },
-            ],
+            toolCalls: [{ id: "m_1", name: "mutate_code", args: {} }],
+          },
+          {
+            toolCalls: [{ id: "m_2", name: "mutate_code", args: {} }],
+          },
+          {
+            toolCalls: [{ id: "m_3", name: "mutate_code", args: {} }],
           },
         ]);
 

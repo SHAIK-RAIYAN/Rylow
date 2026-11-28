@@ -2,6 +2,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { ModelClient, NormalizedRequest, StreamEvent } from "@rylow/ai";
+import { validateToolPairIntegrity } from "@rylow/ai";
 import { type ContentBlock, defineToolContract, type RylowEvent } from "@rylow/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -323,5 +324,176 @@ describe("AgentRunner (M1-T05 Agent loop v1)", () => {
 
     expect(approvalPrompted).toBe(true);
     expect(outcome.status).toBe("done");
+  });
+
+  it("P04-T03: plan-mode edit denial emits POLICY_DENIED tool_result, adapts, and preserves tool-pair integrity", async () => {
+    registry.register({
+      contract: defineToolContract({
+        name: "write_file",
+        description: "Write file",
+        inputSchema: z.object({ path: z.string(), content: z.string() }),
+        outputSchema: z.object({ bytes: z.number() }),
+        risk: "R1",
+        concurrencySafe: false,
+      }),
+      execute: async (input) => ({ ok: true, data: { bytes: input.content.length } }),
+    });
+
+    const mockClient = new ScriptedMockModelClient([
+      {
+        toolCalls: [
+          {
+            id: "call_write_plan",
+            name: "write_file",
+            args: { path: "foo.ts", content: "hello" },
+          },
+        ],
+      },
+      {
+        text: "Since we are in plan mode, here is the implementation plan.",
+      },
+    ]);
+
+    const session = await SessionStore.create({
+      baseDir: tempDir,
+      projectRoot: tempDir,
+      model: "mock-model",
+      mode: "plan",
+    });
+
+    const outcome = await runAgent(
+      {
+        prompt: "Update foo.ts",
+        projectRoot: tempDir,
+        session,
+        mode: "plan",
+      },
+      {
+        modelClient: mockClient,
+        toolRegistry: registry,
+      },
+    );
+
+    expect(outcome.status).toBe("done");
+    expect(outcome.finalAnswer).toContain("plan");
+
+    const failedEvt = outcome.events.find((e) => e.type === "tool.failed");
+    expect(failedEvt).toBeDefined();
+    if (failedEvt?.type === "tool.failed") {
+      expect(failedEvt.data.error).toContain("POLICY_DENIED");
+      expect(failedEvt.data.error).toContain(
+        "You are in plan mode: produce a plan instead of editing.",
+      );
+    }
+
+    const integrity = validateToolPairIntegrity(session.getState().messages);
+    expect(integrity.valid).toBe(true);
+    expect(integrity.errors).toEqual([]);
+
+    await session.close();
+  });
+
+  it("P04-T03: stops with policy_denied after 3 consecutive denials and completes all proposed call results", async () => {
+    registry.register({
+      contract: defineToolContract({
+        name: "write_file",
+        description: "Write file",
+        inputSchema: z.object({ path: z.string(), content: z.string() }),
+        outputSchema: z.object({ bytes: z.number() }),
+        risk: "R1",
+        concurrencySafe: false,
+      }),
+      execute: async (input) => ({ ok: true, data: { bytes: input.content.length } }),
+    });
+
+    const mockClient = new ScriptedMockModelClient([
+      {
+        toolCalls: [
+          { id: "c1", name: "write_file", args: { path: "a.ts", content: "1" } },
+          { id: "c2", name: "write_file", args: { path: "b.ts", content: "2" } },
+        ],
+      },
+      {
+        toolCalls: [
+          { id: "c3", name: "write_file", args: { path: "c.ts", content: "3" } },
+          { id: "c4", name: "fake_echo", args: { text: "after 3rd denial" } },
+        ],
+      },
+    ]);
+
+    const session = await SessionStore.create({
+      baseDir: tempDir,
+      projectRoot: tempDir,
+      model: "mock-model",
+      mode: "plan",
+    });
+
+    const outcome = await runAgent(
+      {
+        prompt: "Keep writing",
+        projectRoot: tempDir,
+        session,
+        mode: "plan",
+      },
+      {
+        modelClient: mockClient,
+        toolRegistry: registry,
+      },
+    );
+
+    expect(outcome.status).toBe("policy_denied");
+    expect(outcome.exitCode).toBe(6);
+
+    const integrity = validateToolPairIntegrity(session.getState().messages);
+    expect(integrity.valid).toBe(true);
+    expect(integrity.errors).toEqual([]);
+
+    await session.close();
+  });
+
+  it("P04-T03: preserves tool-pair integrity when cancelled mid-approval", async () => {
+    const controller = new AbortController();
+    const mockClient = new ScriptedMockModelClient([
+      {
+        toolCalls: [
+          { id: "cw_1", name: "fake_write", args: { file: "x.txt", content: "hi" } },
+          { id: "cw_2", name: "fake_echo", args: { text: "never reached" } },
+        ],
+      },
+    ]);
+
+    const session = await SessionStore.create({
+      baseDir: tempDir,
+      projectRoot: tempDir,
+      model: "mock-model",
+      mode: "ask",
+    });
+
+    const outcome = await runAgent(
+      {
+        prompt: "Cancel during approval",
+        projectRoot: tempDir,
+        session,
+        mode: "ask",
+        signal: controller.signal,
+        onApprovalRequest: async () => {
+          controller.abort();
+          return { decision: "approve_once" };
+        },
+      },
+      {
+        modelClient: mockClient,
+        toolRegistry: registry,
+      },
+    );
+
+    expect(outcome.status).toBe("cancelled");
+    expect(outcome.exitCode).toBe(130);
+
+    const integrity = validateToolPairIntegrity(session.getState().messages);
+    expect(integrity.valid).toBe(true);
+    expect(integrity.errors).toEqual([]);
+
+    await session.close();
   });
 });

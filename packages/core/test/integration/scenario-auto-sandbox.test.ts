@@ -207,6 +207,8 @@ describe("Integration Scenario: Auto Mode & Sandbox Unlock (M2-T11)", () => {
 
     const mockClient = createScriptedClient([
       { name: "run_script", args: { script: "deploy.sh" } },
+      { name: "run_script", args: { script: "deploy.sh" } },
+      { name: "run_script", args: { script: "deploy.sh" } },
     ]);
 
     const session = await SessionStore.create({

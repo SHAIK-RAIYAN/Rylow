@@ -157,6 +157,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
   let turn = 1;
   let fixAttempts = 0;
   let maxTokenContinuations = 0;
+  let consecutiveDenials = 0;
   let finalAnswer: string | undefined;
 
   while (turn <= maxTurns) {
@@ -362,6 +363,16 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
       }
     } catch (err: unknown) {
       if (input.signal?.aborted) {
+        await emit({
+          v: 1,
+          id: generateEventId(),
+          ts: new Date().toISOString(),
+          session: sessionId,
+          agent: "main",
+          type: "turn.completed",
+          data: { turnId: `turn_${turn}`, status: "cancelled" },
+        });
+        await session.fsync();
         return {
           status: "cancelled",
           exitCode: 130,
@@ -396,9 +407,38 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
         },
       };
       await emit(errorRaisedEvt);
+      await emit({
+        v: 1,
+        id: generateEventId(),
+        ts: new Date().toISOString(),
+        session: sessionId,
+        agent: "main",
+        type: "turn.completed",
+        data: { turnId: `turn_${turn}`, status: "error" },
+      });
+      await session.fsync();
       return {
         status: "error",
         exitCode: 1,
+        turns: turn,
+        events: collectedEvents,
+      };
+    }
+
+    if (input.signal?.aborted) {
+      await emit({
+        v: 1,
+        id: generateEventId(),
+        ts: new Date().toISOString(),
+        session: sessionId,
+        agent: "main",
+        type: "turn.completed",
+        data: { turnId: `turn_${turn}`, status: "cancelled" },
+      });
+      await session.fsync();
+      return {
+        status: "cancelled",
+        exitCode: 130,
         turns: turn,
         events: collectedEvents,
       };
@@ -669,48 +709,36 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
 
     // P5 / P6: Tool execution phase
     const scheduledCalls: ScheduledToolCall[] = [];
+    const resolvedCallIds = new Set<string>();
+    let shouldStopPolicyDenied = false;
+    let lastDenialError = "POLICY_DENIED: Tool execution blocked by policy.";
+    let isBlockedByGuard = false;
 
-    for (const call of toolCallBlocks) {
-      const reg = deps.toolRegistry.get(call.name);
-      const risk: RiskLevel = reg?.contract.riskOf?.(call.args) ?? reg?.contract.risk ?? "R1";
-      const concurrencySafe = reg?.contract.concurrencySafe ?? false;
+    const resolvePendingAsCancelled = async (reason: string): Promise<void> => {
+      for (const pending of toolCallBlocks) {
+        if (resolvedCallIds.has(pending.id)) continue;
+        resolvedCallIds.add(pending.id);
+        await emit({
+          v: 1,
+          id: generateEventId(),
+          ts: new Date().toISOString(),
+          session: sessionId,
+          agent: "main",
+          type: "tool.cancelled",
+          data: {
+            callId: pending.id,
+            name: pending.name,
+            partialOutput: reason,
+          },
+        });
+      }
+    };
 
-      // P5: Emit tool.proposed
-      const proposedEvt: RylowEvent = {
-        v: 1,
-        id: generateEventId(),
-        ts: new Date().toISOString(),
-        session: sessionId,
-        agent: "main",
-        type: "tool.proposed",
-        data: {
-          callId: call.id,
-          name: call.name,
-          args: (call.args as Record<string, unknown>) ?? {},
-          risk,
-        },
-      };
-      await emit(proposedEvt);
-
-      // Policy evaluation
-      const policyEngine = deps.policyEngine ?? new PolicyEngine();
-      const effectiveMode = input.mode ?? session.getState().mode ?? "ask";
-      const policyDecision = policyEngine.evaluate({
-        tool: call.name,
-        args: call.args,
-        risk,
-        mode: effectiveMode,
-        workspace: {
-          root: input.projectRoot,
-          trusted: true,
-        },
-        sandbox: input.sandbox,
-        rules: input.rules,
-      });
-
-      if (policyDecision.effect === "deny") {
-        const errorMsg = `${policyDecision.code ?? "POLICY_DENIED"}: ${policyDecision.reason}`;
-        const deniedEvt: RylowEvent = {
+    const resolvePendingAsInterrupted = async (reason: string): Promise<void> => {
+      for (const pending of toolCallBlocks) {
+        if (resolvedCallIds.has(pending.id)) continue;
+        resolvedCallIds.add(pending.id);
+        await emit({
           v: 1,
           id: generateEventId(),
           ts: new Date().toISOString(),
@@ -718,91 +746,101 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
           agent: "main",
           type: "tool.failed",
           data: {
-            callId: call.id,
-            name: call.name,
-            error: errorMsg,
-            code: policyDecision.code ?? "POLICY_DENIED",
+            callId: pending.id,
+            name: pending.name,
+            error: reason,
+            code: ErrorCode.TOOL_INTERRUPTED,
           },
-        };
-        await emit(deniedEvt);
-
-        const agentFailedEvt: RylowEvent = {
-          v: 1,
-          id: generateEventId(),
-          ts: new Date().toISOString(),
-          session: sessionId,
-          agent: "main",
-          type: "agent.failed",
-          data: {
-            agentId: "main",
-            error: errorMsg,
-          },
-        };
-        await emit(agentFailedEvt);
-
-        const turnCompletedEvt: RylowEvent = {
-          v: 1,
-          id: generateEventId(),
-          ts: new Date().toISOString(),
-          session: sessionId,
-          agent: "main",
-          type: "turn.completed",
-          data: { turnId: `turn_${turn}`, status: "error" },
-        };
-        await emit(turnCompletedEvt);
-        await session.fsync();
-
-        return {
-          status: "policy_denied",
-          exitCode: 6,
-          finalAnswer: errorMsg,
-          turns: turn,
-          events: collectedEvents,
-        };
+        });
       }
+    };
 
-      // Check approval request if baseline is "ask" and handler provided
-      if (policyDecision.effect === "ask" && input.onApprovalRequest) {
-        const approvalReqEvt: RylowEvent = {
+    try {
+      for (const call of toolCallBlocks) {
+        const reg = deps.toolRegistry.get(call.name);
+        const risk: RiskLevel = reg?.contract.riskOf?.(call.args) ?? reg?.contract.risk ?? "R1";
+        const concurrencySafe = reg?.contract.concurrencySafe ?? false;
+
+        // P5: Emit tool.proposed
+        const proposedEvt: RylowEvent = {
           v: 1,
           id: generateEventId(),
           ts: new Date().toISOString(),
           session: sessionId,
           agent: "main",
-          type: "tool.approval.requested",
+          type: "tool.proposed",
           data: {
             callId: call.id,
             name: call.name,
             args: (call.args as Record<string, unknown>) ?? {},
             risk,
-            promptOptions: ["approve_once", "deny"],
           },
         };
-        await emit(approvalReqEvt);
+        await emit(proposedEvt);
 
-        const decision = await input.onApprovalRequest({
-          callId: call.id,
-          name: call.name,
-          args: (call.args as Record<string, unknown>) ?? {},
+        if (shouldStopPolicyDenied) {
+          resolvedCallIds.add(call.id);
+          await emit({
+            v: 1,
+            id: generateEventId(),
+            ts: new Date().toISOString(),
+            session: sessionId,
+            agent: "main",
+            type: "tool.failed",
+            data: {
+              callId: call.id,
+              name: call.name,
+              error: "TOOL_INTERRUPTED: Stopped after consecutive policy denials.",
+              code: ErrorCode.TOOL_INTERRUPTED,
+            },
+          });
+          continue;
+        }
+
+        if (input.signal?.aborted) {
+          await resolvePendingAsCancelled("Tool execution cancelled");
+          await emit({
+            v: 1,
+            id: generateEventId(),
+            ts: new Date().toISOString(),
+            session: sessionId,
+            agent: "main",
+            type: "turn.completed",
+            data: { turnId: `turn_${turn}`, status: "cancelled" },
+          });
+          await session.fsync();
+          return {
+            status: "cancelled",
+            exitCode: 130,
+            turns: turn,
+            events: collectedEvents,
+          };
+        }
+
+        // Policy evaluation
+        const policyEngine = deps.policyEngine ?? new PolicyEngine();
+        const effectiveMode = input.mode ?? session.getState().mode ?? "ask";
+        const policyDecision = policyEngine.evaluate({
+          tool: call.name,
+          args: call.args,
           risk,
+          mode: effectiveMode,
+          workspace: {
+            root: input.projectRoot,
+            trusted: true,
+          },
+          sandbox: input.sandbox,
+          rules: input.rules,
         });
 
-        const approvalResolvedEvt: RylowEvent = {
-          v: 1,
-          id: generateEventId(),
-          ts: new Date().toISOString(),
-          session: sessionId,
-          agent: "main",
-          type: "tool.approval.resolved",
-          data: {
-            callId: call.id,
-            decision: decision.decision,
-            reason: decision.reason,
-          },
-        };
-        await emit(approvalResolvedEvt);
-
-        if (decision.decision === "deny") {
+        if (policyDecision.effect === "deny") {
+          consecutiveDenials += 1;
+          const denyCode = policyDecision.code ?? "POLICY_DENIED";
+          const hint =
+            effectiveMode === "plan" && denyCode === "POLICY_DENIED"
+              ? "You are in plan mode: produce a plan instead of editing."
+              : policyDecision.reason;
+          const errorMsg = `${denyCode}: "${call.name}" is not allowed in ${effectiveMode} mode. ${hint}`;
           const deniedEvt: RylowEvent = {
             v: 1,
             id: generateEventId(),
@@ -813,158 +851,360 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
             data: {
               callId: call.id,
               name: call.name,
-              error: `POLICY_DENIED: ${decision.reason ?? "Denied by user"}`,
-              code: "POLICY_DENIED",
+              error: errorMsg,
+              code: denyCode,
             },
           };
+          resolvedCallIds.add(call.id);
           await emit(deniedEvt);
+          lastDenialError = errorMsg;
+          if (consecutiveDenials >= 3) {
+            shouldStopPolicyDenied = true;
+          }
           continue;
         }
-      }
 
-      scheduledCalls.push({
-        callId: call.id,
-        name: call.name,
-        args: call.args,
-        risk,
-        concurrencySafe,
-      });
-    }
+        // Check approval request if baseline is "ask" and handler provided
+        if (policyDecision.effect === "ask" && input.onApprovalRequest) {
+          const approvalReqEvt: RylowEvent = {
+            v: 1,
+            id: generateEventId(),
+            ts: new Date().toISOString(),
+            session: sessionId,
+            agent: "main",
+            type: "tool.approval.requested",
+            data: {
+              callId: call.id,
+              name: call.name,
+              args: (call.args as Record<string, unknown>) ?? {},
+              risk,
+              promptOptions: ["approve_once", "deny"],
+            },
+          };
+          await emit(approvalReqEvt);
 
-    // Checkpoint before executing mutating (R1+) tool calls
-    const hasMutatingCalls = scheduledCalls.some((c) => c.risk !== "R0");
-    if (hasMutatingCalls && deps.checkpointManager) {
-      try {
-        const cp = await deps.checkpointManager.createCheckpoint({
-          reason: "pre-write",
-          description: `Pre-write snapshot before turn ${turn}`,
+          const decision = await input.onApprovalRequest({
+            callId: call.id,
+            name: call.name,
+            args: (call.args as Record<string, unknown>) ?? {},
+            risk,
+          });
+
+          const approvalResolvedEvt: RylowEvent = {
+            v: 1,
+            id: generateEventId(),
+            ts: new Date().toISOString(),
+            session: sessionId,
+            agent: "main",
+            type: "tool.approval.resolved",
+            data: {
+              callId: call.id,
+              decision: decision.decision,
+              reason: decision.reason,
+            },
+          };
+          await emit(approvalResolvedEvt);
+
+          if (input.signal?.aborted) {
+            await resolvePendingAsCancelled("Tool execution cancelled");
+            await emit({
+              v: 1,
+              id: generateEventId(),
+              ts: new Date().toISOString(),
+              session: sessionId,
+              agent: "main",
+              type: "turn.completed",
+              data: { turnId: `turn_${turn}`, status: "cancelled" },
+            });
+            await session.fsync();
+            return {
+              status: "cancelled",
+              exitCode: 130,
+              turns: turn,
+              events: collectedEvents,
+            };
+          }
+
+          if (decision.decision === "deny") {
+            const deniedEvt: RylowEvent = {
+              v: 1,
+              id: generateEventId(),
+              ts: new Date().toISOString(),
+              session: sessionId,
+              agent: "main",
+              type: "tool.failed",
+              data: {
+                callId: call.id,
+                name: call.name,
+                error: `POLICY_DENIED: ${decision.reason ?? "Denied by user"}`,
+                code: "POLICY_DENIED",
+              },
+            };
+            resolvedCallIds.add(call.id);
+            await emit(deniedEvt);
+            continue;
+          }
+        }
+
+        scheduledCalls.push({
+          callId: call.id,
+          name: call.name,
+          args: call.args,
+          risk,
+          concurrencySafe,
         });
-        const cpEvt: RylowEvent = {
-          v: 1,
-          id: generateEventId(),
-          ts: new Date().toISOString(),
-          session: sessionId,
-          agent: "main",
-          type: "checkpoint.created",
-          data: {
-            checkpointId: cp.id,
-            gitCommitSha: cp.gitCommitSha,
-            description: cp.description,
-          },
-        };
-        await emit(cpEvt);
-      } catch {
-        // Continue if checkpoint fails in non-strict environments
       }
-    }
 
-    let isBlockedByGuard = false;
+      if (shouldStopPolicyDenied) {
+        await resolvePendingAsCancelled("Tool execution stopped after consecutive policy denials");
 
-    // P6: Execute tools with scheduling
-    await executor.executeAll(
-      scheduledCalls,
-      session,
-      input.projectRoot,
-      input.signal ?? new AbortController().signal,
-      async (startCall) => {
-        const startEvt: RylowEvent = {
+        await emit({
           v: 1,
           id: generateEventId(),
           ts: new Date().toISOString(),
           session: sessionId,
           agent: "main",
-          type: "tool.started",
+          type: "agent.failed",
           data: {
-            callId: startCall.callId,
-            name: startCall.name,
-            args: (startCall.args as Record<string, unknown>) ?? {},
+            agentId: "main",
+            error: lastDenialError,
           },
+        });
+
+        await emit({
+          v: 1,
+          id: generateEventId(),
+          ts: new Date().toISOString(),
+          session: sessionId,
+          agent: "main",
+          type: "turn.completed",
+          data: { turnId: `turn_${turn}`, status: "error" },
+        });
+        await session.fsync();
+
+        return {
+          status: "policy_denied",
+          exitCode: 6,
+          finalAnswer: lastDenialError,
+          turns: turn,
+          events: collectedEvents,
         };
-        await emit(startEvt);
-      },
-      async (result) => {
-        // P7: Record & guard
-        if (
-          result.ok &&
-          (result.name === "write_file" ||
-            result.name === "edit_file" ||
-            result.name === "apply_patch")
-        ) {
-          guard.recordFileModified();
-        }
+      }
 
-        const guardCheck = guard.recordCall(
-          result.name,
-          scheduledCalls.find((c) => c.callId === result.callId)?.args,
-          result.ok,
-        );
-        if (guardCheck.systemNotice) {
-          const noticeEvt: RylowEvent = {
+      // Checkpoint before executing mutating (R1+) tool calls
+      const hasMutatingCalls = scheduledCalls.some((c) => c.risk !== "R0");
+      if (hasMutatingCalls && deps.checkpointManager) {
+        try {
+          const cp = await deps.checkpointManager.createCheckpoint({
+            reason: "pre-write",
+            description: `Pre-write snapshot before turn ${turn}`,
+          });
+          const cpEvt: RylowEvent = {
             v: 1,
             id: generateEventId(),
             ts: new Date().toISOString(),
             session: sessionId,
             agent: "main",
-            type: "user.message",
-            data: { text: guardCheck.systemNotice },
+            type: "checkpoint.created",
+            data: {
+              checkpointId: cp.id,
+              gitCommitSha: cp.gitCommitSha,
+              description: cp.description,
+            },
           };
-          await emit(noticeEvt);
+          await emit(cpEvt);
+        } catch {
+          // Continue if checkpoint fails in non-strict environments
         }
-        if (guardCheck.blocked) {
-          isBlockedByGuard = true;
-        }
+      }
 
-        if (result.cancelled) {
-          const cancelEvt: RylowEvent = {
+      // P6: Execute tools with scheduling
+      await executor.executeAll(
+        scheduledCalls,
+        session,
+        input.projectRoot,
+        input.signal ?? new AbortController().signal,
+        async (startCall) => {
+          const startEvt: RylowEvent = {
             v: 1,
             id: generateEventId(),
             ts: new Date().toISOString(),
             session: sessionId,
             agent: "main",
-            type: "tool.cancelled",
+            type: "tool.started",
             data: {
-              callId: result.callId,
-              name: result.name,
-              partialOutput: result.content,
+              callId: startCall.callId,
+              name: startCall.name,
+              args: (startCall.args as Record<string, unknown>) ?? {},
             },
           };
-          await emit(cancelEvt);
-        } else if (result.ok) {
-          const completedEvt: RylowEvent = {
-            v: 1,
-            id: generateEventId(),
-            ts: new Date().toISOString(),
-            session: sessionId,
-            agent: "main",
-            type: "tool.completed",
-            data: {
-              callId: result.callId,
-              name: result.name,
-              content: result.content,
-              ok: true,
-              artifactId: result.artifactId,
-            },
-          };
-          await emit(completedEvt);
-        } else {
-          const failedEvt: RylowEvent = {
-            v: 1,
-            id: generateEventId(),
-            ts: new Date().toISOString(),
-            session: sessionId,
-            agent: "main",
-            type: "tool.failed",
-            data: {
-              callId: result.callId,
-              name: result.name,
-              error: result.error ?? result.content,
-              code: result.code,
-            },
-          };
-          await emit(failedEvt);
-        }
-      },
-    );
+          await emit(startEvt);
+        },
+        async (result) => {
+          resolvedCallIds.add(result.callId);
+          if (result.ok) {
+            consecutiveDenials = 0;
+          }
+
+          // P7: Record & guard
+          if (
+            result.ok &&
+            (result.name === "write_file" ||
+              result.name === "edit_file" ||
+              result.name === "apply_patch")
+          ) {
+            guard.recordFileModified();
+          }
+
+          const guardCheck = guard.recordCall(
+            result.name,
+            scheduledCalls.find((c) => c.callId === result.callId)?.args,
+            result.ok,
+          );
+          if (guardCheck.systemNotice) {
+            const noticeEvt: RylowEvent = {
+              v: 1,
+              id: generateEventId(),
+              ts: new Date().toISOString(),
+              session: sessionId,
+              agent: "main",
+              type: "user.message",
+              data: { text: guardCheck.systemNotice },
+            };
+            await emit(noticeEvt);
+          }
+          if (guardCheck.blocked) {
+            isBlockedByGuard = true;
+          }
+
+          if (result.cancelled) {
+            const cancelEvt: RylowEvent = {
+              v: 1,
+              id: generateEventId(),
+              ts: new Date().toISOString(),
+              session: sessionId,
+              agent: "main",
+              type: "tool.cancelled",
+              data: {
+                callId: result.callId,
+                name: result.name,
+                partialOutput: result.content,
+              },
+            };
+            await emit(cancelEvt);
+          } else if (result.ok) {
+            const completedEvt: RylowEvent = {
+              v: 1,
+              id: generateEventId(),
+              ts: new Date().toISOString(),
+              session: sessionId,
+              agent: "main",
+              type: "tool.completed",
+              data: {
+                callId: result.callId,
+                name: result.name,
+                content: result.content,
+                ok: true,
+                artifactId: result.artifactId,
+              },
+            };
+            await emit(completedEvt);
+          } else {
+            const failedEvt: RylowEvent = {
+              v: 1,
+              id: generateEventId(),
+              ts: new Date().toISOString(),
+              session: sessionId,
+              agent: "main",
+              type: "tool.failed",
+              data: {
+                callId: result.callId,
+                name: result.name,
+                error: result.error ?? result.content,
+                code: result.code,
+              },
+            };
+            await emit(failedEvt);
+          }
+        },
+      );
+
+      if (input.signal?.aborted) {
+        await resolvePendingAsCancelled("Tool execution cancelled");
+        await emit({
+          v: 1,
+          id: generateEventId(),
+          ts: new Date().toISOString(),
+          session: sessionId,
+          agent: "main",
+          type: "turn.completed",
+          data: { turnId: `turn_${turn}`, status: "cancelled" },
+        });
+        await session.fsync();
+        return {
+          status: "cancelled",
+          exitCode: 130,
+          turns: turn,
+          events: collectedEvents,
+        };
+      }
+    } catch (err: unknown) {
+      if (input.signal?.aborted) {
+        await resolvePendingAsCancelled("Tool execution cancelled");
+        await emit({
+          v: 1,
+          id: generateEventId(),
+          ts: new Date().toISOString(),
+          session: sessionId,
+          agent: "main",
+          type: "turn.completed",
+          data: { turnId: `turn_${turn}`, status: "cancelled" },
+        });
+        await session.fsync();
+        return {
+          status: "cancelled",
+          exitCode: 130,
+          turns: turn,
+          events: collectedEvents,
+        };
+      }
+
+      const errorMsg = err instanceof Error ? err.message : String(err);
+      await resolvePendingAsInterrupted(`TOOL_INTERRUPTED: ${errorMsg}`);
+      await emit({
+        v: 1,
+        id: generateEventId(),
+        ts: new Date().toISOString(),
+        session: sessionId,
+        agent: "main",
+        type: "error.raised",
+        data: {
+          error: {
+            code: ErrorCode.INTERNAL_UNHANDLED,
+            class: "tool",
+            userMessage: errorMsg,
+            retryable: false,
+            audience: "user",
+          },
+        },
+      });
+      await emit({
+        v: 1,
+        id: generateEventId(),
+        ts: new Date().toISOString(),
+        session: sessionId,
+        agent: "main",
+        type: "turn.completed",
+        data: { turnId: `turn_${turn}`, status: "error" },
+      });
+      await session.fsync();
+      return {
+        status: "error",
+        exitCode: 1,
+        turns: turn,
+        events: collectedEvents,
+      };
+    }
 
     const turnCompletedEvt: RylowEvent = {
       v: 1,
