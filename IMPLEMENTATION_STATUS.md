@@ -1,9 +1,8 @@
 # Implementation Status — Rylow
 
-**Current Milestone:** M2 — Reliable Harness & Context  
-**Active Task:** M2-T06 — SQLite FTS5 index + recall tool + /recall (`packages/core/src/session/index-sqlite.ts`, `packages/tools/src/search/recall.ts`)  
-**Last Verified Test Run:** 2026-11-22 (`npx biome check . && npm run check:deps && npm run typecheck && npm test` — 1019/1019 passed across 144 test files, 0 lint errors, 0 type errors)  
-**Next Task:** M2-T06 — SQLite FTS5 index + recall tool + /recall (`packages/core/src/session/index-sqlite.ts`, `packages/tools/src/search/recall.ts`)  
+**Current Phase:** Phase 04 — Agent Loop Correctness & Session Integrity (Completed)  
+**Last Verified Test Run:** 2026-11-29 (`npm run check:deps && npm run lint && npm run typecheck && npm test && npm run build` — 1171/1171 passed across 159 test files, 1 skipped, 0 lint errors, 0 type errors)  
+**Next Phase:** Phase 05 — Context Engine & Compaction (`fix-plan/PHASE_05_CONTEXT_ENGINE_AND_COMPACTION.md`)  
 
 ---
 
