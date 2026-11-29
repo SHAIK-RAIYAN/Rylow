@@ -93,6 +93,7 @@ export class InteractiveApp {
       modelClient: this.options.modelClient,
       toolRegistry: this.options.toolRegistry,
       checkpoints: this.options.checkpointManager,
+      isTrusted: this.options.isTrusted,
     });
 
     this.checkpointManager = this.runtime.checkpoints;
@@ -621,20 +622,23 @@ export class InteractiveApp {
             ...(this.runtime.settings.permissions.rules ?? []),
             ...this.loadedProjectLocalRules,
           ],
+          checks: this.options.checks,
           signal: this.activeAbortController.signal,
           onEvent: (event: RylowEvent) => {
             reduceEvent(this.state, event, this.renderCtx);
             this.render();
           },
-          onApprovalRequest: (promptData: ToolApprovalPrompt): Promise<ToolApprovalResponse> => {
-            return new Promise((resolve) => {
-              this.state.approvalPrompt = {
-                ...promptData,
-                resolve,
-              };
-              this.render();
-            });
-          },
+          onApprovalRequest:
+            this.options.onApprovalRequest ??
+            ((promptData: ToolApprovalPrompt): Promise<ToolApprovalResponse> => {
+              return new Promise((resolve) => {
+                this.state.approvalPrompt = {
+                  ...promptData,
+                  resolve,
+                };
+                this.render();
+              });
+            }),
         },
         {
           modelClient: this.modelClient,

@@ -72,6 +72,7 @@ export interface CreateRuntimeOptions {
   catalog?: ModelCatalog | undefined;
   registry?: ProviderRegistry | undefined;
   ollamaBaseUrl?: string | undefined;
+  isTrusted?: boolean | undefined;
 }
 
 export interface Runtime {
@@ -195,7 +196,7 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
     trustFilePath: rylowHome ? path.join(rylowHome, "trust.json") : undefined,
   });
   await trustStore.load();
-  const isTrusted = trustStore.isTrusted(workspaceRoot);
+  const isTrusted = opts.isTrusted ?? trustStore.isTrusted(workspaceRoot);
 
   const resolvedSettings = await loadSettings({
     workspaceRoot,

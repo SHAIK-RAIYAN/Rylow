@@ -41,6 +41,20 @@ export interface InteractiveAppOptions {
   toolRegistry?: ToolRegistry | undefined;
   checkpointManager?: CheckpointManager | undefined;
   orchestrator?: Orchestrator | undefined;
+  isTrusted?: boolean | undefined;
+  checks?:
+    | {
+        verifyOnFinish?: boolean | undefined;
+        verifyAfterEdit?: boolean | undefined;
+        verifyKinds?: string[] | undefined;
+        maxFixAttempts?: number | undefined;
+      }
+    | undefined;
+  onApprovalRequest?:
+    | ((
+        promptData: import("@rylow/core").ToolApprovalPrompt,
+      ) => Promise<import("@rylow/core").ToolApprovalResponse>)
+    | undefined;
 }
 
 export interface ActiveToolCard {

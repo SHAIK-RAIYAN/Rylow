@@ -23,6 +23,7 @@ class ScriptedMockModelClient implements ModelClient {
       text?: string;
       deltas?: string[];
       toolCalls?: Array<{ id: string; name: string; args: Record<string, unknown> }>;
+      costUsd?: number;
     }>,
   ) {
     this.turns = turns;
@@ -58,6 +59,17 @@ class ScriptedMockModelClient implements ModelClient {
           args: tc.args,
         });
       }
+    }
+
+    if (turnData.costUsd !== undefined) {
+      yield {
+        type: "usage",
+        usage: {
+          inputTokens: 100,
+          outputTokens: 50,
+          costUsd: turnData.costUsd,
+        },
+      };
     }
 
     yield {
@@ -349,7 +361,7 @@ describe("Headless Runner & NDJSON Streaming (M1-T20 / Integration Scenario 13)"
       }
     });
 
-    it("Exit Code 5 (budget_exceeded): exceeds turn limit", async () => {
+    it("Exit Code 5 (budget_exceeded): exceeds cost budget", async () => {
       const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-headless-5-"));
       try {
         const { io } = createMockIo();
@@ -369,7 +381,49 @@ describe("Headless Runner & NDJSON Streaming (M1-T20 / Integration Scenario 13)"
           execute: async () => ({ ok: true, output: {} }),
         });
 
-        // Different args to avoid doom loop
+        const mockClient = new ScriptedMockModelClient([
+          {
+            costUsd: 0.25,
+            toolCalls: [{ id: "s1", name: "step_op", args: { i: 1 } }],
+          },
+        ]);
+
+        const result = await runHeadless({
+          prompt: "Run step",
+          workspaceRoot: tmpDir,
+          modelClient: mockClient,
+          toolRegistry: registry,
+          maxCostUsd: 0.1, // Cap is lower than 0.25
+          io,
+        });
+
+        expect(result.exitCode).toBe(5);
+        expect(result.status).toBe("budget_exceeded");
+      } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
+      }
+    });
+
+    it("Turn budget reached: returns needs_input with exit code 0", async () => {
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-headless-turns-"));
+      try {
+        const { io } = createMockIo();
+
+        const pingContract = defineToolContract({
+          name: "step_op",
+          description: "Step",
+          inputSchema: z.object({ i: z.number() }),
+          outputSchema: z.object({}),
+          risk: "R0",
+          concurrencySafe: true,
+        });
+
+        const registry = new ToolRegistry();
+        registry.register({
+          contract: pingContract,
+          execute: async () => ({ ok: true, output: {} }),
+        });
+
         const mockClient = new ScriptedMockModelClient([
           { toolCalls: [{ id: "s1", name: "step_op", args: { i: 1 } }] },
           { toolCalls: [{ id: "s2", name: "step_op", args: { i: 2 } }] },
@@ -381,12 +435,12 @@ describe("Headless Runner & NDJSON Streaming (M1-T20 / Integration Scenario 13)"
           workspaceRoot: tmpDir,
           modelClient: mockClient,
           toolRegistry: registry,
-          maxTurns: 2, // Limit to 2 turns
+          maxTurns: 2,
           io,
         });
 
-        expect(result.exitCode).toBe(5);
-        expect(result.status).toBe("budget_exceeded");
+        expect(result.exitCode).toBe(0);
+        expect(result.status).toBe("needs_input");
       } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });
       }

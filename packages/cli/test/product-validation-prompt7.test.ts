@@ -262,6 +262,7 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
           modelClient: mockClient,
           toolRegistry: registry,
           mode: "auto",
+          checks: { verifyAfterEdit: false },
           io,
           plain: true,
         });
@@ -322,6 +323,8 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
           modelClient: mockClient,
           toolRegistry: registry,
           mode: "auto",
+          isTrusted: true,
+          checks: { verifyAfterEdit: false },
           io,
           plain: true,
         });

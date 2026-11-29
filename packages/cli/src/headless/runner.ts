@@ -223,7 +223,8 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
         effort,
         systemPrompt,
         mode,
-        maxTurns: options.maxTurns ?? 50,
+        maxTurns: options.maxTurns ?? runtime.settings.agent?.maxTurns ?? 200,
+        maxCostUsd: options.maxCostUsd ?? runtime.settings.agent?.maxCostUsd,
         isTrusted: runtime.isTrusted,
         onEvent,
         onApprovalRequest,
@@ -263,6 +264,9 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
     } else if (outcome.status === "policy_denied") {
       exitCode = 6;
       status = "blocked";
+    } else if (outcome.status === "needs_input") {
+      exitCode = outcome.exitCode ?? 0;
+      status = "needs_input";
     } else {
       exitCode = 1;
       status = "error";
