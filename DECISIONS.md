@@ -853,6 +853,13 @@ ADR-lite log of architectural and technical decisions made during implementation
   3. Re-adding tree-sitter in the future is permitted only if all three conditions are met: (a) `web-tree-sitter.wasm` is copied into the bundled CLI `dist/` via tsdown, (b) language `.wasm` grammars are fetched on demand (or explicitly packaged), and (c) an actual AST extraction path with parity/regression tests is wired in.
 - **Consequences:** Eliminates unused WASM dependency, removes bundler direct-eval warnings in `tsdown`, and aligns docs/tool descriptions with actual runtime behavior.
 
+## DEC-0036: 2026-11-29 — Add `@xterm/headless` as devDependency in `@rylow/tui` for Virtual Terminal Harness
+- **Context:** P05-T00 requires an in-memory virtual terminal harness to test `PiTuiRenderer` screen output, differential redraws, resize handling, line clipping, and cursor movements without attaching to an actual OS PTY or TTY.
+- **Decision:** Add `@xterm/headless` (latest 5.x) as a `devDependency` to `packages/tui`. License: MIT.
+- **Alternatives Considered:** Raw ANSI escape sequence string regex matching (rejected: fails to capture terminal cursor movements, line wraps, screen reflows, and scrollback correctly).
+- **Consequences:** Deterministic in-memory terminal emulation tests with full access to terminal grid lines, buffer history, and screen rendering assertions.
+
+
 
 
 
