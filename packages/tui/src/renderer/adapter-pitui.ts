@@ -1,6 +1,6 @@
 import process from "node:process";
 import type { TerminalCaps } from "../caps/types.js";
-import { prepareLiveLines } from "../components/utils.js";
+import { lineWidth, prepareLiveLines } from "../components/utils.js";
 import { ThemeResolver } from "../theme/resolver.js";
 import { decodeInput } from "./input.js";
 import type { Frame, InputEvent, Renderer, RendererCaps, RendererOptions } from "./interface.js";
@@ -17,7 +17,10 @@ export class PiTuiRenderer implements Renderer {
   private inputHandler?: ((chunk: Buffer | string) => void) | undefined;
   private resolver: ThemeResolver;
   private lastLiveLines: string[] = [];
+  private lastLiveWidths: number[] = [];
   private lastCursorRow = -1;
+  private forceRepaint = 0;
+  private resizeTimer?: NodeJS.Timeout | undefined;
   private committedRenderedCount = 0;
   private isStarted = false;
   private resizeListeners = new Set<(size: { cols: number; rows: number }) => void>();
@@ -122,20 +125,37 @@ export class PiTuiRenderer implements Renderer {
 
     // Attach resize listeners
     const handleResize = () => {
-      const cols =
-        (this.stdout as unknown as { columns?: number })?.columns ??
-        (process.stdout?.columns || 80);
-      const rows =
-        (this.stdout as unknown as { rows?: number })?.rows ?? (process.stdout?.rows || 24);
-      this.size.cols = cols;
-      this.size.rows = rows;
-      for (const listener of this.resizeListeners) {
-        try {
-          listener({ cols, rows });
-        } catch {
-          // ignore listener errors
+      if (this.resizeTimer) clearTimeout(this.resizeTimer);
+      this.resizeTimer = setTimeout(() => {
+        const cols =
+          (this.stdout as unknown as { columns?: number })?.columns ??
+          (process.stdout?.columns || 80);
+        const rows =
+          (this.stdout as unknown as { rows?: number })?.rows ?? (process.stdout?.rows || 24);
+        this.size.cols = cols;
+        this.size.rows = rows;
+
+        if (this.lastLiveWidths.length > 0) {
+          let physRowsAbove = 0;
+          const limit = Math.min(
+            this.lastLiveWidths.length - 1,
+            this.lastCursorRow >= 0 ? this.lastCursorRow : this.lastLiveWidths.length - 1,
+          );
+          for (let i = 0; i <= limit; i++) {
+            const w = this.lastLiveWidths[i] ?? 0;
+            physRowsAbove += Math.max(1, Math.ceil(w / cols));
+          }
+          this.forceRepaint = physRowsAbove;
         }
-      }
+
+        for (const listener of this.resizeListeners) {
+          try {
+            listener({ cols, rows });
+          } catch {
+            // ignore listener errors
+          }
+        }
+      }, 30);
     };
 
     if (
@@ -161,6 +181,9 @@ export class PiTuiRenderer implements Renderer {
     let buffer = "";
 
     // 1. Check for newly committed lines
+    if (frame.committed.length < this.committedRenderedCount) {
+      this.committedRenderedCount = 0;
+    }
     const newCommittedLines = frame.committed.slice(this.committedRenderedCount);
     if (newCommittedLines.length > 0) {
       // Erase existing live lines first to commit above them
@@ -182,7 +205,6 @@ export class PiTuiRenderer implements Renderer {
       this.lastCursorRow = -1;
     }
 
-    // 2. Differential live region rendering
     const cols =
       (this.stdout as unknown as { columns?: number })?.columns ??
       this.size.cols ??
@@ -191,8 +213,24 @@ export class PiTuiRenderer implements Renderer {
       (this.stdout as unknown as { rows?: number })?.rows ??
       this.size.rows ??
       24;
+
+    // Force repaint after terminal resize
+    if (this.forceRepaint > 0) {
+      const moveUp = Math.min(this.forceRepaint, rows - 1);
+      if (moveUp > 0) {
+        buffer += `\x1b[${moveUp}A\r\x1b[0J`;
+      } else {
+        buffer += "\r\x1b[0J";
+      }
+      this.forceRepaint = 0;
+      this.lastLiveLines = [];
+      this.lastCursorRow = -1;
+    }
+
+    // 2. Differential live region rendering
     const maxLiveWidth = Math.max(1, cols - 1);
     const preparedLive = prepareLiveLines(frame.live, maxLiveWidth);
+    this.lastLiveWidths = preparedLive.map((line) => lineWidth(line));
     let newLiveLines = preparedLive.map((line) => this.resolver.formatLine(line));
     if (newLiveLines.length > rows - 1) {
       newLiveLines = newLiveLines.slice(-(rows - 1));

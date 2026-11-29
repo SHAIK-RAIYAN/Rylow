@@ -1,10 +1,12 @@
+import { EventEmitter } from "node:events";
 import headless from "@xterm/headless";
 
 const Terminal = (headless as unknown as { Terminal?: typeof headless.Terminal }).Terminal ?? headless;
 
 export function createVirtualTerm(cols = 80, rows = 24) {
   const term = new Terminal({ cols, rows, allowProposedApi: true, scrollback: 1000 });
-  const out = {
+  const emitter = new EventEmitter();
+  const out = Object.assign(emitter, {
     columns: cols,
     rows,
     isTTY: true,
@@ -12,10 +14,7 @@ export function createVirtualTerm(cols = 80, rows = 24) {
       term.write(s);
       return true;
     },
-    on() {},
-    off() {},
-    once() {},
-  };
+  });
   const flush = () => new Promise<void>((r) => term.write("", r));
   const screen = () => {
     const b = term.buffer.active;
@@ -30,6 +29,7 @@ export function createVirtualTerm(cols = 80, rows = 24) {
       term.resize(c, r);
       out.columns = c;
       out.rows = r;
+      emitter.emit("resize");
     },
   };
 }
