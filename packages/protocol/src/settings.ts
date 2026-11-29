@@ -110,6 +110,14 @@ export const settingsSchema = z.object({
     })
     .default({ autoAccept: false }),
 
+  // Agent Turn & Cost Budgets
+  agent: z
+    .object({
+      maxTurns: z.number().int().positive().default(200),
+      maxCostUsd: z.number().positive().nullable().default(null),
+    })
+    .default({ maxTurns: 200, maxCostUsd: null }),
+
   // Agents & Orchestration
   agents: z
     .object({
@@ -137,13 +145,13 @@ export const settingsSchema = z.object({
   budget: z
     .object({
       maxCostUsd: z.number().positive().nullable().default(null),
-      maxTurns: z.number().int().positive().default(100),
+      maxTurns: z.number().int().positive().default(200),
       subagentShare: z.number().min(0.1).max(0.9).default(0.5),
       hostedApisEnabled: z.boolean().default(true),
     })
     .default({
       maxCostUsd: null,
-      maxTurns: 100,
+      maxTurns: 200,
       subagentShare: 0.5,
       hostedApisEnabled: true,
     }),

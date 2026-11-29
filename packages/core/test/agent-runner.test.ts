@@ -20,6 +20,7 @@ class ScriptedMockModelClient implements ModelClient {
   private readonly turns: Array<{
     text?: string;
     toolCalls?: Array<{ id: string; name: string; args: Record<string, unknown> }>;
+    costUsd?: number;
   }>;
   private currentTurn = 0;
 
@@ -27,6 +28,7 @@ class ScriptedMockModelClient implements ModelClient {
     turns: Array<{
       text?: string;
       toolCalls?: Array<{ id: string; name: string; args: Record<string, unknown> }>;
+      costUsd?: number;
     }>,
   ) {
     this.turns = turns;
@@ -67,6 +69,7 @@ class ScriptedMockModelClient implements ModelClient {
       usage: {
         inputTokens: 100,
         outputTokens: 50,
+        costUsd: turnData.costUsd,
       },
     };
 
@@ -181,7 +184,7 @@ describe("AgentRunner (M1-T05 Agent loop v1)", () => {
     await session.close();
   });
 
-  it("Stop condition: stops and emits budget.exceeded when maxTurns is reached", async () => {
+  it("P04-T07: returns needs_input with notice when maxTurns is reached", async () => {
     // Model keeps calling tool indefinitely
     const mockClient = new ScriptedMockModelClient([
       {
@@ -216,11 +219,61 @@ describe("AgentRunner (M1-T05 Agent loop v1)", () => {
       },
     );
 
+    expect(outcome.status).toBe("needs_input");
+    expect(outcome.exitCode).toBe(0);
+    expect(outcome.turns).toBe(2);
+    expect(outcome.finalAnswer).toBe('Reached the turn limit (2). Say "continue" to keep going.');
+
+    const noticeEvt = outcome.events.find(
+      (e) =>
+        e.type === "assistant.message" &&
+        (e.data as { content?: Array<{ type: string; text?: string }> })?.content?.[0]?.text ===
+          'Reached the turn limit (2). Say "continue" to keep going.',
+    );
+    expect(noticeEvt).toBeDefined();
+
+    await session.close();
+  });
+
+  it("P04-T07: stops with budget_exceeded when maxCostUsd is exceeded", async () => {
+    const mockClient = new ScriptedMockModelClient([
+      {
+        costUsd: 0.15,
+        toolCalls: [{ id: "c1", name: "fake_echo", args: { text: "tool 1" } }],
+      },
+    ]);
+
+    const session = await SessionStore.create({
+      baseDir: tempDir,
+      projectRoot: tempDir,
+    });
+
+    const emittedEvents: RylowEvent[] = [];
+
+    const outcome = await runAgent(
+      {
+        prompt: "Run expensive call",
+        projectRoot: tempDir,
+        session,
+        maxCostUsd: 0.1, // Cap is lower than 0.15
+        onEvent: (evt) => emittedEvents.push(evt),
+      },
+      {
+        modelClient: mockClient,
+        toolRegistry: registry,
+      },
+    );
+
     expect(outcome.status).toBe("budget_exceeded");
     expect(outcome.exitCode).toBe(5);
-    expect(outcome.turns).toBe(2);
-
     expect(emittedEvents.some((e) => e.type === "budget.exceeded")).toBe(true);
+
+    const costEvt = emittedEvents.find(
+      (e) => e.type === "budget.exceeded" && (e.data as { metric?: string }).metric === "cost",
+    );
+    expect(costEvt).toBeDefined();
+    const costData = costEvt?.data as { used?: number } | undefined;
+    expect(costData?.used).toBeGreaterThanOrEqual(0.15);
 
     await session.close();
   });

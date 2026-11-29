@@ -43,6 +43,17 @@ export interface RunInput {
   maxOutputTokens?: number | undefined;
   mode?: ApprovalMode | undefined;
   maxTurns?: number | undefined;
+  maxCostUsd?: number | null | undefined;
+  settings?:
+    | {
+        agent?:
+          | {
+              maxTurns?: number | undefined;
+              maxCostUsd?: number | null | undefined;
+            }
+          | undefined;
+      }
+    | undefined;
   systemPrompt?: string | undefined;
   stop?: string[] | undefined;
   signal?: AbortSignal | undefined;

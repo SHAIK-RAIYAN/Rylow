@@ -131,7 +131,10 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
     }));
 
   const sessionId = session.getState().meta.id;
-  const maxTurns = input.maxTurns ?? 50;
+  const maxTurns = input.maxTurns ?? input.settings?.agent?.maxTurns ?? 200;
+  const maxCostUsd =
+    input.maxCostUsd !== undefined ? input.maxCostUsd : (input.settings?.agent?.maxCostUsd ?? null);
+  let cumulativeCostUsd = session.getState().usage.estimatedCostUsd ?? 0;
   const executor = new ToolExecutor(deps.toolRegistry);
   const guard = new DoomLoopGuard();
   const collectedEvents: RylowEvent[] = [];
@@ -338,6 +341,8 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
           // Delts are not persisted to events.jsonl
           await emit(deltaEvt, false);
         } else if (streamEvt.type === "usage") {
+          const costDelta = streamEvt.usage.costUsd ?? 0;
+          cumulativeCostUsd += costDelta;
           const usageEvt: RylowEvent = {
             v: 1,
             id: generateEventId(),
@@ -353,6 +358,40 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
             },
           };
           await emit(usageEvt);
+
+          if (maxCostUsd !== null && maxCostUsd !== undefined && cumulativeCostUsd > maxCostUsd) {
+            const costBudgetEvt: RylowEvent = {
+              v: 1,
+              id: generateEventId(),
+              ts: new Date().toISOString(),
+              session: sessionId,
+              agent: "main",
+              type: "budget.exceeded",
+              data: {
+                metric: "cost",
+                used: cumulativeCostUsd,
+                limit: maxCostUsd,
+              },
+            };
+            await emit(costBudgetEvt);
+            await emit({
+              v: 1,
+              id: generateEventId(),
+              ts: new Date().toISOString(),
+              session: sessionId,
+              agent: "main",
+              type: "turn.completed",
+              data: { turnId: `turn_${turn}`, status: "error" },
+            });
+            await session.fsync();
+            return {
+              status: "budget_exceeded",
+              exitCode: 5,
+              finalAnswer: `Budget exceeded: cumulative cost ($${cumulativeCostUsd.toFixed(4)}) exceeded limit ($${maxCostUsd.toFixed(4)}).`,
+              turns: turn,
+              events: collectedEvents,
+            };
+          }
         } else if (streamEvt.type === "end") {
           assistantContent = streamEvt.message.content;
           stopReason = streamEvt.stopReason;
@@ -1462,26 +1501,26 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
     turn += 1;
   }
 
-  // Turn budget exceeded
-  const budgetEvt: RylowEvent = {
+  // Turn budget reached
+  const noticeText = `Reached the turn limit (${maxTurns}). Say "continue" to keep going.`;
+  const assistantNoticeEvt: RylowEvent = {
     v: 1,
     id: generateEventId(),
     ts: new Date().toISOString(),
     session: sessionId,
     agent: "main",
-    type: "budget.exceeded",
+    type: "assistant.message",
     data: {
-      metric: "turns",
-      used: maxTurns,
-      limit: maxTurns,
+      content: [{ type: "text", text: noticeText }],
     },
   };
-  await emit(budgetEvt);
+  await emit(assistantNoticeEvt);
   await session.fsync();
 
   return {
-    status: "budget_exceeded",
-    exitCode: 5,
+    status: "needs_input",
+    exitCode: 0,
+    finalAnswer: noticeText,
     turns: maxTurns,
     events: collectedEvents,
   };
