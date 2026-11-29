@@ -91,6 +91,9 @@ export class PlainRenderer implements Renderer {
   render(frame: Frame): void {
     if (!this.isStarted) return;
 
+    if (frame.committed.length < this.committedRenderedCount) {
+      this.committedRenderedCount = 0;
+    }
     const newCommitted = frame.committed.slice(this.committedRenderedCount);
     for (const line of newCommitted) {
       this.stdout.write(`${this.resolver.formatLine(line)}\n`);

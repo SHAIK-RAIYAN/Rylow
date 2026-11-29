@@ -1743,7 +1743,7 @@ export async function executeSlashCommand(
 
       state.session = newSession;
       state.sessionId = newSession.getState().meta.id;
-      state.committedLines = [];
+      state.committedLines.push([{ text: "── new session ──", style: "text.muted" }]);
       state.activeToolCards.clear();
       state.currentAssistantStreaming = "";
       state.costUsd = 0;
