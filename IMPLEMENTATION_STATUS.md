@@ -1,8 +1,8 @@
 # Implementation Status — Rylow
 
-**Current Phase:** Phase 04 — Agent Loop Correctness & Session Integrity (Completed)  
-**Last Verified Test Run:** 2026-11-29 (`npm run check:deps && npm run lint && npm run typecheck && npm test && npm run build` — 1171/1171 passed across 159 test files, 1 skipped, 0 lint errors, 0 type errors)  
-**Next Phase:** Phase 05 — Context Engine & Compaction (`fix-plan/PHASE_05_CONTEXT_ENGINE_AND_COMPACTION.md`)  
+**Current Phase:** Phase 05 — TUI Renderer & Input Decoding (Completed)  
+**Last Verified Test Run:** 2026-11-29 (`npm run check:deps && npm run lint && npm run typecheck && npm test && npm run build` — 1203/1204 passed across 169 test files, 1 skipped, 0 lint errors, 0 type errors)  
+**Next Phase:** Phase 06 — Providers and Codecs (`fix-plan/PHASE_06_PROVIDERS_AND_CODECS.md`)  
 
 ---
 
