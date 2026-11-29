@@ -1274,6 +1274,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
       }
 
       // P6: Execute tools with scheduling
+      const guardNotices: string[] = [];
       await executor.executeAll(
         scheduledCalls,
         session,
@@ -1317,16 +1318,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
             result.ok,
           );
           if (guardCheck.systemNotice) {
-            const noticeEvt: RylowEvent = {
-              v: 1,
-              id: generateEventId(),
-              ts: new Date().toISOString(),
-              session: sessionId,
-              agent: "main",
-              type: "user.message",
-              data: { text: guardCheck.systemNotice },
-            };
-            await emit(noticeEvt);
+            guardNotices.push(guardCheck.systemNotice);
           }
           if (guardCheck.blocked) {
             isBlockedByGuard = true;
@@ -1383,6 +1375,19 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
           }
         },
       );
+
+      if (guardNotices.length > 0) {
+        const noticeEvt: RylowEvent = {
+          v: 1,
+          id: generateEventId(),
+          ts: new Date().toISOString(),
+          session: sessionId,
+          agent: "main",
+          type: "user.message",
+          data: { text: guardNotices.join("\n\n") },
+        };
+        await emit(noticeEvt);
+      }
 
       if (input.signal?.aborted) {
         await resolvePendingAsCancelled("Tool execution cancelled");

@@ -278,6 +278,94 @@ describe("AgentRunner (M1-T05 Agent loop v1)", () => {
     await session.close();
   });
 
+  it("P04-T08: batches doom-loop notices as a single user message after all turn tool results", async () => {
+    registry.register({
+      contract: defineToolContract({
+        name: "parallel_read",
+        description: "Concurrent read",
+        inputSchema: z.object({ id: z.number() }),
+        outputSchema: z.object({ done: z.boolean() }),
+        risk: "R0",
+        concurrencySafe: true,
+      }),
+      execute: async () => ({ ok: true, data: { done: true } }),
+    });
+
+    const session = await SessionStore.create({
+      baseDir: tempDir,
+      projectRoot: tempDir,
+    });
+
+    // Turn 1: 1st identical call
+    // Turn 2: 2nd identical call
+    // Turn 3: 3 parallel calls, the first is 3rd identical -> triggers doom loop systemNotice!
+    const mockClient = new ScriptedMockModelClient([
+      {
+        toolCalls: [{ id: "c1", name: "parallel_read", args: { id: 1 } }],
+      },
+      {
+        toolCalls: [{ id: "c2", name: "parallel_read", args: { id: 1 } }],
+      },
+      {
+        toolCalls: [
+          { id: "c3_1", name: "parallel_read", args: { id: 1 } },
+          { id: "c3_2", name: "parallel_read", args: { id: 2 } },
+          { id: "c3_3", name: "parallel_read", args: { id: 3 } },
+        ],
+      },
+      {
+        text: "Summary after notice",
+      },
+    ]);
+
+    const outcome = await runAgent(
+      {
+        prompt: "Run parallel calls",
+        projectRoot: tempDir,
+        session,
+      },
+      {
+        modelClient: mockClient,
+        toolRegistry: registry,
+      },
+    );
+
+    expect(outcome.status).toBe("done");
+
+    // In session.getState().messages:
+    // In turn 3:
+    // We expect:
+    // assistant (tool calls c3_1, c3_2, c3_3)
+    // tool (c3_1)
+    // tool (c3_2)
+    // tool (c3_3)
+    // user (Repeated identical action or failure pattern detected...)
+    const messages = session.getState().messages;
+    const turn3AssistantIdx = messages.findIndex(
+      (m) =>
+        m.role === "assistant" &&
+        m.content.some((c) => c.type === "tool_call" && (c as { id: string }).id === "c3_1"),
+    );
+    expect(turn3AssistantIdx).toBeGreaterThanOrEqual(0);
+
+    const mTurn3Assistant = messages[turn3AssistantIdx];
+    const mTool1 = messages[turn3AssistantIdx + 1];
+    const mTool2 = messages[turn3AssistantIdx + 2];
+    const mTool3 = messages[turn3AssistantIdx + 3];
+    const mUserNotice = messages[turn3AssistantIdx + 4];
+
+    expect(mTurn3Assistant?.role).toBe("assistant");
+    expect(mTool1?.role).toBe("tool");
+    expect(mTool2?.role).toBe("tool");
+    expect(mTool3?.role).toBe("tool");
+    expect(mUserNotice?.role).toBe("user");
+    expect((mUserNotice?.content[0] as { text?: string })?.text).toContain(
+      "Repeated identical action or failure pattern detected",
+    );
+
+    await session.close();
+  });
+
   it("Cancellation: respects turn AbortSignal and aborts cleanly with exitCode 130", async () => {
     const controller = new AbortController();
 
