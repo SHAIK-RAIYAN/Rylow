@@ -37,28 +37,59 @@ export async function writeSnapshot(
   lastEventId: string,
   eventCount: number,
 ): Promise<SessionSnapshot> {
-  const snapshotsDir = path.join(sessionDir, "snapshots");
-  await fs.mkdir(snapshotsDir, { recursive: true });
-
-  const checksum = computeSnapshotChecksum(state, lastEventId, eventCount);
+  // 1. Freeze state, lastEventId, and serialize snapshot synchronously before any await
+  const clonedState: SessionState = structuredClone(state);
+  const frozenLastEventId = lastEventId;
+  const frozenEventCount = eventCount;
+  const checksum = computeSnapshotChecksum(clonedState, frozenLastEventId, frozenEventCount);
   const snapshot: SessionSnapshot = {
     version: 1,
-    sessionId: state.meta.id,
-    projectId: state.meta.projectId,
-    lastEventId,
-    eventCount,
+    sessionId: clonedState.meta.id,
+    projectId: clonedState.meta.projectId,
+    lastEventId: frozenLastEventId,
+    eventCount: frozenEventCount,
     checksum,
-    state: JSON.parse(JSON.stringify(state)),
+    state: clonedState,
     createdAt: new Date().toISOString(),
   };
 
-  const payload = JSON.stringify(snapshot, null, 2);
+  // Write compact JSON (no pretty-printing per P04-T11)
+  const payload = JSON.stringify(snapshot);
 
-  // 1. Write point-in-time snapshot file
-  const historyPath = path.join(snapshotsDir, `snapshot-${eventCount}.json`);
+  const snapshotsDir = path.join(sessionDir, "snapshots");
+  await fs.mkdir(snapshotsDir, { recursive: true });
+
+  // 2. Write point-in-time snapshot file
+  const historyPath = path.join(snapshotsDir, `snapshot-${frozenEventCount}.json`);
   await fs.writeFile(historyPath, payload, "utf8");
 
-  // 2. Write latest snapshot.json atomically via .tmp file
+  // 3. Keep only the latest 2 snapshot files in history
+  try {
+    const entries = await fs.readdir(snapshotsDir);
+    const snapshotFiles = entries
+      .filter((name) => name.startsWith("snapshot-") && name.endsWith(".json"))
+      .map((name) => {
+        const match = name.match(/^snapshot-(\d+)\.json$/);
+        const count = match?.[1] ? parseInt(match[1], 10) : 0;
+        return { name, count };
+      })
+      .sort((a, b) => a.count - b.count);
+
+    if (snapshotFiles.length > 2) {
+      const toDelete = snapshotFiles.slice(0, snapshotFiles.length - 2);
+      for (const file of toDelete) {
+        try {
+          await fs.unlink(path.join(snapshotsDir, file.name));
+        } catch {
+          // ignore unlink error
+        }
+      }
+    }
+  } catch {
+    // ignore readdir error
+  }
+
+  // 4. Write latest snapshot.json atomically via .tmp file
   const latestPath = path.join(sessionDir, "snapshot.json");
   const tmpPath = path.join(sessionDir, `snapshot.json.tmp.${Date.now()}`);
 
