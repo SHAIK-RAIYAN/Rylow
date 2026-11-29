@@ -38,7 +38,7 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
     content: [
       "╭─ [Basic Usage & Interaction] ───────────────────────────────────────────╮",
       "│ • Single-line prompt: Type your instruction and press Enter.             │",
-      "│ • Multiline input:    Press Shift+Enter to insert newlines.              │",
+      "│ • New line:           Shift+Enter · Alt+Enter · Ctrl+J · or end with \\   │",
       "│ • Slash commands:     Type '/' followed by a command name.               │",
       "│ • Autocomplete:       Use Tab to complete command names.                 │",
       "│ • Check costs:        Run /cost to view token consumption and budget.    │",
@@ -55,7 +55,7 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
     content: [
       "╭─ [Keyboard Shortcuts] ──────────────────────────────────────────────────╮",
       "│ Enter                 Submit prompt / Confirm menu item / Execute action │",
-      "│ Shift+Enter           Insert newline in composer (multiline input)       │",
+      "│ Shift+Enter           New line (Shift/Alt+Enter · Ctrl+J · or end with \\) │",
       "│ Tab                   Accept autocomplete suggestion                     │",
       "│ Escape                Dismiss suggestion popup / Close active selector   │",
       "│ Up / Down Arrows      Navigate suggestion items, selectors, or history   │",
@@ -284,7 +284,7 @@ export function getHelpSummary(): string {
     "",
     "Keybindings:",
     "  Enter                Submit message / Execute tool / Confirm selection",
-    "  Shift+Enter          Insert newline in composer",
+    "  Shift+Enter          New line: Shift+Enter · Alt+Enter · Ctrl+J · or end the line with \\ and press Enter",
     "  Tab                  Accept slash command autocomplete suggestion",
     "  Escape               Dismiss autocomplete popup or close interactive selector",
     "  Up / Down            Navigate suggestions, selector options, or input history",

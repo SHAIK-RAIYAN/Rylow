@@ -80,9 +80,8 @@ export class PiTuiRenderer implements Renderer {
     if (this.caps.bracketedPaste) {
       setupSeq += "\x1b[?2004h"; // Enable bracketed paste
     }
-    if (this.caps.kittyKeyboard) {
-      setupSeq += "\x1b[>1u"; // Push Kitty keyboard protocol
-    }
+    // Always write Kitty keyboard protocol push and modifyOtherKeys on TTY
+    setupSeq += "\x1b[>1u\x1b[>4;2m";
     this.write(setupSeq);
 
     // Wire stdin if available with raw mode
@@ -419,10 +418,7 @@ export class PiTuiRenderer implements Renderer {
     }
 
     // Terminal mode restoration
-    let restoreSeq = "";
-    if (this.caps.kittyKeyboard) {
-      restoreSeq += "\x1b[<u"; // Pop Kitty keyboard protocol
-    }
+    let restoreSeq = "\x1b[<u\x1b[>4;0m";
     if (this.caps.bracketedPaste) {
       restoreSeq += "\x1b[?2004l"; // Disable bracketed paste
     }

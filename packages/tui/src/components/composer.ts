@@ -454,13 +454,21 @@ export const composerComponent: Component<ComposerState> = {
     if (ev.type !== "key" || ev.kind === "release") return null;
 
     if (ev.key === "enter") {
-      if (ev.shift) {
-        // Shift+Enter: newline
+      if (ev.shift || ev.alt) {
+        // Shift+Enter or Alt+Enter: newline
         state.buffer = `${state.buffer.slice(0, state.cursor)}\n${state.buffer.slice(state.cursor)}`;
         state.cursor++;
         state.historyIndex = -1;
         return null;
       }
+
+      // On plain enter, if the character before the cursor is '\', replace it with '\n' and don't submit
+      if (state.cursor > 0 && state.buffer[state.cursor - 1] === "\\") {
+        state.buffer = `${state.buffer.slice(0, state.cursor - 1)}\n${state.buffer.slice(state.cursor)}`;
+        state.historyIndex = -1;
+        return null;
+      }
+
       const submitted = state.buffer;
       if (submitted.trim()) {
         state.history.push(submitted);
