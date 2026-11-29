@@ -100,12 +100,41 @@ export function getFilteredSuggestions(
     return [];
   }
   const query = trimmed.toLowerCase();
-  return items.filter(
-    (item) =>
-      item.command.toLowerCase().startsWith(query) ||
-      item.command.toLowerCase().includes(query.replace(/^\//, "")) ||
-      item.description.toLowerCase().includes(query.replace(/^\//, "")),
-  );
+  const queryNoSlash = query.startsWith("/") ? query.slice(1) : query;
+
+  interface ScoredItem {
+    item: AutocompleteItem;
+    rank: number; // 0: exact match, 1: prefix match, 2: substring match, 3: description match
+    index: number;
+  }
+
+  const scored: ScoredItem[] = [];
+
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (!item) continue;
+    const cmd = item.command.toLowerCase();
+    const desc = item.description.toLowerCase();
+
+    if (cmd === query) {
+      scored.push({ item, rank: 0, index: i });
+    } else if (cmd.startsWith(query)) {
+      scored.push({ item, rank: 1, index: i });
+    } else if (queryNoSlash.length > 0 && cmd.includes(queryNoSlash)) {
+      scored.push({ item, rank: 2, index: i });
+    } else if (queryNoSlash.length > 0 && desc.includes(queryNoSlash)) {
+      scored.push({ item, rank: 3, index: i });
+    }
+  }
+
+  scored.sort((a, b) => {
+    if (a.rank !== b.rank) {
+      return a.rank - b.rank;
+    }
+    return a.index - b.index;
+  });
+
+  return scored.map((s) => s.item);
 }
 
 export const autocompleteComponent: Component<AutocompleteState> = {

@@ -24,6 +24,7 @@ import {
   createInputModalState,
   createRenderer,
   createSelectorState,
+  DEFAULT_SLASH_COMMANDS,
   detectCaps,
   getFilteredSuggestions,
   type InputEvent,
@@ -369,6 +370,28 @@ export class InteractiveApp {
         return;
       }
       if (ev.type === "key" && (ev.key === "tab" || ev.key === "enter")) {
+        if (ev.key === "enter") {
+          const trimmedBuf = this.state.composer.buffer.trim();
+          const cmdPart = trimmedBuf.split(/\s+/)[0] ?? "";
+          const isKnown =
+            this.state.autocomplete.items.some(
+              (item) => item.command.toLowerCase() === cmdPart.toLowerCase(),
+            ) ||
+            DEFAULT_SLASH_COMMANDS.some(
+              (item) => item.command.toLowerCase() === cmdPart.toLowerCase(),
+            );
+
+          if (isKnown) {
+            // If trimmed buffer exactly equals a known command (or a command plus arguments),
+            // submit the buffer as typed and ignore the highlighted suggestion.
+            this.state.autocomplete = null;
+            this.state.composer.buffer = "";
+            this.state.composer.cursor = 0;
+            void this.handleSubmission(trimmedBuf).catch((err) => this.showError(err));
+            return;
+          }
+        }
+
         const chosen = autocompleteComponent.handleInput?.(ev, this.state.autocomplete) as
           | AutocompleteItem
           | "dismiss"
@@ -740,7 +763,7 @@ export class InteractiveApp {
 
       if (outcome?.status === "cancelled") {
         this.state.committedLines.push([
-          { text: "⊘ Turn cancelled by user", style: "tool.cancelled" },
+          { text: "⊘ Interrupted by user (turn cancelled)", style: "tool.cancelled" },
         ]);
       } else if (outcome?.status === "blocked_checks") {
         const errorLines = formatActionableError(
@@ -756,7 +779,7 @@ export class InteractiveApp {
     } catch (err) {
       if (this.activeAbortController?.signal.aborted) {
         this.state.committedLines.push([
-          { text: "⊘ Turn cancelled by user", style: "tool.cancelled" },
+          { text: "⊘ Interrupted by user (turn cancelled)", style: "tool.cancelled" },
         ]);
       } else {
         const errorLines = formatActionableError(err, {
