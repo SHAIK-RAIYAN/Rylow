@@ -2,7 +2,7 @@ import process from "node:process";
 import type { TerminalCaps } from "../caps/types.js";
 import { lineWidth, prepareLiveLines } from "../components/utils.js";
 import { ThemeResolver } from "../theme/resolver.js";
-import { decodeInput } from "./input.js";
+import { InputDecoder } from "./input.js";
 import type { Frame, InputEvent, Renderer, RendererCaps, RendererOptions } from "./interface.js";
 
 /**
@@ -15,6 +15,7 @@ export class PiTuiRenderer implements Renderer {
   private stdout: NodeJS.WritableStream;
   private stdin?: NodeJS.ReadableStream | undefined;
   private inputHandler?: ((chunk: Buffer | string) => void) | undefined;
+  private decoder?: InputDecoder | undefined;
   private resolver: ThemeResolver;
   private lastLiveLines: string[] = [];
   private lastLiveWidths: number[] = [];
@@ -114,8 +115,16 @@ export class PiTuiRenderer implements Renderer {
         }
       }
 
+      this.decoder = new InputDecoder({
+        onEvents: (events) => {
+          for (const ev of events) {
+            this.dispatchInput(ev);
+          }
+        },
+      });
       this.inputHandler = (chunk: Buffer | string) => {
-        const events = decodeInput(chunk);
+        if (!this.decoder) return;
+        const events = this.decoder.feed(chunk);
         for (const ev of events) {
           this.dispatchInput(ev);
         }
@@ -205,14 +214,8 @@ export class PiTuiRenderer implements Renderer {
       this.lastCursorRow = -1;
     }
 
-    const cols =
-      (this.stdout as unknown as { columns?: number })?.columns ??
-      this.size.cols ??
-      80;
-    const rows =
-      (this.stdout as unknown as { rows?: number })?.rows ??
-      this.size.rows ??
-      24;
+    const cols = (this.stdout as unknown as { columns?: number })?.columns ?? this.size.cols ?? 80;
+    const rows = (this.stdout as unknown as { rows?: number })?.rows ?? this.size.rows ?? 24;
 
     // Force repaint after terminal resize
     if (this.forceRepaint > 0) {
@@ -373,6 +376,10 @@ export class PiTuiRenderer implements Renderer {
       if (this.inputHandler) {
         this.stdin.off("data", this.inputHandler);
         this.inputHandler = undefined;
+      }
+      if (this.decoder) {
+        this.decoder.dispose();
+        this.decoder = undefined;
       }
       if (
         typeof (this.stdin as unknown as { setRawMode?: (mode: boolean) => void }).setRawMode ===

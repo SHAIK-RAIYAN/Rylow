@@ -1,7 +1,8 @@
 import { EventEmitter } from "node:events";
 import headless from "@xterm/headless";
 
-const Terminal = (headless as unknown as { Terminal?: typeof headless.Terminal }).Terminal ?? headless;
+const Terminal =
+  (headless as unknown as { Terminal?: typeof headless.Terminal }).Terminal ?? headless;
 
 export function createVirtualTerm(cols = 80, rows = 24) {
   const term = new Terminal({ cols, rows, allowProposedApi: true, scrollback: 1000 });
@@ -18,7 +19,7 @@ export function createVirtualTerm(cols = 80, rows = 24) {
   const flush = () => new Promise<void>((r) => term.write("", r));
   const screen = () => {
     const b = term.buffer.active;
-    return Array.from({ length: b.length }, (_, i) => b.getLine(i)!.translateToString(true));
+    return Array.from({ length: b.length }, (_, i) => b.getLine(i)?.translateToString(true) ?? "");
   };
   return {
     term,

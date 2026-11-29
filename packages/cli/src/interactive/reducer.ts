@@ -292,7 +292,7 @@ export function buildFrame(state: InteractiveState, renderCtx: RenderCtx): Frame
       chromeHeight += 4; // composer
     }
     for (const card of state.activeToolCards.values()) {
-      chromeHeight += toToolCardProps(card).status === "running" ? 4 : 2;
+      chromeHeight += card.status === "running" ? 4 : 2;
     }
 
     const maxPreviewLines = Math.max(3, termRows - chromeHeight - 1);

@@ -5,7 +5,7 @@ import { createVirtualTerm } from "./helpers/virtual-term.js";
 
 describe("P05-T04: Resize without ghosts", () => {
   it("draws a 100-column frame, then resizes to 60x24, then renders cleanly", async () => {
-    const { term, out, flush, screen, resize } = createVirtualTerm(100, 24);
+    const { out, flush, screen, resize } = createVirtualTerm(100, 24);
     const renderer = new PiTuiRenderer(
       {
         unicode: "full",
@@ -23,9 +23,9 @@ describe("P05-T04: Resize without ghosts", () => {
     renderer.render({
       committed: [],
       live: [
-        [{ text: "┌" + "─".repeat(90) + "┐" }],
-        [{ text: "│" + " ".repeat(90) + "│" }],
-        [{ text: "└" + "─".repeat(90) + "┘" }],
+        [{ text: `┌${"─".repeat(90)}┐` }],
+        [{ text: `│${" ".repeat(90)}│` }],
+        [{ text: `└${"─".repeat(90)}┘` }],
       ],
       cursor: { row: 1, col: 2 },
     });
@@ -40,9 +40,9 @@ describe("P05-T04: Resize without ghosts", () => {
     renderer.render({
       committed: [],
       live: [
-        [{ text: "┌" + "─".repeat(50) + "┐" }],
-        [{ text: "│" + " ".repeat(50) + "│" }],
-        [{ text: "└" + "─".repeat(50) + "┘" }],
+        [{ text: `┌${"─".repeat(50)}┐` }],
+        [{ text: `│${" ".repeat(50)}│` }],
+        [{ text: `└${"─".repeat(50)}┘` }],
       ],
       cursor: { row: 1, col: 2 },
     });
@@ -51,8 +51,8 @@ describe("P05-T04: Resize without ghosts", () => {
     const lines = screen().filter((l) => l.trim().length > 0);
     // Exactly 3 lines (one box), no leftover ghost lines from 100 cols
     expect(lines.length).toBe(3);
-    expect(lines[0]!.trim()).toBe("┌" + "─".repeat(50) + "┐");
-    expect(lines[2]!.trim()).toBe("└" + "─".repeat(50) + "┘");
+    expect(lines[0]?.trim()).toBe(`┌${"─".repeat(50)}┐`);
+    expect(lines[2]?.trim()).toBe(`└${"─".repeat(50)}┘`);
 
     renderer.stop();
   });

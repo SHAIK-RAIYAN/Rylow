@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { buildFrame, reduceEvent } from "../src/interactive/reducer.js";
 import { createComposerState, PiTuiRenderer, type RenderCtx } from "@rylow/tui";
+import { describe, expect, it } from "vitest";
 import { createVirtualTerm } from "../../tui/test/helpers/virtual-term.js";
+import { buildFrame, reduceEvent } from "../src/interactive/reducer.js";
 import type { InteractiveState } from "../src/interactive/types.js";
 
 describe("P05-T03: Progressive commit during streaming", () => {
@@ -30,7 +30,7 @@ describe("P05-T03: Progressive commit during streaming", () => {
     const state: InteractiveState = {
       workspaceRoot: ".",
       sessionId: "test-sess",
-      session: { sessionId: "test-sess" } as any,
+      session: { sessionId: "test-sess" } as unknown as InteractiveState["session"],
       model: "mock-model",
       mode: "auto",
       isRunning: true,
@@ -95,9 +95,7 @@ describe("P05-T03: Progressive commit during streaming", () => {
     await flush();
 
     // Verify all 200 lines were committed and each appears exactly once
-    const committedText = state.committedLines
-      .map((l) => l.map((s) => s.text).join(""))
-      .join("\n");
+    const committedText = state.committedLines.map((l) => l.map((s) => s.text).join("")).join("\n");
     for (let i = 1; i <= 200; i++) {
       const matches = committedText.match(new RegExp(`\\bLine ${i}\\b`, "g"));
       expect(matches?.length).toBe(1);

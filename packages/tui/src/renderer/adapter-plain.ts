@@ -1,7 +1,7 @@
 import process from "node:process";
 import type { TerminalCaps } from "../caps/types.js";
 import { ThemeResolver } from "../theme/resolver.js";
-import { decodeInput } from "./input.js";
+import { InputDecoder } from "./input.js";
 import type {
   Frame,
   InputEvent,
@@ -23,6 +23,7 @@ export class PlainRenderer implements Renderer {
   private stdout: NodeJS.WritableStream;
   private stdin?: NodeJS.ReadableStream | undefined;
   private inputHandler?: ((chunk: Buffer | string) => void) | undefined;
+  private decoder?: InputDecoder | undefined;
   private resolver: ThemeResolver;
   private committedRenderedCount = 0;
   private lastLiveLines: Line[] = [];
@@ -78,8 +79,16 @@ export class PlainRenderer implements Renderer {
     this.lastLiveLines = [];
 
     if (this.stdin) {
+      this.decoder = new InputDecoder({
+        onEvents: (events) => {
+          for (const ev of events) {
+            this.dispatchInput(ev);
+          }
+        },
+      });
       this.inputHandler = (chunk: Buffer | string) => {
-        const events = decodeInput(chunk);
+        if (!this.decoder) return;
+        const events = this.decoder.feed(chunk);
         for (const ev of events) {
           this.dispatchInput(ev);
         }
@@ -133,6 +142,10 @@ export class PlainRenderer implements Renderer {
     if (this.stdin && this.inputHandler) {
       this.stdin.off("data", this.inputHandler);
       this.inputHandler = undefined;
+    }
+    if (this.decoder) {
+      this.decoder.dispose();
+      this.decoder = undefined;
     }
 
     // Flush final live lines if any

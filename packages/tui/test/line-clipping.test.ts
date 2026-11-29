@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { truncateLine, sanitizeSpanText, prepareLiveLines } from "../src/components/utils.js";
+import { sanitizeSpanText, truncateLine } from "../src/components/utils.js";
 import { PiTuiRenderer } from "../src/renderer/adapter-pitui.js";
 import { createVirtualTerm } from "./helpers/virtual-term.js";
 
@@ -47,7 +47,7 @@ describe("P05-T02: Live line clipping & sanitization", () => {
     let lines = screen().filter((l) => l.trim().length > 0);
     // Should take exactly 1 physical row on screen, not wrap across 5 rows
     expect(lines.length).toBe(1);
-    expect(lines[0]!.length).toBeLessThanOrEqual(40);
+    expect(lines[0]?.length).toBeLessThanOrEqual(40);
     expect(lines[0]).toContain("…");
 
     // Then render a 1-line frame

@@ -37,11 +37,7 @@ describe("P05-T01: Live region shrink path", () => {
 
       renderer.render({
         committed: [[{ text: "HEADER" }]],
-        live: [
-          [{ text: "Short line 0" }],
-          [{ text: "Short line 1" }],
-          [{ text: "Short line 2" }],
-        ],
+        live: [[{ text: "Short line 0" }], [{ text: "Short line 1" }], [{ text: "Short line 2" }]],
         cursor: { row: 1, col: 5 },
       });
       await flush();
