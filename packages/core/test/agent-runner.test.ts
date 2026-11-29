@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { runAgent } from "../src/loop/agent-runner.js";
 import { DoomLoopGuard } from "../src/loop/guards.js";
+import type { PolicyRule } from "../src/policy/types.js";
 import { SessionStore } from "../src/session/store.js";
 import { scheduleCalls } from "../src/tools/executor.js";
 import { ToolRegistry } from "../src/tools/registry.js";
@@ -493,6 +494,267 @@ describe("AgentRunner (M1-T05 Agent loop v1)", () => {
     const integrity = validateToolPairIntegrity(session.getState().messages);
     expect(integrity.valid).toBe(true);
     expect(integrity.errors).toEqual([]);
+
+    await session.close();
+  });
+
+  it("P04-T04: fails closed with NEEDS_APPROVAL when policy requires ask and no approval handler is present", async () => {
+    let executed = false;
+    registry.register({
+      contract: defineToolContract({
+        name: "test_mutate",
+        description: "Mutate",
+        inputSchema: z.object({ target: z.string() }),
+        outputSchema: z.object({ done: z.boolean() }),
+        risk: "R1",
+        concurrencySafe: false,
+      }),
+      execute: async () => {
+        executed = true;
+        return { ok: true, data: { done: true } };
+      },
+    });
+
+    const mockClient = new ScriptedMockModelClient([
+      {
+        toolCalls: [{ id: "call_m1", name: "test_mutate", args: { target: "a" } }],
+      },
+      {
+        text: "I see approval was missing.",
+      },
+    ]);
+
+    const session = await SessionStore.create({
+      baseDir: tempDir,
+      projectRoot: tempDir,
+      model: "mock-model",
+      mode: "ask",
+    });
+
+    const outcome = await runAgent(
+      {
+        prompt: "Run mutation without handler",
+        projectRoot: tempDir,
+        session,
+        mode: "ask",
+        // onApprovalRequest is intentionally undefined
+      },
+      {
+        modelClient: mockClient,
+        toolRegistry: registry,
+      },
+    );
+
+    expect(executed).toBe(false);
+    expect(outcome.status).toBe("done");
+
+    const failedEvt = outcome.events.find((e) => e.type === "tool.failed");
+    expect(failedEvt).toBeDefined();
+    if (failedEvt?.type === "tool.failed") {
+      expect(failedEvt.data.code).toBe("NEEDS_APPROVAL");
+      expect(failedEvt.data.error).toContain("NEEDS_APPROVAL: no approval handler");
+    }
+
+    const integrity = validateToolPairIntegrity(session.getState().messages);
+    expect(integrity.valid).toBe(true);
+
+    await session.close();
+  });
+
+  it("P04-T04: treats 'edit' approval decision as deny and does not execute tool", async () => {
+    let executed = false;
+    registry.register({
+      contract: defineToolContract({
+        name: "test_edit_tool",
+        description: "Edit tool",
+        inputSchema: z.object({ cmd: z.string() }),
+        outputSchema: z.object({ done: z.boolean() }),
+        risk: "R1",
+        concurrencySafe: false,
+      }),
+      execute: async () => {
+        executed = true;
+        return { ok: true, data: { done: true } };
+      },
+    });
+
+    const mockClient = new ScriptedMockModelClient([
+      {
+        toolCalls: [{ id: "call_e1", name: "test_edit_tool", args: { cmd: "rm something" } }],
+      },
+      {
+        text: "User wanted to edit the action.",
+      },
+    ]);
+
+    const session = await SessionStore.create({
+      baseDir: tempDir,
+      projectRoot: tempDir,
+      model: "mock-model",
+      mode: "ask",
+    });
+
+    const outcome = await runAgent(
+      {
+        prompt: "Run action",
+        projectRoot: tempDir,
+        session,
+        mode: "ask",
+        onApprovalRequest: async () => {
+          return { decision: "edit" };
+        },
+      },
+      {
+        modelClient: mockClient,
+        toolRegistry: registry,
+      },
+    );
+
+    expect(executed).toBe(false);
+    expect(outcome.status).toBe("done");
+
+    const failedEvt = outcome.events.find((e) => e.type === "tool.failed");
+    expect(failedEvt).toBeDefined();
+    if (failedEvt?.type === "tool.failed") {
+      expect(failedEvt.data.error).toContain("User chose to edit this action instead");
+    }
+
+    const integrity = validateToolPairIntegrity(session.getState().messages);
+    expect(integrity.valid).toBe(true);
+
+    await session.close();
+  });
+
+  it("P04-T04: honors dynamic session rules from getRules so second identical call does not prompt", async () => {
+    let executedCount = 0;
+    registry.register({
+      contract: defineToolContract({
+        name: "shell",
+        description: "Shell tool",
+        inputSchema: z.object({ command: z.string() }),
+        outputSchema: z.object({ stdout: z.string() }),
+        risk: "R2",
+        concurrencySafe: false,
+      }),
+      execute: async (input) => {
+        executedCount += 1;
+        return { ok: true, data: { stdout: `ok: ${input.command}` } };
+      },
+    });
+
+    const mockClient = new ScriptedMockModelClient([
+      {
+        toolCalls: [{ id: "call_s1", name: "shell", args: { command: "npm test" } }],
+      },
+      {
+        toolCalls: [{ id: "call_s2", name: "shell", args: { command: "npm test" } }],
+      },
+      {
+        text: "Finished both shell executions.",
+      },
+    ]);
+
+    const session = await SessionStore.create({
+      baseDir: tempDir,
+      projectRoot: tempDir,
+      model: "mock-model",
+      mode: "ask",
+    });
+
+    let promptCount = 0;
+    const dynamicSessionRules: PolicyRule[] = [];
+
+    const outcome = await runAgent(
+      {
+        prompt: "Run npm test twice",
+        projectRoot: tempDir,
+        session,
+        mode: "ask",
+        getRules: () => dynamicSessionRules,
+        onApprovalRequest: async (p) => {
+          promptCount += 1;
+          // Store session rule
+          dynamicSessionRules.push({
+            effect: "allow",
+            tool: p.name,
+            pattern: p.args.command as string,
+            scope: "session",
+          });
+          return { decision: "approve_session" };
+        },
+      },
+      {
+        modelClient: mockClient,
+        toolRegistry: registry,
+      },
+    );
+
+    expect(outcome.status).toBe("done");
+    expect(executedCount).toBe(2);
+    // Crucial: promptCount must be 1, because the second call matched the dynamic session rule!
+    expect(promptCount).toBe(1);
+
+    await session.close();
+  });
+
+  it("P04-T04: untrusted workspace with mode auto forces ask and requires approval for R1 tool", async () => {
+    let executed = false;
+    let approvalPrompted = false;
+
+    registry.register({
+      contract: defineToolContract({
+        name: "test_untrusted_write",
+        description: "Write tool",
+        inputSchema: z.object({ file: z.string() }),
+        outputSchema: z.object({ ok: z.boolean() }),
+        risk: "R1",
+        concurrencySafe: false,
+      }),
+      execute: async () => {
+        executed = true;
+        return { ok: true, data: { ok: true } };
+      },
+    });
+
+    const mockClient = new ScriptedMockModelClient([
+      {
+        toolCalls: [{ id: "call_u1", name: "test_untrusted_write", args: { file: "test.txt" } }],
+      },
+      {
+        text: "Untrusted write complete.",
+      },
+    ]);
+
+    const session = await SessionStore.create({
+      baseDir: tempDir,
+      projectRoot: tempDir,
+      model: "mock-model",
+      mode: "auto",
+    });
+
+    const outcome = await runAgent(
+      {
+        prompt: "Write in untrusted workspace",
+        projectRoot: tempDir,
+        session,
+        mode: "auto",
+        isTrusted: false,
+        onApprovalRequest: async (p) => {
+          approvalPrompted = true;
+          expect(p.name).toBe("test_untrusted_write");
+          return { decision: "approve_once" };
+        },
+      },
+      {
+        modelClient: mockClient,
+        toolRegistry: registry,
+      },
+    );
+
+    expect(outcome.status).toBe("done");
+    // In normal auto mode, R1 would NOT prompt. Because isTrusted=false, it prompted like ask!
+    expect(approvalPrompted).toBe(true);
+    expect(executed).toBe(true);
 
     await session.close();
   });

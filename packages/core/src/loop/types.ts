@@ -48,6 +48,9 @@ export interface RunInput {
   signal?: AbortSignal | undefined;
   sandbox?: SandboxContext | undefined;
   rules?: PolicyRule[] | undefined;
+  getRules?: (() => PolicyRule[]) | undefined;
+  getMode?: (() => ApprovalMode) | undefined;
+  isTrusted?: boolean | undefined;
   checks?:
     | {
         verifyOnFinish?: boolean | undefined;

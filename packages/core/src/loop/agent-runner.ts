@@ -9,6 +9,7 @@ import {
   validateEffortLevel,
 } from "@rylow/ai";
 import {
+  type ApprovalMode,
   type ContentBlock,
   ErrorCode,
   generateEventId,
@@ -819,7 +820,21 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
 
         // Policy evaluation
         const policyEngine = deps.policyEngine ?? new PolicyEngine();
-        const effectiveMode = input.mode ?? session.getState().mode ?? "ask";
+        const rawMode = input.getMode?.() ?? input.mode ?? session.getState().mode ?? "ask";
+        const isTrusted = input.isTrusted ?? true;
+        const effectiveMode: ApprovalMode = !isTrusted
+          ? rawMode === "plan"
+            ? "plan"
+            : "ask"
+          : rawMode;
+
+        const allRules = [...(input.rules ?? []), ...(input.getRules?.() ?? [])];
+        const activeRules = isTrusted
+          ? allRules
+          : allRules.filter(
+              (r) => r.effect !== "allow" || (r.scope !== "project" && r.scope !== "local"),
+            );
+
         const policyDecision = policyEngine.evaluate({
           tool: call.name,
           args: call.args,
@@ -830,7 +845,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
             trusted: true,
           },
           sandbox: input.sandbox,
-          rules: input.rules,
+          rules: activeRules,
         });
 
         if (policyDecision.effect === "deny") {
@@ -861,6 +876,26 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
           if (consecutiveDenials >= 3) {
             shouldStopPolicyDenied = true;
           }
+          continue;
+        }
+
+        if (policyDecision.effect === "ask" && !input.onApprovalRequest) {
+          const deniedEvt: RylowEvent = {
+            v: 1,
+            id: generateEventId(),
+            ts: new Date().toISOString(),
+            session: sessionId,
+            agent: "main",
+            type: "tool.failed",
+            data: {
+              callId: call.id,
+              name: call.name,
+              error: "NEEDS_APPROVAL: no approval handler; run in a mode that allows this action",
+              code: "NEEDS_APPROVAL",
+            },
+          };
+          resolvedCallIds.add(call.id);
+          await emit(deniedEvt);
           continue;
         }
 
@@ -925,7 +960,11 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
             };
           }
 
-          if (decision.decision === "deny") {
+          if (decision.decision === "deny" || decision.decision === "edit") {
+            const errorMsg =
+              decision.decision === "edit"
+                ? "User chose to edit this action instead. Ask the user what they want changed."
+                : `POLICY_DENIED: ${decision.reason ?? "Denied by user"}`;
             const deniedEvt: RylowEvent = {
               v: 1,
               id: generateEventId(),
@@ -936,7 +975,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
               data: {
                 callId: call.id,
                 name: call.name,
-                error: `POLICY_DENIED: ${decision.reason ?? "Denied by user"}`,
+                error: errorMsg,
                 code: "POLICY_DENIED",
               },
             };

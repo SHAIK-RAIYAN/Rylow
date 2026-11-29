@@ -224,6 +224,7 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
         systemPrompt,
         mode,
         maxTurns: options.maxTurns ?? 50,
+        isTrusted: runtime.isTrusted,
         onEvent,
         onApprovalRequest,
       },

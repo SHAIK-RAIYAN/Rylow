@@ -16,6 +16,7 @@ import {
   loadSettings,
   SessionStore,
   type ToolRegistry,
+  WorkspaceTrustStore,
 } from "@rylow/core";
 import {
   type ApprovalMode,
@@ -89,6 +90,8 @@ export interface Runtime {
   session: SessionStore;
   checkpoints: CheckpointManager;
   systemPrompt: string;
+  isTrusted: boolean;
+  trustStore: WorkspaceTrustStore;
   refreshSystemPrompt: (overrides?: {
     mode?: ApprovalMode | undefined;
     model?: string | undefined;
@@ -188,9 +191,16 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
   }
 
   const rylowHome = env.RYLOW_HOME?.trim() ? path.resolve(env.RYLOW_HOME) : undefined;
+  const trustStore = new WorkspaceTrustStore({
+    trustFilePath: rylowHome ? path.join(rylowHome, "trust.json") : undefined,
+  });
+  await trustStore.load();
+  const isTrusted = trustStore.isTrusted(workspaceRoot);
+
   const resolvedSettings = await loadSettings({
     workspaceRoot,
     homeDir: rylowHome,
+    trusted: isTrusted,
     env,
     flags: {
       model: flags.model,
@@ -332,6 +342,8 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
     toolRegistry,
     session,
     checkpoints,
+    isTrusted,
+    trustStore,
     get systemPrompt() {
       return systemPrompt;
     },

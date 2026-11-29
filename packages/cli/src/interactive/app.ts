@@ -1,8 +1,12 @@
+import { existsSync } from "node:fs";
+import * as fs from "node:fs/promises";
+import * as path from "node:path";
 import process from "node:process";
 import type { ModelClient } from "@rylow/ai";
 import {
   ApprovalRuleManager,
   type CheckpointManager,
+  type PolicyRule,
   runAgent,
   type ToolApprovalPrompt,
   type ToolApprovalResponse,
@@ -53,6 +57,7 @@ export class InteractiveApp {
   private toolRegistry!: ToolRegistry;
   private modelClient!: ModelClient;
   private renderCtx!: RenderCtx;
+  private loadedProjectLocalRules: PolicyRule[] = [];
   private activeAbortController: AbortController | null = null;
   private lastSigintTime = 0;
   private isExiting = false;
@@ -93,6 +98,7 @@ export class InteractiveApp {
     this.checkpointManager = this.runtime.checkpoints;
     this.toolRegistry = this.runtime.toolRegistry;
     this.modelClient = this.runtime.modelClient;
+    await this.loadProjectLocalRules();
 
     const caps = detectCaps(env, {
       isTTY,
@@ -441,6 +447,23 @@ export class InteractiveApp {
     }
   }
 
+  private async loadProjectLocalRules(): Promise<void> {
+    const localSettingsPath = path.join(this.workspaceRoot, ".rylow", "settings.local.json");
+    if (existsSync(localSettingsPath)) {
+      try {
+        const raw = await fs.readFile(localSettingsPath, "utf8");
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed?.permissions?.rules)) {
+          this.loadedProjectLocalRules = parsed.permissions.rules;
+          return;
+        }
+      } catch {
+        // ignore
+      }
+    }
+    this.loadedProjectLocalRules = [];
+  }
+
   private async resolveApproval(
     choice: "once" | "session" | "always" | "deny" | "edit",
   ): Promise<void> {
@@ -482,6 +505,9 @@ export class InteractiveApp {
         risk: prompt.risk,
         workspaceRoot: this.workspaceRoot,
       });
+      if (choice === "always") {
+        await this.loadProjectLocalRules();
+      }
     }
 
     prompt.resolve({ decision, reason });
@@ -540,6 +566,13 @@ export class InteractiveApp {
           effort: this.state.status.effort ?? this.runtime.effort,
           systemPrompt: this.runtime.systemPrompt,
           mode: this.state.mode,
+          getMode: () => this.state.mode,
+          isTrusted: this.runtime.isTrusted,
+          getRules: () => [
+            ...this.ruleManager.getSessionRules(),
+            ...(this.runtime.settings.permissions.rules ?? []),
+            ...this.loadedProjectLocalRules,
+          ],
           signal: this.activeAbortController.signal,
           onEvent: (event: RylowEvent) => {
             reduceEvent(this.state, event, this.renderCtx);
