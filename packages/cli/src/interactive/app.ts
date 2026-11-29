@@ -131,6 +131,7 @@ export class InteractiveApp {
       model: initialModel,
       mode: initialMode,
       isRunning: false,
+      queuedPrompts: [],
       shouldQuit: false,
       committedLines: [],
       activeToolCards: new Map(),
@@ -275,6 +276,22 @@ export class InteractiveApp {
     // Handle Ctrl+C
     if (ev.type === "key" && ev.key === "char" && ev.ctrl && ev.text === "c") {
       this.handleCtrlC();
+      return;
+    }
+
+    // Handle Esc to interrupt running turn
+    if (
+      ev.type === "key" &&
+      ev.key === "escape" &&
+      this.state.isRunning &&
+      this.activeAbortController
+    ) {
+      this.activeAbortController.abort();
+      this.state.lifecycleStatus = undefined;
+      this.state.committedLines.push([
+        { text: "⊘ [Interrupted by user]", style: "status.segment.ctx.warn" },
+      ]);
+      this.render();
       return;
     }
 
@@ -523,6 +540,29 @@ export class InteractiveApp {
 
     // Slash command branch
     if (text.startsWith("/")) {
+      if (this.state.isRunning) {
+        const cmdName = text.slice(1).split(/\s+/)[0]?.toLowerCase();
+        const blockedCommands = new Set([
+          "new",
+          "resume",
+          "model",
+          "platform",
+          "setup",
+          "compact",
+          "undo",
+        ]);
+        if (cmdName && blockedCommands.has(cmdName)) {
+          this.state.committedLines.push([
+            {
+              text: "Finish or interrupt (Esc) the current turn first.",
+              style: "status.segment.ctx.warn",
+            },
+          ]);
+          this.render();
+          return;
+        }
+      }
+
       const res = await executeSlashCommand(text, this.state, this.checkpointManager);
       if (res.message) {
         for (const line of res.message.split("\n")) {
@@ -533,6 +573,14 @@ export class InteractiveApp {
         this.exit(0);
         return;
       }
+      this.render();
+      return;
+    }
+
+    if (this.state.isRunning) {
+      this.state.queuedPrompts.push(text);
+      const preview = text.length > 60 ? `${text.slice(0, 60)}...` : text;
+      this.state.committedLines.push([{ text: `queued: ${preview}`, style: "text.subtle" }]);
       this.render();
       return;
     }
@@ -632,6 +680,13 @@ export class InteractiveApp {
       this.state.lifecycleStatus = undefined;
       this.activeAbortController = null;
       this.render();
+
+      if (this.state.queuedPrompts.length > 0) {
+        const nextPrompt = this.state.queuedPrompts.shift();
+        if (nextPrompt) {
+          await this.runTurn(nextPrompt);
+        }
+      }
     }
   }
 

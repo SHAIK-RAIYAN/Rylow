@@ -75,6 +75,7 @@ export interface InteractiveState {
   model: string;
   mode: ApprovalMode;
   isRunning: boolean;
+  queuedPrompts: string[];
   shouldQuit: boolean;
   committedLines: Line[];
   activeToolCards: Map<string, ActiveToolCard>;

@@ -914,6 +914,115 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
       }
     });
 
+    it("P04-T05: queues concurrent submissions, blocks mutating slash commands mid-turn, and runs prompts sequentially", async () => {
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-concurrent-turn-"));
+      try {
+        const { io } = createMockIo();
+
+        let activeAgentRuns = 0;
+        let maxActiveAgentRuns = 0;
+
+        // Scripted client that delays 100ms per turn
+        const delayingClient: ModelClient = {
+          stream: (_req: NormalizedRequest): AsyncIterable<StreamEvent> => {
+            return (async function* () {
+              activeAgentRuns += 1;
+              maxActiveAgentRuns = Math.max(maxActiveAgentRuns, activeAgentRuns);
+              try {
+                yield { type: "start", model: "mock-model" };
+                await new Promise((r) => setTimeout(r, 100));
+                yield { type: "text.delta", text: "Answer after delay" };
+                yield {
+                  type: "end",
+                  stopReason: "end_turn",
+                  message: {
+                    role: "assistant",
+                    content: [{ type: "text", text: "Answer after delay" }],
+                  },
+                };
+              } finally {
+                activeAgentRuns -= 1;
+              }
+            })();
+          },
+        };
+
+        const app = new InteractiveApp({
+          workspaceRoot: tmpDir,
+          modelClient: delayingClient,
+          io,
+          plain: true,
+        });
+
+        await app.init();
+
+        // Send first prompt via composer submission
+        app.handleInput({
+          type: "paste",
+          text: "First prompt",
+        });
+        app.handleInput({
+          type: "key",
+          key: "enter",
+          kind: "press",
+        });
+
+        expect(app.getState().isRunning).toBe(true);
+
+        // Try submitting a blocked slash command mid-turn
+        app.handleInput({
+          type: "paste",
+          text: "/model openai/gpt-4o",
+        });
+        app.handleInput({
+          type: "key",
+          key: "enter",
+          kind: "press",
+        });
+
+        const blockedNotice = app
+          .getState()
+          .committedLines.map((l) => l.map((s) => s.text).join(""))
+          .join("\n");
+        expect(blockedNotice).toContain("Finish or interrupt (Esc) the current turn first.");
+
+        // Send second prompt while first is running
+        app.handleInput({
+          type: "paste",
+          text: "Second prompt",
+        });
+        app.handleInput({
+          type: "key",
+          key: "enter",
+          kind: "press",
+        });
+
+        // Verify it was queued
+        const queuedNotice = app
+          .getState()
+          .committedLines.map((l) => l.map((s) => s.text).join(""))
+          .join("\n");
+        expect(queuedNotice).toContain("queued: Second prompt");
+
+        // Wait until both complete
+        let retries = 0;
+        while (
+          (app.getState().isRunning || app.getState().queuedPrompts.length > 0) &&
+          retries < 50
+        ) {
+          await new Promise((r) => setTimeout(r, 20));
+          retries++;
+        }
+
+        expect(app.getState().isRunning).toBe(false);
+        expect(app.getState().queuedPrompts).toHaveLength(0);
+        // CRITICAL: runAgent was never active twice simultaneously!
+        expect(maxActiveAgentRuns).toBe(1);
+      } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
+      }
+    });
+
     it("default tool registry has all canonical tools", () => {
       const reg = createDefaultToolRegistry();
       expect(reg.get("read_file")).toBeDefined();
