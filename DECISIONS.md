@@ -859,6 +859,13 @@ ADR-lite log of architectural and technical decisions made during implementation
 - **Alternatives Considered:** Raw ANSI escape sequence string regex matching (rejected: fails to capture terminal cursor movements, line wraps, screen reflows, and scrollback correctly).
 - **Consequences:** Deterministic in-memory terminal emulation tests with full access to terminal grid lines, buffer history, and screen rendering assertions.
 
+## DEC-0037: 2026-11-29 — Add `get-east-asian-width` for Display Width Correctness (P05-T13)
+- **Context:** P05-T13 requires accurate terminal column width calculation for Unicode characters, specifically East Asian Wide/Fullwidth characters, emojis (Extended_Pictographic), combining marks, and zero-width characters in `graphemeWidth` and `truncateMiddle`.
+- **Decision:** Add `get-east-asian-width` (MIT license, ~5 KB) to `package.json` for accurate Unicode East Asian Width property lookup.
+- **Alternatives Considered:** Manual lookup tables (rejected: hard to maintain across Unicode revisions).
+- **Consequences:** Accurate character and grapheme width calculations across all terminal components, preventing line overflow and border misalignment.
+
+
 
 
 

@@ -2,6 +2,9 @@ import type { Line } from "../renderer/interface.js";
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: standard ANSI escape sequence regex
 const ANSI_REGEX = /\x1b\[[0-9;]*[a-zA-Z~]/g;
+const EXTENDED_PICTOGRAPHIC_REGEX = /\p{Extended_Pictographic}/u;
+
+const { eastAsianWidth } = require("get-east-asian-width");
 
 const segmenter = new Intl.Segmenter("en", { granularity: "grapheme" });
 
@@ -20,32 +23,32 @@ export function graphemeWidth(grapheme: string): number {
   if (!grapheme) return 0;
   const cp = grapheme.codePointAt(0) ?? 0;
 
-  // Zero-width combining marks and joiners
+  // Zero-width characters (combining marks, variation selectors, etc.)
   if (
     (cp >= 0x0300 && cp <= 0x036f) ||
     (cp >= 0x1ab0 && cp <= 0x1aff) ||
     (cp >= 0x1dc0 && cp <= 0x1dff) ||
     (cp >= 0x200b && cp <= 0x200f) ||
-    (cp >= 0xfe00 && cp <= 0xfe0f) ||
+    (cp >= 0x2028 && cp <= 0x202e) ||
+    (cp >= 0xfe00 && cp <= 0xfe0e) ||
     (cp >= 0xe0100 && cp <= 0xe01ef)
   ) {
     return 0;
   }
 
-  // East Asian Wide, CJK, Emoji
-  if (
-    (cp >= 0x1100 && cp <= 0x115f) ||
-    (cp >= 0x2e80 && cp <= 0xa4cf) ||
-    (cp >= 0xac00 && cp <= 0xd7a3) ||
-    (cp >= 0xf900 && cp <= 0xfaff) ||
-    (cp >= 0xfe10 && cp <= 0xfe19) ||
-    (cp >= 0xfe30 && cp <= 0xfe6f) ||
-    (cp >= 0xff00 && cp <= 0xff60) ||
-    (cp >= 0xffe0 && cp <= 0xffe6) ||
-    (cp >= 0x1f000 && cp <= 0x1f9ff) ||
-    (cp >= 0x20000 && cp <= 0x2fffd) ||
-    (cp >= 0x30000 && cp <= 0x3fffd)
-  ) {
+  // 2 if the grapheme contains U+FE0F or a ZWJ
+  if (grapheme.includes("\uFE0F") || grapheme.includes("\u200D")) {
+    return 2;
+  }
+
+  // First code point is Extended_Pictographic with default emoji presentation
+  const firstChar = String.fromCodePoint(cp);
+  if (EXTENDED_PICTOGRAPHIC_REGEX.test(firstChar)) {
+    return 2;
+  }
+
+  // East Asian Wide or Fullwidth
+  if (eastAsianWidth(cp) === 2) {
     return 2;
   }
 
@@ -98,13 +101,38 @@ export function lineWidth(line: Line): number {
 }
 
 /**
- * Truncates text in the middle with an ellipsis (...) if it exceeds maxWidth.
+ * Truncates text in the middle with an ellipsis (…) if it exceeds maxWidth.
  */
 export function truncateMiddle(text: string, maxWidth: number): string {
-  if (stringWidth(text) <= maxWidth || maxWidth <= 3) return text;
-  const half = Math.floor((maxWidth - 3) / 2);
-  const head = text.slice(0, half);
-  const tail = text.slice(text.length - half);
+  if (maxWidth <= 0) return "";
+  if (maxWidth === 1) return "…";
+  if (stringWidth(text) <= maxWidth) return text;
+
+  const graphemes = getGraphemes(text);
+  const budget = maxWidth - 1; // 1 column for …
+  const headBudget = Math.floor(budget / 2);
+  const tailBudget = budget - headBudget;
+
+  let head = "";
+  let headW = 0;
+  for (const g of graphemes) {
+    const gw = graphemeWidth(g);
+    if (headW + gw > headBudget) break;
+    head += g;
+    headW += gw;
+  }
+
+  let tail = "";
+  let tailW = 0;
+  for (let i = graphemes.length - 1; i >= 0; i--) {
+    const g = graphemes[i];
+    if (!g) continue;
+    const gw = graphemeWidth(g);
+    if (tailW + gw > tailBudget) break;
+    tail = g + tail;
+    tailW += gw;
+  }
+
   return `${head}…${tail}`;
 }
 
@@ -159,24 +187,21 @@ export function truncateLine(line: Line | string, maxWidth: number): Line | stri
     if (curWidth >= budget) break;
     const segs = getGraphemes(span.text);
     let spanText = "";
-
     for (const g of segs) {
       const gw = graphemeWidth(g);
       if (curWidth + gw > budget) {
-        curWidth = budget + 1; // Mark as exhausted
+        curWidth = budget + 1; // mark exhausted
         break;
       }
       spanText += g;
       curWidth += gw;
     }
-
     if (spanText.length > 0) {
       result.push({ text: spanText, style: span.style });
     }
     if (curWidth > budget) break;
   }
 
-  // Append '…' using the style of the last span or default
   const lastStyle = line[line.length - 1]?.style;
   const lastSpan = result[result.length - 1];
   if (lastSpan && lastSpan.style === lastStyle) {
@@ -215,11 +240,11 @@ export function prepareLiveLines(lines: Line[], maxWidth: number): Line[] {
         }
       }
     }
-
     flattened.push(currentLine);
   }
 
-  return flattened.map((l) => truncateLine(l, maxWidth));
+  const truncated = flattened.map((ln) => truncateLine(ln, maxWidth));
+  return truncated as Line[];
 }
 
 /**

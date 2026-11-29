@@ -626,7 +626,7 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
 
       const statusText = linesToString(statusLines);
       expect(statusText.length).toBeGreaterThan(0);
-      expect(statusText).toContain("googl…flash");
+      expect(statusText).toContain("google…5-flash");
       expect(statusText).toContain("ctx 35%");
 
       const diffLines = diffViewComponent.render(
