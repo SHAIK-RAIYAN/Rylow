@@ -246,6 +246,7 @@ describe("CheckpointManager (Shadow Git & /undo — M1-T10)", () => {
         prompt: "Write a file",
         projectRoot: tmpDir,
         session: store,
+        mode: "auto-edit",
         maxTurns: 1,
       },
       {

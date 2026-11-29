@@ -176,6 +176,7 @@ describe("Integration Scenario 3: Retry Budget Exhausted -> Blocked Report (M2-T
           maxFixAttempts: 3,
         },
         onEvent: (e) => collectedEvents.push(e),
+        onApprovalRequest: async () => ({ decision: "approve_once" }),
       },
       {
         modelClient: client,

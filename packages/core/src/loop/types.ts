@@ -54,6 +54,8 @@ export interface RunInput {
   checks?:
     | {
         verifyOnFinish?: boolean | undefined;
+        verifyAfterEdit?: boolean | undefined;
+        verifyKinds?: string[] | undefined;
         maxFixAttempts?: number | undefined;
       }
     | undefined;

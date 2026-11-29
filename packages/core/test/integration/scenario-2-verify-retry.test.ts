@@ -199,6 +199,7 @@ describe("Integration Scenario 2: Verify-After-Edit & Self-Correction (M2-T08)",
           maxFixAttempts: 3,
         },
         onEvent: (e) => collectedEvents.push(e),
+        onApprovalRequest: async () => ({ decision: "approve_once" }),
       },
       {
         modelClient: client,

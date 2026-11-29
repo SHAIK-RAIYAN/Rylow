@@ -758,4 +758,165 @@ describe("AgentRunner (M1-T05 Agent loop v1)", () => {
 
     await session.close();
   });
+
+  it("P04-T06: verifies after edit on Run 1 with events, and skips checks on Run 2 when Q&A only", async () => {
+    let checkRunCount = 0;
+    registry.register({
+      contract: defineToolContract({
+        name: "run_check",
+        description: "Run checks",
+        inputSchema: z.object({ kind: z.string() }),
+        outputSchema: z.object({ status: z.string() }),
+        risk: "R2",
+        concurrencySafe: false,
+      }),
+      execute: async () => {
+        checkRunCount += 1;
+        return {
+          ok: true,
+          data: { status: "passed", failures: [], summary: { failed: 0 } },
+        };
+      },
+    });
+
+    registry.register({
+      contract: defineToolContract({
+        name: "edit_file",
+        description: "Edit file",
+        inputSchema: z.object({ path: z.string(), content: z.string() }),
+        outputSchema: z.object({ path: z.string(), bytes: z.number() }),
+        risk: "R1",
+        concurrencySafe: false,
+      }),
+      execute: async (input) => ({
+        ok: true,
+        data: { path: input.path, bytes: input.content.length },
+      }),
+    });
+
+    const session = await SessionStore.create({
+      baseDir: tempDir,
+      projectRoot: tempDir,
+      model: "mock-model",
+      mode: "auto",
+    });
+
+    // Run 1: edits a file
+    const client1 = new ScriptedMockModelClient([
+      {
+        toolCalls: [
+          { id: "c_edit", name: "edit_file", args: { path: "src/main.ts", content: "code" } },
+        ],
+      },
+      {
+        text: "Edited successfully.",
+      },
+    ]);
+
+    const outcome1 = await runAgent(
+      {
+        prompt: "Edit src/main.ts",
+        projectRoot: tempDir,
+        session,
+        mode: "auto",
+        checks: { verifyKinds: ["typecheck"] },
+        onApprovalRequest: async () => ({ decision: "approve_once" }),
+      },
+      {
+        modelClient: client1,
+        toolRegistry: registry,
+      },
+    );
+
+    expect(outcome1.status).toBe("done");
+    expect(checkRunCount).toBe(1);
+
+    // Assert checks emit tool.proposed and tool.completed
+    const checkProposed = outcome1.events.find(
+      (e) => e.type === "tool.proposed" && (e.data as { name?: string }).name === "run_check",
+    );
+    const checkCompleted = outcome1.events.find(
+      (e) => e.type === "tool.completed" && (e.data as { name?: string }).name === "run_check",
+    );
+    expect(checkProposed).toBeDefined();
+    expect(checkCompleted).toBeDefined();
+
+    // Run 2: Q&A only on same session
+    const client2 = new ScriptedMockModelClient([
+      {
+        text: "Here is the explanation without editing any file.",
+      },
+    ]);
+
+    const outcome2 = await runAgent(
+      {
+        prompt: "Explain what changed",
+        projectRoot: tempDir,
+        session,
+        mode: "auto",
+        checks: { verifyKinds: ["typecheck"] },
+        onApprovalRequest: async () => ({ decision: "approve_once" }),
+      },
+      {
+        modelClient: client2,
+        toolRegistry: registry,
+      },
+    );
+
+    expect(outcome2.status).toBe("done");
+    // checkRunCount should still be 1 (no run_check calls in Run 2!)
+    expect(checkRunCount).toBe(1);
+
+    await session.close();
+  });
+
+  it("P04-T06: does not run checks in plan mode", async () => {
+    let checkRunCount = 0;
+    registry.register({
+      contract: defineToolContract({
+        name: "run_check",
+        description: "Run checks",
+        inputSchema: z.object({ kind: z.string() }),
+        outputSchema: z.object({ status: z.string() }),
+        risk: "R2",
+        concurrencySafe: false,
+      }),
+      execute: async () => {
+        checkRunCount += 1;
+        return { ok: true, data: { status: "passed" } };
+      },
+    });
+
+    const session = await SessionStore.create({
+      baseDir: tempDir,
+      projectRoot: tempDir,
+      model: "mock-model",
+      mode: "plan",
+    });
+
+    const client = new ScriptedMockModelClient([
+      {
+        text: "Here is the plan.",
+      },
+    ]);
+
+    const outcome = await runAgent(
+      {
+        prompt: "Plan the refactoring",
+        projectRoot: tempDir,
+        session,
+        mode: "plan",
+        checks: { verifyKinds: ["typecheck", "test"] },
+      },
+      {
+        modelClient: client,
+        toolRegistry: registry,
+      },
+    );
+
+    expect(outcome.status).toBe("done");
+    expect(checkRunCount).toBe(0);
+
+    await session.close();
+  });
 });

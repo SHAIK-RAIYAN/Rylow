@@ -19,6 +19,7 @@ import {
   type RylowEvent,
   type ToolCallBlock,
 } from "@rylow/protocol";
+import { computeFilesVersion, isCheckStale } from "../context/ledger.js";
 import { PolicyEngine } from "../policy/engine.js";
 import { SessionStore } from "../session/store.js";
 import { type ScheduledToolCall, ToolExecutor } from "../tools/executor.js";
@@ -160,6 +161,13 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
   let maxTokenContinuations = 0;
   let consecutiveDenials = 0;
   let finalAnswer: string | undefined;
+
+  const initialFilesChanged = session.getState().ledger?.filesChanged ?? [];
+  const changedAtStart = new Set(
+    initialFilesChanged.map((f: unknown) =>
+      typeof f === "string" ? f : ((f as { path?: string })?.path ?? ""),
+    ),
+  );
 
   while (turn <= maxTurns) {
     if (input.signal?.aborted) {
@@ -537,12 +545,16 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
         .map((b) => b.text)
         .join("\n");
 
-      // Verify-after-edit phase (CANONICAL_SPEC §8 & AGENT_LOOP §3 P8)
-      const verifyOnFinish = input.checks?.verifyOnFinish ?? true;
+      // Verify-after-edit phase (P04-T06)
+      const verifyAfterEdit = input.checks?.verifyAfterEdit ?? input.checks?.verifyOnFinish ?? true;
       const ledger = session.getState().ledger;
-      const hasChangedFiles = (ledger?.filesChanged?.length ?? 0) > 0;
+      const currentFiles = ledger?.filesChanged ?? [];
+      const hasNewChangedFiles = currentFiles.some((f: unknown) => {
+        const p = typeof f === "string" ? f : ((f as { path?: string })?.path ?? "");
+        return p && !changedAtStart.has(p);
+      });
 
-      if (verifyOnFinish && hasChangedFiles && deps.toolRegistry.has("run_check")) {
+      if (verifyAfterEdit && hasNewChangedFiles && deps.toolRegistry.has("run_check")) {
         let failingCheck: {
           kind: string;
           summary?: { failed?: number | undefined; errors?: number | undefined } | undefined;
@@ -554,39 +566,204 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
         const checkTool = deps.toolRegistry.get("run_check");
 
         if (checkTool) {
-          const kindsToCheck = ["typecheck", "lint", "test", "build"];
-          for (const kind of kindsToCheck) {
-            const checkExec = await checkTool.execute(
-              { kind },
-              {
-                session,
-                signal: input.signal ?? new AbortController().signal,
-                callId: generateEventId(),
-                projectRoot: input.projectRoot,
-              },
-            );
+          const kindsToCheck = input.checks?.verifyKinds ?? ["typecheck", "test"];
+          const curFilesVersion = computeFilesVersion(currentFiles);
 
-            if (checkExec.ok && checkExec.data) {
-              const data = checkExec.data as {
-                status: string;
-                failures?: { file?: string; line?: number; message: string }[];
-                summary?: { failed?: number; errors?: number };
-              };
-              if (data.status === "not_configured") continue;
-              if (
-                data.status === "failed" ||
-                data.status === "error" ||
-                data.status === "timeout"
-              ) {
-                failingCheck = {
-                  kind,
-                  summary: data.summary,
-                  failures: data.failures,
-                  message:
-                    data.failures?.[0]?.message ?? `${kind} failed with status ${data.status}`,
-                };
-                break; // cheapest failure halts sequence
+          for (const kind of kindsToCheck) {
+            // Skip a kind if its last ledger entry passed and !isCheckStale
+            const existingChecks = ledger.checks ?? [];
+            const lastCheckForKind = [...existingChecks].reverse().find((c) => c.kind === kind);
+            if (
+              lastCheckForKind &&
+              lastCheckForKind.status === "pass" &&
+              !isCheckStale(lastCheckForKind, curFilesVersion)
+            ) {
+              continue;
+            }
+
+            const checkCallId = generateEventId();
+            const risk: RiskLevel =
+              checkTool.contract.riskOf?.({ kind }) ?? checkTool.contract.risk ?? "R2";
+
+            const rawMode = input.getMode?.() ?? input.mode ?? session.getState().mode ?? "ask";
+            const isTrusted = input.isTrusted ?? true;
+            const effectiveMode: ApprovalMode = !isTrusted
+              ? rawMode === "plan"
+                ? "plan"
+                : "ask"
+              : rawMode;
+
+            const allRules = [...(input.rules ?? []), ...(input.getRules?.() ?? [])];
+            const activeRules = isTrusted
+              ? allRules
+              : allRules.filter(
+                  (r) => r.effect !== "allow" || (r.scope !== "project" && r.scope !== "local"),
+                );
+
+            const policyEngine = deps.policyEngine ?? new PolicyEngine();
+            const policyDecision = policyEngine.evaluate({
+              tool: "run_check",
+              args: { kind },
+              risk,
+              mode: effectiveMode,
+              workspace: {
+                root: input.projectRoot,
+                trusted: true,
+              },
+              sandbox: input.sandbox,
+              rules: activeRules,
+            });
+
+            if (policyDecision.effect === "deny") {
+              // In plan mode or when denied by policy, skip silently per P04-T06
+              continue;
+            }
+
+            if (policyDecision.effect === "ask") {
+              if (input.onApprovalRequest) {
+                const decision = await input.onApprovalRequest({
+                  callId: checkCallId,
+                  name: "run_check",
+                  args: { kind },
+                  risk,
+                });
+                if (decision.decision === "deny" || decision.decision === "edit") {
+                  continue;
+                }
+              } else {
+                continue;
               }
+            }
+
+            // Route through tool.proposed -> executor -> tool.completed/failed
+            await emit({
+              v: 1,
+              id: generateEventId(),
+              ts: new Date().toISOString(),
+              session: sessionId,
+              agent: "main",
+              type: "tool.proposed",
+              data: {
+                callId: checkCallId,
+                name: "run_check",
+                args: { kind },
+                risk,
+              },
+            });
+
+            await emit({
+              v: 1,
+              id: generateEventId(),
+              ts: new Date().toISOString(),
+              session: sessionId,
+              agent: "main",
+              type: "tool.started",
+              data: {
+                callId: checkCallId,
+                name: "run_check",
+                args: { kind },
+              },
+            });
+
+            let checkResult: {
+              callId: string;
+              name: string;
+              ok: boolean;
+              content: string;
+              error?: string | undefined;
+              code?: string | undefined;
+              artifactId?: string | undefined;
+            };
+
+            try {
+              const scheduledCall: ScheduledToolCall = {
+                callId: checkCallId,
+                name: "run_check",
+                args: { kind },
+                risk,
+                concurrencySafe: false,
+              };
+              const results = await executor.executeAll(
+                [scheduledCall],
+                session,
+                input.projectRoot,
+                input.signal ?? new AbortController().signal,
+              );
+              checkResult = results[0] ?? {
+                callId: checkCallId,
+                name: "run_check",
+                ok: false,
+                content: "Check returned no results",
+                error: "Check returned no results",
+              };
+            } catch (err: unknown) {
+              const errMsg = err instanceof Error ? err.message : String(err);
+              checkResult = {
+                callId: checkCallId,
+                name: "run_check",
+                ok: false,
+                content: errMsg,
+                error: errMsg,
+              };
+            }
+
+            if (checkResult.ok) {
+              await emit({
+                v: 1,
+                id: generateEventId(),
+                ts: new Date().toISOString(),
+                session: sessionId,
+                agent: "main",
+                type: "tool.completed",
+                data: {
+                  callId: checkCallId,
+                  name: "run_check",
+                  content: checkResult.content,
+                  ok: true,
+                  artifactId: checkResult.artifactId,
+                },
+              });
+            } else {
+              await emit({
+                v: 1,
+                id: generateEventId(),
+                ts: new Date().toISOString(),
+                session: sessionId,
+                agent: "main",
+                type: "tool.failed",
+                data: {
+                  callId: checkCallId,
+                  name: "run_check",
+                  error: checkResult.error ?? checkResult.content,
+                  code: checkResult.code ?? "CHECK_FAILED",
+                },
+              });
+            }
+
+            let parsedData: {
+              status?: string;
+              summary?: { failed?: number; errors?: number };
+              failures?: Array<{ file?: string; line?: number; message: string }>;
+            } | null = null;
+            try {
+              parsedData = JSON.parse(checkResult.content);
+            } catch {
+              // raw string content
+            }
+
+            if (parsedData?.status === "not_configured") {
+              continue;
+            }
+
+            if (!checkResult.ok || (parsedData && parsedData.status !== "passed")) {
+              failingCheck = {
+                kind,
+                summary: parsedData?.summary,
+                failures: parsedData?.failures,
+                message:
+                  parsedData?.failures?.[0]?.message ?? checkResult.error ?? `${kind} failed`,
+              };
+              break;
             }
           }
         }
