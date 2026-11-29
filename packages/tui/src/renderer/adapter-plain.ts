@@ -135,7 +135,7 @@ export class PlainRenderer implements Renderer {
     return () => this.inputListeners.delete(cb);
   }
 
-  async stop(): Promise<void> {
+  restoreTerminalSync(): void {
     if (!this.isStarted) return;
     this.isStarted = false;
 
@@ -152,5 +152,9 @@ export class PlainRenderer implements Renderer {
     for (const line of this.lastLiveLines) {
       this.stdout.write(`${this.resolver.formatLine(line)}\n`);
     }
+  }
+
+  async stop(): Promise<void> {
+    this.restoreTerminalSync();
   }
 }

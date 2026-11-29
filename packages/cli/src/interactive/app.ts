@@ -7,6 +7,7 @@ import {
   ApprovalRuleManager,
   type CheckpointManager,
   type PolicyRule,
+  redactSecrets,
   runAgent,
   type ToolApprovalPrompt,
   type ToolApprovalResponse,
@@ -64,6 +65,11 @@ export class InteractiveApp {
   private exitPromiseResolve?: (code: number) => void;
   private selectorResolve?: ((item: SelectorItem<unknown> | null) => void) | undefined;
   private inputModalResolve?: ((val: string | null) => void) | undefined;
+  private exitHandlers: Array<{
+    event: string;
+    // biome-ignore lint/suspicious/noExplicitAny: standard process event listener signature
+    listener: (...args: any[]) => void;
+  }> = [];
 
   constructor(options: InteractiveAppOptions = {}) {
     this.options = options;
@@ -76,7 +82,9 @@ export class InteractiveApp {
     const stdout = (this.options.io?.stdout ?? process.stdout) as NodeJS.WritableStream;
     const stdin = (this.options.io?.stdin ?? process.stdin) as NodeJS.ReadableStream;
     const isTTY = Boolean(
-      process.env.RYLOW_TEST_TTY === "1" || (stdout as unknown as { isTTY?: boolean }).isTTY,
+      env.RYLOW_TEST_TTY === "1" ||
+        process.env.RYLOW_TEST_TTY === "1" ||
+        (stdout as unknown as { isTTY?: boolean }).isTTY,
     );
 
     this.runtime = await createRuntime({
@@ -282,19 +290,9 @@ export class InteractiveApp {
       return;
     }
 
-    // Handle Esc to interrupt running turn
-    if (
-      ev.type === "key" &&
-      ev.key === "escape" &&
-      this.state.isRunning &&
-      this.activeAbortController
-    ) {
-      this.activeAbortController.abort();
-      this.state.lifecycleStatus = undefined;
-      this.state.committedLines.push([
-        { text: "⊘ [Interrupted by user]", style: "status.segment.ctx.warn" },
-      ]);
-      this.render();
+    // Handle Esc
+    if (ev.type === "key" && ev.key === "escape") {
+      this.handleEscape();
       return;
     }
 
@@ -383,7 +381,7 @@ export class InteractiveApp {
             const cmd = chosen.command;
             this.state.composer.buffer = "";
             this.state.composer.cursor = 0;
-            this.handleSubmission(cmd);
+            void this.handleSubmission(cmd).catch((err) => this.showError(err));
             return;
           }
           // Tab or command needing args: complete into buffer
@@ -414,7 +412,7 @@ export class InteractiveApp {
       | undefined;
     if (typeof submitted === "string") {
       this.state.autocomplete = null;
-      this.handleSubmission(submitted);
+      void this.handleSubmission(submitted).catch((err) => this.showError(err));
       return;
     }
 
@@ -435,34 +433,124 @@ export class InteractiveApp {
     this.render();
   }
 
+  private showError(err: unknown): void {
+    const msg = err instanceof Error ? err.message : String(err);
+    this.state.committedLines.push([{ text: `Error: ${msg}`, style: "status.segment.ctx.warn" }]);
+    this.render();
+  }
+
   private handleCtrlC(): void {
-    const now = Date.now();
-    if (this.state.isRunning && this.activeAbortController) {
-      // First Ctrl+C during turn: abort current turn
+    let handledModalOrPrompt = false;
+
+    // 1. If an approval prompt is open, resolve it with {decision:"deny", reason:"Interrupted"} and clear it
+    if (this.state.approvalPrompt) {
+      const prompt = this.state.approvalPrompt;
+      this.state.approvalPrompt = null;
+      prompt.resolve({ decision: "deny", reason: "Interrupted" });
+      handledModalOrPrompt = true;
+    }
+
+    // 2. If a selector or input modal is open, resolve it with null and close it
+    if (this.state.selector) {
+      const resolve = this.selectorResolve;
+      this.selectorResolve = undefined;
+      this.state.selector = null;
+      resolve?.(null);
+      handledModalOrPrompt = true;
+    }
+    if (this.state.inputModal) {
+      const resolve = this.inputModalResolve;
+      this.inputModalResolve = undefined;
+      this.state.inputModal = null;
+      resolve?.(null);
+      handledModalOrPrompt = true;
+    }
+
+    // 3. If a turn is running and not yet aborted, abort it, show Interrupting…, and record timestamp
+    if (
+      this.state.isRunning &&
+      this.activeAbortController &&
+      !this.activeAbortController.signal.aborted
+    ) {
       this.activeAbortController.abort();
       this.state.lifecycleStatus = undefined;
-      this.state.committedLines.push([
-        { text: "⊘ [Interrupted by user]", style: "status.segment.ctx.warn" },
-      ]);
+      this.state.committedLines.push([{ text: "Interrupting…", style: "status.segment.ctx.warn" }]);
+      this.lastSigintTime = Date.now();
       this.render();
       return;
     }
 
+    if (handledModalOrPrompt) {
+      this.render();
+      return;
+    }
+
+    // 4. If the composer has text, clear it
+    if (this.state.composer.buffer.length > 0) {
+      this.state.composer.buffer = "";
+      this.state.composer.cursor = 0;
+      this.state.autocomplete = null;
+      this.render();
+      return;
+    }
+
+    // 5. Else if Ctrl+C was pressed within the last 2 s, exit with code 130
+    const now = Date.now();
     if (now - this.lastSigintTime < 2000) {
-      // Second Ctrl+C within 2 seconds: exit
       this.exit(130);
       return;
     }
 
+    // 6. Else show a dim hint Press Ctrl+C again to exit
     this.lastSigintTime = now;
-    if (this.state.composer.buffer.length > 0) {
-      this.state.composer.buffer = "";
-      this.state.composer.cursor = 0;
-      this.render();
-    } else {
-      this.state.committedLines.push([
-        { text: "Press Ctrl+C again to exit Rylow", style: "text.subtle" },
-      ]);
+    this.state.committedLines.push([{ text: "Press Ctrl+C again to exit", style: "text.subtle" }]);
+    this.render();
+  }
+
+  private handleEscape(): void {
+    let changed = false;
+
+    // 1. If an approval prompt is open, resolve it with {decision:"deny", reason:"Interrupted"} and clear it
+    if (this.state.approvalPrompt) {
+      const prompt = this.state.approvalPrompt;
+      this.state.approvalPrompt = null;
+      prompt.resolve({ decision: "deny", reason: "Interrupted" });
+      changed = true;
+    }
+
+    // 2. If a selector or input modal is open, resolve it with null and close it
+    if (this.state.selector) {
+      const resolve = this.selectorResolve;
+      this.selectorResolve = undefined;
+      this.state.selector = null;
+      resolve?.(null);
+      changed = true;
+    }
+    if (this.state.inputModal) {
+      const resolve = this.inputModalResolve;
+      this.inputModalResolve = undefined;
+      this.state.inputModal = null;
+      resolve?.(null);
+      changed = true;
+    }
+    if (this.state.autocomplete) {
+      this.state.autocomplete = null;
+      changed = true;
+    }
+
+    // 3. If a turn is running and not yet aborted, abort it, show Interrupting…
+    if (
+      this.state.isRunning &&
+      this.activeAbortController &&
+      !this.activeAbortController.signal.aborted
+    ) {
+      this.activeAbortController.abort();
+      this.state.lifecycleStatus = undefined;
+      this.state.committedLines.push([{ text: "Interrupting…", style: "status.segment.ctx.warn" }]);
+      changed = true;
+    }
+
+    if (changed) {
       this.render();
     }
   }
@@ -700,7 +788,60 @@ export class InteractiveApp {
    * Starts the interactive application session.
    */
   async start(): Promise<number> {
-    await this.init();
+    if (!this.state) {
+      await this.init();
+    }
+
+    const restore = () => {
+      (this.renderer as unknown as { restoreTerminalSync?: () => void }).restoreTerminalSync?.();
+    };
+
+    const onExit = () => {
+      restore();
+    };
+
+    const onSigint = () => {
+      restore();
+      process.exit(130);
+    };
+
+    const onSigterm = () => {
+      restore();
+      process.exit(143);
+    };
+
+    const onSighup = () => {
+      restore();
+      process.exit(129);
+    };
+
+    const onUncaughtException = (err: Error) => {
+      restore();
+      const msg = err?.stack || err?.message || String(err);
+      process.stderr.write(`\nUncaught error: ${redactSecrets(msg)}\n`);
+      process.exitCode = 1;
+    };
+
+    const onUnhandledRejection = (reason: unknown) => {
+      restore();
+      const msg = reason instanceof Error ? reason.stack || reason.message : String(reason);
+      process.stderr.write(`\nUnhandled rejection: ${redactSecrets(msg)}\n`);
+      process.exitCode = 1;
+    };
+
+    this.exitHandlers = [
+      { event: "exit", listener: onExit },
+      { event: "SIGINT", listener: onSigint },
+      { event: "SIGTERM", listener: onSigterm },
+      { event: "SIGHUP", listener: onSighup },
+      { event: "uncaughtException", listener: onUncaughtException },
+      { event: "unhandledRejection", listener: onUnhandledRejection },
+    ];
+
+    for (const { event, listener } of this.exitHandlers) {
+      process.once(event, listener);
+    }
+
     this.render();
 
     // Check if first-run onboarding wizard should run
@@ -726,6 +867,34 @@ export class InteractiveApp {
   exit(code = 0): void {
     if (this.isExiting) return;
     this.isExiting = true;
+
+    for (const { event, listener } of this.exitHandlers) {
+      process.removeListener(event, listener);
+    }
+    this.exitHandlers = [];
+
+    if (this.activeAbortController && !this.activeAbortController.signal.aborted) {
+      this.activeAbortController.abort();
+    }
+
+    if (this.state.approvalPrompt) {
+      const prompt = this.state.approvalPrompt;
+      this.state.approvalPrompt = null;
+      prompt.resolve({ decision: "deny", reason: "Exiting" });
+    }
+    if (this.selectorResolve) {
+      const resolve = this.selectorResolve;
+      this.selectorResolve = undefined;
+      this.state.selector = null;
+      resolve(null);
+    }
+    if (this.inputModalResolve) {
+      const resolve = this.inputModalResolve;
+      this.inputModalResolve = undefined;
+      this.state.inputModal = null;
+      resolve(null);
+    }
+
     Promise.allSettled([this.renderer.stop(), this.runtime?.dispose()]).finally(() => {
       this.exitPromiseResolve?.(code);
     });

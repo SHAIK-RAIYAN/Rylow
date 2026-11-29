@@ -366,7 +366,7 @@ export class PiTuiRenderer implements Renderer {
     return () => this.inputListeners.delete(cb);
   }
 
-  async stop(_reason?: "exit" | "crash" | "suspend"): Promise<void> {
+  restoreTerminalSync(): void {
     if (!this.isStarted) return;
     this.isStarted = false;
 
@@ -417,12 +417,21 @@ export class PiTuiRenderer implements Renderer {
       this.sigwinchHandler = undefined;
     }
 
-    // Terminal mode restoration
-    let restoreSeq = "\x1b[<u\x1b[>4;0m";
-    if (this.caps.bracketedPaste) {
-      restoreSeq += "\x1b[?2004l"; // Disable bracketed paste
+    // Move cursor below live region to protect status line
+    let moveDownSeq = "";
+    if (this.lastLiveLines.length > 0 && this.lastCursorRow >= 0) {
+      const linesDown = Math.max(0, this.lastLiveLines.length - 1 - this.lastCursorRow);
+      if (linesDown > 0) {
+        moveDownSeq += `\x1b[${linesDown}B`;
+      }
     }
-    restoreSeq += "\x1b[?25h\r\n"; // Restore cursor and newline
+
+    // Terminal mode restoration
+    const restoreSeq = `${moveDownSeq}\r\x1b[<u\x1b[>4;0m\x1b[?2004l\x1b[?25h\x1b[0m\r\n`;
     this.write(restoreSeq);
+  }
+
+  async stop(_reason?: "exit" | "crash" | "suspend"): Promise<void> {
+    this.restoreTerminalSync();
   }
 }
