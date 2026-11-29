@@ -35,6 +35,7 @@ export function classifyProviderError(
 
   // Extract HTTP status if present
   let status: number | undefined;
+  let retryAfter: number | undefined;
   if (err && typeof err === "object") {
     if ("status" in err && typeof (err as { status: unknown }).status === "number") {
       status = (err as { status: number }).status;
@@ -50,6 +51,16 @@ export function classifyProviderError(
       typeof (err as { cause: { status?: unknown } }).cause.status === "number"
     ) {
       status = (err as { cause: { status: number } }).cause.status;
+    }
+
+    if ("retryAfter" in err) {
+      const val = (err as { retryAfter: unknown }).retryAfter;
+      if (typeof val === "number") {
+        retryAfter = val;
+      } else if (typeof val === "string") {
+        const parsed = parseFloat(val);
+        if (!Number.isNaN(parsed)) retryAfter = parsed;
+      }
     }
   }
 
@@ -93,6 +104,7 @@ export function classifyProviderError(
       detail: rawMessage,
       audience: "user",
       cause: { status, message: rawMessage, provider: context?.provider },
+      retryAfter,
     });
   }
 
@@ -113,6 +125,7 @@ export function classifyProviderError(
       detail: rawMessage,
       audience: "user",
       cause: { status, message: rawMessage, provider: context?.provider },
+      retryAfter,
     });
   }
 
@@ -126,6 +139,7 @@ export function classifyProviderError(
       detail: rawMessage,
       audience: "user",
       cause: { status, message: rawMessage, provider: context?.provider },
+      retryAfter,
     });
   }
 
@@ -159,6 +173,7 @@ export function classifyProviderError(
       detail: rawMessage,
       audience: "user",
       cause: { status, message: rawMessage, provider: context?.provider },
+      retryAfter,
     });
   }
 
@@ -180,6 +195,7 @@ export function classifyProviderError(
       detail: rawMessage,
       audience: "user",
       cause: { status, message: rawMessage, provider: context?.provider },
+      retryAfter,
     });
   }
 
@@ -209,6 +225,7 @@ export function classifyProviderError(
       detail: rawMessage,
       audience: "user",
       cause: { status, message: rawMessage, provider: context?.provider },
+      retryAfter,
     });
   }
 
@@ -252,6 +269,7 @@ export function classifyProviderError(
       detail: rawMessage,
       audience: "user",
       cause: { status, message: rawMessage, provider: context?.provider },
+      retryAfter,
     });
   }
 
@@ -572,9 +590,14 @@ export async function* streamWithRetryAndFallback(
         // 2. Retryable error handling (429, 500, etc.)
         if (classified.retryable) {
           if (attempt < maxRetries) {
-            let retryAfterHeader: string | undefined;
+            let retryAfterHeader: string | number | undefined;
             if (typeof err === "object" && err !== null && "retryAfter" in err) {
-              retryAfterHeader = String((err as { retryAfter: unknown }).retryAfter);
+              const val = (err as { retryAfter: unknown }).retryAfter;
+              if (typeof val === "number" || typeof val === "string") {
+                retryAfterHeader = val;
+              }
+            } else if (classified.retryAfter !== undefined) {
+              retryAfterHeader = classified.retryAfter;
             } else if (classified.cause?.status === 429 && classified.cause.message) {
               const msMatch = classified.cause.message.match(/retryAfterMs:\s*(\d+)/i);
               if (msMatch?.[1]) {

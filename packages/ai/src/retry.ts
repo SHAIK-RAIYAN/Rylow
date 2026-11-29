@@ -26,8 +26,9 @@ export function parseRetryAfter(header: string | number | null | undefined): num
   }
 
   const str = String(header).trim();
-  if (/^\d+$/.test(str)) {
-    return parseInt(str, 10) * 1000;
+  if (/^\d+(\.\d+)?s?$/i.test(str)) {
+    const num = parseFloat(str.replace(/s$/i, ""));
+    return Math.max(0, num * 1000);
   }
 
   // Check if it's an HTTP date
@@ -63,7 +64,7 @@ export function calculateBackoffMs(
         retryable: false,
       });
     }
-    return retryAfter;
+    return Math.min(retryAfter, 60000);
   }
 
   // Full jitter: random between 0.5 and 1.0 * min(cap, base * 2^attempt)
@@ -118,9 +119,12 @@ export async function executeWithRetry<T>(
         throw err;
       }
 
-      let retryAfterHeader: string | undefined;
+      let retryAfterHeader: string | number | undefined;
       if (typeof err === "object" && err !== null && "retryAfter" in err) {
-        retryAfterHeader = String((err as { retryAfter: unknown }).retryAfter);
+        const val = (err as { retryAfter: unknown }).retryAfter;
+        if (typeof val === "number" || typeof val === "string") {
+          retryAfterHeader = val;
+        }
       }
 
       const delayMs = calculateBackoffMs(attempt, retryAfterHeader, options);

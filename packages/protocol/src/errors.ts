@@ -41,6 +41,7 @@ export const rylowErrorDataSchema = z.object({
   cause: errorCauseSchema.optional(),
   audience: errorAudienceSchema,
   eventId: z.string().optional(),
+  retryAfter: z.number().optional(),
 });
 export type RylowErrorData = z.infer<typeof rylowErrorDataSchema>;
 
@@ -58,6 +59,7 @@ export const ErrorCode = {
   PROVIDER_QUOTA: "PROVIDER_QUOTA",
   PROVIDER_MODEL_NOT_FOUND: "PROVIDER_MODEL_NOT_FOUND",
   PROVIDER_STREAM_TRUNCATED: "PROVIDER_STREAM_TRUNCATED",
+  PROVIDER_STREAM_IDLE: "PROVIDER_STREAM_IDLE",
   MODEL_UNRESOLVED: "MODEL_UNRESOLVED",
   PROVIDER_REFUSAL: "PROVIDER_REFUSAL",
   PROVIDER_POLICY_UNACKNOWLEDGED: "PROVIDER_POLICY_UNACKNOWLEDGED",
@@ -195,6 +197,7 @@ export class RylowError extends Error {
   readonly cause?: ErrorCause | undefined;
   readonly audience: ErrorAudience;
   readonly eventId?: string | undefined;
+  retryAfter?: number | undefined;
 
   constructor(data: RylowErrorData) {
     super(data.userMessage);
@@ -208,6 +211,7 @@ export class RylowError extends Error {
     this.cause = data.cause;
     this.audience = data.audience;
     this.eventId = data.eventId;
+    this.retryAfter = data.retryAfter;
   }
 
   toJSON(): RylowErrorData {
@@ -221,6 +225,7 @@ export class RylowError extends Error {
       ...(this.cause ? { cause: this.cause } : {}),
       audience: this.audience,
       ...(this.eventId ? { eventId: this.eventId } : {}),
+      ...(this.retryAfter !== undefined ? { retryAfter: this.retryAfter } : {}),
     };
   }
 }
@@ -235,6 +240,7 @@ export function createRylowError(data: {
   hint?: string | undefined;
   cause?: ErrorCause | undefined;
   eventId?: string | undefined;
+  retryAfter?: number | undefined;
 }): RylowError {
   return new RylowError({
     code: data.code,
@@ -246,6 +252,7 @@ export function createRylowError(data: {
     hint: data.hint,
     cause: data.cause,
     eventId: data.eventId,
+    retryAfter: data.retryAfter,
   });
 }
 

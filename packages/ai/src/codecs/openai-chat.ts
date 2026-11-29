@@ -761,7 +761,13 @@ export function parseOpenAIChatError(status: number, bodyText: string): RylowErr
     code = "PROVIDER_AUTH";
     errClass = "auth";
     retryable = false;
-  } else if (status === 429 || (status >= 500 && status <= 504)) {
+  } else if (
+    status === 408 ||
+    status === 409 ||
+    status === 429 ||
+    status === 529 ||
+    (status >= 500 && status <= 504)
+  ) {
     code = "PROVIDER_RETRYABLE";
     errClass = "provider";
     retryable = true;

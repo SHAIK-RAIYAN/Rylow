@@ -1,4 +1,4 @@
-import { ErrorCode, RylowError, rylowUserAgent } from "@rylow/protocol";
+import { createRylowError, ErrorCode, RylowError, rylowUserAgent } from "@rylow/protocol";
 import { ModelCatalog } from "./catalog/catalog.js";
 import {
   buildAnthropicRequest,
@@ -34,10 +34,193 @@ export function cleanModelId(modelId: string, providerId?: string): string {
   return i >= 0 ? modelId.slice(i + 1) : modelId;
 }
 
+/**
+ * Computes retry-after seconds from response headers or Gemini body details.
+ * Order of precedence:
+ * 1. header retry-after-ms ÷ 1000
+ * 2. header retry-after (seconds or HTTP date)
+ * 3. Gemini JSON error.details[].retryDelay (e.g. "36s")
+ */
+export function computeRetryAfterSec(
+  headers: Headers | Record<string, string> | undefined,
+  bodyText?: string,
+): number | undefined {
+  if (headers) {
+    const getHeader = (name: string): string | null => {
+      if (typeof (headers as Headers).get === "function") {
+        return (headers as Headers).get(name);
+      }
+      const record = headers as Record<string, string>;
+      for (const k of Object.keys(record)) {
+        if (k.toLowerCase() === name.toLowerCase()) {
+          return record[k] ?? null;
+        }
+      }
+      return null;
+    };
+
+    // 1. retry-after-ms ÷ 1000
+    const msHeader = getHeader("retry-after-ms");
+    if (msHeader !== null && msHeader !== undefined && msHeader.trim() !== "") {
+      const ms = parseFloat(msHeader);
+      if (!Number.isNaN(ms) && ms >= 0) {
+        return ms / 1000;
+      }
+    }
+
+    // 2. retry-after (seconds or HTTP date)
+    const afterHeader = getHeader("retry-after");
+    if (afterHeader !== null && afterHeader !== undefined && afterHeader.trim() !== "") {
+      const str = afterHeader.trim();
+      if (/^\d+(\.\d+)?s?$/i.test(str)) {
+        const sec = parseFloat(str.replace(/s$/i, ""));
+        if (!Number.isNaN(sec) && sec >= 0) {
+          return sec;
+        }
+      }
+      const parsedDate = Date.parse(str);
+      if (!Number.isNaN(parsedDate)) {
+        const diffMs = parsedDate - Date.now();
+        return Math.max(0, diffMs / 1000);
+      }
+    }
+  }
+
+  // 3. Gemini JSON error.details[].retryDelay (for example "36s")
+  if (bodyText) {
+    try {
+      const parsed = JSON.parse(bodyText) as Record<string, unknown>;
+      const err = parsed.error as Record<string, unknown> | undefined;
+      const details = err?.details;
+      if (Array.isArray(details)) {
+        for (const d of details) {
+          if (typeof d === "object" && d !== null) {
+            const detail = d as Record<string, unknown>;
+            if (typeof detail.retryDelay === "string") {
+              const str = detail.retryDelay.trim();
+              if (/^\d+(\.\d+)?s?$/i.test(str)) {
+                const sec = parseFloat(str.replace(/s$/i, ""));
+                if (!Number.isNaN(sec) && sec >= 0) {
+                  return sec;
+                }
+              }
+            }
+          }
+        }
+      }
+    } catch {
+      // not JSON
+    }
+  }
+
+  return undefined;
+}
+
+/**
+ * Wraps an async iterable with an idle watchdog timer that resets on every received chunk.
+ * If no chunk arrives within idleTimeoutMs, aborts and throws a retryable PROVIDER_STREAM_IDLE error.
+ */
+export async function* withIdleTimeout<T>(
+  source: AsyncIterable<T> | Iterable<T>,
+  idleTimeoutMs: number,
+  signal?: AbortSignal,
+): AsyncIterable<T> {
+  const iterator =
+    Symbol.asyncIterator in source
+      ? (source as AsyncIterable<T>)[Symbol.asyncIterator]()
+      : (source as Iterable<T>)[Symbol.iterator]();
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  try {
+    while (true) {
+      if (signal?.aborted) {
+        throw createRylowError({
+          code: ErrorCode.CANCELLED,
+          class: "internal",
+          userMessage: "Operation cancelled by user",
+          retryable: false,
+        });
+      }
+
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(
+            createRylowError({
+              code: ErrorCode.PROVIDER_STREAM_IDLE,
+              class: "provider",
+              retryable: true,
+              userMessage: `Provider stream idle for ${Math.round(idleTimeoutMs / 1000)}s without data (PROVIDER_STREAM_IDLE).`,
+              audience: "user",
+            }),
+          );
+        }, idleTimeoutMs);
+      });
+
+      const nextPromise = Promise.resolve(iterator.next());
+
+      let abortListener: (() => void) | undefined;
+      const abortPromise = signal
+        ? new Promise<never>((_, reject) => {
+            abortListener = () => {
+              reject(
+                createRylowError({
+                  code: ErrorCode.CANCELLED,
+                  class: "internal",
+                  userMessage: "Operation cancelled by user",
+                  retryable: false,
+                }),
+              );
+            };
+            signal.addEventListener("abort", abortListener, { once: true });
+          })
+        : null;
+
+      try {
+        const promises: Promise<IteratorResult<T>>[] = [nextPromise, timeoutPromise];
+        if (abortPromise) promises.push(abortPromise);
+
+        const result = await Promise.race(promises);
+        if (timer) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+
+        if (result.done) {
+          break;
+        }
+        yield result.value;
+      } finally {
+        if (timer) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        if (signal && abortListener) {
+          signal.removeEventListener("abort", abortListener);
+        }
+      }
+    }
+  } finally {
+    if (timer) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+    if (typeof (iterator as AsyncIterator<T>).return === "function") {
+      try {
+        void (iterator as AsyncIterator<T>).return?.();
+      } catch {
+        // ignore return errors
+      }
+    }
+  }
+}
+
 export interface HttpModelClientOptions {
   resolvedProvider: ResolvedProvider;
   fetchFn?: typeof fetch | undefined;
   onFallback?: ((fromFamily: string, toFamily: string, reason: string) => void) | undefined;
+  connectTimeoutMs?: number | undefined;
+  idleTimeoutMs?: number | undefined;
 }
 
 /**
@@ -49,6 +232,61 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
   const fetchFn = options.fetchFn ?? globalThis.fetch;
   const def = resolvedProvider.def;
   const quirks = def.quirks ?? {};
+  const connectTimeoutMs = options.connectTimeoutMs ?? 30000;
+  const idleTimeoutMs = options.idleTimeoutMs ?? 120000;
+
+  const doFetch = async (
+    url: string,
+    init: RequestInit,
+    userSignal?: AbortSignal,
+  ): Promise<Response> => {
+    const abortCtrl = new AbortController();
+    let connectTimer: ReturnType<typeof setTimeout> | undefined;
+    const connectTimeoutPromise = new Promise<never>((_, reject) => {
+      connectTimer = setTimeout(() => {
+        abortCtrl.abort();
+        reject(
+          createRylowError({
+            code: ErrorCode.PROVIDER_RETRYABLE,
+            class: "provider",
+            retryable: true,
+            userMessage: `Connection to ${def.name ?? def.id} timed out after ${Math.round(connectTimeoutMs / 1000)}s (PROVIDER_TIMEOUT)`,
+            audience: "user",
+          }),
+        );
+      }, connectTimeoutMs);
+    });
+
+    const signals: AbortSignal[] = [abortCtrl.signal];
+    if (userSignal) signals.push(userSignal);
+    const connectSignal = AbortSignal.any(signals);
+
+    try {
+      const res = await Promise.race([
+        fetchFn(url, { ...init, signal: connectSignal }),
+        connectTimeoutPromise,
+      ]);
+      return res;
+    } catch (err: unknown) {
+      if (userSignal?.aborted) {
+        throw err;
+      }
+      if (abortCtrl.signal.aborted) {
+        throw createRylowError({
+          code: ErrorCode.PROVIDER_RETRYABLE,
+          class: "provider",
+          retryable: true,
+          userMessage: `Connection to ${def.name ?? def.id} timed out after ${Math.round(connectTimeoutMs / 1000)}s (PROVIDER_TIMEOUT)`,
+          audience: "user",
+        });
+      }
+      throw err;
+    } finally {
+      if (connectTimer) {
+        clearTimeout(connectTimer);
+      }
+    }
+  };
 
   return {
     async *stream(req: NormalizedRequest, signal?: AbortSignal): AsyncIterable<StreamEvent> {
@@ -85,9 +323,8 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
           method: "POST",
           headers: baseHeaders,
           body: JSON.stringify(payload),
-          ...(signal ? { signal } : {}),
         };
-        const res = await fetchFn(responsesUrl, init);
+        const res = await doFetch(responsesUrl, init, signal);
 
         if (!res.ok) {
           const bodyText = await res.text();
@@ -103,16 +340,24 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
             const chatUrl = `${def.baseUrl.replace(/\/+$/, "")}/chat/completions`;
             const chatPayload = buildOpenAIChatRequest(wireReq, quirks);
 
-            const fallbackRes = await fetchFn(chatUrl, {
-              method: "POST",
-              headers: baseHeaders,
-              body: JSON.stringify(chatPayload),
-              ...(signal ? { signal } : {}),
-            });
+            const fallbackRes = await doFetch(
+              chatUrl,
+              {
+                method: "POST",
+                headers: baseHeaders,
+                body: JSON.stringify(chatPayload),
+              },
+              signal,
+            );
 
             if (!fallbackRes.ok) {
               const fallbackBody = await fallbackRes.text();
-              throw parseOpenAIChatError(fallbackRes.status, fallbackBody);
+              const retryAfterSec = computeRetryAfterSec(fallbackRes.headers, fallbackBody);
+              const err = parseOpenAIChatError(fallbackRes.status, fallbackBody);
+              if (retryAfterSec !== undefined) {
+                (err as unknown as { retryAfter: number }).retryAfter = retryAfterSec;
+              }
+              throw err;
             }
 
             if (!fallbackRes.body) {
@@ -120,7 +365,11 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
             }
 
             yield* parseOpenAIChatStream(
-              fallbackRes.body as unknown as AsyncIterable<Uint8Array | string>,
+              withIdleTimeout(
+                fallbackRes.body as unknown as AsyncIterable<Uint8Array | string>,
+                idleTimeoutMs,
+                signal,
+              ),
               {
                 model: req.model.id,
                 quirks,
@@ -129,7 +378,12 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
             return;
           }
 
-          throw parseOpenAIResponsesError(res, bodyText);
+          const retryAfterSec = computeRetryAfterSec(res.headers, bodyText);
+          const err = parseOpenAIResponsesError(res, bodyText);
+          if (retryAfterSec !== undefined) {
+            (err as unknown as { retryAfter: number }).retryAfter = retryAfterSec;
+          }
+          throw err;
         }
 
         if (!res.body) {
@@ -137,7 +391,11 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
         }
 
         yield* parseOpenAIResponsesStream(
-          res.body as unknown as AsyncIterable<Uint8Array | string>,
+          withIdleTimeout(
+            res.body as unknown as AsyncIterable<Uint8Array | string>,
+            idleTimeoutMs,
+            signal,
+          ),
           {
             model: req.model.id,
             provider: def.id,
@@ -152,26 +410,41 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
         const chatUrl = `${def.baseUrl.replace(/\/+$/, "")}/chat/completions`;
         const payload = buildOpenAIChatRequest(wireReq, quirks);
 
-        const res = await fetchFn(chatUrl, {
-          method: "POST",
-          headers: baseHeaders,
-          body: JSON.stringify(payload),
-          ...(signal ? { signal } : {}),
-        });
+        const res = await doFetch(
+          chatUrl,
+          {
+            method: "POST",
+            headers: baseHeaders,
+            body: JSON.stringify(payload),
+          },
+          signal,
+        );
 
         if (!res.ok) {
           const bodyText = await res.text();
-          throw parseOpenAIChatError(res.status, bodyText);
+          const retryAfterSec = computeRetryAfterSec(res.headers, bodyText);
+          const err = parseOpenAIChatError(res.status, bodyText);
+          if (retryAfterSec !== undefined) {
+            (err as unknown as { retryAfter: number }).retryAfter = retryAfterSec;
+          }
+          throw err;
         }
 
         if (!res.body) {
           throw new Error("Chat Completions returned empty response body");
         }
 
-        yield* parseOpenAIChatStream(res.body as unknown as AsyncIterable<Uint8Array | string>, {
-          model: req.model.id,
-          quirks,
-        });
+        yield* parseOpenAIChatStream(
+          withIdleTimeout(
+            res.body as unknown as AsyncIterable<Uint8Array | string>,
+            idleTimeoutMs,
+            signal,
+          ),
+          {
+            model: req.model.id,
+            quirks,
+          },
+        );
         return;
       }
 
@@ -196,26 +469,41 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
           anthropicHeaders["anthropic-beta"] = "prompt-caching-2024-07-31";
         }
 
-        const res = await fetchFn(messagesUrl, {
-          method: "POST",
-          headers: anthropicHeaders,
-          body: JSON.stringify(payload),
-          ...(signal ? { signal } : {}),
-        });
+        const res = await doFetch(
+          messagesUrl,
+          {
+            method: "POST",
+            headers: anthropicHeaders,
+            body: JSON.stringify(payload),
+          },
+          signal,
+        );
 
         if (!res.ok) {
           const bodyText = await res.text();
-          throw parseAnthropicError(res, bodyText);
+          const retryAfterSec = computeRetryAfterSec(res.headers, bodyText);
+          const err = parseAnthropicError(res, bodyText);
+          if (retryAfterSec !== undefined) {
+            (err as unknown as { retryAfter: number }).retryAfter = retryAfterSec;
+          }
+          throw err;
         }
 
         if (!res.body) {
           throw new Error("Anthropic Messages API returned empty response body");
         }
 
-        yield* parseAnthropicStream(res.body as unknown as AsyncIterable<Uint8Array | string>, {
-          model: req.model.id,
-          quirks,
-        });
+        yield* parseAnthropicStream(
+          withIdleTimeout(
+            res.body as unknown as AsyncIterable<Uint8Array | string>,
+            idleTimeoutMs,
+            signal,
+          ),
+          {
+            model: req.model.id,
+            quirks,
+          },
+        );
         return;
       }
 
@@ -224,26 +512,41 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
         const { urlPath, body } = buildGeminiRequest(wireReq, quirks);
         const googleUrl = `${def.baseUrl.replace(/\/+$/, "")}${urlPath}`;
 
-        const res = await fetchFn(googleUrl, {
-          method: "POST",
-          headers: baseHeaders,
-          body: JSON.stringify(body),
-          ...(signal ? { signal } : {}),
-        });
+        const res = await doFetch(
+          googleUrl,
+          {
+            method: "POST",
+            headers: baseHeaders,
+            body: JSON.stringify(body),
+          },
+          signal,
+        );
 
         if (!res.ok) {
           const bodyText = await res.text();
-          throw parseGeminiError(res.status, bodyText);
+          const retryAfterSec = computeRetryAfterSec(res.headers, bodyText);
+          const err = parseGeminiError(res.status, bodyText);
+          if (retryAfterSec !== undefined) {
+            (err as unknown as { retryAfter: number }).retryAfter = retryAfterSec;
+          }
+          throw err;
         }
 
         if (!res.body) {
           throw new Error("Google GenAI API returned empty response body");
         }
 
-        yield* parseGeminiStream(res.body as unknown as AsyncIterable<Uint8Array | string>, {
-          model: req.model.id,
-          quirks,
-        });
+        yield* parseGeminiStream(
+          withIdleTimeout(
+            res.body as unknown as AsyncIterable<Uint8Array | string>,
+            idleTimeoutMs,
+            signal,
+          ),
+          {
+            model: req.model.id,
+            quirks,
+          },
+        );
         return;
       }
 
@@ -256,6 +559,8 @@ export interface AutoModelClientOptions {
   registry?: ProviderRegistry | undefined;
   catalog?: ModelCatalog | undefined;
   fetchFn?: typeof fetch | undefined;
+  connectTimeoutMs?: number | undefined;
+  idleTimeoutMs?: number | undefined;
 }
 
 /**
@@ -340,6 +645,8 @@ export function createAutoModelClient(options: AutoModelClientOptions = {}): Mod
       const client = createHttpModelClient({
         resolvedProvider: resolved,
         fetchFn,
+        connectTimeoutMs: options.connectTimeoutMs,
+        idleTimeoutMs: options.idleTimeoutMs,
       });
 
       try {

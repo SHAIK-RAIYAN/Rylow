@@ -682,15 +682,46 @@ export function parseGeminiError(status: number, bodyText: string): RylowError {
 
   // 1. Quota / Rate limit (RESOURCE_EXHAUSTED)
   if (gStatus === "RESOURCE_EXHAUSTED" || status === 429) {
-    const isRetryable =
-      message.toLowerCase().includes("rate limit") ||
-      message.toLowerCase().includes("resource has been exhausted") ||
-      message.toLowerCase().includes("quota exceeded");
+    let isDailyExhausted = false;
+    if (Array.isArray(errObj?.details)) {
+      for (const d of errObj.details) {
+        if (typeof d === "object" && d !== null) {
+          const detail = d as Record<string, unknown>;
+          const violations = detail.violations;
+          if (Array.isArray(violations)) {
+            for (const v of violations) {
+              if (typeof v === "object" && v !== null) {
+                const violation = v as Record<string, unknown>;
+                if (typeof violation.quotaId === "string" && violation.quotaId.includes("PerDay")) {
+                  isDailyExhausted = true;
+                  break;
+                }
+              }
+            }
+          }
+          if (typeof detail.quotaId === "string" && detail.quotaId.includes("PerDay")) {
+            isDailyExhausted = true;
+            break;
+          }
+        }
+      }
+    }
+
+    if (isDailyExhausted) {
+      return createRylowError({
+        code: ErrorCode.PROVIDER_QUOTA,
+        class: "provider",
+        userMessage: "Daily free-tier quota exhausted for this model.",
+        retryable: false,
+        eventId: generateEventId(),
+      });
+    }
+
     return createRylowError({
       code: ErrorCode.PROVIDER_QUOTA,
       class: "provider",
       userMessage: `Google Gemini quota/rate limit: ${message}`,
-      retryable: isRetryable,
+      retryable: true,
       eventId: generateEventId(),
     });
   }

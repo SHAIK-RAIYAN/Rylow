@@ -307,6 +307,14 @@ export const settingsSchema = z.object({
       idleShutdownMs: 600000,
     }),
 
+  // Network & Provider Timeouts
+  network: z
+    .object({
+      connectTimeoutMs: z.number().int().positive().default(30000),
+      idleTimeoutMs: z.number().int().positive().default(120000),
+    })
+    .default({ connectTimeoutMs: 30000, idleTimeoutMs: 120000 }),
+
   update: z
     .object({
       checkOnStartup: z.boolean().default(true),
