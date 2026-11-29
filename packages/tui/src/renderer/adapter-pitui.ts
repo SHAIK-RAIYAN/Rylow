@@ -242,10 +242,13 @@ export class PiTuiRenderer implements Renderer {
         buffer += `\x1b[2K${newLiveLines[i]}${i < newLiveLines.length - 1 ? "\r\n" : ""}`;
       }
 
-      // If previous live region was taller, clear remaining lines
+      // If previous live region was taller, clear remaining lines below
       if (this.lastLiveLines.length > newLiveLines.length) {
-        buffer += "\r\n\x1b[0J";
-        buffer += `\x1b[${this.lastLiveLines.length - newLiveLines.length}A\r`;
+        if (newLiveLines.length === 0) {
+          buffer += "\x1b[2K\x1b[0J\r";
+        } else {
+          buffer += "\x1b[0J";
+        }
       }
     }
 
