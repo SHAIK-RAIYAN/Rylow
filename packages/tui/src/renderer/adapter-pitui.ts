@@ -1,5 +1,6 @@
 import process from "node:process";
 import type { TerminalCaps } from "../caps/types.js";
+import { prepareLiveLines } from "../components/utils.js";
 import { ThemeResolver } from "../theme/resolver.js";
 import { decodeInput } from "./input.js";
 import type { Frame, InputEvent, Renderer, RendererCaps, RendererOptions } from "./interface.js";
@@ -182,7 +183,13 @@ export class PiTuiRenderer implements Renderer {
     }
 
     // 2. Differential live region rendering
-    const newLiveLines = frame.live.map((line) => this.resolver.formatLine(line));
+    const cols =
+      (this.stdout as unknown as { columns?: number })?.columns ??
+      this.size.cols ??
+      80;
+    const maxLiveWidth = Math.max(1, cols - 1);
+    const preparedLive = prepareLiveLines(frame.live, maxLiveWidth);
+    const newLiveLines = preparedLive.map((line) => this.resolver.formatLine(line));
 
     if (newLiveLines.length === 0) {
       if (this.lastLiveLines.length > 0) {
@@ -202,6 +209,8 @@ export class PiTuiRenderer implements Renderer {
       }
       return;
     }
+
+    buffer += "\x1b[?7l";
 
     if (this.lastLiveLines.length === 0) {
       // Fresh live draw
@@ -223,6 +232,7 @@ export class PiTuiRenderer implements Renderer {
       // If unchanged and cursor hasn't moved, zero writes!
       if (!hasDiff && (!frame.cursor || this.lastCursorRow === frame.cursor.row)) {
         if (buffer.length > 0) {
+          buffer += "\x1b[?7h";
           this.write(this.wrapSync(buffer));
         }
         return;
@@ -266,6 +276,8 @@ export class PiTuiRenderer implements Renderer {
       buffer += "\x1b[?25l";
       this.lastCursorRow = newLiveLines.length - 1;
     }
+
+    buffer += "\x1b[?7h";
 
     this.lastLiveLines = newLiveLines;
 

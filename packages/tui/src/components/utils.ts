@@ -109,6 +109,97 @@ export function truncateMiddle(text: string, maxWidth: number): string {
 }
 
 /**
+ * Sanitizes span text: replaces tabs with 4 spaces and strips non-SGR control characters.
+ */
+export function sanitizeSpanText(text: string): string {
+  if (!text) return "";
+  const noTabs = text.replace(/\t/g, "    ");
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control character removal
+  return noTabs.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
+}
+
+/**
+ * Truncates a Line so its total display width does not exceed maxWidth.
+ * When the next grapheme would cause total width to exceed maxWidth - 1,
+ * it cuts and appends '…'.
+ */
+export function truncateLine(line: Line, maxWidth: number): Line {
+  if (maxWidth <= 0) return [];
+  const total = lineWidth(line);
+  if (total <= maxWidth) return line;
+
+  const budget = Math.max(0, maxWidth - 1);
+  let curWidth = 0;
+  const result: Line = [];
+
+  for (const span of line) {
+    if (curWidth >= budget) break;
+    const segs = getGraphemes(span.text);
+    let spanText = "";
+
+    for (const g of segs) {
+      const gw = graphemeWidth(g);
+      if (curWidth + gw > budget) {
+        curWidth = budget + 1; // Mark as exhausted
+        break;
+      }
+      spanText += g;
+      curWidth += gw;
+    }
+
+    if (spanText.length > 0) {
+      result.push({ text: spanText, style: span.style });
+    }
+    if (curWidth > budget) break;
+  }
+
+  // Append '…' using the style of the last span or default
+  const lastStyle = line[line.length - 1]?.style;
+  const lastSpan = result[result.length - 1];
+  if (lastSpan && lastSpan.style === lastStyle) {
+    lastSpan.text += "…";
+  } else {
+    result.push({ text: "…", style: lastStyle });
+  }
+
+  return result;
+}
+
+/**
+ * Normalizes a list of live lines: splits on \n, sanitizes characters, and truncates to maxWidth.
+ */
+export function prepareLiveLines(lines: Line[], maxWidth: number): Line[] {
+  const flattened: Line[] = [];
+
+  for (const line of lines) {
+    let currentLine: Line = [];
+
+    for (const span of line) {
+      const sanitized = sanitizeSpanText(span.text);
+      if (!sanitized.includes("\n")) {
+        currentLine.push({ text: sanitized, style: span.style });
+      } else {
+        const parts = sanitized.split("\n");
+        for (let i = 0; i < parts.length; i++) {
+          const part = parts[i] ?? "";
+          if (part.length > 0 || i < parts.length - 1) {
+            currentLine.push({ text: part, style: span.style });
+          }
+          if (i < parts.length - 1) {
+            flattened.push(currentLine);
+            currentLine = [];
+          }
+        }
+      }
+    }
+
+    flattened.push(currentLine);
+  }
+
+  return flattened.map((l) => truncateLine(l, maxWidth));
+}
+
+/**
  * Converts an array of Lines (Span[][]) into a plain multi-line string.
  */
 export function linesToString(lines: Line[]): string {
