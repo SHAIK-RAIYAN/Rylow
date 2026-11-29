@@ -248,6 +248,19 @@ export class InteractiveApp {
     return this.state;
   }
 
+  private renderScheduled = false;
+
+  scheduleRender(): void {
+    if (this.isExiting) return;
+    if (!this.renderScheduled) {
+      this.renderScheduled = true;
+      setImmediate(() => {
+        this.renderScheduled = false;
+        this.render();
+      });
+    }
+  }
+
   render(): void {
     if (this.isExiting) return;
     const frame = buildFrame(this.state, this.renderCtx);
@@ -410,7 +423,7 @@ export class InteractiveApp {
           // Tab or command needing args: complete into buffer
           this.state.composer.buffer = `${chosen.command} `;
           this.state.composer.cursor = this.state.composer.buffer.length;
-          this.render();
+          this.scheduleRender();
           return;
         }
       }
@@ -453,7 +466,7 @@ export class InteractiveApp {
     }
 
     // Re-render composer cursor/typing changes
-    this.render();
+    this.scheduleRender();
   }
 
   private showError(err: unknown): void {
@@ -739,7 +752,7 @@ export class InteractiveApp {
           signal: this.activeAbortController.signal,
           onEvent: (event: RylowEvent) => {
             reduceEvent(this.state, event, this.renderCtx);
-            this.render();
+            this.scheduleRender();
           },
           onApprovalRequest:
             this.options.onApprovalRequest ??
