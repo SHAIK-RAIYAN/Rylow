@@ -196,6 +196,7 @@ export class InteractiveApp {
 
     this.renderCtx = {
       width: this.renderer.size.cols,
+      rows: this.renderer.size.rows,
       caps: this.renderer.caps,
       theme: resolvedTheme,
     };
@@ -203,6 +204,7 @@ export class InteractiveApp {
     // Listen to resize
     this.renderer.onResize((size) => {
       this.renderCtx.width = size.cols;
+      this.renderCtx.rows = size.rows;
       this.render();
     });
 

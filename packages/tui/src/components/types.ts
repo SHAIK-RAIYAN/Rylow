@@ -3,6 +3,7 @@ import type { Theme } from "../theme/tokens.js";
 
 export interface RenderCtx {
   width: number;
+  rows?: number | undefined;
   theme: Theme;
   caps: RendererCaps;
   density?: "compact" | "normal" | undefined;

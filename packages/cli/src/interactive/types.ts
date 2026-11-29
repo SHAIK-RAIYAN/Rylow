@@ -94,6 +94,7 @@ export interface InteractiveState {
   committedLines: Line[];
   activeToolCards: Map<string, ActiveToolCard>;
   currentAssistantStreaming: string;
+  streamHeaderCommitted?: boolean | undefined;
   composer: ComposerState;
   approvalPrompt: PendingApproval | null;
   status: StatusLineProps;

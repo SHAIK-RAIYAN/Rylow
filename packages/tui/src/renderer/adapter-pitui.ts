@@ -187,9 +187,16 @@ export class PiTuiRenderer implements Renderer {
       (this.stdout as unknown as { columns?: number })?.columns ??
       this.size.cols ??
       80;
+    const rows =
+      (this.stdout as unknown as { rows?: number })?.rows ??
+      this.size.rows ??
+      24;
     const maxLiveWidth = Math.max(1, cols - 1);
     const preparedLive = prepareLiveLines(frame.live, maxLiveWidth);
-    const newLiveLines = preparedLive.map((line) => this.resolver.formatLine(line));
+    let newLiveLines = preparedLive.map((line) => this.resolver.formatLine(line));
+    if (newLiveLines.length > rows - 1) {
+      newLiveLines = newLiveLines.slice(-(rows - 1));
+    }
 
     if (newLiveLines.length === 0) {
       if (this.lastLiveLines.length > 0) {

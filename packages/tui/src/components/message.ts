@@ -61,18 +61,20 @@ export const userMessageComponent: Component<UserMessageProps> = {
 export interface AssistantMessageProps {
   content: string;
   streaming?: boolean | undefined;
+  hideHeader?: boolean | undefined;
 }
 
 export const assistantMessageComponent: Component<AssistantMessageProps> = {
   id: "assistant-message",
   render(props: AssistantMessageProps, ctx: RenderCtx): Line[] {
-    const result: Line[] = [
-      [
+    const result: Line[] = [];
+    if (!props.hideHeader) {
+      result.push([
         { text: "● ", style: "role.assistant" },
         { text: "rylow", style: "role.assistant" },
         props.streaming ? { text: " [streaming...]", style: "text.muted" } : { text: "" },
-      ],
-    ];
+      ]);
+    }
 
     const mdLines = renderMarkdown(props.content, ctx);
     for (const line of mdLines) {

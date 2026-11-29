@@ -64,21 +64,57 @@ export function reduceEvent(
     case "assistant.delta": {
       state.currentAssistantStreaming += event.data.textDelta;
       state.lifecycleStatus = undefined;
+
+      // Find the last paragraph boundary (\n\n) not inside an open code fence
+      const text = state.currentAssistantStreaming;
+      let boundaryIndex = text.lastIndexOf("\n\n");
+      while (boundaryIndex !== -1) {
+        const before = text.slice(0, boundaryIndex);
+        const fenceMatches = before.match(/(?:^|\n)\s*```/g);
+        const fenceCount = fenceMatches ? fenceMatches.length : 0;
+        if (fenceCount % 2 === 0) {
+          break;
+        }
+        boundaryIndex = text.lastIndexOf("\n\n", boundaryIndex - 1);
+      }
+
+      if (boundaryIndex !== -1) {
+        const toCommit = text.slice(0, boundaryIndex + 2);
+        state.currentAssistantStreaming = text.slice(boundaryIndex + 2);
+        const lines = assistantMessageComponent.render(
+          { content: toCommit, hideHeader: Boolean(state.streamHeaderCommitted) },
+          renderCtx,
+        );
+        state.committedLines.push(...lines);
+        state.streamHeaderCommitted = true;
+      }
       break;
     }
 
     case "assistant.message": {
-      const content = event.data.content;
-      const text = content
-        .filter((b): b is Extract<ContentBlock, { type: "text" }> => b.type === "text")
-        .map((b) => b.text)
-        .join("\n");
-
-      if (text.trim().length > 0) {
-        const lines = assistantMessageComponent.render({ content: text }, renderCtx);
+      if (state.currentAssistantStreaming.trim().length > 0) {
+        const lines = assistantMessageComponent.render(
+          {
+            content: state.currentAssistantStreaming,
+            hideHeader: Boolean(state.streamHeaderCommitted),
+          },
+          renderCtx,
+        );
         state.committedLines.push(...lines);
+      } else if (!state.streamHeaderCommitted) {
+        const content = event.data.content;
+        const text = content
+          .filter((b): b is Extract<ContentBlock, { type: "text" }> => b.type === "text")
+          .map((b) => b.text)
+          .join("\n");
+
+        if (text.trim().length > 0) {
+          const lines = assistantMessageComponent.render({ content: text }, renderCtx);
+          state.committedLines.push(...lines);
+        }
       }
       state.currentAssistantStreaming = "";
+      state.streamHeaderCommitted = false;
       state.lifecycleStatus = undefined;
       break;
     }
@@ -235,12 +271,36 @@ export function buildFrame(state: InteractiveState, renderCtx: RenderCtx): Frame
 
   // 3. Live streaming assistant delta preview
   if (state.currentAssistantStreaming) {
-    live.push(
-      ...assistantMessageComponent.render(
-        { content: state.currentAssistantStreaming, streaming: true },
-        renderCtx,
-      ),
+    const streamLines = assistantMessageComponent.render(
+      {
+        content: state.currentAssistantStreaming,
+        streaming: true,
+        hideHeader: Boolean(state.streamHeaderCommitted),
+      },
+      renderCtx,
     );
+
+    const termRows = renderCtx.rows ?? 24;
+    let chromeHeight = 2; // status line + separator
+    if (state.approvalPrompt) {
+      chromeHeight += 8;
+    } else if (state.inputModal) {
+      chromeHeight += 5;
+    } else if (state.selector) {
+      chromeHeight += 8;
+    } else {
+      chromeHeight += 4; // composer
+    }
+    for (const card of state.activeToolCards.values()) {
+      chromeHeight += toToolCardProps(card).status === "running" ? 4 : 2;
+    }
+
+    const maxPreviewLines = Math.max(3, termRows - chromeHeight - 1);
+    if (streamLines.length > maxPreviewLines) {
+      live.push(...streamLines.slice(-maxPreviewLines));
+    } else {
+      live.push(...streamLines);
+    }
   }
 
   // 4. Approval card if currently prompting user
