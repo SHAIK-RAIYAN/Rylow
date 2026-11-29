@@ -74,6 +74,11 @@ export class ToolExecutor {
     signal: AbortSignal,
     onCallStart?: (call: ScheduledToolCall) => void | Promise<void>,
     onCallComplete?: (result: ExecutedToolResult) => void | Promise<void>,
+    onCallOutput?: (
+      callId: string,
+      stream: "stdout" | "stderr",
+      text: string,
+    ) => void | Promise<void>,
   ): Promise<ExecutedToolResult[]> {
     if (calls.length === 0) return [];
 
@@ -123,7 +128,7 @@ export class ToolExecutor {
           }
 
           await onCallStart?.(call);
-          const result = await this.executeSingle(call, session, projectRoot, signal);
+          const result = await this.executeSingle(call, session, projectRoot, signal, onCallOutput);
           resultsMap.set(call.callId, result);
           await onCallComplete?.(result);
         }
@@ -151,6 +156,11 @@ export class ToolExecutor {
     session: SessionStore,
     projectRoot: string,
     signal: AbortSignal,
+    onCallOutput?: (
+      callId: string,
+      stream: "stdout" | "stderr",
+      text: string,
+    ) => void | Promise<void>,
   ): Promise<ExecutedToolResult> {
     if (signal.aborted) {
       return {
@@ -199,6 +209,11 @@ export class ToolExecutor {
         signal,
         callId: call.callId,
         projectRoot,
+        onOutput: onCallOutput
+          ? (stream, text) => {
+              void onCallOutput(call.callId, stream, text);
+            }
+          : undefined,
       });
 
       const contentStr =

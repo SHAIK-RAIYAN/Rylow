@@ -19,7 +19,23 @@ import { formatActionableError } from "./errors.js";
 import { getToolActionDescription, getToolResultSummary } from "./tool-feedback.js";
 import type { ActiveToolCard, InteractiveState } from "./types.js";
 
-function toToolCardProps(card: ActiveToolCard): ToolCardProps {
+const STRIP_ANSI_REGEX =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI escape and control character stripper
+  /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|[\x00-\x08\x0b-\x1f\x7f]/g;
+
+function stripAnsi(text: string): string {
+  return text.replace(STRIP_ANSI_REGEX, "");
+}
+
+export function toToolCardProps(card: ActiveToolCard): ToolCardProps {
+  const previewLines = card.outputPreview
+    ? stripAnsi(card.outputPreview)
+        .replace(/\r\n?/g, "\n")
+        .split("\n")
+        .filter((l) => l.trim().length > 0)
+        .slice(-3)
+    : undefined;
+
   return {
     name: card.name,
     actionDescription: card.actionDescription ?? getToolActionDescription(card.name, card.args),
@@ -29,7 +45,7 @@ function toToolCardProps(card: ActiveToolCard): ToolCardProps {
     durationMs: card.durationMs,
     summary: card.summary,
     error: card.error,
-    outputPreview: card.outputPreview ? [card.outputPreview] : undefined,
+    outputPreview: previewLines && previewLines.length > 0 ? previewLines : undefined,
   };
 }
 
@@ -146,10 +162,16 @@ export function reduceEvent(
       break;
     }
 
+    case "tool.output" as unknown as "tool.output.delta":
     case "tool.output.delta": {
       const card = state.activeToolCards.get(event.data.callId);
       if (card) {
-        card.outputPreview = (card.outputPreview ?? "") + event.data.outputDelta;
+        const delta =
+          (event.data as unknown as { outputDelta?: string; output?: string }).outputDelta ??
+          (event.data as unknown as { output?: string }).output ??
+          "";
+        const next = (card.outputPreview ?? "") + delta;
+        card.outputPreview = next.length > 4096 ? next.slice(-4096) : next;
       }
       break;
     }

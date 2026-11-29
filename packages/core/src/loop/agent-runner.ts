@@ -727,6 +727,23 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
                 session,
                 input.projectRoot,
                 input.signal ?? new AbortController().signal,
+                undefined,
+                undefined,
+                async (callId, stream, text) => {
+                  await emit({
+                    v: 1,
+                    id: generateEventId(),
+                    ts: new Date().toISOString(),
+                    session: sessionId,
+                    agent: "main",
+                    type: "tool.output.delta",
+                    data: {
+                      callId,
+                      stream,
+                      outputDelta: text,
+                    },
+                  });
+                },
               );
               checkResult = results[0] ?? {
                 callId: checkCallId,
@@ -1391,6 +1408,22 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
             };
             await emit(failedEvt);
           }
+        },
+        async (callId, stream, text) => {
+          const outputEvt: RylowEvent = {
+            v: 1,
+            id: generateEventId(),
+            ts: new Date().toISOString(),
+            session: sessionId,
+            agent: "main",
+            type: "tool.output.delta",
+            data: {
+              callId,
+              stream,
+              outputDelta: text,
+            },
+          };
+          await emit(outputEvt);
         },
       );
 
