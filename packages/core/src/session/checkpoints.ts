@@ -122,12 +122,14 @@ export class CheckpointManager {
 
   private async clearLockIfPresent(): Promise<void> {
     const lockFile = path.join(this.shadowGitDir, "index.lock");
-    if (existsSync(lockFile)) {
-      try {
+    try {
+      const stats = await fs.stat(lockFile);
+      const ageMs = Date.now() - stats.mtimeMs;
+      if (ageMs > 60_000) {
         await fs.rm(lockFile, { force: true });
-      } catch {
-        // ignore
       }
+    } catch {
+      // Lock file does not exist or stat/rm failed
     }
   }
 

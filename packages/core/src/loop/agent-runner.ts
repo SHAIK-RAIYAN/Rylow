@@ -1268,8 +1268,26 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
             },
           };
           await emit(cpEvt);
-        } catch {
-          // Continue if checkpoint fails in non-strict environments
+        } catch (err: unknown) {
+          const errMsg = err instanceof Error ? err.message : String(err);
+          const cpWarnEvt: RylowEvent = {
+            v: 1,
+            id: generateEventId(),
+            ts: new Date().toISOString(),
+            session: sessionId,
+            agent: "main",
+            type: "error.raised",
+            data: {
+              error: {
+                code: "CHECKPOINT_FAILED",
+                class: "store",
+                retryable: false,
+                userMessage: `Checkpoint failed — /undo will not cover this change: ${errMsg}`,
+                audience: "user",
+              },
+            },
+          };
+          await emit(cpWarnEvt);
         }
       }
 

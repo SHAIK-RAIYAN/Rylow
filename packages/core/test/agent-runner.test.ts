@@ -1116,4 +1116,74 @@ describe("AgentRunner (M1-T05 Agent loop v1)", () => {
 
     await session.close();
   });
+
+  it("P04-T10: emits error.raised warning when checkpoint creation fails and continues tool execution", async () => {
+    registry.register({
+      contract: defineToolContract({
+        name: "edit_file",
+        description: "Edit file",
+        inputSchema: z.object({ path: z.string(), content: z.string() }),
+        outputSchema: z.object({ path: z.string(), bytes: z.number() }),
+        risk: "R1",
+        concurrencySafe: false,
+      }),
+      execute: async (input) => ({
+        ok: true,
+        data: { path: input.path, bytes: input.content.length },
+      }),
+    });
+
+    const mockClient = new ScriptedMockModelClient([
+      {
+        toolCalls: [
+          { id: "c1", name: "edit_file", args: { path: "src/main.ts", content: "code" } },
+        ],
+      },
+      {
+        text: "Finished editing.",
+      },
+    ]);
+
+    const failingCheckpointManager = {
+      createCheckpoint: async () => {
+        throw new Error("Disk full or permission denied");
+      },
+    } as unknown as CheckpointManager;
+
+    const session = await SessionStore.create({
+      baseDir: tempDir,
+      projectRoot: tempDir,
+      mode: "auto-edit",
+    });
+
+    const emittedEvents: RylowEvent[] = [];
+
+    const outcome = await runAgent(
+      {
+        prompt: "Edit src/main.ts",
+        projectRoot: tempDir,
+        session,
+        mode: "auto-edit",
+        onEvent: (evt) => emittedEvents.push(evt),
+      },
+      {
+        modelClient: mockClient,
+        toolRegistry: registry,
+        checkpointManager: failingCheckpointManager,
+      },
+    );
+
+    expect(outcome.status).toBe("done");
+
+    const warnEvt = outcome.events.find(
+      (e) =>
+        e.type === "error.raised" &&
+        (e.data as { error?: { userMessage?: string } })?.error?.userMessage?.includes(
+          "Checkpoint failed — /undo will not cover this change: Disk full or permission denied",
+        ),
+    );
+    expect(warnEvt).toBeDefined();
+
+    await session.close();
+  });
 });

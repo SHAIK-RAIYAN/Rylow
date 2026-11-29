@@ -267,4 +267,32 @@ describe("CheckpointManager (Shadow Git & /undo — M1-T10)", () => {
     const toolStartIdx = outcome.events.findIndex((e) => e.type === "tool.started");
     expect(cpIdx).toBeLessThan(toolStartIdx);
   });
+
+  it("P04-T10: deletes index.lock only when mtime is older than 60s", async () => {
+    const manager = new CheckpointManager({ workspaceRoot: tmpDir });
+    await manager.init();
+
+    const lockPath = path.join(manager.shadowGitDir, "index.lock");
+
+    // Case 1: Fresh lock file (< 60s old)
+    await fs.writeFile(lockPath, "lock", "utf8");
+    // Attempting to create checkpoint with fresh lock fails because lock is not pruned
+    await expect(manager.createCheckpoint({ description: "with fresh lock" })).rejects.toThrow();
+    const existsFresh = await fs
+      .stat(lockPath)
+      .then(() => true)
+      .catch(() => false);
+    expect(existsFresh).toBe(true);
+
+    // Case 2: Stale lock file (> 60s old)
+    const oldTime = new Date(Date.now() - 70_000);
+    await fs.utimes(lockPath, oldTime, oldTime);
+    // Stale lock file is pruned by clearLockIfPresent, so checkpoint succeeds!
+    await manager.createCheckpoint({ description: "with stale lock" });
+    const existsStale = await fs
+      .stat(lockPath)
+      .then(() => true)
+      .catch(() => false);
+    expect(existsStale).toBe(false);
+  });
 });
