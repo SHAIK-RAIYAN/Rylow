@@ -140,6 +140,7 @@ export function classifyProviderError(
     status === 503 ||
     status === 504 ||
     status === 529 ||
+    lowerMsg.includes("overloaded") ||
     lowerMsg.includes("rate limit") ||
     lowerMsg.includes("too many requests") ||
     lowerMsg.includes("econnreset") ||
@@ -538,22 +539,14 @@ export async function* streamWithRetryAndFallback(
         // Successfully completed stream without errors
         return;
       } catch (err: unknown) {
-        let classified = classifyProviderError(err, {
+        const classified = classifyProviderError(err, {
           provider: activeReq.model.provider,
           model: currentModel,
         });
 
-        // Mid-stream failure per ERROR_TAXONOMY §3.1
-        if (hasYielded && classified.retryable) {
-          classified = createRylowError({
-            code: ErrorCode.PROVIDER_RETRYABLE_MID_STREAM,
-            class: "provider",
-            retryable: true,
-            userMessage:
-              "Stream failed mid-response. Discarding partial message and retrying turn.",
-            detail: classified.detail,
-            cause: classified.cause,
-          });
+        // Mid-stream retry duplicates output: once anything has been yielded, throw instead of retrying
+        if (hasYielded) {
+          throw classified;
         }
 
         lastError = classified;

@@ -465,7 +465,7 @@ describe("openai-responses codec (M3-T01)", () => {
   });
 
   describe("Error Handling", () => {
-    it("handles response.failed event in stream and yields error event", async () => {
+    it("handles response.failed event in stream and throws classified error", async () => {
       const sseChunks = [
         'event: response.failed\ndata: {"response": {"error": {"code": "rate_limit_exceeded", "message": "Rate limit exceeded"}}}\n\n',
       ];
@@ -474,18 +474,16 @@ describe("openai-responses codec (M3-T01)", () => {
         for (const chunk of sseChunks) yield chunk;
       }
 
-      const events: StreamEvent[] = [];
-      for await (const event of parseOpenAIResponsesStream(generateChunks(), {
-        model: "gpt-4o",
-      })) {
-        events.push(event);
-      }
-
-      expect(events[1]?.type).toBe("error");
-      if (events[1]?.type === "error") {
-        expect(events[1].error.code).toBe("PROVIDER_RETRYABLE");
-        expect(events[1].error.retryable).toBe(true);
-      }
+      await expect(async () => {
+        for await (const _event of parseOpenAIResponsesStream(generateChunks(), {
+          model: "gpt-4o",
+        })) {
+          // consume
+        }
+      }).rejects.toMatchObject({
+        code: "PROVIDER_RETRYABLE",
+        retryable: true,
+      });
     });
 
     it("parses HTTP error statuses via parseOpenAIResponsesError", () => {

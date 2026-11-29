@@ -1,5 +1,7 @@
 import {
   type ContentBlock,
+  createRylowError,
+  ErrorCode,
   generateEventId,
   generateId,
   type Message,
@@ -352,6 +354,7 @@ export async function* parseAnthropicStream(
   let accumulatedSignature = "";
   let stopReason: StopReason = "end_turn";
   let finalUsage: Usage | undefined;
+  let seenMessageStop = false;
 
   const toolCalls = new Map<number, AnthropicToolAccumulator>();
   const emittedBlocks: ContentBlock[] = [];
@@ -570,6 +573,7 @@ export async function* parseAnthropicStream(
 
     // 6. message_stop: stream completion
     if (eventType === "message_stop") {
+      seenMessageStop = true;
       break;
     }
 
@@ -578,13 +582,34 @@ export async function* parseAnthropicStream(
       const errObj = (parsed.error as Record<string, unknown> | undefined) ?? {};
       const message =
         typeof errObj.message === "string" ? errObj.message : "Anthropic stream error";
-      const rylowError = classifyProviderError({
-        status: 500,
-        message,
-      });
-      yield { type: "error", error: rylowError };
-      return;
+      const errType = typeof errObj.type === "string" ? errObj.type : "";
+      const status =
+        errType === "overloaded_error"
+          ? 529
+          : errType === "rate_limit_error"
+            ? 429
+            : errType === "invalid_request_error"
+              ? 400
+              : 500;
+      throw classifyProviderError(
+        {
+          status,
+          message: `${errType ? `${errType}: ` : ""}${message}`,
+        },
+        { provider: "anthropic" },
+      );
     }
+  }
+
+  if (!seenMessageStop) {
+    throw createRylowError({
+      code: ErrorCode.PROVIDER_STREAM_TRUNCATED,
+      class: "provider",
+      retryable: true,
+      userMessage:
+        "Anthropic stream ended unexpectedly without message_stop marker (PROVIDER_STREAM_TRUNCATED).",
+      audience: "user",
+    });
   }
 
   // Final message assembly

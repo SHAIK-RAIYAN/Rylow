@@ -7,6 +7,7 @@ import {
   type Message,
   type RylowError,
 } from "@rylow/protocol";
+import { classifyProviderError } from "../error-taxonomy.js";
 import type { Quirks } from "../quirks.js";
 import { parseSSEStream } from "../sse.js";
 import type {
@@ -115,6 +116,13 @@ export interface GeminiChunk {
     thoughtsTokenCount?: number;
   };
   modelVersion?: string;
+  error?:
+    | {
+        code?: number;
+        message?: string;
+        status?: string;
+      }
+    | undefined;
 }
 
 // ============================================================================
@@ -429,6 +437,7 @@ export async function* parseGeminiStream(
   let cacheReadTokens: number | undefined;
   let reasoningTokens: number | undefined;
   let finishReason: string | undefined;
+  let seenTerminal = false;
 
   for await (const sse of parseSSEStream(stream)) {
     if (!sse.data) continue;
@@ -439,6 +448,17 @@ export async function* parseGeminiStream(
       chunk = JSON.parse(sse.data) as GeminiChunk;
     } catch {
       continue;
+    }
+
+    if (chunk.error) {
+      const err = chunk.error as { code?: number; message?: string; status?: string };
+      throw classifyProviderError(
+        {
+          status: err.code ?? 500,
+          message: err.message ?? "Gemini stream error",
+        },
+        { provider: "google" },
+      );
     }
 
     if (!emittedStart) {
@@ -469,6 +489,7 @@ export async function* parseGeminiStream(
     if (candidate) {
       if (candidate.finishReason) {
         finishReason = candidate.finishReason;
+        seenTerminal = true;
       }
 
       const parts = candidate.content?.parts;
@@ -535,6 +556,17 @@ export async function* parseGeminiStream(
         }
       }
     }
+  }
+
+  if (!seenTerminal) {
+    throw createRylowError({
+      code: ErrorCode.PROVIDER_STREAM_TRUNCATED,
+      class: "provider",
+      retryable: true,
+      userMessage:
+        "Gemini stream ended unexpectedly without finishReason marker (PROVIDER_STREAM_TRUNCATED).",
+      audience: "user",
+    });
   }
 
   if (!emittedStart) {

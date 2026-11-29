@@ -1,11 +1,13 @@
 import {
   type ContentBlock,
   createRylowError,
+  ErrorCode,
   generateEventId,
   generateId,
   type Message,
   type RylowError,
 } from "@rylow/protocol";
+import { classifyProviderError } from "../error-taxonomy.js";
 import type { Quirks } from "../quirks.js";
 import { parseSSEStream } from "../sse.js";
 import type {
@@ -471,11 +473,13 @@ export async function* parseOpenAIChatStream(
   let accumulatedReasoning = "";
   let stopReason: StopReason = "end_turn";
   let finalUsage: Usage | undefined;
+  let seenTerminal = false;
 
   const toolCalls = new Map<number, ToolAccumulator>();
 
   for await (const sse of parseSSEStream(byteStream)) {
     if (sse.data === "[DONE]") {
+      seenTerminal = true;
       break;
     }
 
@@ -484,6 +488,21 @@ export async function* parseOpenAIChatStream(
       parsed = JSON.parse(sse.data) as Record<string, unknown>;
     } catch {
       continue;
+    }
+
+    if (parsed.error && typeof parsed.error === "object") {
+      const errObj = parsed.error as Record<string, unknown>;
+      const status = typeof errObj.code === "number" ? errObj.code : Number(errObj.code) || 500;
+      const message =
+        typeof errObj.message === "string" ? errObj.message : "OpenAI chat stream error";
+      throw classifyProviderError(
+        {
+          status,
+          message,
+          code: typeof errObj.code === "string" ? errObj.code : undefined,
+        },
+        { provider: "openai" },
+      );
     }
 
     if (!started) {
@@ -585,7 +604,8 @@ export async function* parseOpenAIChatStream(
       }
     }
 
-    if (choice.finish_reason) {
+    if (choice.finish_reason !== null && choice.finish_reason !== undefined) {
+      seenTerminal = true;
       const reason = String(choice.finish_reason);
       if (reason === "tool_calls") {
         stopReason = "tool_use";
@@ -597,6 +617,17 @@ export async function* parseOpenAIChatStream(
         stopReason = "end_turn";
       }
     }
+  }
+
+  if (!seenTerminal) {
+    throw createRylowError({
+      code: ErrorCode.PROVIDER_STREAM_TRUNCATED,
+      class: "provider",
+      retryable: true,
+      userMessage:
+        "OpenAI Chat stream ended unexpectedly without [DONE] or finish_reason marker (PROVIDER_STREAM_TRUNCATED).",
+      audience: "user",
+    });
   }
 
   // Finalize all accumulated tool calls

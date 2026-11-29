@@ -1,5 +1,7 @@
 import {
   type ContentBlock,
+  createRylowError,
+  ErrorCode,
   generateEventId,
   generateId,
   type Message,
@@ -429,6 +431,7 @@ export async function* parseOpenAIResponsesStream(
   let accumulatedText = "";
   let stopReason: StopReason = "end_turn";
   let finalUsage: Usage | undefined;
+  let seenTerminal = false;
 
   const outputItems = new Map<number, ItemAccumulator>();
   const emittedBlocks: ContentBlock[] = [];
@@ -629,8 +632,9 @@ export async function* parseOpenAIResponsesStream(
       continue;
     }
 
-    // 6. Response completed: response.completed
-    if (eventType === "response.completed") {
+    // 6. Response completed: response.completed or response.incomplete
+    if (eventType === "response.completed" || eventType === "response.incomplete") {
+      seenTerminal = true;
       const resp = parsed.response as Record<string, unknown> | undefined;
       if (resp) {
         const usageObj = resp.usage as Record<string, unknown> | undefined;
@@ -659,7 +663,10 @@ export async function* parseOpenAIResponsesStream(
         }
 
         const status = typeof resp.status === "string" ? resp.status : "completed";
-        if (status === "completed") {
+        const incompleteDetails = resp.incomplete_details as Record<string, unknown> | undefined;
+        if (incompleteDetails?.reason === "max_output_tokens") {
+          stopReason = "max_tokens";
+        } else if (status === "completed") {
           stopReason = emittedBlocks.some((b) => b.type === "tool_call") ? "tool_use" : "end_turn";
         } else if (status === "max_tokens") {
           stopReason = "max_tokens";
@@ -685,15 +692,26 @@ export async function* parseOpenAIResponsesStream(
             : "Responses API stream failed";
       const code = typeof errObj.code === "string" ? errObj.code : undefined;
 
-      const rylowError = classifyProviderError({
-        status: code === "rate_limit_exceeded" ? 429 : 500,
-        message,
-        code,
-      });
-
-      yield { type: "error", error: rylowError };
-      return;
+      throw classifyProviderError(
+        {
+          status: code === "rate_limit_exceeded" ? 429 : 500,
+          message,
+          code,
+        },
+        { provider: "openai" },
+      );
     }
+  }
+
+  if (!seenTerminal) {
+    throw createRylowError({
+      code: ErrorCode.PROVIDER_STREAM_TRUNCATED,
+      class: "provider",
+      retryable: true,
+      userMessage:
+        "OpenAI Responses stream ended unexpectedly without completion marker (PROVIDER_STREAM_TRUNCATED).",
+      audience: "user",
+    });
   }
 
   // Construct final canonical assistant message
