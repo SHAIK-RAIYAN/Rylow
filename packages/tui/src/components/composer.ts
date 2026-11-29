@@ -254,6 +254,7 @@ export const composerComponent: Component<ComposerState> = {
     const boxWidth = Math.min(width, 100);
     const innerWidth = Math.max(10, boxWidth - 4); // 2 borders + 2 paddings
     const isAscii = ctx?.caps?.unicode === "ascii";
+    const isTTY = ctx?.caps?.isTTY ?? false;
 
     const cornerTL = isAscii ? "+" : "╭";
     const cornerTR = isAscii ? "+" : "╮";
@@ -271,7 +272,7 @@ export const composerComponent: Component<ComposerState> = {
         return [
           [
             { text: symbol, style: "prompt.symbol" },
-            { text: cursorIndicator, style: "prompt.cursor" },
+            ...(!isTTY ? [{ text: cursorIndicator, style: "prompt.cursor" }] : []),
             { text: state.placeholder || "", style: "prompt.placeholder" },
           ],
         ];
@@ -292,11 +293,13 @@ export const composerComponent: Component<ComposerState> = {
         const prefix = i === 0 ? symbol : "  ";
         const isCursorLine = i === visualRow;
 
-        if (isCursorLine) {
+        if (isCursorLine && !isTTY) {
           const offset = Math.min(Math.max(0, state.cursor - v.startOffset), v.text.length);
+          const nextOffset = getNextGraphemeOffset(v.text, offset);
           const before = v.text.slice(0, offset);
-          const cursorChar = v.text.charAt(offset) || cursorIndicator;
-          const after = v.text.slice(offset + (v.text.charAt(offset) ? 1 : 0));
+          const hasChar = offset < v.text.length;
+          const cursorChar = hasChar ? v.text.slice(offset, nextOffset) : cursorIndicator;
+          const after = hasChar ? v.text.slice(nextOffset) : "";
 
           result.push([
             { text: prefix, style: "prompt.symbol" },
