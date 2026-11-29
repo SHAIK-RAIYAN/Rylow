@@ -1,5 +1,6 @@
 import type { InputEvent, Line } from "../renderer/interface.js";
 import type { Component, RenderCtx } from "./types.js";
+import { stringWidth, truncateLine } from "./utils.js";
 
 export interface AutocompleteItem {
   command: string;
@@ -110,20 +111,25 @@ export function getFilteredSuggestions(
 export const autocompleteComponent: Component<AutocompleteState> = {
   id: "autocomplete",
   render(state: AutocompleteState, ctx?: RenderCtx): Line[] {
-    const width = Math.max(ctx?.width || 80, 20);
-    const boxWidth = Math.min(width, 100);
-    const innerWidth = Math.max(10, boxWidth - 4);
+    const width = ctx?.width || 80;
+    const boxWidth = Math.min(Math.max(10, width - 1), 100);
+    const innerWidth = Math.max(6, boxWidth - 4);
     const filtered = state.items;
 
     if (filtered.length === 0) return [];
 
-    const topBar = "─".repeat(boxWidth - 2);
-    const bottomBar = "─".repeat(boxWidth - 2);
+    const title = " Suggestions ";
+    const maxTitleLen = Math.max(0, boxWidth - 4);
+    const safeTitle = stringWidth(title) > maxTitleLen ? truncateLine(title, maxTitleLen) : title;
+    const topBarLen = Math.max(0, boxWidth - 3 - stringWidth(safeTitle) - 1);
+    const topBar = "─".repeat(topBarLen);
+    const bottomBar = "─".repeat(Math.max(0, boxWidth - 2));
 
     const result: Line[] = [
       [
-        { text: "╭─ Suggestions ", style: "border" },
-        { text: topBar.slice(14), style: "border" },
+        { text: "╭─", style: "border" },
+        { text: safeTitle, style: "border" },
+        { text: topBar, style: "border" },
         { text: "╮", style: "border" },
       ],
     ];
@@ -145,22 +151,32 @@ export const autocompleteComponent: Component<AutocompleteState> = {
       const isSelected = actualIdx === selectedIdx;
 
       const cursor = isSelected ? "▶ " : "  ";
-      const cursorStyle = isSelected ? "selector.cursor" : "text.subtle";
+      const cursorStyle = isSelected ? "accent" : "text.subtle";
       const cmdStyle = isSelected ? "accent" : "text";
 
-      const cmdText = item.args ? `${item.command} ${item.args}` : item.command;
-      const descText = `  ${item.description}`;
-      const fullText = `${cursor}${cmdText}${descText}`;
-      const truncated =
-        fullText.length > innerWidth ? `${fullText.slice(0, innerWidth - 3)}...` : fullText;
-      const pad = " ".repeat(Math.max(0, innerWidth - truncated.length));
+      const cursorWidth = stringWidth(cursor);
+      const avail = Math.max(0, innerWidth - cursorWidth);
+
+      let cmdText = item.args ? `${item.command} ${item.args}` : item.command;
+      let descText = `  ${item.description}`;
+
+      if (stringWidth(cmdText) + stringWidth(descText) > avail) {
+        if (stringWidth(cmdText) < avail) {
+          descText = truncateLine(descText, avail - stringWidth(cmdText));
+        } else {
+          cmdText = truncateLine(cmdText, avail);
+          descText = "";
+        }
+      }
+
+      const used = stringWidth(cmdText) + stringWidth(descText);
+      const pad = " ".repeat(Math.max(0, avail - used));
 
       result.push([
         { text: "│ ", style: "border" },
         { text: cursor, style: cursorStyle },
-        { text: item.command, style: cmdStyle },
-        item.args ? { text: ` ${item.args}`, style: "text.subtle" } : { text: "" },
-        { text: descText, style: "text.subtle" },
+        { text: cmdText, style: cmdStyle },
+        descText ? { text: descText, style: "text.subtle" } : { text: "" },
         { text: pad },
         { text: " │", style: "border" },
       ]);
@@ -172,9 +188,10 @@ export const autocompleteComponent: Component<AutocompleteState> = {
       { text: "╯", style: "border" },
     ]);
 
-    result.push([
-      { text: "   ↑ ↓ Navigate   Tab Complete   Enter Run   Esc Dismiss", style: "text.subtle" },
-    ]);
+    const footerText = "   ↑ ↓ Navigate   Tab Complete   Enter Run   Esc Dismiss";
+    const safeFooter =
+      stringWidth(footerText) > boxWidth ? truncateLine(footerText, boxWidth) : footerText;
+    result.push([{ text: safeFooter, style: "text.subtle" }]);
 
     return result;
   },

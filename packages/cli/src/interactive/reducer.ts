@@ -6,6 +6,7 @@ import {
   composerComponent,
   type Frame,
   getComposerCursorPosition,
+  getInputModalCursorCol,
   inputModalComponent,
   type Line,
   type RenderCtx,
@@ -342,7 +343,10 @@ export function buildFrame(state: InteractiveState, renderCtx: RenderCtx): Frame
     if (state.inputModal) {
       const modalStartRow = live.length;
       live.push(...inputModalComponent.render(state.inputModal, renderCtx));
-      frameCursor = { row: modalStartRow + 1, col: 4 + state.inputModal.cursor };
+      frameCursor = {
+        row: modalStartRow + 1,
+        col: getInputModalCursorCol(state.inputModal, renderCtx),
+      };
     } else if (state.selector) {
       live.push(...selectorComponent.render(state.selector, renderCtx));
     } else {

@@ -119,11 +119,34 @@ export function sanitizeSpanText(text: string): string {
 }
 
 /**
- * Truncates a Line so its total display width does not exceed maxWidth.
+ * Truncates a plain string with '…' so its total display width does not exceed maxWidth.
+ */
+export function truncateText(text: string, maxWidth: number): string {
+  if (maxWidth <= 0) return "";
+  if (stringWidth(text) <= maxWidth) return text;
+  const budget = Math.max(0, maxWidth - 1);
+  let res = "";
+  let w = 0;
+  for (const seg of segmenter.segment(text)) {
+    const gw = graphemeWidth(seg.segment);
+    if (w + gw > budget) break;
+    w += gw;
+    res += seg.segment;
+  }
+  return `${res}…`;
+}
+
+/**
+ * Truncates a Line or string so its total display width does not exceed maxWidth.
  * When the next grapheme would cause total width to exceed maxWidth - 1,
  * it cuts and appends '…'.
  */
-export function truncateLine(line: Line, maxWidth: number): Line {
+export function truncateLine(line: Line, maxWidth: number): Line;
+export function truncateLine(line: string, maxWidth: number): string;
+export function truncateLine(line: Line | string, maxWidth: number): Line | string {
+  if (typeof line === "string") {
+    return truncateText(line, maxWidth);
+  }
   if (maxWidth <= 0) return [];
   const total = lineWidth(line);
   if (total <= maxWidth) return line;

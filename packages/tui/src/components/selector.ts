@@ -1,5 +1,6 @@
 import type { InputEvent, Line } from "../renderer/interface.js";
 import type { Component, RenderCtx } from "./types.js";
+import { stringWidth, truncateLine } from "./utils.js";
 
 export interface SelectorItem<T = string> {
   id: T;
@@ -45,9 +46,9 @@ export function getFilteredItems<T>(state: SelectorState<T>): SelectorItem<T>[] 
 export const selectorComponent: Component<SelectorState<unknown>> = {
   id: "selector",
   render(state: SelectorState<unknown>, ctx?: RenderCtx): Line[] {
-    const width = Math.max(ctx?.width || 80, 20);
-    const boxWidth = Math.min(width, 100);
-    const innerWidth = Math.max(10, boxWidth - 4);
+    const width = ctx?.width || 80;
+    const boxWidth = Math.min(Math.max(10, width - 1), 100);
+    const innerWidth = Math.max(6, boxWidth - 4);
     const filtered = getFilteredItems(state);
     const maxVis = state.maxVisible ?? 8;
 
@@ -65,15 +66,25 @@ export const selectorComponent: Component<SelectorState<unknown>> = {
     const visibleItems = filtered.slice(startIdx, startIdx + maxVis);
 
     const titleStr = state.title;
-    const filterStr = state.filterText ? ` [Filter: ${state.filterText}] ` : " ";
-    const topBarLength = Math.max(0, boxWidth - 4 - titleStr.length - filterStr.length);
+    let filterStr = state.filterText ? ` [Filter: ${state.filterText}] ` : " ";
+    const maxFilterWidth = Math.max(1, boxWidth - 10);
+    if (stringWidth(filterStr) > maxFilterWidth) {
+      filterStr = truncateLine(filterStr, maxFilterWidth);
+    }
+    const maxTitleWidth = Math.max(0, boxWidth - 6 - stringWidth(filterStr));
+    const safeTitle =
+      stringWidth(titleStr) > maxTitleWidth ? truncateLine(titleStr, maxTitleWidth) : titleStr;
+    const topBarLength = Math.max(
+      0,
+      boxWidth - 6 - stringWidth(safeTitle) - stringWidth(filterStr),
+    );
     const topBar = "─".repeat(topBarLength);
-    const bottomBar = "─".repeat(boxWidth - 2);
+    const bottomBar = "─".repeat(Math.max(0, boxWidth - 2));
 
     const result: Line[] = [
       [
         { text: "╭─ ", style: "border" },
-        { text: titleStr, style: "accent" },
+        { text: safeTitle, style: "accent" },
         { text: ` ${topBar}`, style: "border" },
         { text: filterStr, style: state.filterText ? "prompt.text" : "border" },
         { text: "─╮", style: "border" },
@@ -82,12 +93,14 @@ export const selectorComponent: Component<SelectorState<unknown>> = {
 
     if (visibleItems.length === 0) {
       const msg = "  (no matching items found)";
-      const padding = " ".repeat(Math.max(0, innerWidth - msg.length));
+      const availWidth = Math.max(0, boxWidth - 4);
+      const safeMsg = stringWidth(msg) > availWidth ? truncateLine(msg, availWidth) : msg;
+      const padding = " ".repeat(Math.max(0, availWidth - stringWidth(safeMsg)));
       result.push([
-        { text: "│", style: "border" },
-        { text: msg, style: "text.subtle" },
+        { text: "│ ", style: "border" },
+        { text: safeMsg, style: "text.subtle" },
         { text: padding },
-        { text: "│", style: "border" },
+        { text: " │", style: "border" },
       ]);
     } else {
       for (let i = 0; i < visibleItems.length; i++) {
@@ -97,32 +110,40 @@ export const selectorComponent: Component<SelectorState<unknown>> = {
         const isSelected = actualIdx === selectedIdx;
 
         const cursor = isSelected ? "▶ " : "  ";
-        const cursorStyle = isSelected ? "selector.cursor" : "text.subtle";
+        const cursorStyle = isSelected ? "accent" : "text.subtle";
         const labelStyle = isSelected ? "accent" : "text";
 
-        let badgeText = "";
-        if (item.badge) {
-          badgeText = ` [${item.badge}]`;
+        const cursorWidth = stringWidth(cursor);
+        const avail = Math.max(0, innerWidth - cursorWidth);
+
+        let badgeText = item.badge ? ` [${item.badge}]` : "";
+        let descText = item.description ? `  ${item.description}` : "";
+        let labelText = item.label;
+
+        if (stringWidth(labelText) + stringWidth(badgeText) + stringWidth(descText) > avail) {
+          const needed = stringWidth(labelText) + stringWidth(badgeText);
+          if (needed < avail) {
+            descText = truncateLine(descText, avail - needed);
+          } else {
+            descText = "";
+            if (stringWidth(labelText) < avail) {
+              badgeText = truncateLine(badgeText, avail - stringWidth(labelText));
+            } else {
+              badgeText = "";
+              labelText = truncateLine(labelText, avail);
+            }
+          }
         }
 
-        let descText = "";
-        if (item.description) {
-          descText = `  ${item.description}`;
-        }
-
-        const leftContent = `${cursor}${item.label}${badgeText}${descText}`;
-        const truncated =
-          leftContent.length > innerWidth
-            ? `${leftContent.slice(0, innerWidth - 3)}...`
-            : leftContent;
-        const padding = " ".repeat(Math.max(0, innerWidth - truncated.length));
+        const used = stringWidth(labelText) + stringWidth(badgeText) + stringWidth(descText);
+        const padding = " ".repeat(Math.max(0, avail - used));
 
         result.push([
           { text: "│ ", style: "border" },
           { text: cursor, style: cursorStyle },
-          { text: item.label, style: labelStyle },
-          item.badge ? { text: badgeText, style: "status.segment.mode" } : { text: "" },
-          item.description ? { text: descText, style: "text.subtle" } : { text: "" },
+          { text: labelText, style: labelStyle },
+          badgeText ? { text: badgeText, style: "status.segment.mode" } : { text: "" },
+          descText ? { text: descText, style: "text.subtle" } : { text: "" },
           { text: padding },
           { text: " │", style: "border" },
         ]);
@@ -135,9 +156,12 @@ export const selectorComponent: Component<SelectorState<unknown>> = {
       { text: "╯", style: "border" },
     ]);
 
+    const footerText = "   ↑ ↓ Navigate   Enter Select   Esc Cancel   Type to filter";
+    const safeFooter =
+      stringWidth(footerText) > boxWidth ? truncateLine(footerText, boxWidth) : footerText;
     result.push([
       {
-        text: "   ↑ ↓ Navigate   Enter Select   Esc Cancel   Type to filter",
+        text: safeFooter,
         style: "text.subtle",
       },
     ]);
