@@ -20,6 +20,7 @@ export class PiTuiRenderer implements Renderer {
   private lastLiveLines: string[] = [];
   private lastLiveWidths: number[] = [];
   private lastCursorRow = -1;
+  private lastCursorCol = -1;
   private forceRepaint = 0;
   private resizeTimer?: NodeJS.Timeout | undefined;
   private committedRenderedCount = 0;
@@ -37,6 +38,7 @@ export class PiTuiRenderer implements Renderer {
       hyperlinks: caps.hyperlinks,
       colorDepth: caps.colorDepth,
       unicode: caps.unicode,
+      isTTY: caps.isTTY,
     };
     this.stdout = options.stdout ?? process.stdout;
     this.stdin = options.stdin;
@@ -211,6 +213,7 @@ export class PiTuiRenderer implements Renderer {
       this.committedRenderedCount = frame.committed.length;
       this.lastLiveLines = [];
       this.lastCursorRow = -1;
+      this.lastCursorCol = -1;
     }
 
     const cols = (this.stdout as unknown as { columns?: number })?.columns ?? this.size.cols ?? 80;
@@ -227,6 +230,7 @@ export class PiTuiRenderer implements Renderer {
       this.forceRepaint = 0;
       this.lastLiveLines = [];
       this.lastCursorRow = -1;
+      this.lastCursorCol = -1;
     }
 
     // 2. Differential live region rendering
@@ -250,6 +254,7 @@ export class PiTuiRenderer implements Renderer {
         buffer += "\x1b[0J";
         this.lastLiveLines = [];
         this.lastCursorRow = -1;
+        this.lastCursorCol = -1;
       }
       if (buffer.length > 0) {
         this.write(this.wrapSync(buffer));
@@ -276,12 +281,44 @@ export class PiTuiRenderer implements Renderer {
         }
       }
 
-      // If unchanged and cursor hasn't moved, zero writes!
-      if (!hasDiff && (!frame.cursor || this.lastCursorRow === frame.cursor.row)) {
-        if (buffer.length > 0) {
-          buffer += "\x1b[?7h";
-          this.write(this.wrapSync(buffer));
+      if (!hasDiff) {
+        if (!frame.cursor) {
+          if (this.lastCursorRow >= 0) {
+            buffer += "\x1b[?25l";
+          }
+          if (buffer.length > 0) {
+            buffer += "\x1b[?7h";
+            this.write(this.wrapSync(buffer));
+          }
+          return;
         }
+
+        const targetRow = frame.cursor.row;
+        const targetCol = Math.max(0, frame.cursor.col);
+
+        if (this.lastCursorRow === targetRow && this.lastCursorCol === targetCol) {
+          // Cursor and lines unchanged: zero writes
+          if (buffer.length > 0) {
+            buffer += "\x1b[?7h";
+            this.write(this.wrapSync(buffer));
+          }
+          return;
+        }
+
+        // Only the cursor moved (same lines): emit just the cursor move!
+        const currentRow = this.lastCursorRow >= 0 ? this.lastCursorRow : newLiveLines.length - 1;
+        const rowDiff = targetRow - currentRow;
+        if (rowDiff > 0) {
+          buffer += `\x1b[${rowDiff}B`;
+        } else if (rowDiff < 0) {
+          buffer += `\x1b[${-rowDiff}A`;
+        }
+        buffer += `\r\x1b[${targetCol + 1}G\x1b[?25h\x1b[?7h`;
+
+        this.lastCursorRow = targetRow;
+        this.lastCursorCol = targetCol;
+
+        this.write(this.wrapSync(buffer));
         return;
       }
 
@@ -319,9 +356,11 @@ export class PiTuiRenderer implements Renderer {
       }
       buffer += `\r\x1b[${targetCol + 1}G\x1b[?25h`;
       this.lastCursorRow = targetRow;
+      this.lastCursorCol = targetCol;
     } else {
       buffer += "\x1b[?25l";
       this.lastCursorRow = newLiveLines.length - 1;
+      this.lastCursorCol = -1;
     }
 
     buffer += "\x1b[?7h";
@@ -334,7 +373,7 @@ export class PiTuiRenderer implements Renderer {
   }
 
   private wrapSync(payload: string): string {
-    if (this.caps.synchronizedOutput) {
+    if (this.caps.synchronizedOutput || this.caps.isTTY) {
       return `\x1b[?2026h${payload}\x1b[?2026l`;
     }
     return payload;
@@ -429,6 +468,9 @@ export class PiTuiRenderer implements Renderer {
     // Terminal mode restoration
     const restoreSeq = `${moveDownSeq}\r\x1b[<u\x1b[>4;0m\x1b[?2004l\x1b[?25h\x1b[0m\r\n`;
     this.write(restoreSeq);
+    this.lastCursorRow = -1;
+    this.lastCursorCol = -1;
+    this.lastLiveLines = [];
   }
 
   async stop(_reason?: "exit" | "crash" | "suspend"): Promise<void> {

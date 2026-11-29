@@ -162,7 +162,7 @@ export function detectCaps(
     colorDepth,
     kittyKeyboard: isKitty,
     synchronizedOutput,
-    bracketedPaste: isTTY && colorDepth > 0,
+    bracketedPaste: isTTY,
     hyperlinks:
       colorDepth > 0 &&
       !env.NO_COLOR &&

@@ -20,6 +20,7 @@ export interface RendererCaps {
   hyperlinks: boolean;
   colorDepth: 0 | 4 | 8 | 24;
   unicode: "full" | "basic" | "ascii";
+  isTTY?: boolean | undefined;
 }
 
 export type KeyName =

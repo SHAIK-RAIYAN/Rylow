@@ -41,6 +41,7 @@ export class PlainRenderer implements Renderer {
       hyperlinks: false,
       colorDepth: 0,
       unicode: caps.unicode,
+      isTTY: false,
     };
     this.stdout = options.stdout ?? process.stdout;
     this.stdin = options.stdin;
