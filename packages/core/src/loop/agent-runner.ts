@@ -140,8 +140,8 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
   const collectedEvents: RylowEvent[] = [];
 
   const emit = async (event: RylowEvent, persist = true) => {
-    collectedEvents.push(event);
     if (persist) {
+      collectedEvents.push(event);
       await session.append(event);
     }
     input.onEvent?.(event);

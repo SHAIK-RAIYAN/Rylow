@@ -392,6 +392,62 @@ describe("AgentRunner (M1-T05 Agent loop v1)", () => {
 
     expect(outcome.status).toBe("cancelled");
     expect(outcome.exitCode).toBe(130);
+    expect(
+      outcome.events.some(
+        (e) =>
+          e.type === "turn.completed" && (e.data as { status?: string }).status === "cancelled",
+      ),
+    ).toBe(true);
+    expect(outcome.events.some((e) => e.type === "assistant.delta")).toBe(false);
+  });
+
+  it("P04-T09: aborting mid-stream emits turn.completed cancelled and drops assistant.delta from collectedEvents", async () => {
+    const controller = new AbortController();
+
+    // A model client that aborts after yielding first text delta
+    const abortingClient: ModelClient = {
+      async *stream(_req: NormalizedRequest, signal?: AbortSignal): AsyncIterable<StreamEvent> {
+        yield { type: "start", model: "mock-model" };
+        yield { type: "text.delta", text: "streaming partial text..." };
+        controller.abort();
+        if (signal?.aborted) {
+          const err = new Error("This operation was aborted");
+          err.name = "AbortError";
+          throw err;
+        }
+        yield { type: "text.delta", text: "more text" };
+      },
+    };
+
+    const session = await SessionStore.create({
+      baseDir: tempDir,
+      projectRoot: tempDir,
+    });
+
+    const outcome = await runAgent(
+      {
+        prompt: "Stream and abort",
+        projectRoot: tempDir,
+        session,
+        signal: controller.signal,
+      },
+      {
+        modelClient: abortingClient,
+        toolRegistry: registry,
+      },
+    );
+
+    expect(outcome.status).toBe("cancelled");
+    expect(outcome.exitCode).toBe(130);
+    expect(
+      outcome.events.some(
+        (e) =>
+          e.type === "turn.completed" && (e.data as { status?: string }).status === "cancelled",
+      ),
+    ).toBe(true);
+    expect(outcome.events.some((e) => e.type === "assistant.delta")).toBe(false);
+
+    await session.close();
   });
 
   it("Doom-loop guard: blocks execution when identical action repeats", async () => {
