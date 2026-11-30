@@ -416,6 +416,12 @@ interface ItemAccumulator {
   argumentsRaw: string;
   summaryText: string;
   encryptedContent?: string | undefined;
+  ended?: boolean | undefined;
+  emittedEnd?: boolean | undefined;
+  neededRepair?: boolean | undefined;
+  valid?: boolean | undefined;
+  args?: Record<string, unknown> | undefined;
+  error?: string | undefined;
 }
 
 /**
@@ -557,8 +563,16 @@ export async function* parseOpenAIResponsesStream(
         const rawArgs =
           (typeof item.arguments === "string" ? item.arguments : acc?.argumentsRaw) || "{}";
 
+        if (acc) {
+          acc.ended = true;
+          acc.callId = callId;
+          acc.name = name;
+          acc.argumentsRaw = rawArgs;
+        }
+
         let parsedArgs: Record<string, unknown> = {};
         let valid = true;
+        let neededRepair = false;
 
         try {
           const parsed = JSON.parse(rawArgs);
@@ -576,26 +590,36 @@ export async function* parseOpenAIResponsesStream(
             } else {
               parsedArgs = { value: parsed };
             }
+            neededRepair = true;
           } catch {
             parsedArgs = {};
             valid = false;
           }
         }
 
-        emittedBlocks.push({
-          type: "tool_call",
-          id: callId,
-          name,
-          args: parsedArgs,
-        });
+        if (acc) {
+          acc.args = parsedArgs;
+          acc.neededRepair = neededRepair;
+          acc.valid = valid;
+        }
 
-        yield {
-          type: "tool_call.end",
-          index: outputIndex,
-          args: parsedArgs,
-          argsRaw: rawArgs,
-          valid,
-        };
+        if (!neededRepair && valid) {
+          if (acc) acc.emittedEnd = true;
+          emittedBlocks.push({
+            type: "tool_call",
+            id: callId,
+            name,
+            args: parsedArgs,
+          });
+
+          yield {
+            type: "tool_call.end",
+            index: outputIndex,
+            args: parsedArgs,
+            argsRaw: rawArgs,
+            valid: true,
+          };
+        }
       } else if (itemType === "reasoning" || acc?.type === "reasoning") {
         const encryptedContent =
           (typeof item.encrypted_content === "string"
@@ -673,6 +697,71 @@ export async function* parseOpenAIResponsesStream(
         } else if (status === "content_filter") {
           stopReason = "content_filter";
         }
+
+        // Finalize any tool calls that were waiting on stopReason or unclosed
+        for (const [outputIndex, itemAcc] of outputItems.entries()) {
+          if (itemAcc.type === "function_call" && !itemAcc.emittedEnd) {
+            const rawArgs = itemAcc.argumentsRaw || "{}";
+            let parsedArgs: Record<string, unknown> = itemAcc.args ?? {};
+            let valid = itemAcc.valid ?? true;
+            let neededRepair = itemAcc.neededRepair ?? false;
+
+            if (itemAcc.args === undefined) {
+              try {
+                const p = JSON.parse(rawArgs);
+                if (typeof p === "object" && p !== null && !Array.isArray(p)) {
+                  parsedArgs = p as Record<string, unknown>;
+                } else {
+                  parsedArgs = { value: p };
+                }
+              } catch {
+                try {
+                  const repaired = repairJson(rawArgs);
+                  const p = JSON.parse(repaired);
+                  if (typeof p === "object" && p !== null && !Array.isArray(p)) {
+                    parsedArgs = p as Record<string, unknown>;
+                  } else {
+                    parsedArgs = { value: p };
+                  }
+                  neededRepair = true;
+                } catch {
+                  parsedArgs = {};
+                  valid = false;
+                }
+              }
+            }
+
+            let error: string | undefined;
+            const isTruncated =
+              stopReason === "max_tokens" || (stopReason as string) === "length" || !itemAcc.ended;
+
+            if (isTruncated && neededRepair) {
+              valid = false;
+              error = "TOOL_ARGS_TRUNCATED";
+            }
+
+            itemAcc.emittedEnd = true;
+            itemAcc.valid = valid;
+            itemAcc.args = parsedArgs;
+            itemAcc.error = error;
+
+            emittedBlocks.push({
+              type: "tool_call",
+              id: itemAcc.callId ?? "",
+              name: itemAcc.name ?? "",
+              args: parsedArgs,
+            });
+
+            yield {
+              type: "tool_call.end",
+              index: outputIndex,
+              args: parsedArgs,
+              argsRaw: rawArgs,
+              valid,
+              ...(error ? { error } : {}),
+            };
+          }
+        }
       }
       break;
     }
@@ -700,6 +789,74 @@ export async function* parseOpenAIResponsesStream(
         },
         { provider: "openai" },
       );
+    }
+  }
+
+  // Finalize any tool calls that were never closed before stream end
+  for (const [outputIndex, itemAcc] of outputItems.entries()) {
+    if (itemAcc.type === "function_call" && !itemAcc.emittedEnd) {
+      const rawArgs = itemAcc.argumentsRaw || "{}";
+      let parsedArgs: Record<string, unknown> = itemAcc.args ?? {};
+      let valid = itemAcc.valid ?? true;
+      let neededRepair = itemAcc.neededRepair ?? false;
+
+      if (itemAcc.args === undefined) {
+        try {
+          const p = JSON.parse(rawArgs);
+          if (typeof p === "object" && p !== null && !Array.isArray(p)) {
+            parsedArgs = p as Record<string, unknown>;
+          } else {
+            parsedArgs = { value: p };
+          }
+        } catch {
+          try {
+            const repaired = repairJson(rawArgs);
+            const p = JSON.parse(repaired);
+            if (typeof p === "object" && p !== null && !Array.isArray(p)) {
+              parsedArgs = p as Record<string, unknown>;
+            } else {
+              parsedArgs = { value: p };
+            }
+            neededRepair = true;
+          } catch {
+            parsedArgs = {};
+            valid = false;
+          }
+        }
+      }
+
+      let error: string | undefined;
+      const isTruncated =
+        stopReason === "max_tokens" ||
+        (stopReason as string) === "length" ||
+        !itemAcc.ended ||
+        !seenTerminal;
+
+      if (isTruncated && neededRepair) {
+        valid = false;
+        error = "TOOL_ARGS_TRUNCATED";
+      }
+
+      itemAcc.emittedEnd = true;
+      itemAcc.valid = valid;
+      itemAcc.args = parsedArgs;
+      itemAcc.error = error;
+
+      emittedBlocks.push({
+        type: "tool_call",
+        id: itemAcc.callId ?? "",
+        name: itemAcc.name ?? "",
+        args: parsedArgs,
+      });
+
+      yield {
+        type: "tool_call.end",
+        index: outputIndex,
+        args: parsedArgs,
+        argsRaw: rawArgs,
+        valid,
+        ...(error ? { error } : {}),
+      };
     }
   }
 

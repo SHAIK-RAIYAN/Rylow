@@ -339,6 +339,13 @@ interface AnthropicToolAccumulator {
   id: string;
   name: string;
   jsonFragments: string;
+  ended?: boolean | undefined;
+  emittedEnd?: boolean | undefined;
+  neededRepair?: boolean | undefined;
+  args?: Record<string, unknown> | undefined;
+  argsRaw?: string | undefined;
+  valid?: boolean | undefined;
+  error?: string | undefined;
 }
 
 /**
@@ -478,9 +485,12 @@ export async function* parseAnthropicStream(
       const tool = toolCalls.get(index);
 
       if (tool) {
+        tool.ended = true;
         const rawArgs = tool.jsonFragments || "{}";
+        tool.argsRaw = rawArgs;
         let parsedArgs: Record<string, unknown> = {};
         let valid = true;
+        let neededRepair = false;
 
         try {
           const p = JSON.parse(rawArgs);
@@ -498,26 +508,34 @@ export async function* parseAnthropicStream(
             } else {
               parsedArgs = { value: p };
             }
+            neededRepair = true;
           } catch {
             parsedArgs = {};
             valid = false;
           }
         }
 
-        emittedBlocks.push({
-          type: "tool_call",
-          id: tool.id,
-          name: tool.name,
-          args: parsedArgs,
-        });
+        tool.args = parsedArgs;
+        tool.neededRepair = neededRepair;
+        tool.valid = valid;
 
-        yield {
-          type: "tool_call.end",
-          index,
-          args: parsedArgs,
-          argsRaw: rawArgs,
-          valid,
-        };
+        if (!neededRepair && valid) {
+          tool.emittedEnd = true;
+          emittedBlocks.push({
+            type: "tool_call",
+            id: tool.id,
+            name: tool.name,
+            args: parsedArgs,
+          });
+
+          yield {
+            type: "tool_call.end",
+            index,
+            args: parsedArgs,
+            argsRaw: rawArgs,
+            valid: true,
+          };
+        }
       } else if (accumulatedThinking) {
         const reasoningBlock: Extract<ContentBlock, { type: "reasoning" }> = {
           type: "reasoning",
@@ -554,6 +572,71 @@ export async function* parseAnthropicStream(
         stopReason = "pause";
       } else if (rawStop === "stop_sequence") {
         stopReason = "stop_sequence";
+      }
+
+      // Finalize any tool calls that were waiting on stop_reason or whose content_block_stop never arrived
+      for (const [index, tool] of toolCalls.entries()) {
+        if (!tool.emittedEnd) {
+          const rawArgs = tool.jsonFragments || "{}";
+          let parsedArgs: Record<string, unknown> = tool.args ?? {};
+          let valid = tool.valid ?? true;
+          let neededRepair = tool.neededRepair ?? false;
+
+          if (tool.args === undefined) {
+            try {
+              const p = JSON.parse(rawArgs);
+              if (typeof p === "object" && p !== null && !Array.isArray(p)) {
+                parsedArgs = p as Record<string, unknown>;
+              } else {
+                parsedArgs = { value: p };
+              }
+            } catch {
+              try {
+                const repaired = repairJson(rawArgs);
+                const p = JSON.parse(repaired);
+                if (typeof p === "object" && p !== null && !Array.isArray(p)) {
+                  parsedArgs = p as Record<string, unknown>;
+                } else {
+                  parsedArgs = { value: p };
+                }
+                neededRepair = true;
+              } catch {
+                parsedArgs = {};
+                valid = false;
+              }
+            }
+          }
+
+          let error: string | undefined;
+          const isTruncated =
+            stopReason === "max_tokens" || (stopReason as string) === "length" || !tool.ended;
+
+          if (isTruncated && neededRepair) {
+            valid = false;
+            error = "TOOL_ARGS_TRUNCATED";
+          }
+
+          tool.emittedEnd = true;
+          tool.valid = valid;
+          tool.args = parsedArgs;
+          tool.error = error;
+
+          emittedBlocks.push({
+            type: "tool_call",
+            id: tool.id,
+            name: tool.name,
+            args: parsedArgs,
+          });
+
+          yield {
+            type: "tool_call.end",
+            index,
+            args: parsedArgs,
+            argsRaw: rawArgs,
+            valid,
+            ...(error ? { error } : {}),
+          };
+        }
       }
 
       const usageObj = parsed.usage as Record<string, unknown> | undefined;
@@ -598,6 +681,74 @@ export async function* parseAnthropicStream(
         },
         { provider: "anthropic" },
       );
+    }
+  }
+
+  // Finalize any tool calls that were never closed before stream end
+  for (const [index, tool] of toolCalls.entries()) {
+    if (!tool.emittedEnd) {
+      const rawArgs = tool.jsonFragments || "{}";
+      let parsedArgs: Record<string, unknown> = tool.args ?? {};
+      let valid = tool.valid ?? true;
+      let neededRepair = tool.neededRepair ?? false;
+
+      if (tool.args === undefined) {
+        try {
+          const p = JSON.parse(rawArgs);
+          if (typeof p === "object" && p !== null && !Array.isArray(p)) {
+            parsedArgs = p as Record<string, unknown>;
+          } else {
+            parsedArgs = { value: p };
+          }
+        } catch {
+          try {
+            const repaired = repairJson(rawArgs);
+            const p = JSON.parse(repaired);
+            if (typeof p === "object" && p !== null && !Array.isArray(p)) {
+              parsedArgs = p as Record<string, unknown>;
+            } else {
+              parsedArgs = { value: p };
+            }
+            neededRepair = true;
+          } catch {
+            parsedArgs = {};
+            valid = false;
+          }
+        }
+      }
+
+      let error: string | undefined;
+      const isTruncated =
+        stopReason === "max_tokens" ||
+        (stopReason as string) === "length" ||
+        !tool.ended ||
+        !seenMessageStop;
+
+      if (isTruncated && neededRepair) {
+        valid = false;
+        error = "TOOL_ARGS_TRUNCATED";
+      }
+
+      tool.emittedEnd = true;
+      tool.valid = valid;
+      tool.args = parsedArgs;
+      tool.error = error;
+
+      emittedBlocks.push({
+        type: "tool_call",
+        id: tool.id,
+        name: tool.name,
+        args: parsedArgs,
+      });
+
+      yield {
+        type: "tool_call.end",
+        index,
+        args: parsedArgs,
+        argsRaw: rawArgs,
+        valid,
+        ...(error ? { error } : {}),
+      };
     }
   }
 

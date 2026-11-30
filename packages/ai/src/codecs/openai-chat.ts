@@ -634,6 +634,7 @@ export async function* parseOpenAIChatStream(
   for (const [index, acc] of toolCalls.entries()) {
     let parsedArgs: Record<string, unknown> = {};
     let valid = true;
+    let neededRepair = false;
 
     try {
       const p = JSON.parse(acc.argsRaw);
@@ -651,10 +652,20 @@ export async function* parseOpenAIChatStream(
         } else {
           parsedArgs = { value: p };
         }
+        neededRepair = true;
       } catch {
         parsedArgs = {};
         valid = false;
       }
+    }
+
+    let error: string | undefined;
+    const isTruncated =
+      stopReason === "max_tokens" || (stopReason as string) === "length" || !seenTerminal;
+
+    if (isTruncated && neededRepair) {
+      valid = false;
+      error = "TOOL_ARGS_TRUNCATED";
     }
 
     yield {
@@ -663,6 +674,7 @@ export async function* parseOpenAIChatStream(
       args: parsedArgs,
       argsRaw: acc.argsRaw,
       valid,
+      ...(error ? { error } : {}),
     };
   }
 

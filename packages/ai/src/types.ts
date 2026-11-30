@@ -158,7 +158,14 @@ export type StreamEvent =
   | { type: "reasoning.done"; block: Extract<ContentBlock, { type: "reasoning" }> }
   | { type: "tool_call.start"; index: number; id: string; name: string }
   | { type: "tool_call.args.delta"; index: number; json: string }
-  | { type: "tool_call.end"; index: number; args: unknown; argsRaw: string; valid: boolean }
+  | {
+      type: "tool_call.end";
+      index: number;
+      args: unknown;
+      argsRaw: string;
+      valid: boolean;
+      error?: string | undefined;
+    }
   | {
       type: "compaction";
       block: { type: "compaction_item"; provider: string; model: string; opaque: string };
