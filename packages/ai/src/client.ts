@@ -16,6 +16,7 @@ import {
   parseOpenAIResponsesError,
   parseOpenAIResponsesStream,
 } from "./codecs/openai-responses.js";
+import { cleanModelId } from "./model-id.js";
 import { defaultRegistry, type ProviderRegistry, type ResolvedProvider } from "./registry.js";
 import type { ModelClient, NormalizedRequest, StreamEvent } from "./types.js";
 
@@ -26,13 +27,7 @@ export function getRylowUserAgent(): string {
   return rylowUserAgent();
 }
 
-export function cleanModelId(modelId: string, providerId?: string): string {
-  if (providerId && modelId.startsWith(`${providerId}/`)) {
-    return modelId.slice(providerId.length + 1);
-  }
-  const i = modelId.indexOf("/");
-  return i >= 0 ? modelId.slice(i + 1) : modelId;
-}
+export { cleanModelId };
 
 /**
  * Computes retry-after seconds from response headers or Gemini body details.
@@ -371,7 +366,7 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
                 signal,
               ),
               {
-                model: req.model.id,
+                model: targetModelId,
                 quirks,
               },
             );
@@ -397,7 +392,7 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
             signal,
           ),
           {
-            model: req.model.id,
+            model: targetModelId,
             provider: def.id,
             quirks,
           },
@@ -441,7 +436,7 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
             signal,
           ),
           {
-            model: req.model.id,
+            model: targetModelId,
             quirks,
           },
         );
@@ -500,7 +495,7 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
             signal,
           ),
           {
-            model: req.model.id,
+            model: targetModelId,
             quirks,
           },
         );
@@ -543,7 +538,7 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
             signal,
           ),
           {
-            model: req.model.id,
+            model: targetModelId,
             quirks,
           },
         );

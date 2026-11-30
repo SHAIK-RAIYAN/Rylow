@@ -8,6 +8,7 @@ import {
   type RylowError,
 } from "@rylow/protocol";
 import { classifyProviderError } from "../error-taxonomy.js";
+import { cleanModelId } from "../model-id.js";
 import type { Quirks } from "../quirks.js";
 import { parseSSEStream } from "../sse.js";
 import type {
@@ -141,8 +142,7 @@ export function encodeResponsesHistory(
         if (block.type === "reasoning") {
           // Replay encrypted reasoning ONLY to the exact same model
           const isSameModel =
-            block.model === currentModel.id ||
-            (block.provider === currentModel.provider && block.model === currentModel.id);
+            !block.model || cleanModelId(block.model) === cleanModelId(currentModel.id);
           const kind = (block as { kind?: string }).kind;
           const isCompatibleKind =
             kind === undefined || kind === "openai-encrypted" || kind === "xai-encrypted";
@@ -173,7 +173,9 @@ export function encodeResponsesHistory(
         } else if ((block as { type: string }).type === "compaction_item") {
           const cBlock = block as { model?: string; opaque?: string };
           // Compaction item pass-through only for same model
-          if (cBlock.model === currentModel.id && cBlock.opaque) {
+          const isSameModel =
+            !cBlock.model || cleanModelId(cBlock.model) === cleanModelId(currentModel.id);
+          if (isSameModel && cBlock.opaque) {
             items.push({
               type: "compaction_item",
               opaque: cBlock.opaque,

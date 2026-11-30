@@ -8,6 +8,7 @@ import {
   type RylowError,
 } from "@rylow/protocol";
 import { classifyProviderError } from "../error-taxonomy.js";
+import { cleanModelId } from "../model-id.js";
 import type { Quirks } from "../quirks.js";
 import { parseSSEStream } from "../sse.js";
 import type {
@@ -197,7 +198,10 @@ export function encodeHistory(
           });
         } else if (block.type === "reasoning") {
           // Invariant 2: Only consider reasoning from the same model
-          const isSameModel = !currentModel || !block.model || block.model === currentModel;
+          const isSameModel =
+            !currentModel ||
+            !block.model ||
+            cleanModelId(block.model) === cleanModelId(currentModel);
           if (isSameModel) {
             if (block.opaque) {
               reasoningContent = block.opaque;
