@@ -106,7 +106,10 @@ export class PiTuiRenderer implements Renderer {
     this.committedRenderedCount = 0;
 
     // Terminal mode setups
-    let setupSeq = this.mode === "fullscreen" ? "\x1b[?1049h\x1b[H\x1b[2J\x1b[?25l" : "\x1b[?25l";
+    let setupSeq =
+      this.mode === "fullscreen"
+        ? "\x1b[?1049h\x1b[H\x1b[2J\x1b[?25l\x1b[?1000h\x1b[?1006h"
+        : "\x1b[?25l";
     if (this.caps.bracketedPaste) {
       setupSeq += "\x1b[?2004h"; // Enable bracketed paste
     }
@@ -530,7 +533,7 @@ export class PiTuiRenderer implements Renderer {
 
     let seq = "";
     if (this.mode === "fullscreen") {
-      seq += `${KEYBOARD_RESTORE}\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[0m\x1b[?1049l`;
+      seq += `\x1b[?1006l\x1b[?1000l${KEYBOARD_RESTORE}\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[0m\x1b[?1049l`;
     } else {
       const rowsBelow = this.lastLiveLines.length - 1 - this.lastCursorRow;
       if (this.lastCursorRow >= 0 && rowsBelow > 0) seq += `\x1b[${rowsBelow}B`;

@@ -240,6 +240,14 @@ export function boxWidthFor(width: number | undefined): number {
 }
 
 /**
+ * Width of the input composer box: uses the full available terminal width
+ * (leaving 1 column free on the right edge).
+ */
+export function composerBoxWidthFor(width: number | undefined): number {
+  return Math.max(width || 80, 20) - 1;
+}
+
+/**
  * Puts every span of a line on the background of `bgToken` ("bg.selection",
  * "diff.add.bg", ...): each span's style becomes "<style>+<bgToken>". With
  * `fillWidth` the line is padded with background-colored spaces to that many

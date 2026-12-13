@@ -301,6 +301,19 @@ function altChar(ch: string): { event: InputEvent; length: number } {
 
 /** Maps a complete CSI sequence (parameters + final byte) to a key event. */
 function csiEvent(params: string, finalByte: string): InputEvent | null {
+  // SGR mouse tracking: CSI < button ; x ; y M (press/wheel) or m (release)
+  if (params.startsWith("<") && (finalByte === "M" || finalByte === "m")) {
+    const mParts = params.slice(1).split(";");
+    const button = Number.parseInt(mParts[0] ?? "", 10);
+    const x = Number.parseInt(mParts[1] ?? "", 10);
+    const y = Number.parseInt(mParts[2] ?? "", 10);
+    if (!Number.isFinite(button) || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+    if ((button & 64) !== 0) {
+      return { type: "mouse", x, y, button, action: "wheel" };
+    }
+    return { type: "mouse", x, y, button, action: finalByte === "m" ? "up" : "down" };
+  }
+
   const parts = params.split(";");
 
   if (finalByte === "u") {

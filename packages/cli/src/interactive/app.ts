@@ -659,14 +659,14 @@ export class InteractiveApp {
             return;
           }
         }
-      } else if (ev.type === "mouse" && ev.action === "wheel") {
-        // SGR wheel: button 64 = wheel up, 65 = wheel down
-        const delta = ev.button === 64 ? 3 : ev.button === 65 ? -3 : 0;
-        if (delta !== 0) {
+      } else if (ev.type === "mouse") {
+        if (ev.action === "wheel") {
+          // SGR wheel: bit 0 === 0 is wheel up (64), bit 0 === 1 is wheel down (65)
+          const delta = (ev.button & 1) === 0 ? 3 : -3;
           this.state.chatScrollOffset = Math.max(0, (this.state.chatScrollOffset ?? 0) + delta);
           this.scheduleRender();
-          return;
         }
+        return;
       }
     }
 

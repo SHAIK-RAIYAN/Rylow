@@ -1,7 +1,7 @@
 import type { InputEvent, Line } from "../renderer/interface.js";
 import type { Component, RenderCtx } from "./types.js";
 import {
-  boxWidthFor,
+  composerBoxWidthFor,
   getNextGraphemeOffset,
   getPreviousGraphemeOffset,
   stringWidth,
@@ -266,7 +266,7 @@ export function getComposerCursorPosition(
 ): { row: number; col: number } | null {
   const symbol = state.promptSymbol || "> ";
   const width = Math.max(ctx?.width || 80, 20);
-  const boxWidth = boxWidthFor(width);
+  const boxWidth = composerBoxWidthFor(width);
   const innerWidth = Math.max(10, boxWidth - 4);
   const prefixWidth = stringWidth(symbol);
   const contPrefixWidth = 2;
@@ -385,7 +385,7 @@ export const composerComponent: Component<ComposerState> = {
   render(state: ComposerState, ctx?: RenderCtx): Line[] {
     const symbol = state.promptSymbol || "> ";
     const width = Math.max(ctx?.width || 80, 20);
-    const boxWidth = boxWidthFor(width);
+    const boxWidth = composerBoxWidthFor(width);
     const innerWidth = Math.max(10, boxWidth - 4); // 2 borders + 2 paddings
     const isAscii = ctx?.caps?.unicode === "ascii";
     // Focused: accent border. While a turn runs the box stays but turns muted.
@@ -528,7 +528,7 @@ export const composerComponent: Component<ComposerState> = {
 function syncScroll(state: ComposerState, ctx?: RenderCtx): void {
   if (ctx?.density === "compact") return;
   const symbol = state.promptSymbol || "> ";
-  const boxWidth = boxWidthFor(Math.max(ctx?.width || 80, 20));
+  const boxWidth = composerBoxWidthFor(Math.max(ctx?.width || 80, 20));
   const visualLines = splitIntoVisualLines(
     state.buffer,
     Math.max(10, boxWidth - 4),
@@ -547,7 +547,7 @@ function syncScroll(state: ComposerState, ctx?: RenderCtx): void {
 function handleKeyEvent(ev: InputEvent, state: ComposerState, ctx?: RenderCtx): string | null {
   const symbol = state.promptSymbol || "> ";
   const width = Math.max(ctx?.width || 80, 20);
-  const boxWidth = boxWidthFor(width);
+  const boxWidth = composerBoxWidthFor(width);
   const innerWidth = Math.max(10, boxWidth - 4);
   const prefixWidth = stringWidth(symbol);
   const contPrefixWidth = 2;

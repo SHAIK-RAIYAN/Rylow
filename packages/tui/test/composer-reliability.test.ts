@@ -63,7 +63,7 @@ describe("Composer & TUI Reliability (Prompt 3)", () => {
       // Box width is capped at 100 per spec
       const lines = composerComponent.render(state, makeCtx(120));
       for (const line of lines) {
-        expect(lineWidth(line)).toBe(100);
+        expect(lineWidth(line)).toBe(119);
       }
     });
 

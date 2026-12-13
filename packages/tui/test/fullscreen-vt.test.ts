@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { composerBoxWidthFor } from "../src/components/utils.js";
 import { PiTuiRenderer } from "../src/renderer/adapter-pitui.js";
+import { InputDecoder } from "../src/renderer/input.js";
 import type { Line } from "../src/renderer/interface.js";
 import { createVirtualTerm, ttyCaps } from "./helpers/virtual-term.js";
 
@@ -101,5 +103,21 @@ describe("PiTuiRenderer fullscreen mode", () => {
     expect(screen[9]).toBe(" status");
 
     await r.stop("exit");
+  });
+
+  it("composerBoxWidthFor uses full available width without a 100-col cap", () => {
+    expect(composerBoxWidthFor(160)).toBe(159);
+    expect(composerBoxWidthFor(120)).toBe(119);
+    expect(composerBoxWidthFor(80)).toBe(79);
+  });
+
+  it("InputDecoder decodes SGR mouse wheel events for chat scrolling", () => {
+    const decoder = new InputDecoder();
+    expect(decoder.feed("\x1b[<64;12;8M")).toEqual([
+      { type: "mouse", x: 12, y: 8, button: 64, action: "wheel" },
+    ]);
+    expect(decoder.feed("\x1b[<65;12;8M")).toEqual([
+      { type: "mouse", x: 12, y: 8, button: 65, action: "wheel" },
+    ]);
   });
 });
