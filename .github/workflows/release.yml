@@ -120,4 +120,8 @@ jobs:
           # npm trusted publishing (OIDC) only authorizes `npm publish`, so this needs an
           # NPM_TOKEN repo secret with write access to @rylow-ai/cli.
           VER="${GITHUB_REF_NAME#v}"
-          npm dist-tag add "@rylow-ai/cli@${VER}" latest
+          if [ -n "${NODE_AUTH_TOKEN}" ]; then
+            npm dist-tag add "@rylow-ai/cli@${VER}" latest
+          else
+            echo "NPM_TOKEN secret not set; skipping latest dist-tag update."
+          fi
