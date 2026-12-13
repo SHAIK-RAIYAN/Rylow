@@ -19,12 +19,19 @@ export const BANNER_NARROW_BELOW = 100;
 export const BANNER_NARROW_COLUMNS = 60;
 
 const RYLOW_WORDMARK = [
-  " ██████╗ ██╗   ██╗██╗      ██████╗ ██╗    ██╗",
-  " ██╔══██╗╚██╗ ██╔╝██║     ██╔═══██╗██║    ██║",
-  " ██████╔╝ ╚████╔╝ ██║     ██║   ██║██║ █╗ ██║",
-  " ██╔══██╗  ╚██╔╝  ██║     ██║   ██║██║███╗██║",
-  " ██║  ██║   ██║   ███████╗╚██████╔╝╚███╔███╔╝",
-  " ╚═╝  ╚═╝   ╚═╝   ╚══════╝ ╚═════╝  ╚══╝╚══╝ ",
+  "  ██████  ██   ██ ██       ██████  ██     ██",
+  "  ██   ██  ██ ██  ██      ██    ██ ██     ██",
+  "  ██████    ███   ██      ██    ██ ██  █  ██",
+  "  ██   ██   ███   ██      ██    ██ ██ ███ ██",
+  "  ██   ██   ███   ███████  ██████   ███ ███ ",
+];
+
+const RYLOW_WORDMARK_ASCII = [
+  "  #####  #   # #      ####  #   #",
+  "  #   #   # #  #     #    # #   #",
+  "  #####    #   #     #    # # # #",
+  "  #  #     #   #     #    # ## ##",
+  "  #   #    #   #####  ####  #   #",
 ];
 
 /**
@@ -72,16 +79,19 @@ export function renderBanner(options: BannerOptions = {}, ctx?: RenderCtx): Line
     ]);
   }
 
+  const wordmark = isAscii ? RYLOW_WORDMARK_ASCII : RYLOW_WORDMARK;
+
   // Narrow terminals get the wordmark and three short lines, none past 60 columns.
   const narrow = options.narrow ?? (width !== undefined && width < BANNER_NARROW_BELOW);
   if (narrow) {
     const cap = Math.min(BANNER_NARROW_COLUMNS, Math.max(20, (width ?? BANNER_NARROW_COLUMNS) - 1));
-    const rows: Line[] = RYLOW_WORDMARK.map((row): Line => [{ text: row, style: "accent" }]);
+    const rows: Line[] = wordmark.map((row): Line => [{ text: row, style: "accent" }]);
     rows.push([
       { text: "  Terminal AI Coding Agent", style: "text" },
       { text: ` v${version}`, style: "text.subtle" },
     ]);
-    rows.push([{ text: "  ⚠ Rylow can read, write and run files.", style: "warning" }]);
+    rows.push([{ text: "  Ship code faster from your terminal.", style: "text.muted" }]);
+    rows.push([{ text: "  ! Rylow can read, write and run files.", style: "warning" }]);
     rows.push([
       { text: "  model ", style: "text.subtle" },
       { text: truncateMiddle(model, Math.max(8, cap - 28)), style: "accent" },
@@ -95,21 +105,21 @@ export function renderBanner(options: BannerOptions = {}, ctx?: RenderCtx): Line
 
   const lines: Line[] = [];
 
-  // 1. ASCII Wordmark
-  for (const row of RYLOW_WORDMARK) {
+  // 1. Pixelated Wordmark
+  for (const row of wordmark) {
     lines.push([{ text: row, style: "accent" }]);
   }
 
   // 2. Tagline
   lines.push([
-    { text: "  Fast · Beautiful · Resilient", style: "text" },
+    { text: "  Ship code faster from your terminal", style: "text" },
     { text: " — ", style: "text.subtle" },
     { text: `Terminal AI Coding Agent v${version}`, style: "text.subtle" },
   ]);
 
   // 3. Safety disclaimer
   lines.push([
-    { text: "  ⚠  Safety:", style: "warning" },
+    { text: isAscii ? "  !  Safety:" : "  ⚠  Safety:", style: "warning" },
     {
       text: " Rylow can read, write and execute files. Review tool actions before approving.",
       style: "text.subtle",
@@ -118,11 +128,11 @@ export function renderBanner(options: BannerOptions = {}, ctx?: RenderCtx): Line
 
   // 4. Status / hint
   lines.push([
-    { text: "  ●  model: ", style: "text.subtle" },
+    { text: isAscii ? "  *  model: " : "  ●  model: ", style: "text.subtle" },
     { text: model, style: "accent" },
-    { text: "  │  mode: ", style: "text.subtle" },
+    { text: isAscii ? "  |  mode: " : "  │  mode: ", style: "text.subtle" },
     { text: mode, style: "status.segment.mode" },
-    { text: "  │  Type ", style: "text.subtle" },
+    { text: isAscii ? "  |  Type " : "  │  Type ", style: "text.subtle" },
     { text: "/help", style: "prompt.symbol" },
     { text: " for commands, or ask a question below.", style: "text.subtle" },
   ]);

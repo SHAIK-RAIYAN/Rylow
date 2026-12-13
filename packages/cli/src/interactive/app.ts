@@ -315,8 +315,18 @@ export class InteractiveApp {
       this.handleInput(ev);
     });
 
-    // One header line per session. The big banner is for first-run onboarding only
-    // (see start()).
+    if (!this.options.plain) {
+      this.state.committedLines.push(
+        ...renderBanner(
+          {
+            model: this.state.model,
+            mode: this.state.mode,
+            version: RYLOW_VERSION,
+          },
+          this.renderCtx,
+        ),
+      );
+    }
     this.state.committedLines.push(
       renderHeader(
         {
@@ -1079,13 +1089,15 @@ export class InteractiveApp {
         skipped: this.runtime.settings.onboarding?.skipped === true,
       })
     ) {
-      this.state.committedLines.push(
-        ...renderBanner(
-          { model: this.state.model, mode: this.state.mode, compact: Boolean(this.options.plain) },
-          this.renderCtx,
-        ),
-      );
-      this.render();
+      if (this.options.plain) {
+        this.state.committedLines.push(
+          ...renderBanner(
+            { model: this.state.model, mode: this.state.mode, compact: true },
+            this.renderCtx,
+          ),
+        );
+        this.render();
+      }
       this.setupActive = true;
       try {
         await runOnboardingWizard(this);
