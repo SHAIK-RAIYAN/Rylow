@@ -1,5 +1,6 @@
 import process from "node:process";
 import type { TerminalCaps } from "../caps/types.js";
+import { wrapRuns } from "../components/markdown.js";
 import { lineWidth, splitLineOnNewlines, truncateLine } from "../components/utils.js";
 import { lineToAscii } from "../theme/ascii.js";
 import { ThemeResolver } from "../theme/resolver.js";
@@ -36,6 +37,8 @@ export class PiTuiRenderer implements Renderer {
   private decoder?: InputDecoder | undefined;
   private resolver: ThemeResolver;
   private lastLiveLines: string[] = [];
+  private lastScreenLines: string[] = [];
+  private mode: "inline" | "fullscreen" = "inline";
   /** Live row the hardware cursor is parked on (-1: no live region). */
   private lastCursorRow = -1;
   /** Column of the parked cursor, or -1 when unknown (e.g. after a redraw with no cursor). */
@@ -91,17 +94,19 @@ export class PiTuiRenderer implements Renderer {
     }
   }
 
-  async start(_opts: { mode: "inline" | "fullscreen" } = { mode: "inline" }): Promise<void> {
+  async start(opts: { mode: "inline" | "fullscreen" } = { mode: "inline" }): Promise<void> {
     if (this.isStarted) return;
     this.isStarted = true;
+    this.mode = opts.mode;
     this.lastLiveLines = [];
+    this.lastScreenLines = [];
     this.lastCursorRow = -1;
     this.lastCursorCol = -1;
     this.cursorVisible = false;
     this.committedRenderedCount = 0;
 
     // Terminal mode setups
-    let setupSeq = "\x1b[?25l"; // Hide cursor
+    let setupSeq = this.mode === "fullscreen" ? "\x1b[?1049h\x1b[H\x1b[2J\x1b[?25l" : "\x1b[?25l";
     if (this.caps.bracketedPaste) {
       setupSeq += "\x1b[?2004h"; // Enable bracketed paste
     }
@@ -200,6 +205,11 @@ export class PiTuiRenderer implements Renderer {
   render(frame: Frame): void {
     if (!this.isStarted) return;
 
+    if (this.mode === "fullscreen") {
+      this.renderFullscreen(frame);
+      return;
+    }
+
     const { lines: liveLines, cursor } = this.prepareLive(frame);
     const newLiveLines = liveLines.map((line) => this.formatRow(line));
     // The committed array was replaced by a shorter one (e.g. a reset): start over.
@@ -265,6 +275,102 @@ export class PiTuiRenderer implements Renderer {
     this.lastCursorRow = newLiveLines.length > 0 ? cursorRow : -1;
     this.lastCursorCol = cursor ? cursor.col : -1;
     this.cursorVisible = cursor !== null;
+    this.write(this.wrapSync(buffer));
+  }
+
+  /**
+   * Fullscreen alternate-screen renderer: renders a scrollable chat viewport in
+   * the upper region and pins the composer/status/spinner at the bottom.
+   * Never writes to terminal scrollback, so resizes and spinner ticks never duplicate history.
+   */
+  private renderFullscreen(frame: Frame): void {
+    const rows = Math.max(4, this.size.rows);
+    const maxWidth = Math.max(1, this.size.cols - 1);
+    const { lines: liveLines, cursor } = this.prepareLive(frame);
+    const liveCount = Math.min(liveLines.length, Math.max(1, rows - 1));
+    const pinnedLive = liveLines.slice(liveLines.length - liveCount);
+    const liveStartRow = rows - liveCount;
+    const chatBudget = liveStartRow;
+
+    // Wrap committed chat lines cleanly to maxWidth so no line wraps at terminal edge.
+    const chatPhysical: Line[] = [];
+    for (const line of frame.committed) {
+      for (const row of splitLineOnNewlines(this.asciiLine(line))) {
+        if (row.length === 0 || lineWidth(row) <= maxWidth) {
+          chatPhysical.push(row);
+        } else {
+          chatPhysical.push(...wrapRuns(row, maxWidth));
+        }
+      }
+    }
+
+    const maxScroll = Math.max(0, chatPhysical.length - chatBudget);
+    const scroll = Math.max(0, Math.min(frame.scrollOffset ?? 0, maxScroll));
+    const end = chatPhysical.length - scroll;
+    const start = Math.max(0, end - chatBudget);
+    const visibleChat = chatPhysical.slice(start, end);
+
+    if (scroll > 0 && chatBudget >= 2 && visibleChat.length > 0) {
+      const hint =
+        this.caps.unicode === "ascii"
+          ? `  v ${scroll} line${scroll === 1 ? "" : "s"} below (PgDn / End)`
+          : `  ↓ ${scroll} line${scroll === 1 ? "" : "s"} below (PgDn / End)`;
+      visibleChat[visibleChat.length - 1] = [
+        {
+          text: hint.slice(0, maxWidth),
+          style: "text.subtle",
+        },
+      ];
+    }
+
+    const screenLines: string[] = new Array<string>(rows).fill("");
+    for (let i = 0; i < visibleChat.length; i++) {
+      screenLines[i] = this.formatRow(visibleChat[i] as Line);
+    }
+    for (let i = 0; i < pinnedLive.length; i++) {
+      screenLines[liveStartRow + i] = this.formatRow(pinnedLive[i] as Line);
+    }
+
+    const screenCursorRow = cursor ? liveStartRow + cursor.row : rows - 1;
+    const screenCursorCol = cursor ? cursor.col : 0;
+    const visible = cursor !== null;
+
+    const fullRepaint = this.resizedSinceRender || this.lastScreenLines.length !== rows;
+    let buffer = "";
+    if (fullRepaint) {
+      this.resizedSinceRender = false;
+      buffer = "\x1b[H\x1b[2J";
+      for (let r = 0; r < rows; r++) {
+        const line = screenLines[r] ?? "";
+        if (line.length > 0) {
+          buffer += `\x1b[${r + 1};1H${line}`;
+        }
+      }
+    } else {
+      for (let r = 0; r < rows; r++) {
+        const next = screenLines[r] ?? "";
+        if (next !== this.lastScreenLines[r]) {
+          buffer += `\x1b[${r + 1};1H\x1b[2K${next}`;
+        }
+      }
+    }
+
+    const cursorMoved =
+      fullRepaint ||
+      buffer.length > 0 ||
+      screenCursorRow !== this.lastCursorRow ||
+      screenCursorCol !== this.lastCursorCol ||
+      visible !== this.cursorVisible;
+
+    if (!cursorMoved) return;
+
+    buffer += `\x1b[${screenCursorRow + 1};${screenCursorCol + 1}H`;
+    buffer += visible ? "\x1b[?25h" : "\x1b[?25l";
+
+    this.lastScreenLines = screenLines;
+    this.lastCursorRow = screenCursorRow;
+    this.lastCursorCol = screenCursorCol;
+    this.cursorVisible = visible;
     this.write(this.wrapSync(buffer));
   }
 
@@ -423,9 +529,13 @@ export class PiTuiRenderer implements Renderer {
     this.isStarted = false;
 
     let seq = "";
-    const rowsBelow = this.lastLiveLines.length - 1 - this.lastCursorRow;
-    if (this.lastCursorRow >= 0 && rowsBelow > 0) seq += `\x1b[${rowsBelow}B`;
-    seq += `${KEYBOARD_RESTORE}\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[0m\r\n`;
+    if (this.mode === "fullscreen") {
+      seq += `${KEYBOARD_RESTORE}\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[0m\x1b[?1049l`;
+    } else {
+      const rowsBelow = this.lastLiveLines.length - 1 - this.lastCursorRow;
+      if (this.lastCursorRow >= 0 && rowsBelow > 0) seq += `\x1b[${rowsBelow}B`;
+      seq += `${KEYBOARD_RESTORE}\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[0m\r\n`;
+    }
     this.write(seq);
 
     const stdin = this.stdin as

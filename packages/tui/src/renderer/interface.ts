@@ -12,6 +12,8 @@ export interface Frame {
   /** The "live" region at the bottom: streaming message, tool cards, composer, statusline */
   live: Line[];
   cursor?: { row: number; col: number } | null | undefined;
+  /** Visual lines scrolled up from the bottom of the chat viewport in fullscreen mode. */
+  scrollOffset?: number | undefined;
 }
 
 export interface RendererCaps {

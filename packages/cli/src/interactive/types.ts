@@ -125,6 +125,8 @@ export interface InteractiveState {
   queuedPrompts: string[];
   shouldQuit: boolean;
   committedLines: Line[];
+  /** Visual lines scrolled up from the bottom of the chat viewport in fullscreen mode. */
+  chatScrollOffset?: number | undefined;
   activeToolCards: Map<string, ActiveToolCard>;
   /** Streamed assistant text not yet committed to scrollback (the open paragraph). */
   currentAssistantStreaming: string;

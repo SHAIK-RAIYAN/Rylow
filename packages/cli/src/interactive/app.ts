@@ -332,7 +332,7 @@ export class InteractiveApp {
       this.state.committedLines.push([{ text: `⚠ ${warning}`, style: "status.segment.ctx.warn" }]);
     }
 
-    await this.renderer.start();
+    await this.renderer.start({ mode: this.options.plain ? "inline" : "fullscreen" });
 
     // Subagent progress does not pass through the main loop's events: poll the orchestrator
     // so the status line follows the number of running agents.
@@ -638,6 +638,38 @@ export class InteractiveApp {
       return;
     }
 
+    // Handle chat viewport scrolling in fullscreen mode (PageUp / PageDown / End on empty buffer / mouse wheel)
+    if (!this.options.plain) {
+      if (ev.type === "key" && ev.kind !== "release") {
+        const pageStep = Math.max(3, Math.floor((this.renderer.size.rows - 6) / 2));
+        if (ev.key === "pageup") {
+          this.state.chatScrollOffset = (this.state.chatScrollOffset ?? 0) + pageStep;
+          this.scheduleRender();
+          return;
+        }
+        if (ev.key === "pagedown") {
+          this.state.chatScrollOffset = Math.max(0, (this.state.chatScrollOffset ?? 0) - pageStep);
+          this.scheduleRender();
+          return;
+        }
+        if (ev.key === "end" && this.state.composer.buffer === "") {
+          if ((this.state.chatScrollOffset ?? 0) !== 0) {
+            this.state.chatScrollOffset = 0;
+            this.scheduleRender();
+            return;
+          }
+        }
+      } else if (ev.type === "mouse" && ev.action === "wheel") {
+        // SGR wheel: button 64 = wheel up, 65 = wheel down
+        const delta = ev.button === 64 ? 3 : ev.button === 65 ? -3 : 0;
+        if (delta !== 0) {
+          this.state.chatScrollOffset = Math.max(0, (this.state.chatScrollOffset ?? 0) + delta);
+          this.scheduleRender();
+          return;
+        }
+      }
+    }
+
     // 4. Normal composer mode
     const submitted = composerComponent.handleInput?.(ev, this.state.composer, this.renderCtx) as
       | string
@@ -740,6 +772,7 @@ export class InteractiveApp {
 
   /** Runs a submission without letting a failure become an unhandled rejection. */
   private submit(text: string): void {
+    this.state.chatScrollOffset = 0;
     this.recordHistory(text);
     void this.handleSubmission(text).catch((err) => this.showError(err));
   }

@@ -554,6 +554,7 @@ export function buildFrame(state: InteractiveState, renderCtx: RenderCtx): Frame
     committed: state.committedLines,
     live,
     cursor: frameCursor,
+    scrollOffset: state.chatScrollOffset,
   };
 }
 
