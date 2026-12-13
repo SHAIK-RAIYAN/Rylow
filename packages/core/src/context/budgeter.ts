@@ -7,7 +7,7 @@ import type {
   ContextSectionKind,
   TaskLedger,
 } from "@rylow/protocol";
-import { estimateTokens } from "./estimator.js";
+import { estimateMessagesTokens, estimateTokens } from "./estimator.js";
 import { renderLedgerMarkdown } from "./ledger.js";
 
 export interface ModelContextLimits {
@@ -58,6 +58,13 @@ export interface BuiltContextPacket {
   stablePrefixText: string;
   semiStableText: string;
   volatileText: string;
+  /**
+   * System blocks in cache order: the stable block (system prompt, project
+   * instructions, skills) and the semi-stable block (summaries, ledger, repo
+   * map, working files). Tools belong in the request's tools field, never here.
+   */
+  system: Array<{ text: string; cache: boolean }>;
+  /** Conversation messages (no system message); volatile data rides on the last user message. */
   messages: CanonicalMessage[];
   manifest: ContextManifestData;
 }
@@ -141,9 +148,6 @@ export function buildContextPacket(input: BuildContextInput): BuiltContextPacket
   }
 
   const stablePrefixParts = [secSys.text];
-  if (secTools.text && secTools.text !== "[]") {
-    stablePrefixParts.push(`\n## Available Tools\n${secTools.text}`);
-  }
   if (secAgents.text) {
     stablePrefixParts.push(`\n## Project Instructions\n${secAgents.text}`);
   }
@@ -207,6 +211,7 @@ export function buildContextPacket(input: BuildContextInput): BuiltContextPacket
   }
 
   // Working set files (ranked by score, trimmable by workingSetMaxTokens / remaining budget)
+  const workingSetParts: string[] = [];
   if (input.workingFiles && input.workingFiles.length > 0) {
     const workingSetMax = settings.workingSetMaxTokens ?? 24000;
     let workingSetUsed = 0;
@@ -226,7 +231,7 @@ export function buildContextPacket(input: BuildContextInput): BuiltContextPacket
           "none",
           file.edited ? "edited in session" : "recently read",
         );
-        volatileParts.push(fileText);
+        workingSetParts.push(fileText);
       } else {
         excluded.push({
           kind: "file",
@@ -247,32 +252,36 @@ export function buildContextPacket(input: BuildContextInput): BuiltContextPacket
 
   const volatileText = volatileParts.join("\n\n");
 
-  // 5. Construct canonical messages array for provider request
-  const messages: CanonicalMessage[] = [];
+  // 5. System blocks and message history
+  const semiBlock = [semiStableText, workingSetParts.join("\n\n")].filter(Boolean).join("\n\n");
+  const system: BuiltContextPacket["system"] = [{ text: stablePrefixText, cache: true }];
+  if (semiBlock) system.push({ text: semiBlock, cache: true });
 
-  // System message with stable prefix + semi-stable context
-  const fullSystemPrompt = [stablePrefixText, semiStableText, volatileText]
-    .filter(Boolean)
-    .join("\n\n---\n\n");
-
-  messages.push({
-    id: "sys_prompt",
-    role: "system",
-    content: [{ type: "text", text: fullSystemPrompt }],
-  });
-
-  // Recent turn history (verbatim)
-  if (input.recentMessages && input.recentMessages.length > 0) {
-    const recentLimit = settings.recentTurns ?? 6;
-    const turns = input.recentMessages.slice(-recentLimit * 2);
-    for (const msg of turns) {
-      if (msg.role !== "system") {
-        messages.push(msg);
-      }
-    }
+  // Recent history, cut at turn boundaries so a tool result never loses its call.
+  let kept = input.recentMessages
+    ? sliceRecentTurns(input.recentMessages, settings.recentTurns ?? 6)
+    : [];
+  let keptTokens = estimateMessagesTokens(kept, cal);
+  // Over budget: drop the oldest turns until the request fits.
+  while (kept.length > 0 && usedTokens + keptTokens > effective) {
+    const next = sliceRecentTurns(kept, countTurns(kept) - 1);
+    if (next.length === kept.length) break;
+    excluded.push({
+      kind: "older-turns",
+      tokens: keptTokens - estimateMessagesTokens(next, cal),
+      why: "budget",
+    });
+    kept = next;
+    keptTokens = estimateMessagesTokens(kept, cal);
+  }
+  if (kept.length > 0) {
+    addSection("recent-turns", undefined, "", "none", `${kept.length} recent messages`);
+    const last = sections[sections.length - 1];
+    if (last) last.tokens = keptTokens;
+    usedTokens += keptTokens;
   }
 
-  // Append user message if not already in recent messages
+  const messages: CanonicalMessage[] = kept.filter((m) => m.role !== "system");
   if (input.currentUserMessage) {
     const lastMsg = messages.at(-1);
     if (lastMsg?.role !== "user") {
@@ -280,6 +289,24 @@ export function buildContextPacket(input: BuildContextInput): BuiltContextPacket
         id: "msg_user_prompt",
         role: "user",
         content: [{ type: "text", text: input.currentUserMessage }],
+      });
+    }
+  }
+  // Per-turn volatile data (environment) goes on the last user message, after
+  // every cached block, so it never invalidates the prompt cache.
+  if (volatileText) {
+    const lastIdx = messages.length - 1;
+    const lastMsg = messages[lastIdx];
+    if (lastMsg?.role === "user") {
+      messages[lastIdx] = {
+        ...lastMsg,
+        content: [...lastMsg.content, { type: "text", text: `\n\n${volatileText}` }],
+      };
+    } else {
+      messages.push({
+        id: "msg_volatile",
+        role: "user",
+        content: [{ type: "text", text: volatileText }],
       });
     }
   }
@@ -311,7 +338,36 @@ export function buildContextPacket(input: BuildContextInput): BuiltContextPacket
     stablePrefixText,
     semiStableText,
     volatileText,
+    system,
     messages,
     manifest,
   };
+}
+
+/** Indexes where a turn group starts: a user prompt or an assistant message (with its tool results). */
+function turnStarts(messages: readonly CanonicalMessage[]): number[] {
+  const starts: number[] = [];
+  messages.forEach((m, i) => {
+    if (m.role === "user" || m.role === "assistant") starts.push(i);
+  });
+  return starts;
+}
+
+function countTurns(messages: readonly CanonicalMessage[]): number {
+  return turnStarts(messages).length;
+}
+
+/**
+ * Keeps the last `turns` turn groups. Cuts only where a group begins, so a
+ * tool result is never separated from the assistant message that called it.
+ */
+export function sliceRecentTurns(messages: CanonicalMessage[], turns: number): CanonicalMessage[] {
+  if (turns <= 0) return [];
+  const starts = turnStarts(messages);
+  if (starts.length <= turns) {
+    const first = starts[0] ?? 0;
+    return messages.slice(first);
+  }
+  const cut = starts[starts.length - turns] ?? 0;
+  return messages.slice(cut);
 }

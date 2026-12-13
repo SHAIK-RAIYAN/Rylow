@@ -1,102 +1,163 @@
-import * as fs from "node:fs";
+import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import process from "node:process";
+import { applyProviderSettings, type ProviderRegistry } from "@rylow/ai";
+import { parseJsonc } from "@rylow/core";
+import { settingsSchema } from "@rylow/protocol";
 
-export interface UpdateUserSettingsOptions {
-  /** Exact directory containing settings.json (e.g. from RYLOW_HOME). */
-  settingsDir?: string | undefined;
-  /** User home directory whose `.rylow/settings.json` should be updated. */
-  homeDir?: string | undefined;
-  env?: NodeJS.ProcessEnv | undefined;
+/** Rylow's per-user directory: RYLOW_HOME, else ~/.rylow. */
+export function rylowHomeDir(): string {
+  return process.env.RYLOW_HOME
+    ? path.resolve(process.env.RYLOW_HOME)
+    : path.join(os.homedir(), ".rylow");
 }
 
-export type UpdateUserSettingsResult =
-  | { ok: true; path: string; settings: Record<string, unknown> }
+/** Path of the user settings file (~/.rylow/settings.json). */
+export function userSettingsPath(rylowHome: string = rylowHomeDir()): string {
+  return path.join(rylowHome, "settings.json");
+}
+
+export type SettingsPatch = Record<string, unknown>;
+
+export type SettingsWriteResult =
+  | { ok: true; path: string }
   | { ok: false; path: string; error: string };
 
-function isPlainObject(val: unknown): val is Record<string, unknown> {
-  return typeof val === "object" && val !== null && !Array.isArray(val);
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-function deepMergeInto(
-  target: Record<string, unknown>,
-  patch: Record<string, unknown>,
-): Record<string, unknown> {
-  for (const [key, val] of Object.entries(patch)) {
-    if (val === undefined) continue;
-    if (isPlainObject(val) && isPlainObject(target[key])) {
-      target[key] = deepMergeInto({ ...target[key] }, val);
-    } else if (isPlainObject(val)) {
-      target[key] = deepMergeInto({}, val);
+/** Deep-merges `patch` into `target` (objects merge, everything else replaces). */
+function deepMerge(target: Record<string, unknown>, patch: Record<string, unknown>): void {
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) continue;
+    const current = target[key];
+    if (isPlainObject(value) && isPlainObject(current)) {
+      deepMerge(current, value);
     } else {
-      target[key] = val;
+      target[key] = isPlainObject(value) ? structuredClone(value) : value;
     }
   }
-  return target;
 }
 
-/**
- * Resolves the target `~/.rylow/settings.json` path respecting settingsDir, RYLOW_HOME, and homeDir.
- */
-export function resolveUserSettingsPath(options?: UpdateUserSettingsOptions): string {
-  const env = options?.env ?? process.env;
-  const dir =
-    options?.settingsDir ??
-    (options?.homeDir
-      ? path.join(options.homeDir, ".rylow")
-      : env.RYLOW_HOME?.trim()
-        ? path.resolve(env.RYLOW_HOME)
-        : path.join(os.homedir(), ".rylow"));
-  return path.join(dir, "settings.json");
-}
-
-/**
- * Reads, deep-merges, and atomically writes user settings (`settings.json`).
- * Returns errors explicitly instead of swallowing failures.
- */
-export function updateUserSettings(
-  patch: Record<string, unknown>,
-  options?: UpdateUserSettingsOptions,
-): UpdateUserSettingsResult {
-  const settingsPath = resolveUserSettingsPath(options);
-  const dir = path.dirname(settingsPath);
-  const tmpPath = `${settingsPath}.${process.pid}.${Date.now()}.tmp`;
-
+/** Reads the user settings file as plain JSON ({} when it does not exist). */
+export async function readUserSettings(
+  rylowHome: string = rylowHomeDir(),
+): Promise<Record<string, unknown>> {
   try {
-    fs.mkdirSync(dir, { recursive: true });
-
-    let existing: Record<string, unknown> = {};
-    if (fs.existsSync(settingsPath)) {
-      const raw = fs.readFileSync(settingsPath, "utf8");
-      if (raw.trim().length > 0) {
-        const parsed = JSON.parse(raw) as unknown;
-        if (!isPlainObject(parsed)) {
-          return {
-            ok: false,
-            path: settingsPath,
-            error: `Existing ${settingsPath} must contain a JSON object`,
-          };
-        }
-        existing = parsed;
-      }
-    }
-
-    const updated = deepMergeInto({ ...existing }, patch);
-    fs.writeFileSync(tmpPath, `${JSON.stringify(updated, null, 2)}\n`, "utf8");
-    fs.renameSync(tmpPath, settingsPath);
-
-    return { ok: true, path: settingsPath, settings: updated };
+    // JSONC is accepted (comments are not preserved when the file is rewritten).
+    const parsed: unknown = parseJsonc(await fs.readFile(userSettingsPath(rylowHome), "utf8"));
+    return isPlainObject(parsed) ? parsed : {};
   } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw err;
+  }
+}
+
+/**
+ * Reads ~/.rylow/settings.json, deep-merges `patch` into it and writes it back
+ * atomically (temp file + rename). Errors are returned, not swallowed, so the
+ * caller can tell the user. An existing file that is not valid JSON is left
+ * untouched rather than overwritten.
+ */
+/** Writes in this process run one after another (two quick /theme changes must not share a temp file). */
+let writeQueue: Promise<unknown> = Promise.resolve();
+
+export function updateUserSettings(
+  patch: SettingsPatch,
+  rylowHome: string = rylowHomeDir(),
+): Promise<SettingsWriteResult> {
+  const run = writeQueue.then(() => writeUserSettings(patch, rylowHome));
+  writeQueue = run.catch(() => undefined);
+  return run;
+}
+
+async function writeUserSettings(
+  patch: SettingsPatch,
+  rylowHome: string,
+): Promise<SettingsWriteResult> {
+  const file = userSettingsPath(rylowHome);
+  try {
+    const current = await readUserSettings(rylowHome);
+    deepMerge(current, patch);
+    await fs.mkdir(rylowHome, { recursive: true });
+    const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+    await fs.writeFile(tmp, `${JSON.stringify(current, null, 2)}\n`, "utf8");
     try {
-      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-    } catch {
-      // ignore temp cleanup failure
+      await fs.rename(tmp, file);
+    } catch (err) {
+      await fs.rm(tmp, { force: true });
+      throw err;
     }
-    return {
-      ok: false,
-      path: settingsPath,
-      error: (err as Error).message,
-    };
+    return { ok: true, path: file };
+  } catch (err) {
+    return { ok: false, path: file, error: (err as Error).message };
+  }
+}
+
+/** One-line note for a failed settings write, or "" on success. */
+export function settingsWriteNote(result: SettingsWriteResult): string {
+  return result.ok ? "" : `\n⚠ Could not save to ${result.path}: ${result.error}`;
+}
+
+/**
+ * Applies `providers` from the user settings file to a registry, for commands
+ * that run without a full runtime (`rylow provider`, `rylow model`). Only the
+ * user file is read: base URLs and headers are never taken from project
+ * settings. Returns warnings (invalid entries, insecure URLs).
+ */
+export async function applyUserProviderSettings(
+  registry: ProviderRegistry,
+  rylowHome: string = rylowHomeDir(),
+): Promise<string[]> {
+  let raw: Record<string, unknown>;
+  try {
+    raw = await readUserSettings(rylowHome);
+  } catch (err) {
+    return [`Could not read ${userSettingsPath(rylowHome)}: ${(err as Error).message}`];
+  }
+  if (raw.providers === undefined) return [];
+  const parsed = settingsSchema.shape.providers.safeParse(raw.providers);
+  if (!parsed.success) {
+    return [
+      `Ignoring invalid 'providers' in ${userSettingsPath(rylowHome)}: ${parsed.error.message}`,
+    ];
+  }
+  return applyProviderSettings(registry, { providers: parsed.data });
+}
+
+/**
+ * Removes one key path from the user settings file (e.g. ["providers", "my-llm"]).
+ * Returns whether the key existed.
+ */
+export async function deleteUserSetting(
+  keyPath: string[],
+  rylowHome: string = rylowHomeDir(),
+): Promise<SettingsWriteResult & { existed?: boolean }> {
+  const file = userSettingsPath(rylowHome);
+  try {
+    const current = await readUserSettings(rylowHome);
+    let node: unknown = current;
+    for (const k of keyPath.slice(0, -1)) {
+      node = isPlainObject(node) ? node[k] : undefined;
+    }
+    const last = keyPath[keyPath.length - 1];
+    if (!isPlainObject(node) || last === undefined || !(last in node)) {
+      return { ok: true, path: file, existed: false };
+    }
+    delete node[last];
+    await fs.mkdir(rylowHome, { recursive: true });
+    const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+    await fs.writeFile(tmp, `${JSON.stringify(current, null, 2)}\n`, "utf8");
+    try {
+      await fs.rename(tmp, file);
+    } catch (err) {
+      await fs.rm(tmp, { force: true });
+      throw err;
+    }
+    return { ok: true, path: file, existed: true };
+  } catch (err) {
+    return { ok: false, path: file, error: (err as Error).message };
   }
 }

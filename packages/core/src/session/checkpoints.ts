@@ -5,8 +5,12 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
 import { generateCheckpointId } from "@rylow/protocol";
+import { moveToTrash } from "@rylow/sandbox";
 
 const execFileAsync = promisify(execFile);
+
+/** A shadow-repo index.lock older than this is treated as left behind by a crash. */
+const STALE_LOCK_MS = 60_000;
 
 export interface CheckpointRecord {
   id: string;
@@ -91,10 +95,21 @@ export class CheckpointManager {
       await this.execGit(["init", "--bare", this.shadowGitDir]);
     }
 
-    // Configure repository to allow worktree operations
-    await this.execGit(["--git-dir", this.shadowGitDir, "config", "core.bare", "false"]);
-    await this.execGit(["--git-dir", this.shadowGitDir, "config", "core.autocrlf", "false"]);
-    await this.execGit(["--git-dir", this.shadowGitDir, "config", "core.filemode", "false"]);
+    // Configure repository to allow worktree operations. Instead of three `git config`
+    // spawns (slow on Windows), append one [core] section: git applies the last value of a
+    // repeated key. Skipped when an earlier run already wrote the settings.
+    const configPath = path.join(this.shadowGitDir, "config");
+    const config = await fs.readFile(configPath, "utf8").catch(() => "");
+    const lastValue = (key: string) =>
+      [...config.matchAll(new RegExp(`^\\s*${key}\\s*=\\s*(\\S+)\\s*$`, "gim"))].pop()?.[1];
+    if (["bare", "autocrlf", "filemode"].some((key) => lastValue(key) !== "false")) {
+      const sep = config === "" || config.endsWith("\n") ? "" : "\n";
+      await fs.appendFile(
+        configPath,
+        `${sep}[core]\n\tbare = false\n\tautocrlf = false\n\tfilemode = false\n`,
+        "utf8",
+      );
+    }
 
     // Setup shadow repo ignore rules (never touch user's .git or .rylow internals)
     const excludePath = path.join(this.shadowGitDir, "info", "exclude");
@@ -120,16 +135,21 @@ export class CheckpointManager {
     this.initialized = true;
   }
 
+  /**
+   * Removes a shadow-repo index.lock left by a crashed git process. A lock
+   * younger than STALE_LOCK_MS may belong to a git command still running
+   * (another Rylow process), so it is left alone.
+   */
   private async clearLockIfPresent(): Promise<void> {
     const lockFile = path.join(this.shadowGitDir, "index.lock");
+    let ageMs: number;
     try {
-      const stats = await fs.stat(lockFile);
-      const ageMs = Date.now() - stats.mtimeMs;
-      if (ageMs > 60_000) {
-        await fs.rm(lockFile, { force: true });
-      }
+      ageMs = Date.now() - (await fs.stat(lockFile)).mtimeMs;
     } catch {
-      // Lock file does not exist or stat/rm failed
+      return; // no lock
+    }
+    if (ageMs > STALE_LOCK_MS) {
+      await fs.rm(lockFile, { force: true });
     }
   }
 
@@ -161,20 +181,24 @@ export class CheckpointManager {
 
     // 2. Explicitly add extra paths if specified
     if (options?.extraPaths && options.extraPaths.length > 0) {
-      for (const p of options.extraPaths) {
-        try {
-          await this.execGit([
-            "--git-dir",
-            this.shadowGitDir,
-            "--work-tree",
-            this.workspaceRoot,
-            "add",
-            "-f",
-            "--",
-            p,
-          ]);
-        } catch {
-          // ignore if path cannot be added
+      const addForced = (paths: string[]) =>
+        this.execGit([
+          "--git-dir",
+          this.shadowGitDir,
+          "--work-tree",
+          this.workspaceRoot,
+          "add",
+          "-f",
+          "--",
+          ...paths,
+        ]);
+      // One git call for all paths; only if that fails, retry each path on its own so a
+      // single unaddable path does not drop the others.
+      try {
+        await addForced(options.extraPaths);
+      } catch {
+        for (const p of options.extraPaths) {
+          await addForced([p]).catch(() => undefined); // path cannot be added: skip it
         }
       }
     }
@@ -192,37 +216,25 @@ export class CheckpointManager {
       commitMsg,
     ]);
 
-    const sha = (await this.execGit(["--git-dir", this.shadowGitDir, "rev-parse", "HEAD"])).trim();
-
-    // 4. Calculate changed files relative to parent commit
-    let filesChanged: string[] | undefined;
-    try {
-      const parentCheck = await this.execGit([
-        "--git-dir",
-        this.shadowGitDir,
-        "rev-parse",
-        "--verify",
-        "HEAD~1",
-      ]);
-      if (parentCheck.trim()) {
-        const diffOut = await this.execGit([
-          "--git-dir",
-          this.shadowGitDir,
-          "diff-tree",
-          "--no-commit-id",
-          "--name-only",
-          "-r",
-          "HEAD",
-        ]);
-        filesChanged = diffOut
+    // 4. SHA, parents and changed files in one git call. The root commit reports no
+    // changed files; --no-renames lists both sides of a rename, like diff-tree.
+    const logOut = await this.execGit([
+      "--git-dir",
+      this.shadowGitDir,
+      "log",
+      "-1",
+      "--no-renames",
+      "--name-only",
+      "--format=%H%x00%P%x00",
+      "HEAD",
+    ]);
+    const [sha = "", parents = "", names = ""] = logOut.split("\0");
+    const filesChanged = parents.trim()
+      ? names
           .split(/\r?\n/)
           .map((s) => s.trim())
-          .filter(Boolean);
-      }
-    } catch {
-      // Root commit has no parent
-      filesChanged = [];
-    }
+          .filter(Boolean)
+      : [];
 
     const record: CheckpointRecord = {
       id,
@@ -313,16 +325,13 @@ export class CheckpointManager {
     ]);
 
     // Step 4: Handle files added since target commit -> move to .rylow/trash/
-    const trashDir = path.join(this.workspaceRoot, ".rylow", "trash");
     const removedFiles: string[] = [];
 
     for (const relPath of addedFiles) {
       const fullPath = path.join(this.workspaceRoot, relPath);
       if (existsSync(fullPath)) {
         try {
-          const dest = path.join(trashDir, `${Date.now()}_${path.basename(relPath)}`);
-          await fs.mkdir(trashDir, { recursive: true });
-          await fs.rename(fullPath, dest);
+          await moveToTrash(this.workspaceRoot, fullPath);
           removedFiles.push(relPath);
         } catch {
           await fs.rm(fullPath, { force: true, recursive: true });

@@ -3,21 +3,23 @@ import { existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { defineToolContract, type ToolContract, type ToolExecutionResult } from "@rylow/protocol";
-import { canonicalWorkspaceRoot, resolveInJail } from "@rylow/sandbox";
+import { canonicalWorkspaceRoot, isSecretPath, resolveInJail } from "@rylow/sandbox";
 import { z } from "zod";
 import { atomicWriteFile } from "./atomic-write.js";
-import { computeDiffStat, detectEol, hasUtf8Bom } from "./diff-util.js";
+import { computeDiffStat, detectEol, stripUtf8Bom } from "./diff-util.js";
 import { defaultReadTracker, type ReadTracker } from "./read-tracker.js";
 
 export const writeFileInputSchema = z.object({
   path: z
     .string()
-    .describe("Workspace-relative file path. Forward slashes are fine on all platforms."),
-  content: z.string().describe("Full file content to write atomically."),
+    .describe(
+      "Workspace-relative file path. Forward slashes are fine on all platforms. An existing file must be read with read_file first.",
+    ),
+  content: z.string().describe("Complete new file content. Replaces the whole file."),
   createDirs: z
     .boolean()
     .default(true)
-    .describe("Create missing parent directories when true (default true)."),
+    .describe("Create missing parent directories (default true)."),
 });
 export type WriteFileInput = z.infer<typeof writeFileInputSchema>;
 
@@ -36,10 +38,12 @@ export type WriteFileOutput = z.infer<typeof writeFileOutputSchema>;
 export const writeFileContract: ToolContract<WriteFileInput, WriteFileOutput> = defineToolContract({
   name: "write_file",
   description:
-    "Writes or overwrites a file atomically in the workspace with read-before-write validation and EOL/BOM preservation.",
+    "Creates a file, or replaces an existing file's whole content (read it with read_file first). Prefer edit_file or apply_patch for small changes. Keeps the existing line endings and BOM.",
   inputSchema: writeFileInputSchema,
   outputSchema: writeFileOutputSchema,
   risk: "R1",
+  // Writing a secret file (.env, keys) always asks, whatever the mode.
+  riskOf: (input) => (isSecretPath(input.path) ? "R3" : "R1"),
   concurrencySafe: false,
 });
 
@@ -106,15 +110,19 @@ export async function executeWriteFile(
     }
 
     const buf = await fs.readFile(targetPath);
-    existingBom = hasUtf8Bom(buf);
-    oldContent = buf.toString("utf8");
+    ({ hasBom: existingBom, content: oldContent } = stripUtf8Bom(buf));
     existingEol = detectEol(oldContent);
   }
 
+  // A BOM is file metadata, not content: strip it from the model's text and
+  // write it exactly once if the existing file (or the supplied text) had one.
+  const contentHasBom = input.content.startsWith("\uFEFF");
+  const content = contentHasBom ? input.content.slice(1) : input.content;
+
   // Atomically write file
-  const { bytes } = await atomicWriteFile(targetPath, input.content, {
+  const { bytes } = await atomicWriteFile(targetPath, content, {
     eol: exists ? existingEol : "\n",
-    bom: existingBom,
+    bom: existingBom || contentHasBom,
   });
 
   const writtenBuf = await fs.readFile(targetPath);
@@ -125,9 +133,9 @@ export async function executeWriteFile(
   tracker.record(relPath, newSha, stat.mtimeMs);
 
   const diffStat = exists
-    ? computeDiffStat(oldContent, input.content)
+    ? computeDiffStat(oldContent, content)
     : {
-        added: input.content.split(/\r?\n/).length,
+        added: content.split(/\r?\n/).length,
         removed: 0,
       };
 

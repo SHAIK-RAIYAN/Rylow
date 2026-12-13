@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseArgs } from "../src/args.js";
-import { RYLOW_VERSION, runCli } from "../src/cli.js";
+import { formatHelp, RYLOW_VERSION, runCli } from "../src/cli.js";
 
 function createMockIo(env: NodeJS.ProcessEnv = {}) {
   let stdoutData = "";
@@ -62,31 +62,12 @@ describe("CLI Engine & Arguments (M0-T10)", () => {
       expect(getStdout()).toBe(`rylow ${RYLOW_VERSION}\n`);
     });
 
-    it("shows help on --help or -h with all routed commands", async () => {
+    it("shows help on --help or -h", async () => {
       const { io, getStdout } = createMockIo();
       const exitCode = await runCli(["--help"], io);
       expect(exitCode).toBe(0);
-      const out = getStdout();
-      expect(out).toContain("Rylow — Fast, Beautiful, Resilient");
-      for (const cmd of [
-        "acp",
-        "auth",
-        "bench",
-        "completion",
-        "doctor",
-        "help",
-        "mcp",
-        "model",
-        "provider",
-        "resume",
-        "run",
-        "skills",
-        "uninstall",
-        "update",
-        "version",
-      ]) {
-        expect(out).toContain(cmd);
-      }
+      expect(getStdout()).toContain("Rylow — Fast, Beautiful, Resilient");
+      expect(getStdout()).toContain("doctor");
     });
 
     it("shows help when no arguments provided", async () => {
@@ -124,12 +105,36 @@ describe("CLI Engine & Arguments (M0-T10)", () => {
       expect(exitCode).toBe(1);
       expect(getStdout()).toContain("Unknown command: unknown-command");
     });
+  });
 
-    it("rejects unrouted placeholder commands in non-TTY mode", async () => {
+  describe("help and command routing (P01-T09)", () => {
+    it("lists every routed command in --help", () => {
+      const help = formatHelp();
+      for (const cmd of [
+        "run",
+        "resume",
+        "auth",
+        "provider",
+        "model",
+        "mcp",
+        "skills",
+        "completion",
+        "acp",
+        "bench",
+        "update",
+        "uninstall",
+        "doctor",
+      ]) {
+        expect(help).toMatch(new RegExp(`^  ${cmd}\\b`, "m"));
+      }
+      expect(help).toContain("run --background");
+    });
+
+    it("does not advertise unrouted commands as known", async () => {
       for (const cmd of ["sessions", "config", "theme", "audit"]) {
+        expect(formatHelp()).not.toMatch(new RegExp(`^  ${cmd}\\b`, "m"));
         const { io, getStdout } = createMockIo();
-        const exitCode = await runCli([cmd], io);
-        expect(exitCode).toBe(1);
+        expect(await runCli([cmd], io)).toBe(1);
         expect(getStdout()).toContain(`Unknown command: ${cmd}`);
       }
     });

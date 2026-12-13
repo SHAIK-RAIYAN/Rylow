@@ -5,7 +5,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "bin": {
-    "rylow": "dist/cli.mjs"
+    "rylow": "./dist/cli.mjs"
   },
   "files": [
     "dist/**/*.mjs",
@@ -25,22 +25,24 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/shaik-raiyan/rylow.git",
+    "url": "git+https://github.com/SHAIK-RAIYAN/Rylow.git",
     "directory": "packages/cli"
   },
-  "homepage": "https://github.com/shaik-raiyan/rylow#readme",
+  "homepage": "https://github.com/SHAIK-RAIYAN/Rylow#readme",
   "bugs": {
-    "url": "https://github.com/shaik-raiyan/rylow/issues"
+    "url": "https://github.com/SHAIK-RAIYAN/Rylow/issues"
   },
-  "dependencies": {},
   "devDependencies": {
-    "@rylow/protocol": "*",
     "@rylow/ai": "*",
+    "@rylow/bench": "*",
     "@rylow/core": "*",
-    "@rylow/tools": "*",
-    "@rylow/sandbox": "*",
     "@rylow/integrations": "*",
-    "@rylow/tui": "*",
-    "@rylow/bench": "*"
+    "@rylow/protocol": "*",
+    "@rylow/sandbox": "*",
+    "@rylow/tools": "*",
+    "@rylow/tui": "*"
+  },
+  "optionalDependencies": {
+    "@napi-rs/keyring": "2.1.2"
   }
 }

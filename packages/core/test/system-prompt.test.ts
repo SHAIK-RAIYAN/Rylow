@@ -1,120 +1,127 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { getShellInfo } from "@rylow/sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { buildSystemPrompt, gatherSystemPromptInput } from "../src/context/system-prompt.js";
+import {
+  buildSystemPrompt,
+  gatherSystemPromptInput,
+  type SystemPromptInput,
+} from "../src/context/system-prompt.js";
+import { ProjectMemoryManager } from "../src/memory/manager.js";
 
-describe("System Prompt Construction & Gathering (P03-T04)", () => {
-  let tmpDir: string;
+function input(overrides: Partial<SystemPromptInput> = {}): SystemPromptInput {
+  return {
+    workspaceRoot: "C:/work/app",
+    platform: "win32",
+    shell: { name: "pwsh", supportsAndAnd: true },
+    mode: "ask",
+    model: "google/gemini-2.5-flash",
+    toolNames: ["shell", "edit_file", "read_file"],
+    isGitRepo: true,
+    gitBranch: "main",
+    date: "2026-12-12",
+    ...overrides,
+  };
+}
 
+describe("buildSystemPrompt (P03-T04)", () => {
+  it("tells Windows PowerShell 5.1 users not to chain with &&", () => {
+    const p = buildSystemPrompt(input({ shell: { name: "powershell", supportsAndAnd: false } }));
+    expect(p).toContain("Do NOT use `&&`");
+    expect(p).toContain("Shell used by the `shell` tool: Windows PowerShell 5.1");
+    expect(p).toContain("Platform: Windows");
+  });
+
+  it("tells pwsh users that && and || work", () => {
+    const p = buildSystemPrompt(input());
+    expect(p).toContain("`&&` and `||` work");
+    expect(p).toContain("pwsh (PowerShell 7)");
+    expect(p).not.toContain("Do NOT use `&&`");
+  });
+
+  it("has no Windows shell rules on POSIX", () => {
+    const p = buildSystemPrompt(
+      input({ platform: "linux", shell: { name: "bash", supportsAndAnd: true } }),
+    );
+    expect(p).toContain("Platform: Linux");
+    expect(p).toContain("Shell used by the `shell` tool: bash");
+    expect(p).not.toContain("# Shell rules (Windows)");
+  });
+
+  it("states the mode rules", () => {
+    expect(buildSystemPrompt(input({ mode: "plan" }))).toContain("PLAN mode");
+    expect(buildSystemPrompt(input({ mode: "yolo" }))).toContain("# Approval mode: yolo");
+  });
+
+  it("is identical for identical input and sorts tool names", () => {
+    const a = buildSystemPrompt(input({ toolNames: ["shell", "edit_file", "read_file"] }));
+    const b = buildSystemPrompt(input({ toolNames: ["read_file", "shell", "edit_file"] }));
+    expect(a).toBe(b);
+    expect(a).toContain("- Tools: edit_file, read_file, shell");
+  });
+
+  it("omits empty optional sections", () => {
+    const p = buildSystemPrompt(input({ isGitRepo: false, gitBranch: undefined }));
+    expect(p).not.toContain("# Skills");
+    expect(p).not.toContain("# Project instructions");
+    expect(p).not.toContain("# Remembered project facts");
+    expect(p).toContain("Git repository: no");
+  });
+
+  it("includes skills and facts when present", () => {
+    const p = buildSystemPrompt(
+      input({ skillIndexText: "- tdd: test first", memoryFacts: ["uses pnpm"] }),
+    );
+    expect(p).toContain("# Skills");
+    expect(p).toContain("- tdd: test first");
+    expect(p).toContain("# Remembered project facts\n- uses pnpm");
+  });
+});
+
+describe("gatherSystemPromptInput (P03-T04)", () => {
+  let root: string;
   beforeEach(async () => {
-    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-sysprompt-"));
+    root = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-sysprompt-"));
   });
-
   afterEach(async () => {
-    await fs.rm(tmpDir, { recursive: true, force: true });
+    await fs.rm(root, { recursive: true, force: true });
   });
 
-  it("warns against && chaining on Windows PowerShell 5.1", () => {
-    const prompt = buildSystemPrompt({
-      workspaceRoot: "C:\\repo",
-      platform: "win32",
-      shell: { name: "powershell", supportsAndAnd: false },
-      mode: "ask",
-      model: "google/gemini-2.5-flash",
-      toolNames: ["read_file", "shell"],
-      isGitRepo: false,
-      date: "2026-11-29",
+  it("loads AGENTS.md, the real shell, and trusted active memory facts", async () => {
+    await fs.writeFile(path.join(root, "AGENTS.md"), "# Rules\nUNIQUE_MARKER_123\n", "utf8");
+    const now = new Date().toISOString();
+    const fact = (id: string, text: string, extra: object = {}) => ({
+      id,
+      kind: "convention" as const,
+      text,
+      anchors: [],
+      source: { by: "user" as const },
+      status: "active" as const,
+      createdAt: now,
+      verifiedAt: now,
+      ...extra,
     });
-
-    expect(prompt).toContain("Windows PowerShell 5.1");
-    expect(prompt).toContain("Do NOT use `&&`");
-  });
-
-  it("documents pwsh && and || support on Windows PowerShell 7", () => {
-    const prompt = buildSystemPrompt({
-      workspaceRoot: "C:\\repo",
-      platform: "win32",
-      shell: { name: "pwsh", supportsAndAnd: true },
-      mode: "auto-edit",
-      model: "openai/gpt-5.3-codex",
-      toolNames: ["shell", "read_file"],
-      isGitRepo: true,
-      gitBranch: "main",
-      date: "2026-11-29",
-    });
-
-    expect(prompt).toContain("pwsh (PowerShell 7)");
-    expect(prompt).toContain("`&&` and `||` work");
-    expect(prompt).toContain('yes, branch "main"');
-  });
-
-  it("includes AGENTS.md instructions when gathered from workspace", async () => {
-    await fs.writeFile(
-      path.join(tmpDir, "AGENTS.md"),
-      "# Rules\n- Always include UNIQUE_MARKER_123\n",
-      "utf8",
+    await ProjectMemoryManager.saveFact(root, fact("f1", "Run npm test before committing"));
+    await ProjectMemoryManager.saveFact(root, fact("f2", "STALE_FACT", { status: "stale" }));
+    await ProjectMemoryManager.saveFact(
+      root,
+      fact("f3", "UNTRUSTED_FACT", { source: { by: "model", untrusted: true } }),
     );
 
-    const input = await gatherSystemPromptInput(tmpDir, "ask", "google/gemini-2.5-flash", [
-      "shell",
-      "read_file",
-    ]);
-    const prompt = buildSystemPrompt(input);
-    expect(prompt).toContain("# Project instructions (from AGENTS.md and related files)");
-    expect(prompt).toContain("UNIQUE_MARKER_123");
-  });
+    const gathered = await gatherSystemPromptInput(root, "ask", "mock/echo", ["shell"]);
+    expect(gathered.platform).toBe(process.platform);
+    expect(gathered.shell.name).toBe(getShellInfo().name);
+    expect(gathered.isGitRepo).toBe(false);
+    expect(gathered.memoryFacts).toEqual(["Run npm test before committing"]);
 
-  it("includes PLAN mode rules when mode is plan", () => {
-    const prompt = buildSystemPrompt({
-      workspaceRoot: "/repo",
-      platform: "linux",
-      shell: { name: "bash", supportsAndAnd: true },
-      mode: "plan",
-      model: "anthropic/claude-sonnet-5-5",
-      toolNames: ["read_file"],
-      isGitRepo: false,
-      date: "2026-11-29",
-    });
-
-    expect(prompt).toContain("You are in PLAN mode");
-  });
-
-  it("produces byte-identical prompts for identical inputs (cache stability)", () => {
-    const baseInput = {
-      workspaceRoot: "/repo",
-      platform: "linux" as const,
-      shell: { name: "bash", supportsAndAnd: true },
-      mode: "ask" as const,
-      model: "openai/gpt-5.3-codex",
-      toolNames: ["write_file", "read_file", "edit_file"],
-      isGitRepo: true,
-      gitBranch: "main",
-      date: "2026-11-29",
-    };
-
-    const a = buildSystemPrompt(baseInput);
-    const b = buildSystemPrompt({
-      ...baseInput,
-      toolNames: ["read_file", "edit_file", "write_file"],
-    });
-    expect(a).toBe(b);
-  });
-
-  it("omits # Skills header when no skills exist", () => {
-    const prompt = buildSystemPrompt({
-      workspaceRoot: "/repo",
-      platform: "darwin",
-      shell: { name: "zsh", supportsAndAnd: true },
-      mode: "ask",
-      model: "openai/gpt-5.3-codex",
-      toolNames: ["read_file"],
-      isGitRepo: false,
-      date: "2026-11-29",
-    });
-
-    expect(prompt).not.toContain("# Skills");
-    expect(prompt).not.toContain("# Remembered project facts");
-    expect(prompt).not.toContain("# Project instructions");
+    const p = buildSystemPrompt(gathered);
+    expect(p).toContain("UNIQUE_MARKER_123");
+    expect(p).toContain("# Project instructions (from AGENTS.md and related files)");
+    expect(p).not.toContain("STALE_FACT");
+    expect(p).not.toContain("UNTRUSTED_FACT");
+    expect(
+      buildSystemPrompt(await gatherSystemPromptInput(root, "ask", "mock/echo", ["shell"])),
+    ).toBe(p);
   });
 });

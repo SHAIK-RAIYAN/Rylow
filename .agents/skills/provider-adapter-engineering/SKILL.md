@@ -14,11 +14,9 @@ metadata:
 - Any provider-specific bug, such as an HTTP 400 that mentions a parameter or reasoning.
 
 ## Read first
-1. `docs/blueprint/providers/PROVIDER_ADAPTERS.md` (normalized types, codecs, quirks)
-2. `docs/blueprint/providers/PROVIDER_MATRIX.md` (per-provider facts with asOf dates)
-3. `docs/blueprint/providers/AUTH_AND_CREDENTIALS.md` (what auth is permitted)
-4. `docs/blueprint/providers/MODEL_CATALOG.md`
-5. `docs/blueprint/quality/TEST_STRATEGY.md` §4 (contract fixtures)
+1. `packages/ai/src/codecs/`, `providers/`, `catalog/` (`seed.json`), `effort.ts` and `quirks.ts`, with their tests
+2. `packages/ai/src/error-taxonomy.ts` and `retry.ts`
+3. `guide/PROVIDERS.md`, `KNOWN_ISSUES.md` (KI-005) and `DECISIONS.md`
 
 ## Workflow
 1. Identify the **protocol family**. Most vendors use `openai-chat`. A new provider is usually a `ProviderDef` (base URL, auth, quirks, list-models) and not a new codec.

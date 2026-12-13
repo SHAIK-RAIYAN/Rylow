@@ -18,7 +18,6 @@ export interface UninstallSummary {
 
 /**
  * Handles `rylow uninstall [--purge] [--dry-run] [--yes] [--json]` CLI command.
- * Normative reference: docs/blueprint/product/INSTALLATION_AND_RELEASE.md §6
  */
 export async function runUninstallCommand(args: ParsedArgs, io: CliIO = {}): Promise<number> {
   const stdout = io.stdout ?? process.stdout;

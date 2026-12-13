@@ -1,32 +1,29 @@
-import { existsSync } from "node:fs";
+import { type Dirent, existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { defineToolContract, type ToolContract, type ToolExecutionResult } from "@rylow/protocol";
-import { resolveInJail } from "@rylow/sandbox";
+import { canonicalWorkspaceRoot, GitIgnore, resolveInJail } from "@rylow/sandbox";
 import { z } from "zod";
 
 export const listDirInputSchema = z.object({
   path: z
     .string()
     .default(".")
-    .describe("Workspace-relative directory path to list (default '.')."),
+    .describe("Workspace-relative directory to list (default: workspace root)."),
   depth: z
     .number()
     .int()
     .min(1)
     .max(6)
     .default(2)
-    .describe("Maximum recursion depth (1 to 6, default 2)."),
-  includeHidden: z
-    .boolean()
-    .default(false)
-    .describe("Include dotfiles and hidden directories when true."),
+    .describe("How many directory levels to descend (1-6, default 2)."),
+  includeHidden: z.boolean().default(false).describe("Include dotfiles and dot-directories."),
   maxEntries: z
     .number()
     .int()
     .max(2000)
     .default(500)
-    .describe("Maximum number of directory entries to list (max 2000)."),
+    .describe("Maximum entries to return (default 500)."),
 });
 export type ListDirInput = z.infer<typeof listDirInputSchema>;
 
@@ -41,7 +38,7 @@ export type ListDirOutput = z.infer<typeof listDirOutputSchema>;
 export const listDirContract: ToolContract<ListDirInput, ListDirOutput> = defineToolContract({
   name: "list_dir",
   description:
-    "Lists files and directories in an indented ASCII tree up to a specified depth. Respects ignore files.",
+    "Lists files and directories as an indented tree up to a depth (directories end with /, symlinks with @). Respects .gitignore and skips node_modules, .git and dist.",
   inputSchema: listDirInputSchema,
   outputSchema: listDirOutputSchema,
   risk: "R0",
@@ -93,20 +90,30 @@ export async function executeListDir(
   const maxEntries = input.maxEntries ?? 500;
   const maxDepth = input.depth ?? 2;
 
-  async function walk(currentDir: string, currentDepth: number, indent: string): Promise<void> {
+  async function walk(
+    currentDir: string,
+    currentDepth: number,
+    indent: string,
+    ignore: GitIgnore,
+  ): Promise<void> {
     if (currentDepth > maxDepth || truncated) return;
 
-    let entries: string[];
+    let entries: Dirent[];
     try {
-      entries = await fs.readdir(currentDir);
+      entries = await fs.readdir(currentDir, { withFileTypes: true });
     } catch {
       return;
     }
 
-    entries.sort((a, b) => a.localeCompare(b));
+    entries.sort((a, b) => a.name.localeCompare(b.name));
 
     for (const entry of entries) {
-      if (shouldIgnore(entry, input.includeHidden ?? false)) continue;
+      if (shouldIgnore(entry.name, input.includeHidden ?? false)) continue;
+      const fullPath = path.join(currentDir, entry.name);
+      // Symlinks are listed (marked with @) but never followed, so link loops terminate.
+      const isLink = entry.isSymbolicLink();
+      const isDir = entry.isDirectory();
+      if (ignore.ignores(fullPath, isDir)) continue;
 
       if (totalEntries >= maxEntries) {
         truncated = true;
@@ -114,25 +121,16 @@ export async function executeListDir(
       }
 
       totalEntries += 1;
-      const fullPath = path.join(currentDir, entry);
-
-      let isDir = false;
-      try {
-        const entryStat = await fs.stat(fullPath);
-        isDir = entryStat.isDirectory();
-      } catch {
-        continue;
-      }
-
-      lines.push(`${indent}${entry}${isDir ? "/" : ""}`);
+      lines.push(`${indent}${entry.name}${isDir ? "/" : isLink ? "@" : ""}`);
 
       if (isDir) {
-        await walk(fullPath, currentDepth + 1, `${indent}  `);
+        await walk(fullPath, currentDepth + 1, `${indent}  `, await ignore.descend(fullPath));
       }
     }
   }
 
-  await walk(check.resolvedPath, 1, "");
+  const root = canonicalWorkspaceRoot(workspaceRoot);
+  await walk(check.resolvedPath, 1, "", await GitIgnore.forDir(root, check.resolvedPath));
 
   return {
     ok: true,

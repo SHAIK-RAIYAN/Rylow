@@ -1,7 +1,8 @@
+import { mkdtempSync, rmSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import {
   generateLongContextSession,
   generatePlantedFacts,
@@ -47,42 +48,40 @@ describe("Long-Context Benchmark Suite (M2-T14)", () => {
   });
 
   it("passes all BENCHMARKS §5.6 gates across 4 compaction cycles and writes baseline", async () => {
-    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-bench-"));
-    const baselineOutPath = path.join(tmpDir, "m2.json");
+    // Write into a temp dir so the test never rewrites tracked bench-baselines/ files.
+    const outDir = mkdtempSync(path.join(os.tmpdir(), "rylow-bench-"));
+    onTestFinished(() => rmSync(outDir, { recursive: true, force: true }));
+    const baselineOutPath = path.join(outDir, "m2.json");
 
-    try {
-      const result = await runLongContextBenchmark({
-        seed: 42,
-        cycles: 4,
-        outBaselinePath: baselineOutPath,
-      });
+    const result = await runLongContextBenchmark({
+      seed: 42,
+      cycles: 4,
+      outBaselinePath: baselineOutPath,
+    });
 
-      // Verify all BENCHMARKS §5.6 gates
-      expect(result.suite).toBe("longctx");
-      expect(result.config).toBe("C");
-      expect(result.cycles).toBe(4);
-      expect(result.passed).toBe(true);
+    // Verify all BENCHMARKS §5.6 gates
+    expect(result.suite).toBe("longctx");
+    expect(result.config).toBe("C");
+    expect(result.cycles).toBe(4);
+    expect(result.passed).toBe(true);
 
-      expect(result.metrics.filesChangedExactness).toBe(1.0);
-      expect(result.metrics.taskStateRetention).toBe(1.0);
-      expect(result.metrics.recallAt10).toBeGreaterThanOrEqual(0.95);
-      expect(result.metrics.noEventLost).toBe(true);
-      expect(result.metrics.plantedFactsCount).toBe(60);
-      expect(result.metrics.retentionPerCycle.length).toBe(4);
+    expect(result.metrics.filesChangedExactness).toBe(1.0);
+    expect(result.metrics.taskStateRetention).toBe(1.0);
+    expect(result.metrics.recallAt10).toBeGreaterThanOrEqual(0.95);
+    expect(result.metrics.noEventLost).toBe(true);
+    expect(result.metrics.plantedFactsCount).toBe(60);
+    expect(result.metrics.retentionPerCycle.length).toBe(4);
 
-      // Verify baseline file was written
-      const exists = await fs
-        .stat(baselineOutPath)
-        .then(() => true)
-        .catch(() => false);
-      expect(exists).toBe(true);
+    // Verify baseline file was written
+    const exists = await fs
+      .stat(baselineOutPath)
+      .then(() => true)
+      .catch(() => false);
+    expect(exists).toBe(true);
 
-      const baselineContent = JSON.parse(await fs.readFile(baselineOutPath, "utf-8"));
-      expect(baselineContent.suite).toBe("longctx");
-      expect(baselineContent.passed).toBe(true);
-      expect(baselineContent.metrics.recallAt10).toBeGreaterThanOrEqual(0.95);
-    } finally {
-      await fs.rm(tmpDir, { recursive: true, force: true });
-    }
+    const baselineContent = JSON.parse(await fs.readFile(baselineOutPath, "utf-8"));
+    expect(baselineContent.suite).toBe("longctx");
+    expect(baselineContent.passed).toBe(true);
+    expect(baselineContent.metrics.recallAt10).toBeGreaterThanOrEqual(0.95);
   }, 15000);
 });

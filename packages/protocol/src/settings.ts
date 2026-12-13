@@ -14,6 +14,54 @@ export type PermissionRule = z.infer<typeof ruleSchema>;
 export const effortLevelSchema = z.enum(["minimal", "low", "medium", "high", "xhigh", "max"]);
 export type EffortLevel = z.infer<typeof effortLevelSchema>;
 
+/** A color as #RGB or #RRGGBB. */
+export const hexColorSchema = z
+  .string()
+  .regex(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/, "expected #RGB or #RRGGBB");
+
+/** Quick color overrides (ui.colors); null or absent keeps the theme color. */
+export const uiColorsSchema = z
+  .object({
+    accent: hexColorSchema.nullable().optional(),
+    text: hexColorSchema.nullable().optional(),
+    subtle: hexColorSchema.nullable().optional(),
+    border: hexColorSchema.nullable().optional(),
+    background: hexColorSchema.nullable().optional(),
+    success: hexColorSchema.nullable().optional(),
+    warning: hexColorSchema.nullable().optional(),
+    error: hexColorSchema.nullable().optional(),
+  })
+  .strict();
+export type UiColors = z.infer<typeof uiColorsSchema>;
+
+/** One token style in a custom theme file (`~/.rylow/themes/*.json`). */
+export const themeTokenStyleSchema = z
+  .object({
+    fg: z.string().optional(),
+    bg: z.string().optional(),
+    bold: z.boolean().optional(),
+    italic: z.boolean().optional(),
+    underline: z.boolean().optional(),
+    dim: z.boolean().optional(),
+  })
+  .strict();
+
+/** Custom theme file. `extends` names a built-in or another custom theme. */
+export const userThemeFileSchema = z
+  .object({
+    name: z
+      .string()
+      .min(1)
+      .max(64)
+      .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "use letters, digits, dot, dash or underscore"),
+    extends: z.string().min(1).optional(),
+    appearance: z.enum(["dark", "light", "auto"]).optional(),
+    palette: z.record(z.string(), hexColorSchema).optional(),
+    tokens: z.record(z.string(), themeTokenStyleSchema).optional(),
+  })
+  .strict();
+export type UserThemeFile = z.infer<typeof userThemeFileSchema>;
+
 export const settingsSchema = z.object({
   $schema: z.string().optional(),
   settingsVersion: z.number().int().min(1).default(1),
@@ -21,17 +69,29 @@ export const settingsSchema = z.object({
   // Model roles
   model: z
     .object({
-      main: z.string().default("openai/gpt-4o"),
-      effort: effortLevelSchema.optional(),
+      // Empty until the user picks one: the runtime then resolves a model from the
+      // catalog (first provider with credentials, local Ollama) or asks to run /setup.
+      main: z.string().default(""),
       plan: z.string().optional(),
       subagent: z.string().optional(),
       review: z.string().optional(),
       summarize: z.string().optional(),
       title: z.string().optional(),
+      // Reasoning effort for the main model (written by onboarding and /effort).
+      effort: effortLevelSchema.optional(),
     })
-    .default({ main: "openai/gpt-4o" }),
+    .default({ main: "" }),
 
   effort: effortLevelSchema.default("high"),
+
+  // First-run wizard outcome: finished, or skipped (so it does not reappear every launch).
+  onboarding: z
+    .object({
+      completed: z.boolean().optional(),
+      completedAt: z.string().optional(),
+      skipped: z.boolean().optional(),
+    })
+    .optional(),
 
   // Permissions & Policy
   permissions: z
@@ -41,6 +101,8 @@ export const settingsSchema = z.object({
       additionalDirectories: z.array(z.string()).default([]),
       protectInstructions: z.boolean().default(true),
       rules: z.array(ruleSchema).default([]),
+      // Globs of secret files (.env, keys) read_file may return. User/managed scope only.
+      allowSecretRead: z.array(z.string()).default([]),
     })
     .default({
       mode: "auto-edit",
@@ -48,15 +110,20 @@ export const settingsSchema = z.object({
       additionalDirectories: [],
       protectInstructions: true,
       rules: [],
+      allowSecretRead: [],
     }),
 
   // Sandbox
   sandbox: z
     .object({
       mode: z.enum(["auto", "off", "srt", "docker"]).default("auto"),
+      // Run shell and run_check inside the OS sandbox: "auto" = macOS (sandbox-exec) and
+      // Linux (bwrap) when available, never on Windows; "on" = required (commands are refused
+      // if the sandbox cannot start); "off" = never.
+      enabled: z.enum(["auto", "on", "off"]).default("auto"),
       network: z.enum(["off", "allowlist", "on"]).default("allowlist"),
     })
-    .default({ mode: "auto", network: "allowlist" }),
+    .default({ mode: "auto", enabled: "auto", network: "allowlist" }),
 
   // Shell
   shell: z
@@ -80,6 +147,8 @@ export const settingsSchema = z.object({
     .object({
       maxTokens: z.number().int().positive().nullable().default(200000),
       compactAt: z.number().min(0.1).max(0.95).default(0.8),
+      // Put a ranked symbol map of the repository (about 1.5k tokens) in the system prompt.
+      repoMapInPrompt: z.boolean().default(true),
       semanticIndex: z
         .object({
           enabled: z.boolean().default(false),
@@ -91,6 +160,7 @@ export const settingsSchema = z.object({
     .default({
       maxTokens: 200000,
       compactAt: 0.8,
+      repoMapInPrompt: true,
       semanticIndex: { enabled: false, provider: null, model: "nomic-embed-text" },
     }),
 
@@ -103,20 +173,23 @@ export const settingsSchema = z.object({
     })
     .default({ maxSizeMB: 500, maxFileMB: 50, retentionDays: 14 }),
 
+  // Verify-after-edit: checks the loop runs once a run has changed files
+  checks: z
+    .object({
+      verifyAfterEdit: z.boolean().default(true),
+      verifyKinds: z
+        .array(z.enum(["test", "lint", "typecheck", "build", "format"]))
+        .default(["typecheck", "test"]),
+      maxFixAttempts: z.number().int().min(0).max(10).default(3),
+    })
+    .default({ verifyAfterEdit: true, verifyKinds: ["typecheck", "test"], maxFixAttempts: 3 }),
+
   // Memory
   memory: z
     .object({
       autoAccept: z.boolean().default(false),
     })
     .default({ autoAccept: false }),
-
-  // Agent Turn & Cost Budgets
-  agent: z
-    .object({
-      maxTurns: z.number().int().positive().default(200),
-      maxCostUsd: z.number().positive().nullable().default(null),
-    })
-    .default({ maxTurns: 200, maxCostUsd: null }),
 
   // Agents & Orchestration
   agents: z
@@ -125,6 +198,7 @@ export const settingsSchema = z.object({
       maxConcurrent: z.number().int().min(1).max(6).default(3),
       maxDepth: z.number().int().min(1).max(2).default(1),
       maxPerTask: z.number().int().min(1).max(12).default(6),
+      maxPerSession: z.number().int().min(1).max(200).default(30),
       asyncDelegate: z.boolean().default(true),
       keepWorktrees: z.boolean().default(false),
       background: z.boolean().default(false),
@@ -135,6 +209,7 @@ export const settingsSchema = z.object({
       maxConcurrent: 3,
       maxDepth: 1,
       maxPerTask: 6,
+      maxPerSession: 30,
       asyncDelegate: true,
       keepWorktrees: false,
       background: false,
@@ -173,6 +248,12 @@ export const settingsSchema = z.object({
       hyperlinks: z.enum(["auto", "on", "off"]).default("auto"),
       screenReader: z.enum(["auto", "on", "off"]).default("auto"),
       reducedMotion: z.boolean().default(false),
+      // Quick color overrides applied on top of the active theme.
+      colors: uiColorsSchema.default({}),
+      // Draw boxes, glyphs and spinners with plain ASCII characters.
+      ascii: z.boolean().default(false),
+      // Model reasoning: one collapsed line, the full text, or nothing.
+      showReasoning: z.enum(["collapsed", "full", "hidden"]).default("collapsed"),
     })
     .default({
       theme: "dark",
@@ -182,6 +263,9 @@ export const settingsSchema = z.object({
       hyperlinks: "auto",
       screenReader: "auto",
       reducedMotion: false,
+      colors: {},
+      ascii: false,
+      showReasoning: "collapsed",
     }),
 
   // Privacy & Telemetry
@@ -216,8 +300,12 @@ export const settingsSchema = z.object({
   web: z
     .object({
       enabled: z.boolean().default(true),
-      searchProvider: z.enum(["auto", "brave", "tavily", "exa", "searxng"]).default("auto"),
+      searchProvider: z
+        .enum(["auto", "brave", "tavily", "exa", "searxng", "duckduckgo"])
+        .default("auto"),
       searxngUrl: z.string().nullable().default(null),
+      /** Allow the keyless DuckDuckGo fallback when no search backend is configured. */
+      allowKeylessSearch: z.boolean().default(true),
       maxFetchBytes: z.number().int().positive().default(200000),
       allowedDomains: z.array(z.string()).default([]),
       deniedDomains: z.array(z.string()).default([]),
@@ -229,6 +317,7 @@ export const settingsSchema = z.object({
       enabled: true,
       searchProvider: "auto",
       searxngUrl: null,
+      allowKeylessSearch: true,
       maxFetchBytes: 200000,
       allowedDomains: [],
       deniedDomains: [],
@@ -307,10 +396,38 @@ export const settingsSchema = z.object({
       idleShutdownMs: 600000,
     }),
 
-  // Network & Provider Timeouts
+  // Provider overrides and custom providers (`rylow provider add`). For a
+  // built-in id these override baseUrl / defaultModel / headers; any other id
+  // registers a custom provider. baseUrl, apiKeyEnv, headers and
+  // allowInsecure are honoured from user/managed settings only.
+  providers: z
+    .record(
+      z.string().regex(/^[a-z0-9][a-z0-9_-]*$/),
+      z.object({
+        name: z.string().optional(),
+        family: z
+          .enum(["openai-chat", "openai-responses", "anthropic-messages", "google-genai"])
+          .optional(),
+        baseUrl: z.string().url().optional(),
+        apiKeyEnv: z.string().optional(),
+        authType: z.enum(["none", "bearer", "header"]).optional(),
+        authHeader: z.string().optional(),
+        defaultModel: z.string().optional(),
+        headers: z.record(z.string(), z.string()).optional(),
+        // Ollama: context length sent as options.num_ctx (default 32768).
+        numCtx: z.number().int().positive().optional(),
+        // Allow plain http:// to a public host (refused by default).
+        allowInsecure: z.boolean().optional(),
+      }),
+    )
+    .default({}),
+
+  // Provider HTTP timeouts
   network: z
     .object({
+      // Max wait for response headers after sending a model request.
       connectTimeoutMs: z.number().int().positive().default(30000),
+      // Max silence between streamed chunks before the request is aborted.
       idleTimeoutMs: z.number().int().positive().default(120000),
     })
     .default({ connectTimeoutMs: 30000, idleTimeoutMs: 120000 }),

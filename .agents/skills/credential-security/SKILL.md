@@ -13,9 +13,10 @@ metadata:
 - `rylow auth …`, `/login`, `/logout`, credential resolution in `@rylow/ai`, MCP OAuth token storage, and redaction code.
 
 ## Read first
-1. `docs/blueprint/providers/AUTH_AND_CREDENTIALS.md` (per-provider permitted auth)
-2. `docs/blueprint/security/SECRETS_PRIVACY_AUDIT.md`
-3. `docs/blueprint/CANONICAL_SPEC.md` §3 (paths) and §12 (env vars, resolution order)
+1. `packages/ai/src/auth/` (`credentials.ts`, `keyring.ts`, `file-store.ts`, `verify.ts`) and its tests
+2. `packages/core/src/policy/engine.ts` (credential-store hard invariant)
+3. `packages/sandbox/src/redact.ts` and `packages/sandbox/src/path-jail.ts` (`isSecretPath`)
+4. `guide/PROVIDERS.md` and `guide/SECURITY.md`, plus `DECISIONS.md`
 
 ## Policy facts (checked 2026-11-15)
 - **Anthropic:** third-party products must use API keys (Console) or supported cloud providers. They must not offer Claude.ai login, route requests through subscription credentials, or collect, store or intermediate Claude.ai tokens (https://code.claude.com/docs/en/legal-and-compliance). **Rylow implements no Claude subscription login.**

@@ -1,0 +1,1727 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-13",
+  "models": [
+    {
+      "ref": "anthropic/claude-opus-5-5",
+      "displayName": "Claude Opus 5.5",
+      "family": "anthropic-messages",
+      "contextWindow": 1000000,
+      "maxOutput": 128000,
+      "caps": {
+        "tools": true,
+        "parallelTools": true,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": false,
+        "vision": true,
+        "jsonSchema": true,
+        "promptCache": "explicit",
+        "samplingParams": false,
+        "prefill": false,
+        "reasoning": {
+          "param": "output_config.effort",
+          "levels": {
+            "minimal": null,
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "max": "max"
+          },
+          "default": "medium",
+          "canDisable": false,
+          "crossModelReplay": false,
+          "native": ["xhigh"]
+        }
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 4,
+        "outputPerM": 20,
+        "cachedInputPerM": 0.2,
+        "cacheWritePerM": 5,
+        "asOf": "2026-12-13",
+        "source": "https://platform.claude.com/docs/en/about-claude/pricing"
+      },
+      "freeTier": null,
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing"
+    },
+    {
+      "ref": "anthropic/claude-sonnet-5-5",
+      "displayName": "Claude Sonnet 5.5",
+      "family": "anthropic-messages",
+      "contextWindow": 1000000,
+      "maxOutput": 128000,
+      "caps": {
+        "tools": true,
+        "parallelTools": true,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": false,
+        "vision": true,
+        "jsonSchema": true,
+        "promptCache": "explicit",
+        "samplingParams": false,
+        "prefill": false,
+        "reasoning": {
+          "param": "output_config.effort",
+          "levels": {
+            "minimal": null,
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "max": "max"
+          },
+          "default": "high",
+          "canDisable": false,
+          "crossModelReplay": false,
+          "native": ["xhigh"]
+        }
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 2,
+        "outputPerM": 10,
+        "cachedInputPerM": 0.1,
+        "cacheWritePerM": 2.5,
+        "asOf": "2026-12-13",
+        "source": "https://platform.claude.com/docs/en/about-claude/pricing"
+      },
+      "freeTier": null,
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing"
+    },
+    {
+      "ref": "anthropic/claude-haiku-5-5",
+      "displayName": "Claude Haiku 5.5",
+      "family": "anthropic-messages",
+      "contextWindow": 1000000,
+      "maxOutput": 128000,
+      "caps": {
+        "tools": true,
+        "parallelTools": true,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": true,
+        "jsonSchema": true,
+        "promptCache": "explicit",
+        "samplingParams": false,
+        "prefill": false,
+        "reasoning": {
+          "param": "output_config.effort",
+          "levels": {
+            "minimal": null,
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "max": "max"
+          },
+          "default": "medium",
+          "canDisable": false,
+          "crossModelReplay": false,
+          "native": ["xhigh"]
+        }
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 0.1,
+        "outputPerM": 0.5,
+        "cachedInputPerM": 0.01,
+        "cacheWritePerM": 0.125,
+        "tiers": [
+          {
+            "aboveInputTokens": 100000,
+            "inputPerM": 0.5,
+            "outputPerM": 2.5,
+            "cachedInputPerM": 0.05
+          }
+        ],
+        "asOf": "2026-12-13",
+        "source": "https://platform.claude.com/docs/en/about-claude/pricing"
+      },
+      "freeTier": null,
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing"
+    },
+    {
+      "ref": "anthropic/claude-fable-5-2",
+      "displayName": "Claude Fable 5.2",
+      "family": "anthropic-messages",
+      "contextWindow": 1000000,
+      "maxOutput": 128000,
+      "caps": {
+        "tools": true,
+        "parallelTools": true,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": false,
+        "vision": true,
+        "jsonSchema": true,
+        "promptCache": "explicit",
+        "samplingParams": false,
+        "prefill": false,
+        "reasoning": {
+          "param": "output_config.effort",
+          "levels": {
+            "minimal": null,
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "max": "max"
+          },
+          "default": "high",
+          "canDisable": false,
+          "crossModelReplay": false,
+          "native": ["xhigh"]
+        }
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 8,
+        "outputPerM": 40,
+        "cachedInputPerM": 0.2,
+        "cacheWritePerM": 10,
+        "asOf": "2026-12-13",
+        "source": "https://platform.claude.com/docs/en/about-claude/pricing"
+      },
+      "freeTier": null,
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing"
+    },
+    {
+      "ref": "openai/gpt-6.3-astra",
+      "displayName": "GPT-6.3 Astra",
+      "family": "openai-responses",
+      "contextWindow": 1050000,
+      "maxOutput": 128000,
+      "caps": {
+        "tools": true,
+        "parallelTools": true,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": true,
+        "jsonSchema": true,
+        "promptCache": "implicit",
+        "samplingParams": false,
+        "prefill": false,
+        "reasoning": {
+          "param": "reasoning.effort",
+          "levels": {
+            "minimal": null,
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "max": "max"
+          },
+          "default": null,
+          "canDisable": false,
+          "crossModelReplay": false,
+          "native": ["xhigh"]
+        }
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 8,
+        "outputPerM": 40,
+        "cachedInputPerM": 0.4,
+        "cacheWritePerM": 10,
+        "tiers": [
+          {
+            "aboveInputTokens": 272000,
+            "inputPerM": 16,
+            "outputPerM": 60,
+            "cachedInputPerM": 0.8
+          }
+        ],
+        "asOf": "2026-12-13",
+        "source": "https://developers.openai.com/api/docs/models/gpt-6.3-astra"
+      },
+      "freeTier": null,
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://developers.openai.com/api/docs/models/gpt-6.3-astra"
+    },
+    {
+      "ref": "openai/gpt-6.2-sol",
+      "displayName": "GPT-6.2 Sol",
+      "family": "openai-responses",
+      "contextWindow": 1050000,
+      "maxOutput": 128000,
+      "caps": {
+        "tools": true,
+        "parallelTools": true,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": true,
+        "jsonSchema": true,
+        "promptCache": "implicit",
+        "samplingParams": false,
+        "prefill": false,
+        "reasoning": null
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 2,
+        "outputPerM": 10,
+        "cachedInputPerM": 0.1,
+        "cacheWritePerM": 2.5,
+        "tiers": [
+          {
+            "aboveInputTokens": 272000,
+            "inputPerM": 4,
+            "outputPerM": 15,
+            "cachedInputPerM": 0.2
+          }
+        ],
+        "asOf": "2026-12-13",
+        "source": "https://developers.openai.com/api/docs/models/gpt-6.2-sol"
+      },
+      "freeTier": null,
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://developers.openai.com/api/docs/models/gpt-6.2-sol"
+    },
+    {
+      "ref": "openai/gpt-6.1-terra",
+      "displayName": "GPT-6.1 Terra",
+      "family": "openai-responses",
+      "contextWindow": 1050000,
+      "maxOutput": 128000,
+      "caps": {
+        "tools": true,
+        "parallelTools": true,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": true,
+        "jsonSchema": true,
+        "promptCache": "implicit",
+        "samplingParams": false,
+        "prefill": false,
+        "reasoning": {
+          "param": "reasoning.effort",
+          "levels": {
+            "minimal": null,
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "max": "max"
+          },
+          "default": "medium",
+          "canDisable": true,
+          "crossModelReplay": false,
+          "native": ["none", "xhigh"]
+        }
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 1,
+        "outputPerM": 5,
+        "cachedInputPerM": 0.05,
+        "cacheWritePerM": 1.25,
+        "tiers": [
+          {
+            "aboveInputTokens": 272000,
+            "inputPerM": 2,
+            "outputPerM": 7.5,
+            "cachedInputPerM": 0.1
+          }
+        ],
+        "asOf": "2026-12-13",
+        "source": "https://developers.openai.com/api/docs/models/gpt-6.1-terra"
+      },
+      "freeTier": null,
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://developers.openai.com/api/docs/models/gpt-6.1-terra"
+    },
+    {
+      "ref": "openai/gpt-6-luna",
+      "displayName": "GPT-6 Luna",
+      "family": "openai-responses",
+      "contextWindow": 1050000,
+      "maxOutput": 128000,
+      "caps": {
+        "tools": true,
+        "parallelTools": true,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": true,
+        "jsonSchema": true,
+        "promptCache": "implicit",
+        "samplingParams": false,
+        "prefill": false,
+        "reasoning": {
+          "param": "reasoning.effort",
+          "levels": {
+            "minimal": null,
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "max": "max"
+          },
+          "default": "medium",
+          "canDisable": true,
+          "crossModelReplay": false,
+          "native": ["none", "xhigh"]
+        }
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 0.1,
+        "outputPerM": 0.5,
+        "cachedInputPerM": 0.01,
+        "cacheWritePerM": 0.125,
+        "tiers": [
+          {
+            "aboveInputTokens": 272000,
+            "inputPerM": 0.2,
+            "outputPerM": 0.75,
+            "cachedInputPerM": 0.02
+          }
+        ],
+        "asOf": "2026-12-13",
+        "source": "https://developers.openai.com/api/docs/models/gpt-6-luna"
+      },
+      "freeTier": null,
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://developers.openai.com/api/docs/models/gpt-6-luna"
+    },
+    {
+      "ref": "google/gemini-3.8-flash",
+      "displayName": "Gemini 3.8 Flash",
+      "family": "google-genai",
+      "contextWindow": 1048576,
+      "maxOutput": 65536,
+      "caps": {
+        "tools": true,
+        "parallelTools": true,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": true,
+        "jsonSchema": true,
+        "promptCache": "implicit",
+        "samplingParams": true,
+        "prefill": false,
+        "reasoning": {
+          "param": "thinkingConfig.thinkingLevel",
+          "levels": {
+            "minimal": null,
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "max": null
+          },
+          "default": "medium",
+          "canDisable": false,
+          "crossModelReplay": false
+        }
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 0.75,
+        "outputPerM": 3.75,
+        "cachedInputPerM": 0.075,
+        "scheduledChanges": [
+          {
+            "effective": "2027-01-01",
+            "inputPerM": 1.5,
+            "outputPerM": 7.5,
+            "note": "price doubles on 2027-01-01"
+          }
+        ],
+        "asOf": "2026-12-13",
+        "source": "https://aistudio.google.com/docs/pricing"
+      },
+      "freeTier": {
+        "available": true,
+        "dataUsedForTraining": true,
+        "limitsNote": "Per-project rate limits; free-tier prompts may be used to improve Google products.",
+        "asOf": "2026-12-13",
+        "source": "https://aistudio.google.com/docs/pricing"
+      },
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://aistudio.google.com/docs/models/gemini-3.8-flash"
+    },
+    {
+      "ref": "google/gemini-3.6-flash",
+      "displayName": "Gemini 3.6 Flash",
+      "family": "google-genai",
+      "contextWindow": 1048576,
+      "maxOutput": 65536,
+      "caps": {
+        "tools": true,
+        "parallelTools": true,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": true,
+        "jsonSchema": true,
+        "promptCache": "implicit",
+        "samplingParams": true,
+        "prefill": false,
+        "reasoning": {
+          "param": "thinkingConfig.thinkingLevel",
+          "levels": {
+            "minimal": "minimal",
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "max": null
+          },
+          "default": "medium",
+          "canDisable": false,
+          "crossModelReplay": false
+        }
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 0.75,
+        "outputPerM": 3.75,
+        "cachedInputPerM": 0.075,
+        "scheduledChanges": [
+          {
+            "effective": "2027-01-01",
+            "inputPerM": 1.5,
+            "outputPerM": 7.5,
+            "note": "price doubles on 2027-01-01"
+          }
+        ],
+        "asOf": "2026-12-13",
+        "source": "https://aistudio.google.com/docs/pricing"
+      },
+      "freeTier": {
+        "available": true,
+        "dataUsedForTraining": true,
+        "limitsNote": "Per-project rate limits; free-tier prompts may be used to improve Google products.",
+        "asOf": "2026-12-13",
+        "source": "https://aistudio.google.com/docs/pricing"
+      },
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://aistudio.google.com/docs/models/gemini-3.6-flash"
+    },
+    {
+      "ref": "google/gemini-3.5-flash-lite",
+      "displayName": "Gemini 3.5 Flash Lite",
+      "family": "google-genai",
+      "contextWindow": 1048576,
+      "maxOutput": 65536,
+      "caps": {
+        "tools": true,
+        "parallelTools": true,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": true,
+        "jsonSchema": true,
+        "promptCache": "implicit",
+        "samplingParams": true,
+        "prefill": false,
+        "reasoning": {
+          "param": "thinkingConfig.thinkingLevel",
+          "levels": {
+            "minimal": "minimal",
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "max": null
+          },
+          "default": "minimal",
+          "canDisable": false,
+          "crossModelReplay": false
+        }
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 0.3,
+        "outputPerM": 2.5,
+        "cachedInputPerM": 0.03,
+        "asOf": "2026-12-13",
+        "source": "https://aistudio.google.com/docs/pricing"
+      },
+      "freeTier": {
+        "available": true,
+        "dataUsedForTraining": true,
+        "limitsNote": "Per-project rate limits; free-tier prompts may be used to improve Google products.",
+        "asOf": "2026-12-13",
+        "source": "https://aistudio.google.com/docs/pricing"
+      },
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://aistudio.google.com/docs/models/gemini-3.5-flash-lite"
+    },
+    {
+      "ref": "google/gemini-3.1-flash-lite",
+      "displayName": "Gemini 3.1 Flash Lite",
+      "family": "google-genai",
+      "contextWindow": 1048576,
+      "maxOutput": 65536,
+      "caps": {
+        "tools": true,
+        "parallelTools": true,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": true,
+        "jsonSchema": true,
+        "promptCache": "implicit",
+        "samplingParams": true,
+        "prefill": false,
+        "reasoning": {
+          "param": "thinkingConfig.thinkingLevel",
+          "levels": {
+            "minimal": "minimal",
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "max": null
+          },
+          "default": "minimal",
+          "canDisable": false,
+          "crossModelReplay": false
+        }
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 0.25,
+        "outputPerM": 1.5,
+        "cachedInputPerM": 0.025,
+        "asOf": "2026-12-13",
+        "source": "https://aistudio.google.com/docs/pricing"
+      },
+      "freeTier": {
+        "available": true,
+        "dataUsedForTraining": true,
+        "limitsNote": "Per-project rate limits; free-tier prompts may be used to improve Google products.",
+        "asOf": "2026-12-13",
+        "source": "https://aistudio.google.com/docs/pricing"
+      },
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://aistudio.google.com/docs/models/gemini-3.1-flash-lite"
+    },
+    {
+      "ref": "google/gemini-4-hydrogen",
+      "displayName": "Gemini 4 Hydrogen",
+      "family": "google-genai",
+      "contextWindow": 1048576,
+      "maxOutput": 65536,
+      "caps": {
+        "tools": true,
+        "parallelTools": true,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": true,
+        "jsonSchema": true,
+        "promptCache": "implicit",
+        "samplingParams": true,
+        "prefill": false,
+        "reasoning": {
+          "param": "thinkingConfig.thinkingLevel",
+          "levels": {
+            "minimal": null,
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "max": "xhigh"
+          },
+          "default": "high",
+          "canDisable": false,
+          "crossModelReplay": false
+        }
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 1.5,
+        "outputPerM": 7.5,
+        "cachedInputPerM": 0.075,
+        "asOf": "2026-12-13",
+        "source": "https://aistudio.google.com/docs/pricing"
+      },
+      "freeTier": {
+        "available": true,
+        "dataUsedForTraining": true,
+        "limitsNote": "Per-project rate limits; free-tier prompts may be used to improve Google products.",
+        "asOf": "2026-12-13",
+        "source": "https://aistudio.google.com/docs/pricing"
+      },
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://aistudio.google.com/docs/models/gemini-4-hydrogen"
+    },
+    {
+      "ref": "google/gemini-4-carbon",
+      "displayName": "Gemini 4 Carbon",
+      "family": "google-genai",
+      "contextWindow": 1048576,
+      "maxOutput": 65536,
+      "caps": {
+        "tools": true,
+        "parallelTools": true,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": true,
+        "jsonSchema": true,
+        "promptCache": "implicit",
+        "samplingParams": true,
+        "prefill": false,
+        "reasoning": {
+          "param": "thinkingConfig.thinkingLevel",
+          "levels": {
+            "minimal": null,
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "max": null
+          },
+          "default": "medium",
+          "canDisable": false,
+          "crossModelReplay": false
+        }
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 4,
+        "outputPerM": 20,
+        "cachedInputPerM": 0.2,
+        "asOf": "2026-12-13",
+        "source": "https://aistudio.google.com/docs/pricing"
+      },
+      "freeTier": {
+        "available": false,
+        "dataUsedForTraining": null,
+        "limitsNote": "No free tier",
+        "asOf": "2026-12-13",
+        "source": "https://aistudio.google.com/docs/pricing"
+      },
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://aistudio.google.com/docs/models/gemini-4-carbon"
+    },
+    {
+      "ref": "google/gemini-4-neon",
+      "displayName": "Gemini 4 Neon",
+      "family": "google-genai",
+      "contextWindow": 1048576,
+      "maxOutput": 65536,
+      "caps": {
+        "tools": true,
+        "parallelTools": true,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": true,
+        "jsonSchema": true,
+        "promptCache": "implicit",
+        "samplingParams": true,
+        "prefill": false,
+        "reasoning": {
+          "param": "thinkingConfig.thinkingLevel",
+          "levels": {
+            "minimal": null,
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "max": "xhigh"
+          },
+          "default": "high",
+          "canDisable": false,
+          "crossModelReplay": false
+        }
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 3,
+        "outputPerM": 15,
+        "cachedInputPerM": 0.15,
+        "asOf": "2026-12-13",
+        "source": "https://aistudio.google.com/docs/pricing"
+      },
+      "freeTier": {
+        "available": false,
+        "dataUsedForTraining": null,
+        "limitsNote": "No free tier",
+        "asOf": "2026-12-13",
+        "source": "https://aistudio.google.com/docs/pricing"
+      },
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://aistudio.google.com/docs/models/gemini-4-neon"
+    },
+    {
+      "ref": "xai/grok-4.7",
+      "displayName": "Grok 4.7",
+      "family": "openai-responses",
+      "contextWindow": 500000,
+      "maxOutput": null,
+      "caps": {
+        "tools": true,
+        "parallelTools": true,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": true,
+        "jsonSchema": false,
+        "promptCache": "none",
+        "samplingParams": false,
+        "prefill": false,
+        "reasoning": {
+          "param": "reasoning_effort",
+          "levels": {
+            "minimal": null,
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "max": "xhigh"
+          },
+          "default": "high",
+          "canDisable": false,
+          "crossModelReplay": false
+        }
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 2,
+        "outputPerM": 6,
+        "cachedInputPerM": 0.5,
+        "tiers": [
+          {
+            "aboveInputTokens": 200000,
+            "inputPerM": 4,
+            "outputPerM": 12,
+            "cachedInputPerM": 1
+          }
+        ],
+        "asOf": "2026-12-13",
+        "source": "https://docs.grok.com/docs/models/grok-4.7"
+      },
+      "freeTier": null,
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://docs.grok.com/docs/models/grok-4.7"
+    },
+    {
+      "ref": "xai/grok-4.3",
+      "displayName": "Grok 4.3",
+      "family": "openai-responses",
+      "contextWindow": 1000000,
+      "maxOutput": null,
+      "caps": {
+        "tools": true,
+        "parallelTools": true,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": true,
+        "jsonSchema": false,
+        "promptCache": "none",
+        "samplingParams": false,
+        "prefill": false,
+        "reasoning": {
+          "param": "reasoning_effort",
+          "levels": {
+            "minimal": null,
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "max": "xhigh"
+          },
+          "default": "low",
+          "canDisable": true,
+          "crossModelReplay": false,
+          "native": ["none"]
+        }
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 1.25,
+        "outputPerM": 2.5,
+        "cachedInputPerM": 0.2,
+        "tiers": [
+          {
+            "aboveInputTokens": 200000,
+            "inputPerM": 2.5,
+            "outputPerM": 5,
+            "cachedInputPerM": 0.4
+          }
+        ],
+        "asOf": "2026-12-13",
+        "source": "https://docs.grok.com/docs/models/grok-4.3"
+      },
+      "freeTier": null,
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://docs.grok.com/docs/models/grok-4.3"
+    },
+    {
+      "ref": "deepseek/deepseek-v4-pro",
+      "displayName": "DeepSeek V4 Pro",
+      "family": "openai-chat",
+      "contextWindow": 1000000,
+      "maxOutput": 384000,
+      "caps": {
+        "tools": true,
+        "parallelTools": false,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": false,
+        "jsonSchema": false,
+        "promptCache": "implicit",
+        "samplingParams": false,
+        "prefill": false,
+        "reasoning": {
+          "param": "reasoning_effort",
+          "levels": {
+            "minimal": "low",
+            "low": "low",
+            "medium": "high",
+            "high": "high",
+            "max": "max"
+          },
+          "default": "high",
+          "canDisable": true,
+          "crossModelReplay": false
+        }
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 1.32,
+        "outputPerM": 3.96,
+        "cachedInputPerM": 0.044,
+        "asOf": "2026-12-13",
+        "source": "https://api-docs.deepseek.com/quick_start/pricing"
+      },
+      "freeTier": null,
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://api-docs.deepseek.com/quick_start/pricing"
+    },
+    {
+      "ref": "deepseek/deepseek-flash",
+      "displayName": "DeepSeek V4.1 Flash",
+      "family": "openai-chat",
+      "contextWindow": 1000000,
+      "maxOutput": 384000,
+      "caps": {
+        "tools": true,
+        "parallelTools": false,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": true,
+        "jsonSchema": false,
+        "promptCache": "implicit",
+        "samplingParams": false,
+        "prefill": false,
+        "reasoning": {
+          "param": "reasoning_effort",
+          "levels": {
+            "minimal": "low",
+            "low": "low",
+            "medium": "high",
+            "high": "high",
+            "max": "max"
+          },
+          "default": "high",
+          "canDisable": true,
+          "crossModelReplay": false
+        }
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 0.3,
+        "outputPerM": 1.2,
+        "cachedInputPerM": 0.006,
+        "asOf": "2026-12-13",
+        "source": "https://api-docs.deepseek.com/quick_start/pricing"
+      },
+      "freeTier": null,
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://api-docs.deepseek.com/quick_start/pricing"
+    },
+    {
+      "ref": "mistral/mistral-large-latest",
+      "displayName": "Mistral Large 4",
+      "family": "openai-chat",
+      "contextWindow": 1000000,
+      "maxOutput": null,
+      "caps": {
+        "tools": true,
+        "parallelTools": false,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": false,
+        "jsonSchema": false,
+        "promptCache": "implicit",
+        "samplingParams": true,
+        "prefill": false,
+        "reasoning": null
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 0.7,
+        "outputPerM": 2.1,
+        "cachedInputPerM": 0.07,
+        "asOf": "2026-12-13",
+        "source": "https://docs.mistral.ai/models/mistral-large-4-0"
+      },
+      "freeTier": null,
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://docs.mistral.ai/models/mistral-large-4-0"
+    },
+    {
+      "ref": "mistral/codestral-latest",
+      "displayName": "Codestral (retiring)",
+      "family": "openai-chat",
+      "contextWindow": null,
+      "maxOutput": null,
+      "caps": {
+        "tools": true,
+        "parallelTools": false,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": false,
+        "jsonSchema": false,
+        "promptCache": "none",
+        "samplingParams": true,
+        "prefill": false,
+        "reasoning": null
+      },
+      "pricing": null,
+      "freeTier": null,
+      "lifecycle": {
+        "deprecated": true,
+        "effective": "2026-12-31"
+      },
+      "availability": "unknown",
+      "evidence": "primary-unverified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://docs.mistral.ai/getting-started/models/models_overview/"
+    },
+    {
+      "ref": "qwen/qwen3.7-plus",
+      "displayName": "Qwen3.7 Plus",
+      "family": "openai-chat",
+      "contextWindow": 1000000,
+      "maxOutput": null,
+      "caps": {
+        "tools": true,
+        "parallelTools": false,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": false,
+        "jsonSchema": false,
+        "promptCache": "implicit",
+        "samplingParams": true,
+        "prefill": false,
+        "reasoning": null
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 0.4,
+        "outputPerM": 1.6,
+        "tiers": [
+          {
+            "aboveInputTokens": 256000,
+            "inputPerM": 1.2,
+            "outputPerM": 4.8
+          }
+        ],
+        "asOf": "2026-12-13",
+        "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
+      },
+      "freeTier": null,
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://www.alibabacloud.com/help/en/model-studio/models"
+    },
+    {
+      "ref": "qwen/qwen3-coder-flash",
+      "displayName": "Qwen3 Coder Flash",
+      "family": "openai-chat",
+      "contextWindow": 1000000,
+      "maxOutput": null,
+      "caps": {
+        "tools": true,
+        "parallelTools": false,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": false,
+        "jsonSchema": false,
+        "promptCache": "implicit",
+        "samplingParams": true,
+        "prefill": false,
+        "reasoning": null
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 0.3,
+        "outputPerM": 1.5,
+        "tiers": [
+          {
+            "aboveInputTokens": 32000,
+            "inputPerM": 0.5,
+            "outputPerM": 2.5
+          },
+          {
+            "aboveInputTokens": 128000,
+            "inputPerM": 0.8,
+            "outputPerM": 4
+          },
+          {
+            "aboveInputTokens": 256000,
+            "inputPerM": 1.6,
+            "outputPerM": 9.6
+          }
+        ],
+        "asOf": "2026-12-13",
+        "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
+      },
+      "freeTier": null,
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://www.alibabacloud.com/help/en/model-studio/qwen-coder"
+    },
+    {
+      "ref": "qwen/qwen4-max",
+      "displayName": "Qwen4 Max",
+      "family": "openai-chat",
+      "contextWindow": 1000000,
+      "maxOutput": null,
+      "caps": {
+        "tools": true,
+        "parallelTools": false,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": false,
+        "jsonSchema": false,
+        "promptCache": "implicit",
+        "samplingParams": true,
+        "prefill": false,
+        "reasoning": null
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 1.5,
+        "outputPerM": 4.5,
+        "asOf": "2026-12-13",
+        "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
+      },
+      "freeTier": null,
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://www.alibabacloud.com/help/en/model-studio/models"
+    },
+    {
+      "ref": "moonshot/kimi-k3.1-pro",
+      "displayName": "Kimi K3.1 Pro",
+      "family": "openai-chat",
+      "contextWindow": 1000000,
+      "maxOutput": null,
+      "caps": {
+        "tools": true,
+        "parallelTools": false,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": false,
+        "jsonSchema": false,
+        "promptCache": "implicit",
+        "samplingParams": true,
+        "prefill": false,
+        "reasoning": null
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 2,
+        "outputPerM": 10,
+        "cachedInputPerM": 0.2,
+        "asOf": "2026-12-13",
+        "source": "https://platform.kimi.ai/"
+      },
+      "freeTier": null,
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://platform.kimi.ai/docs/models.md"
+    },
+    {
+      "ref": "moonshot/kimi-k3",
+      "displayName": "Kimi K3",
+      "family": "openai-chat",
+      "contextWindow": 1000000,
+      "maxOutput": null,
+      "caps": {
+        "tools": true,
+        "parallelTools": false,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": false,
+        "jsonSchema": false,
+        "promptCache": "implicit",
+        "samplingParams": true,
+        "prefill": false,
+        "reasoning": null
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 3,
+        "outputPerM": 15,
+        "cachedInputPerM": 0.3,
+        "asOf": "2026-12-13",
+        "source": "https://platform.kimi.ai/"
+      },
+      "freeTier": null,
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://platform.kimi.ai/docs/models.md"
+    },
+    {
+      "ref": "zai/glm-5.4",
+      "displayName": "GLM-5.4",
+      "family": "openai-chat",
+      "contextWindow": 1000000,
+      "maxOutput": 128000,
+      "caps": {
+        "tools": true,
+        "parallelTools": false,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": false,
+        "jsonSchema": false,
+        "promptCache": "implicit",
+        "samplingParams": true,
+        "prefill": false,
+        "reasoning": null
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 1.4,
+        "outputPerM": 4.4,
+        "cachedInputPerM": 0.26,
+        "asOf": "2026-12-13",
+        "source": "https://docs.z.ai/guides/overview/pricing"
+      },
+      "freeTier": null,
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://docs.z.ai/guides/llm/glm-5.4"
+    },
+    {
+      "ref": "zai/glm-5.3-flash",
+      "displayName": "GLM-5.3 Flash",
+      "family": "openai-chat",
+      "contextWindow": null,
+      "maxOutput": null,
+      "caps": {
+        "tools": true,
+        "parallelTools": false,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": false,
+        "jsonSchema": false,
+        "promptCache": "implicit",
+        "samplingParams": true,
+        "prefill": false,
+        "reasoning": null
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 0.15,
+        "outputPerM": 0.5,
+        "cachedInputPerM": 0.03,
+        "asOf": "2026-12-13",
+        "source": "https://docs.z.ai/guides/overview/pricing"
+      },
+      "freeTier": null,
+      "availability": "unknown",
+      "evidence": "primary-unverified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://docs.z.ai/api-reference/llm/chat-completion"
+    },
+    {
+      "ref": "groq/openai/gpt-oss-120b",
+      "displayName": "GPT-OSS 120B (Groq)",
+      "family": "openai-chat",
+      "contextWindow": 131072,
+      "maxOutput": 65536,
+      "caps": {
+        "tools": true,
+        "parallelTools": false,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": false,
+        "jsonSchema": false,
+        "promptCache": "none",
+        "samplingParams": true,
+        "prefill": false,
+        "reasoning": {
+          "param": "reasoning_effort",
+          "levels": {
+            "minimal": null,
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "max": null
+          },
+          "default": null,
+          "canDisable": false,
+          "crossModelReplay": false
+        }
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 0.33,
+        "outputPerM": 0.71,
+        "cachedInputPerM": 0.17,
+        "asOf": "2026-12-13",
+        "source": "https://console.groq.com/docs/model/openai/gpt-oss-120b"
+      },
+      "freeTier": null,
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://console.groq.com/docs/model/openai/gpt-oss-120b"
+    },
+    {
+      "ref": "groq/openai/gpt-oss-20b",
+      "displayName": "GPT-OSS 20B (Groq)",
+      "family": "openai-chat",
+      "contextWindow": 131072,
+      "maxOutput": 65536,
+      "caps": {
+        "tools": true,
+        "parallelTools": false,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": false,
+        "jsonSchema": false,
+        "promptCache": "none",
+        "samplingParams": true,
+        "prefill": false,
+        "reasoning": {
+          "param": "reasoning_effort",
+          "levels": {
+            "minimal": null,
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "max": null
+          },
+          "default": null,
+          "canDisable": false,
+          "crossModelReplay": false
+        }
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 0.17,
+        "outputPerM": 0.36,
+        "asOf": "2026-12-13",
+        "source": "https://console.groq.com/docs/models"
+      },
+      "freeTier": null,
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://console.groq.com/docs/models"
+    },
+    {
+      "ref": "groq/llama-3.3-70b-versatile",
+      "displayName": "Llama 3.3 70B Versatile (Groq)",
+      "family": "openai-chat",
+      "contextWindow": 131072,
+      "maxOutput": 32768,
+      "caps": {
+        "tools": true,
+        "parallelTools": false,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": false,
+        "jsonSchema": false,
+        "promptCache": "none",
+        "samplingParams": true,
+        "prefill": false,
+        "reasoning": null
+      },
+      "pricing": null,
+      "freeTier": null,
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://console.groq.com/docs/models"
+    },
+    {
+      "ref": "cerebras/gpt-oss-120b",
+      "displayName": "GPT-OSS 120B (Cerebras)",
+      "family": "openai-chat",
+      "contextWindow": 131072,
+      "maxOutput": 40000,
+      "caps": {
+        "tools": true,
+        "parallelTools": false,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": false,
+        "jsonSchema": false,
+        "promptCache": "none",
+        "samplingParams": true,
+        "prefill": false,
+        "reasoning": null
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 0.35,
+        "outputPerM": 0.75,
+        "asOf": "2026-12-13",
+        "source": "https://inference-docs.cerebras.ai/models/openai-oss"
+      },
+      "freeTier": null,
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://inference-docs.cerebras.ai/models/openai-oss"
+    },
+    {
+      "ref": "cerebras/qwen-3.8-27b",
+      "displayName": "Qwen 3.8 27B (Cerebras)",
+      "family": "openai-chat",
+      "contextWindow": 131072,
+      "maxOutput": 40960,
+      "caps": {
+        "tools": true,
+        "parallelTools": true,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": false,
+        "jsonSchema": false,
+        "promptCache": "none",
+        "samplingParams": true,
+        "prefill": false,
+        "reasoning": null
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 0.99,
+        "outputPerM": 1.49,
+        "asOf": "2026-12-13",
+        "source": "https://inference-docs.cerebras.ai/models/qwen-3-8-27b"
+      },
+      "freeTier": null,
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://inference-docs.cerebras.ai/models/qwen-3-8-27b"
+    },
+    {
+      "ref": "together/moonshotai/Kimi-K3.1-Pro",
+      "displayName": "Kimi K3.1 Pro (Together)",
+      "family": "openai-chat",
+      "contextWindow": 1048576,
+      "maxOutput": null,
+      "caps": {
+        "tools": true,
+        "parallelTools": false,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": false,
+        "jsonSchema": false,
+        "promptCache": "none",
+        "samplingParams": true,
+        "prefill": false,
+        "reasoning": {
+          "param": "reasoning_effort",
+          "levels": {
+            "minimal": null,
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "max": null
+          },
+          "default": null,
+          "canDisable": false,
+          "crossModelReplay": false
+        }
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 2,
+        "outputPerM": 10,
+        "asOf": "2026-12-13",
+        "source": "https://www.together.ai/pricing"
+      },
+      "freeTier": null,
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://docs.together.ai/docs/serverless-models"
+    },
+    {
+      "ref": "together/Qwen/Qwen3.7-Plus",
+      "displayName": "Qwen3.7 Plus (Together)",
+      "family": "openai-chat",
+      "contextWindow": 1000000,
+      "maxOutput": null,
+      "caps": {
+        "tools": true,
+        "parallelTools": false,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": false,
+        "jsonSchema": false,
+        "promptCache": "none",
+        "samplingParams": true,
+        "prefill": false,
+        "reasoning": {
+          "param": "reasoning_effort",
+          "levels": {
+            "minimal": null,
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "max": null
+          },
+          "default": null,
+          "canDisable": false,
+          "crossModelReplay": false
+        }
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 0.32,
+        "outputPerM": 1.28,
+        "asOf": "2026-12-13",
+        "source": "https://www.together.ai/pricing"
+      },
+      "freeTier": null,
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://docs.together.ai/docs/serverless-models"
+    },
+    {
+      "ref": "fireworks/accounts/fireworks/models/glm-5p3",
+      "displayName": "GLM-5.3 (Fireworks)",
+      "family": "openai-chat",
+      "contextWindow": 1048576,
+      "maxOutput": null,
+      "caps": {
+        "tools": true,
+        "parallelTools": false,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": false,
+        "jsonSchema": false,
+        "promptCache": "none",
+        "samplingParams": true,
+        "prefill": false,
+        "reasoning": null
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 1.4,
+        "outputPerM": 4.4,
+        "asOf": "2026-12-13",
+        "source": "https://fireworks.ai/models"
+      },
+      "freeTier": null,
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://fireworks.ai/models"
+    },
+    {
+      "ref": "fireworks/accounts/fireworks/models/qwen4-max",
+      "displayName": "Qwen4 Max (Fireworks)",
+      "family": "openai-chat",
+      "contextWindow": 262144,
+      "maxOutput": null,
+      "caps": {
+        "tools": true,
+        "parallelTools": false,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": false,
+        "jsonSchema": false,
+        "promptCache": "none",
+        "samplingParams": true,
+        "prefill": false,
+        "reasoning": null
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 1.5,
+        "outputPerM": 4.5,
+        "asOf": "2026-12-13",
+        "source": "https://fireworks.ai/models"
+      },
+      "freeTier": null,
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://fireworks.ai/models"
+    },
+    {
+      "ref": "openrouter/anthropic/claude-sonnet-5.5",
+      "displayName": "Claude Sonnet 5.5 (OpenRouter)",
+      "family": "openai-chat",
+      "contextWindow": 1000000,
+      "maxOutput": 128000,
+      "caps": {
+        "tools": true,
+        "parallelTools": true,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": true,
+        "jsonSchema": false,
+        "promptCache": "none",
+        "samplingParams": true,
+        "prefill": false,
+        "reasoning": null
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 2,
+        "outputPerM": 10,
+        "asOf": "2026-12-13",
+        "source": "https://openrouter.ai/anthropic/claude-sonnet-5.5"
+      },
+      "freeTier": null,
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://openrouter.ai/anthropic/claude-sonnet-5.5"
+    },
+    {
+      "ref": "openrouter/openai/gpt-6.3-astra",
+      "displayName": "GPT-6.3 Astra (OpenRouter)",
+      "family": "openai-chat",
+      "contextWindow": 1050000,
+      "maxOutput": 128000,
+      "caps": {
+        "tools": true,
+        "parallelTools": true,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": true,
+        "jsonSchema": false,
+        "promptCache": "none",
+        "samplingParams": true,
+        "prefill": false,
+        "reasoning": null
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 8,
+        "outputPerM": 40,
+        "asOf": "2026-12-13",
+        "source": "https://openrouter.ai/openai/gpt-6.3-astra"
+      },
+      "freeTier": null,
+      "availability": "unknown",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "https://openrouter.ai/openai/gpt-6.3-astra"
+    },
+    {
+      "ref": "mock/echo",
+      "displayName": "Mock Echo",
+      "family": "openai-chat",
+      "contextWindow": 128000,
+      "maxOutput": 4096,
+      "caps": {
+        "tools": true,
+        "parallelTools": true,
+        "toolChoice": ["auto", "none"],
+        "forcedToolChoice": true,
+        "vision": true,
+        "jsonSchema": true,
+        "promptCache": "none",
+        "samplingParams": true,
+        "prefill": false,
+        "reasoning": null
+      },
+      "pricing": {
+        "currency": "USD",
+        "inputPerM": 0,
+        "outputPerM": 0,
+        "asOf": "2026-12-13",
+        "source": "offline"
+      },
+      "freeTier": {
+        "available": true,
+        "dataUsedForTraining": false,
+        "limitsNote": "offline mock",
+        "asOf": "2026-12-13",
+        "source": "offline"
+      },
+      "availability": "listed",
+      "evidence": "verified",
+      "verifiedAt": "2026-12-13",
+      "source": "seed",
+      "sourceUrl": "offline"
+    }
+  ]
+}

@@ -16,7 +16,14 @@ export interface ToolContract<TInput = unknown, TOutput = unknown> {
   outputSchema: z.ZodType<TOutput>;
   risk: RiskLevel;
   concurrencySafe: boolean; // true for R0 tools that can run concurrently in parallel batches
-  riskOf?: ((input: TInput) => RiskLevel) | undefined;
+  /** Dynamic risk. `ctx.workspaceRoot` lets path-aware classifiers resolve relative targets. */
+  riskOf?: ((input: TInput, ctx?: { workspaceRoot?: string | undefined }) => RiskLevel) | undefined;
+  /**
+   * Raw JSON Schema sent to the model instead of one derived from inputSchema.
+   * Used by tools whose schema is owned by a remote server (MCP); inputSchema
+   * then only needs to be permissive and the server validates the details.
+   */
+  jsonSchema?: Record<string, unknown> | undefined;
 }
 
 export const toolDescriptorSchema = z.object({

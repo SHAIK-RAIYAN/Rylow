@@ -1,6 +1,6 @@
 /**
  * Documentation Drift Detector for Public APIs.
- * Normative reference: PRODUCT_REQUIREMENTS §I11, TASK_BREAKDOWN M5-T12
+ * Library only: it is tested with sample inputs and is not wired into any script or CI.
  */
 
 export type SignatureKind = "function" | "class" | "interface" | "type" | "const" | "variable";

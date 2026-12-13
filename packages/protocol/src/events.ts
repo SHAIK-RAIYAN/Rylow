@@ -3,6 +3,7 @@ import { contextManifestDataSchema } from "./context.js";
 import { rylowErrorDataSchema } from "./errors.js";
 import { agentIdSchema, eventIdSchema, sessionIdSchema } from "./ids.js";
 import { contentBlockSchema, toolResultContentBlockSchema } from "./messages.js";
+import { compactionSummarySchema } from "./summary.js";
 
 export const riskLevelSchema = z.enum(["R0", "R1", "R2", "R3"]);
 export type RiskLevel = z.infer<typeof riskLevelSchema>;
@@ -71,6 +72,11 @@ export const userMessageEventSchema = z.object({
   type: z.literal("user.message"),
   data: z.object({
     text: z.string(),
+    /**
+     * "loop" marks text the agent loop wrote itself (continue prompts,
+     * verification feedback, doom-loop notices), not something the user typed.
+     */
+    origin: z.enum(["user", "loop"]).optional(),
   }),
 });
 
@@ -235,6 +241,13 @@ export const contextCompactedEventSchema = z.object({
     beforeTokens: z.number(),
     afterTokens: z.number(),
     summaryArtifactId: z.string().optional(),
+    /** First and last message-bearing event of the span the summary replaces (T1). */
+    spanFromEventId: z.string().optional(),
+    spanToEventId: z.string().optional(),
+    /** The summary shown to the model in place of the span. */
+    summaryMarkdown: z.string().optional(),
+    /** Structured summaries in force after this compaction (feeds the next one). */
+    summaries: z.array(compactionSummarySchema).optional(),
   }),
 });
 
@@ -402,6 +415,8 @@ export const errorRaisedEventSchema = z.object({
   type: z.literal("error.raised"),
   data: z.object({
     error: rylowErrorDataSchema,
+    /** "warning" marks a problem the run recovered from; absent means "error". */
+    severity: z.enum(["error", "warning"]).optional(),
   }),
 });
 

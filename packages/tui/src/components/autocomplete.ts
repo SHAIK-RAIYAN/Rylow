@@ -1,6 +1,6 @@
 import type { InputEvent, Line } from "../renderer/interface.js";
 import type { Component, RenderCtx } from "./types.js";
-import { stringWidth, truncateLine } from "./utils.js";
+import { boxRow, boxWidthFor, truncateLine } from "./utils.js";
 
 export interface AutocompleteItem {
   command: string;
@@ -57,7 +57,11 @@ export const DEFAULT_SLASH_COMMANDS: AutocompleteItem[] = [
     description: "View or configure user and workspace settings",
   },
   { command: "/cost", description: "Show token usage, costs, and budget status" },
-  { command: "/undo", description: "Restore workspace files to previous checkpoint" },
+  {
+    command: "/undo",
+    args: "[list]",
+    description: "Restore the latest checkpoint; repeat to go further back",
+  },
   { command: "/git", description: "Show workspace git status, staged diff, and commits" },
   { command: "/tasks", description: "Show task ledger plan, objective, and modified files" },
   { command: "/todo", description: "Alias for /tasks" },
@@ -72,6 +76,11 @@ export const DEFAULT_SLASH_COMMANDS: AutocompleteItem[] = [
     args: "[subcmd]",
     description: "Inspect and manage MCP tool servers",
   },
+  {
+    command: "/agents",
+    args: "[cancel <id>]",
+    description: "Monitor running subagents, or cancel one",
+  },
   { command: "/context", description: "Show token budget and context allocation" },
   { command: "/compact", args: "[focus]", description: "Trigger context history compaction (T1)" },
   { command: "/recall", args: "<query>", description: "Search historical events via SQLite FTS5" },
@@ -81,7 +90,7 @@ export const DEFAULT_SLASH_COMMANDS: AutocompleteItem[] = [
     description: "View or manage project memory facts and decisions",
   },
   { command: "/init", description: "Analyze workspace and generate AGENTS.md rules" },
-  { command: "/platform", description: "List configured AI providers and endpoints" },
+  { command: "/platform", description: "Choose a provider: log in, or pick one of its models" },
   { command: "/provider", description: "Alias for /platform" },
   { command: "/sessions", description: "Show current and recent session info" },
   { command: "/resume", args: "[id]", description: "Resume previous session" },
@@ -90,6 +99,12 @@ export const DEFAULT_SLASH_COMMANDS: AutocompleteItem[] = [
   { command: "/exit", description: "Alias for /quit" },
 ];
 
+/**
+ * Slash-command suggestions for a typed prefix, ranked by command name only:
+ * exact match first, then prefix matches, then substring matches (each
+ * group keeps the list order). Descriptions are not matched, so "/re" does
+ * not suggest /effort for the word "reasoning".
+ */
 export function getFilteredSuggestions(
   prefix: string,
   items: AutocompleteItem[] = DEFAULT_SLASH_COMMANDS,
@@ -100,65 +115,48 @@ export function getFilteredSuggestions(
     return [];
   }
   const query = trimmed.toLowerCase();
-  const queryNoSlash = query.startsWith("/") ? query.slice(1) : query;
-
-  interface ScoredItem {
-    item: AutocompleteItem;
-    rank: number; // 0: exact match, 1: prefix match, 2: substring match, 3: description match
-    index: number;
+  const bare = query.replace(/^\//, "");
+  const exact: AutocompleteItem[] = [];
+  const startsWith: AutocompleteItem[] = [];
+  const contains: AutocompleteItem[] = [];
+  for (const item of items) {
+    const command = item.command.toLowerCase();
+    if (command === query) exact.push(item);
+    else if (command.startsWith(query)) startsWith.push(item);
+    else if (command.includes(bare)) contains.push(item);
   }
+  return [...exact, ...startsWith, ...contains];
+}
 
-  const scored: ScoredItem[] = [];
-
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i];
-    if (!item) continue;
-    const cmd = item.command.toLowerCase();
-    const desc = item.description.toLowerCase();
-
-    if (cmd === query) {
-      scored.push({ item, rank: 0, index: i });
-    } else if (cmd.startsWith(query)) {
-      scored.push({ item, rank: 1, index: i });
-    } else if (queryNoSlash.length > 0 && cmd.includes(queryNoSlash)) {
-      scored.push({ item, rank: 2, index: i });
-    } else if (queryNoSlash.length > 0 && desc.includes(queryNoSlash)) {
-      scored.push({ item, rank: 3, index: i });
-    }
-  }
-
-  scored.sort((a, b) => {
-    if (a.rank !== b.rank) {
-      return a.rank - b.rank;
-    }
-    return a.index - b.index;
-  });
-
-  return scored.map((s) => s.item);
+/**
+ * True when the text's first word is exactly one of the commands, so Enter
+ * should run what was typed rather than the highlighted suggestion.
+ */
+export function isKnownCommand(
+  text: string,
+  items: AutocompleteItem[] = DEFAULT_SLASH_COMMANDS,
+): boolean {
+  const name = text.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
+  return items.some((item) => item.command.toLowerCase() === name);
 }
 
 export const autocompleteComponent: Component<AutocompleteState> = {
   id: "autocomplete",
   render(state: AutocompleteState, ctx?: RenderCtx): Line[] {
-    const width = ctx?.width || 80;
-    const boxWidth = Math.min(Math.max(10, width - 1), 100);
-    const innerWidth = Math.max(6, boxWidth - 4);
+    const width = Math.max(ctx?.width || 80, 20);
+    const boxWidth = boxWidthFor(width);
+    const innerWidth = Math.max(10, boxWidth - 4);
     const filtered = state.items;
 
     if (filtered.length === 0) return [];
 
-    const title = " Suggestions ";
-    const maxTitleLen = Math.max(0, boxWidth - 4);
-    const safeTitle = stringWidth(title) > maxTitleLen ? truncateLine(title, maxTitleLen) : title;
-    const topBarLen = Math.max(0, boxWidth - 3 - stringWidth(safeTitle) - 1);
-    const topBar = "─".repeat(topBarLen);
-    const bottomBar = "─".repeat(Math.max(0, boxWidth - 2));
+    const topBar = "─".repeat(boxWidth - 2);
+    const bottomBar = "─".repeat(boxWidth - 2);
 
     const result: Line[] = [
       [
-        { text: "╭─", style: "border" },
-        { text: safeTitle, style: "border" },
-        { text: topBar, style: "border" },
+        { text: "╭─ Suggestions ", style: "border" },
+        { text: topBar.slice(14), style: "border" },
         { text: "╮", style: "border" },
       ],
     ];
@@ -176,39 +174,14 @@ export const autocompleteComponent: Component<AutocompleteState> = {
     for (let i = 0; i < visibleItems.length; i++) {
       const item = visibleItems[i];
       if (!item) continue;
-      const actualIdx = startIdx + i;
-      const isSelected = actualIdx === selectedIdx;
-
-      const cursor = isSelected ? "▶ " : "  ";
-      const cursorStyle = isSelected ? "accent" : "text.subtle";
-      const cmdStyle = isSelected ? "accent" : "text";
-
-      const cursorWidth = stringWidth(cursor);
-      const avail = Math.max(0, innerWidth - cursorWidth);
-
-      let cmdText = item.args ? `${item.command} ${item.args}` : item.command;
-      let descText = `  ${item.description}`;
-
-      if (stringWidth(cmdText) + stringWidth(descText) > avail) {
-        if (stringWidth(cmdText) < avail) {
-          descText = truncateLine(descText, avail - stringWidth(cmdText));
-        } else {
-          cmdText = truncateLine(cmdText, avail);
-          descText = "";
-        }
-      }
-
-      const used = stringWidth(cmdText) + stringWidth(descText);
-      const pad = " ".repeat(Math.max(0, avail - used));
-
-      result.push([
-        { text: "│ ", style: "border" },
-        { text: cursor, style: cursorStyle },
-        { text: cmdText, style: cmdStyle },
-        descText ? { text: descText, style: "text.subtle" } : { text: "" },
-        { text: pad },
-        { text: " │", style: "border" },
-      ]);
+      const isSelected = startIdx + i === selectedIdx;
+      const content: Line = [
+        { text: isSelected ? "▶ " : "  ", style: isSelected ? "accent" : "text.subtle" },
+        { text: item.command, style: isSelected ? "accent" : "text" },
+      ];
+      if (item.args) content.push({ text: ` ${item.args}`, style: "text.subtle" });
+      content.push({ text: `  ${item.description}`, style: "text.subtle" });
+      result.push(boxRow(content, innerWidth, "│", isSelected ? "bg.selection" : undefined));
     }
 
     result.push([
@@ -217,10 +190,17 @@ export const autocompleteComponent: Component<AutocompleteState> = {
       { text: "╯", style: "border" },
     ]);
 
-    const footerText = "   ↑ ↓ Navigate   Tab Complete   Enter Run   Esc Dismiss";
-    const safeFooter =
-      stringWidth(footerText) > boxWidth ? truncateLine(footerText, boxWidth) : footerText;
-    result.push([{ text: safeFooter, style: "text.subtle" }]);
+    result.push(
+      truncateLine(
+        [
+          {
+            text: "   ↑ ↓ Navigate   Tab Complete   Enter Run   Esc Dismiss",
+            style: "text.subtle",
+          },
+        ],
+        boxWidth,
+      ),
+    );
 
     return result;
   },

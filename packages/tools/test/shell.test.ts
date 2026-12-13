@@ -1,4 +1,5 @@
 import * as os from "node:os";
+import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 import { executeShell, shellContract } from "../src/shell/shell.js";
 
@@ -72,33 +73,70 @@ describe("Shell Tool (M1-T13)", () => {
     }
   });
 
-  it("preserves partial output and reports timeout metadata when command exceeds timeout", async () => {
-    const streamed: string[] = [];
+  it("handles execution timeouts properly", async () => {
+    const res = await executeShell(
+      {
+        command: ["node", "-e", "setTimeout(() => {}, 10000);"],
+        description: "long running process",
+        timeoutMs: 300,
+      },
+      workspaceRoot,
+    );
+
+    // P02-T04: a timeout is returned as data (timedOut + partial output), not as a tool
+    // error that discards everything the command printed.
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.data.timedOut).toBe(true);
+      expect(res.data.exitCode).toBeNull();
+      expect(res.data.hint).toMatch(/timed out after 0\.3s/);
+    }
+  });
+
+  it("keeps partial output when a command times out (P02-T04)", async () => {
     const res = await executeShell(
       {
         command: [
           "node",
           "-e",
-          'process.stdout.write("partial line\\n"); setTimeout(() => {}, 10000);',
+          "process.stdout.write('partial-before-timeout\\n'); setTimeout(() => {}, 10000);",
         ],
-        description: "long running process",
+        description: "prints then hangs",
         timeoutMs: 1000,
       },
       workspaceRoot,
-      {
-        onOutput: (_stream, text) => {
-          streamed.push(text);
-        },
-      },
     );
 
     expect(res.ok).toBe(true);
     if (res.ok) {
       expect(res.data.timedOut).toBe(true);
-      expect(res.data.exitCode).toBeNull();
-      expect(res.data.stdout).toContain("partial line");
-      expect(res.data.hint).toContain("Command timed out after 1s");
-      expect(streamed.join("")).toContain("partial line");
+      expect(res.data.stdout).toContain("partial-before-timeout");
     }
+  });
+
+  it("streams output chunks to onOutput (P02-T04)", async () => {
+    const chunks: string[] = [];
+    const res = await executeShell(
+      {
+        command: ["node", "-e", "console.log('streamed-line')"],
+        description: "streaming",
+      },
+      workspaceRoot,
+      { onOutput: (stream, text) => stream === "stdout" && chunks.push(text) },
+    );
+    expect(res.ok).toBe(true);
+    expect(chunks.join("")).toContain("streamed-line");
+  });
+});
+
+describe("shell riskOf workspace root (P08-T02)", () => {
+  it("uses the workspace root, not process.cwd(), to judge redirect targets", () => {
+    const root = os.tmpdir();
+    const cmd = { command: `echo hi > ${root.split(path.sep).join("/")}/rylow-risk-probe.txt` };
+    expect(shellContract.riskOf?.(cmd, { workspaceRoot: root })).toBe("R2");
+    // Same command judged against an unrelated root escapes the jail.
+    expect(shellContract.riskOf?.(cmd, { workspaceRoot: `${root}/definitely-elsewhere` })).toBe(
+      "R3",
+    );
   });
 });

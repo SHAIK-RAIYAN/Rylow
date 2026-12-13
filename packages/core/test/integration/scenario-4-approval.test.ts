@@ -185,10 +185,11 @@ describe("Integration Scenario 4: Approval Flow & Rules (M1-T18)", () => {
       );
       const text = lines.map((l) => l.map((s) => s.text).join("")).join("\n");
 
-      expect(text).toContain("Approval needed · R2 execute · shell");
-      expect(text).toContain("$ npm test");
-      expect(text).toContain("[a]");
-      expect(text).toContain("always (project-local)");
+      expect(text).toContain("Approve shell command?");
+      expect(text).toContain(" R2 ");
+      expect(text).toContain("npm test");
+      expect(text).toContain("dev build test");
+      expect(text).toContain("[a] always");
     });
 
     it("hides [a] always option for dangerous R3 actions and ignores 'a' key", () => {
@@ -202,7 +203,8 @@ describe("Integration Scenario 4: Approval Flow & Rules (M1-T18)", () => {
       );
       const text = lines.map((l) => l.map((s) => s.text).join("")).join("\n");
 
-      expect(text).toContain("Approval needed · R3 dangerous · delete_path");
+      expect(text).toContain("Approve delete of src/critical.ts?");
+      expect(text).toContain(" R3 ");
       expect(text).not.toContain("[a]");
       expect(text).not.toContain("always");
 

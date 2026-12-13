@@ -10,6 +10,7 @@ import {
   createSandboxProvider,
   generateSeatbeltProfile,
   NoneSandboxProvider,
+  realPathLoose,
   resolveInJail,
   runProcess,
 } from "../src/index.js";
@@ -32,7 +33,9 @@ describe("OS Sandbox Security Acceptance Tests (SEC-SB-001 through SEC-SB-007)",
       // Seatbelt profile contains write allow for workspace root and denies default
       const seatbeltProfile = generateSeatbeltProfile(policy);
       expect(seatbeltProfile).toContain("(deny default)");
-      expect(seatbeltProfile).toContain(`(allow file-write* (subpath "${path.resolve(tmpRoot)}"))`);
+      // Roots are realpath'd and escaped for the Seatbelt string (P08-T07).
+      const escapedRoot = realPathLoose(path.resolve(tmpRoot)).replace(/\\/g, "\\\\");
+      expect(seatbeltProfile).toContain(`(allow file-write* (subpath "${escapedRoot}"))`);
 
       // Bwrap args mount workspace root with --bind and read roots with --ro-bind
       const bwrapArgs = buildBwrapArgs(

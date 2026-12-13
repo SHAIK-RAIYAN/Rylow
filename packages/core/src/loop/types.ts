@@ -1,13 +1,12 @@
 import type { ModelClient, ModelInfo } from "@rylow/ai";
-import type {
-  ApprovalMode,
-  ModelInfo as ProtocolModelInfo,
-  RiskLevel,
-  RylowEvent,
-} from "@rylow/protocol";
+import type { ApprovalMode, RiskLevel, RylowEvent } from "@rylow/protocol";
+import type { ContextBudgeterSettings } from "../context/budgeter.js";
+import type { SummarizerFn } from "../context/compaction-t1.js";
+import type { Orchestrator } from "../orchestrator/orchestrator.js";
 import type { PolicyEngine } from "../policy/engine.js";
 import type { PolicyRule, SandboxContext } from "../policy/types.js";
 import type { CheckpointManager } from "../session/checkpoints.js";
+import type { SqliteSessionIndex } from "../session/index-sqlite.js";
 import type { SessionStore } from "../session/store.js";
 import type { ToolRegistry } from "../tools/registry.js";
 
@@ -26,6 +25,8 @@ export interface ToolApprovalPrompt {
   name: string;
   args: Record<string, unknown>;
   risk: RiskLevel;
+  /** True for checks the loop runs itself after an edit (declining just skips them). */
+  verification?: boolean | undefined;
 }
 
 export interface ToolApprovalResponse {
@@ -38,36 +39,45 @@ export interface RunInput {
   projectRoot: string;
   session?: SessionStore | undefined;
   model?: string | undefined;
-  modelInfo?: ModelInfo | ProtocolModelInfo | undefined;
-  effort?: string | undefined;
-  maxOutputTokens?: number | undefined;
   mode?: ApprovalMode | undefined;
+  /** Model turns before the run returns needs_input; defaults to 200. */
   maxTurns?: number | undefined;
+  /** Stop with budget_exceeded once this run's reported cost passes this (null: no limit). */
   maxCostUsd?: number | null | undefined;
-  settings?:
-    | {
-        agent?:
-          | {
-              maxTurns?: number | undefined;
-              maxCostUsd?: number | null | undefined;
-            }
-          | undefined;
-      }
-    | undefined;
+  /**
+   * Catalog metadata for `model` (family, window, max output, reasoning caps).
+   * When omitted a conservative fallback is synthesized from the provider prefix.
+   */
+  modelInfo?: ModelInfo | undefined;
+  /** Requested reasoning effort; sent only when the model supports that level. */
+  effort?: string | undefined;
+  /** Output token cap; defaults to min(modelInfo.maxOutput ?? 16384, 64000). */
+  maxOutputTokens?: number | undefined;
   systemPrompt?: string | undefined;
   stop?: string[] | undefined;
   signal?: AbortSignal | undefined;
   sandbox?: SandboxContext | undefined;
   rules?: PolicyRule[] | undefined;
+  /**
+   * Extra rules read before every tool call (session approvals, settings,
+   * project-local rules), so approvals given mid-run apply immediately.
+   */
   getRules?: (() => PolicyRule[]) | undefined;
+  /** Current approval mode, read per call; overrides `mode` (e.g. /mode mid-run). */
   getMode?: (() => ApprovalMode) | undefined;
+  /**
+   * Whether the user trusts this workspace. Untrusted workspaces run at most
+   * in "ask" mode and ignore project-scope allow rules. Defaults to true.
+   */
   isTrusted?: boolean | undefined;
+  /** permissions.allowYolo. When false, mode "yolo" is enforced as "ask". Default: not capped. */
+  allowYolo?: boolean | undefined;
   checks?:
     | {
         verifyOnFinish?: boolean | undefined;
-        verifyAfterEdit?: boolean | undefined;
-        verifyKinds?: string[] | undefined;
         maxFixAttempts?: number | undefined;
+        /** Check kinds run after an edit; defaults to ["typecheck", "test"]. */
+        kinds?: string[] | undefined;
       }
     | undefined;
   routing?:
@@ -99,4 +109,21 @@ export interface RunnerDeps {
   sessionStore?: SessionStore | undefined;
   checkpointManager?: CheckpointManager | undefined;
   policyEngine?: PolicyEngine | undefined;
+  /**
+   * Summarizer for context compaction. Defaults to a real model call through
+   * `modelClient` with the run's own model; pass one to use another model
+   * (settings.model.summarize).
+   */
+  summarizer?: SummarizerFn | undefined;
+  /** Subagent orchestrator handed to tools as ctx.orchestrator. */
+  orchestrator?: Orchestrator | undefined;
+  /** Recall index of this session; handed to tools as ctx.sessionIndex (the recall tool). */
+  sessionIndex?: SqliteSessionIndex | undefined;
+  /**
+   * Ranked repository map for the system prompt (undefined for small repos).
+   * Called once per run; the provider should memoize.
+   */
+  repoMap?: (() => Promise<string | undefined>) | undefined;
+  /** settings.context: window cap, compaction threshold, turns kept verbatim. */
+  contextSettings?: ContextBudgeterSettings | undefined;
 }

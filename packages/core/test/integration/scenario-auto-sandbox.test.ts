@@ -99,6 +99,7 @@ describe("Integration Scenario: Auto Mode & Sandbox Unlock (M2-T11)", () => {
     const outcome = await runAgent(
       {
         prompt: "Run the test suite",
+        model: "mock/scripted",
         projectRoot: workspaceRoot,
         session,
         mode: "auto",
@@ -157,6 +158,7 @@ describe("Integration Scenario: Auto Mode & Sandbox Unlock (M2-T11)", () => {
     const outcome = await runAgent(
       {
         prompt: "Build project",
+        model: "mock/scripted",
         projectRoot: workspaceRoot,
         session,
         mode: "auto",
@@ -207,8 +209,6 @@ describe("Integration Scenario: Auto Mode & Sandbox Unlock (M2-T11)", () => {
 
     const mockClient = createScriptedClient([
       { name: "run_script", args: { script: "deploy.sh" } },
-      { name: "run_script", args: { script: "deploy.sh" } },
-      { name: "run_script", args: { script: "deploy.sh" } },
     ]);
 
     const session = await SessionStore.create({
@@ -222,6 +222,7 @@ describe("Integration Scenario: Auto Mode & Sandbox Unlock (M2-T11)", () => {
     const outcome = await runAgent(
       {
         prompt: "Run deploy script",
+        model: "mock/scripted",
         projectRoot: workspaceRoot,
         session,
         mode: "auto",
@@ -243,8 +244,9 @@ describe("Integration Scenario: Auto Mode & Sandbox Unlock (M2-T11)", () => {
       },
     );
 
-    expect(outcome.status).toBe("policy_denied");
-    expect(outcome.exitCode).toBe(6);
+    // P04-T03: the denial is returned to the model as a tool result and the run
+    // continues (the scripted model then answers), instead of killing the run.
+    expect(outcome.status).toBe("done");
     expect(toolExecuted).toBe(false);
     expect(approvalRequested).toBe(false);
 
@@ -282,6 +284,7 @@ describe("Integration Scenario: Auto Mode & Sandbox Unlock (M2-T11)", () => {
     const outcome = await runAgent(
       {
         prompt: "Delete everything",
+        model: "mock/scripted",
         projectRoot: workspaceRoot,
         session,
         mode: "auto",

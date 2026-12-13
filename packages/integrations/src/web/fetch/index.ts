@@ -13,6 +13,7 @@ import {
 export * from "./cache.js";
 export * from "./fetcher.js";
 export * from "./html-to-md.js";
+export * from "./pinned-fetch.js";
 export * from "./ssrf.js";
 export * from "./types.js";
 

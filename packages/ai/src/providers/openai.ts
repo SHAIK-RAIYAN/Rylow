@@ -8,7 +8,7 @@ export const openaiProvider: ProviderDef = {
   baseUrl: "https://api.openai.com/v1",
   authType: "bearer",
   apiKeyEnv: "OPENAI_API_KEY",
-  defaultModel: "gpt-4o",
+  defaultModel: "gpt-6.2-sol",
   quirks: {
     streamUsage: true,
   },

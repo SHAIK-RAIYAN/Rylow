@@ -11,7 +11,8 @@ import {
 describe("Settings module", () => {
   it("validates default settings against schema", () => {
     expect(DEFAULT_SETTINGS.settingsVersion).toBe(CURRENT_SETTINGS_VERSION);
-    expect(DEFAULT_SETTINGS.model.main).toBe("openai/gpt-4o");
+    // KI-020: no hard-coded default model; the runtime resolves one or asks for /setup.
+    expect(DEFAULT_SETTINGS.model.main).toBe("");
     expect(DEFAULT_SETTINGS.permissions.mode).toBe("auto-edit");
     expect(DEFAULT_SETTINGS.permissions.allowYolo).toBe(false);
     expect(DEFAULT_SETTINGS.context.maxTokens).toBe(200000);
@@ -70,7 +71,7 @@ describe("Settings module", () => {
   it("handles null or empty inputs in migrateAndValidateSettings", () => {
     const fromNull = migrateAndValidateSettings(null);
     expect(fromNull.settingsVersion).toBe(1);
-    expect(fromNull.model.main).toBe("openai/gpt-4o");
+    expect(fromNull.model.main).toBe("");
 
     const fromEmpty = migrateAndValidateSettings({});
     expect(fromEmpty.settingsVersion).toBe(1);

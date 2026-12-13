@@ -1,0 +1,124 @@
+import * as fs from "node:fs/promises";
+import * as path from "node:path";
+import { type ToolRegistry, walkWorkspaceFiles } from "@rylow/core";
+import type { Settings } from "@rylow/protocol";
+import {
+  executeSemanticSearch,
+  type SemanticSearchOutput,
+  SemanticVectorIndex,
+  semanticSearchContract,
+} from "@rylow/tools";
+import type { EmbedFn } from "./embeddings.js";
+
+export interface SemanticToolsOptions {
+  registry: ToolRegistry;
+  settings: Settings;
+  workspaceRoot: string;
+  /** Embeddings for the configured provider; undefined means BM25-only. */
+  embed?: EmbedFn | undefined;
+  /** Max files indexed in the background. */
+  maxFiles?: number | undefined;
+}
+
+export interface SemanticHandle {
+  /** Resolves when the background build has finished (success or failure). */
+  ready: Promise<void>;
+  dispose(): Promise<void>;
+}
+
+/** Text file extensions worth indexing (code and docs). */
+const INDEXABLE =
+  /\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|c|h|cpp|hpp|cs|rb|php|swift|md|json|ya?ml|toml|sh|sql|css|html)$/i;
+
+/**
+ * Registers semantic_search only when context.semanticIndex.enabled is true
+ * (it is off by default). The index builds in the background after startup;
+ * until it is ready, or when no embeddings provider works, the tool answers
+ * with BM25 keyword results and a note that says so.
+ */
+export function registerSemanticSearch(opts: SemanticToolsOptions): SemanticHandle | undefined {
+  const cfg = opts.settings.context.semanticIndex;
+  if (cfg.enabled !== true) return undefined;
+
+  const index = new SemanticVectorIndex();
+  const state = {
+    building: true,
+    indexed: 0,
+    total: 0,
+    /** Why vectors are unavailable (no provider, or the provider failed). */
+    vectorNote: opts.embed
+      ? undefined
+      : "No embeddings provider is configured (context.semanticIndex.provider); BM25 keyword search only.",
+    disposed: false,
+  };
+
+  // Chunks are always indexed (for BM25); vectors are real or empty, never invented.
+  const embedForIndex = async (text: string): Promise<number[]> => {
+    if (!opts.embed || state.vectorNote) return [];
+    try {
+      return await opts.embed(text);
+    } catch (err) {
+      state.vectorNote = `Embeddings unavailable (${err instanceof Error ? err.message : String(err)}); BM25 keyword search only.`;
+      return [];
+    }
+  };
+
+  const ready = (async () => {
+    try {
+      const files = await walkWorkspaceFiles(opts.workspaceRoot, {
+        maxFiles: opts.maxFiles ?? 1500,
+      });
+      const targets = files.filter((f) => INDEXABLE.test(f));
+      state.total = targets.length;
+      for (const rel of targets) {
+        if (state.disposed) return;
+        try {
+          const content = await fs.readFile(path.join(opts.workspaceRoot, rel), "utf8");
+          await index.indexFile(rel, content, embedForIndex);
+        } catch {
+          // Unreadable file: skip it.
+        }
+        state.indexed++;
+      }
+    } catch (err) {
+      state.vectorNote ??= `Index build failed (${err instanceof Error ? err.message : String(err)}); results may be incomplete.`;
+    } finally {
+      state.building = false;
+    }
+  })();
+
+  opts.registry.register({
+    contract: semanticSearchContract,
+    execute: async (input, ctx) => {
+      const vectors = !state.building && !state.vectorNote && opts.embed !== undefined;
+      let res = await executeSemanticSearch(input, ctx.projectRoot, {
+        index,
+        enabled: vectors,
+        embedQueryFn: opts.embed,
+      }).catch(async (err: unknown) => {
+        // A query-time embeddings failure degrades to BM25 instead of failing the call.
+        state.vectorNote = `Embeddings unavailable (${err instanceof Error ? err.message : String(err)}); BM25 keyword search only.`;
+        return executeSemanticSearch(input, ctx.projectRoot, { index, enabled: false });
+      });
+      if (res.ok && res.data) {
+        const data: SemanticSearchOutput = { ...res.data };
+        if (state.building) {
+          data.note = `Index is still building (${state.indexed}/${state.total} files); showing BM25 keyword results from what is indexed so far.`;
+        } else if (state.vectorNote) {
+          data.note = state.vectorNote;
+        }
+        res = { ...res, data };
+      }
+      return res;
+    },
+  });
+
+  return {
+    ready,
+    dispose: async () => {
+      state.disposed = true;
+      await ready.catch(() => {});
+      index.close();
+    },
+  };
+}

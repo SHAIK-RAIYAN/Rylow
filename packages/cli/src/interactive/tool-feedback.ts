@@ -1,162 +1,136 @@
-/**
- * Produces clean, concise human-readable descriptions of tool actions for the terminal UI.
- * Prevents dumping large, noisy argument blobs or multiline text onto the terminal.
- */
-export function getToolActionDescription(name: string, args: Record<string, unknown> = {}): string {
-  switch (name) {
-    case "read_file":
-      return `Reading ${String(args.path ?? "")}`;
+import { diffStats } from "@rylow/tui";
+export interface ToolResultCard {
+  /** Short result text for the card header ("84 lines", "+3 −1", "exit 0"). */
+  summary?: string | undefined;
+  /** True when the summary reports a failure (nonzero exit, failed checks). */
+  summaryIsError?: boolean | undefined;
+  /** Unified diff for the card body (edit tools). */
+  diff?: string | undefined;
+}
 
-    case "read_many": {
-      const paths = Array.isArray(args.paths) ? args.paths : [];
-      if (paths.length === 1) return `Reading ${paths[0]}`;
-      if (paths.length <= 3) return `Reading ${paths.join(", ")}`;
-      return `Reading ${paths.length} files`;
-    }
+const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 
-    case "list_dir":
-      return `Listing directory ${String(args.path ?? ".")}`;
-
-    case "glob":
-      return `Searching files '${String(args.pattern ?? "*")}'`;
-
-    case "grep":
-      return `Searching code for '${String(args.pattern ?? "")}'`;
-
-    case "write_file":
-      return `Writing ${String(args.path ?? "")}`;
-
-    case "edit_file":
-      return `Editing ${String(args.path ?? "")}`;
-
-    case "apply_patch":
-      return "Applying patch";
-
-    case "move_path":
-      return `Moving ${String(args.from ?? "")} → ${String(args.to ?? "")}`;
-
-    case "delete_path":
-      return `Deleting ${String(args.path ?? "")}`;
-
-    case "shell": {
-      const cmd = String(args.command ?? "");
-      const cleanCmd = cmd.length > 45 ? `${cmd.slice(0, 42)}...` : cmd;
-      return `Running '${cleanCmd}'`;
-    }
-
-    case "run_check":
-      return `Running verification: ${String(args.kind ?? "check")}`;
-
-    case "git_status":
-      return "Checking git status";
-
-    case "git_diff":
-      return "Checking git diff";
-
-    case "git_log":
-      return "Reading git log";
-
-    case "batch": {
-      const count = Array.isArray(args.calls) ? args.calls.length : "";
-      return `Executing batch${count ? ` (${count} calls)` : ""}`;
-    }
-
-    case "todo_write":
-      return "Updating task ledger";
-
-    default:
-      return `${name}`;
+/** The structured result a tool returned: its JSON `content`, or undefined when it is not JSON (or was cut). */
+export function parseToolData(content: unknown): Record<string, unknown> | undefined {
+  let text: string | undefined;
+  if (typeof content === "string") text = content;
+  else if (Array.isArray(content)) {
+    text = content
+      .map((b) =>
+        b && typeof b === "object" && "text" in b ? String((b as { text: unknown }).text) : "",
+      )
+      .join("");
+  }
+  if (!text?.startsWith("{")) return undefined;
+  try {
+    const data = JSON.parse(text);
+    return data && typeof data === "object" && !Array.isArray(data)
+      ? (data as Record<string, unknown>)
+      : undefined;
+  } catch {
+    return undefined;
   }
 }
 
 /**
- * Extracts a concise, human-readable summary of tool results (line count, byte size, exit code).
+ * Card header summary and body diff for a finished tool call, computed from
+ * the structured data the tool returned. Anything the data does not support is
+ * left out rather than guessed.
  */
-export function getToolResultSummary(name: string, data: unknown): string | undefined {
-  if (!data || typeof data !== "object") return undefined;
-  const d = data as Record<string, unknown>;
-
+export function describeToolResult(name: string, content: unknown): ToolResultCard {
+  const d = parseToolData(content);
+  if (!d) return {};
+  const num = (k: string): number | undefined =>
+    typeof d[k] === "number" ? (d[k] as number) : undefined;
   switch (name) {
     case "read_file": {
-      if (typeof d.content === "string") {
-        const lines = d.content.split("\n").length;
-        const bytes = Buffer.byteLength(d.content, "utf8");
-        const kb = (bytes / 1024).toFixed(1);
-        return `(${lines} ${lines === 1 ? "line" : "lines"}, ${kb} KB)`;
+      const start = num("startLine");
+      const end = num("endLine");
+      if (start !== undefined && end !== undefined && end >= start) {
+        return { summary: plural(end - start + 1, "line") };
       }
-      return undefined;
+      const total = num("totalLines");
+      return total !== undefined ? { summary: plural(total, "line") } : {};
     }
-
-    case "read_many": {
-      if (Array.isArray(d.files)) {
-        return `(${d.files.length} files read)`;
-      }
-      return undefined;
-    }
-
+    case "read_many":
+      return Array.isArray(d.files) ? { summary: plural(d.files.length, "file") } : {};
     case "list_dir": {
-      if (Array.isArray(d.entries)) {
-        return `(${d.entries.length} entries)`;
-      }
-      return undefined;
+      const n = num("entries");
+      return n !== undefined ? { summary: plural(n, "entry", "entries") } : {};
     }
-
-    case "glob": {
-      if (Array.isArray(d.matches)) {
-        return `(${d.matches.length} matches)`;
-      }
-      return undefined;
-    }
-
+    case "glob":
+      return Array.isArray(d.matches)
+        ? { summary: `${plural(d.matches.length, "match", "matches")}${d.truncated ? "+" : ""}` }
+        : {};
     case "grep": {
-      if (Array.isArray(d.matches)) {
-        return `(${d.matches.length} occurrences)`;
+      if (!Array.isArray(d.results)) return {};
+      const items = d.results as Array<{ path?: string; line?: number; count?: number }>;
+      const files = new Set(items.map((r) => r.path)).size;
+      const more = d.truncated ? "+" : "";
+      if (items.length === 0) return { summary: "no matches" };
+      if (items.some((r) => r.line !== undefined)) {
+        return {
+          summary: `${plural(items.length, "match", "matches")}${more} in ${plural(files, "file")}`,
+        };
       }
-      return undefined;
-    }
-
-    case "write_file": {
-      if (typeof d.lines === "number") {
-        return `(${d.lines} lines written)`;
+      if (items.some((r) => r.count !== undefined)) {
+        const total = items.reduce((sum, r) => sum + (r.count ?? 0), 0);
+        return {
+          summary: `${plural(total, "match", "matches")}${more} in ${plural(files, "file")}`,
+        };
       }
-      return "(written)";
+      return { summary: `${plural(items.length, "file")}${more}` };
     }
-
     case "edit_file": {
-      const count =
-        typeof d.applied === "number"
-          ? d.applied
-          : typeof d.replacements === "number"
-            ? d.replacements
-            : undefined;
-      if (count !== undefined) {
-        return `(${count} ${count === 1 ? "replacement" : "replacements"})`;
-      }
-      return "(updated)";
+      const diff = typeof d.diff === "string" && d.diff ? d.diff : undefined;
+      const stats = diff ? diffStats(diff) : undefined;
+      return {
+        ...(stats ? { summary: `+${stats.added} −${stats.removed}` } : {}),
+        ...(diff ? { diff } : {}),
+      };
     }
-
     case "apply_patch": {
-      if (Array.isArray(d.modifiedFiles)) {
-        return `(${d.modifiedFiles.length} files patched)`;
-      }
-      return "(patch applied)";
+      const diff = typeof d.diff === "string" && d.diff ? d.diff : undefined;
+      const stats = diff ? diffStats(diff) : undefined;
+      const files = Array.isArray(d.files) ? d.files.length : undefined;
+      const where = files !== undefined && files > 1 ? ` in ${files} files` : "";
+      return {
+        ...(stats ? { summary: `+${stats.added} −${stats.removed}${where}` } : {}),
+        ...(diff ? { diff } : {}),
+      };
     }
-
+    case "write_file": {
+      const stat = d.diffStat as { added?: number; removed?: number } | undefined;
+      const created = d.created === true;
+      if (stat && typeof stat.added === "number") {
+        return {
+          summary: `${created ? "new file " : ""}+${stat.added} −${stat.removed ?? 0}`,
+        };
+      }
+      return created ? { summary: "new file" } : {};
+    }
     case "shell": {
-      if (d.exitCode !== undefined) {
-        return `(exit code ${d.exitCode})`;
+      if (d.timedOut === true) return { summary: "timed out", summaryIsError: true };
+      const code = d.exitCode;
+      if (typeof code === "number") {
+        return { summary: `exit ${code}`, ...(code !== 0 ? { summaryIsError: true } : {}) };
       }
-      return undefined;
+      if (typeof d.signal === "string")
+        return { summary: `signal ${d.signal}`, summaryIsError: true };
+      return {};
     }
-
     case "run_check": {
-      if (typeof d.status === "string") {
-        return `(${d.status})`;
+      const s = d.summary as { passed?: number; failed?: number; errors?: number } | undefined;
+      if (typeof s?.failed === "number" && s.failed > 0) {
+        return { summary: `${s.failed} failed`, summaryIsError: true };
       }
-      return undefined;
+      if (typeof s?.passed === "number") return { summary: `${s.passed} passed` };
+      if (typeof d.status === "string") {
+        return { summary: d.status.replace(/_/g, " "), summaryIsError: d.status !== "passed" };
+      }
+      return {};
     }
-
     default:
-      return undefined;
+      return {};
   }
 }

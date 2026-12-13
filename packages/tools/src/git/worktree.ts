@@ -1,18 +1,16 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { defineToolContract, type ToolContract, type ToolExecutionResult } from "@rylow/protocol";
+import { canonicalWorkspaceRoot } from "@rylow/sandbox";
 import { z } from "zod";
 import { execGit } from "./git-runner.js";
 
 export const gitWorktreeScopeSchema = z.object({
-  write: z
-    .boolean()
-    .default(true)
-    .describe("Whether writes are enabled inside the worktree scope."),
+  write: z.boolean().default(true).describe("Whether the agent may write in the worktree."),
   files: z
     .array(z.string())
     .default([])
-    .describe("Allowed workspace-relative file paths for this subagent worktree."),
+    .describe("Workspace-relative paths the agent is scoped to."),
 });
 export type GitWorktreeScope = z.infer<typeof gitWorktreeScopeSchema>;
 
@@ -28,23 +26,19 @@ export type GitWorktreeMarker = z.infer<typeof gitWorktreeMarkerSchema>;
 export const gitWorktreeInputSchema = z.object({
   action: z
     .enum(["add", "remove", "list", "prune", "diff"])
-    .describe("Worktree operation: 'add', 'remove', 'list', 'prune', or 'diff'."),
-  agentId: z.string().optional().describe("Subagent ID associated with the worktree."),
-  path: z.string().optional().describe("Explicit filesystem path for the git worktree."),
-  baseSha: z.string().optional().describe("Base commit SHA to check out when creating a worktree."),
-  branch: z.string().optional().describe("Branch name to create or inspect for the worktree."),
-  force: z
-    .boolean()
-    .default(true)
-    .describe("Force creation/removal even with existing worktree state (default true)."),
-  worktreeDir: z.string().optional().describe("Base directory for managed subagent worktrees."),
+    .describe(
+      "Operation: add, remove, list or prune worktrees, or diff a worktree against its base.",
+    ),
+  agentId: z.string().optional().describe("Subagent id that owns the worktree (add/remove/diff)."),
+  path: z.string().optional().describe("Worktree directory (remove/diff)."),
+  baseSha: z.string().optional().describe("Commit to base a new worktree on (default: HEAD)."),
+  branch: z.string().optional().describe("Branch name for a new worktree."),
+  force: z.boolean().default(true).describe("Force removal even with local changes (remove)."),
+  worktreeDir: z.string().optional().describe("Parent directory for new worktrees."),
   scope: gitWorktreeScopeSchema
     .optional()
-    .describe("Optional declared write/file scope stored in .rylow-agent marker."),
-  sessionId: z
-    .string()
-    .optional()
-    .describe("Optional session ID to record in the worktree marker."),
+    .describe("Write permission and file scope recorded for the agent."),
+  sessionId: z.string().optional().describe("Session id recorded in the worktree marker."),
 });
 export type GitWorktreeInput = z.infer<typeof gitWorktreeInputSchema>;
 
@@ -97,9 +91,16 @@ export async function executeGitWorktree(
   input: GitWorktreeInput,
   workspaceRoot: string,
 ): Promise<ToolExecutionResult<GitWorktreeOutput>> {
-  const root = path.resolve(workspaceRoot);
-  const revCheck = await execGit(["rev-parse", "--is-inside-work-tree"], root);
-  if (revCheck.exitCode !== 0) {
+  // Canonical root so paths we build agree with the realpath'd paths git reports.
+  const root = canonicalWorkspaceRoot(workspaceRoot);
+  // One rev-parse answers "is this a repo?" and, for add, also resolves the base ref.
+  const baseRef = input.action === "add" ? (input.baseSha ?? "HEAD") : undefined;
+  const revCheck = await execGit(
+    ["rev-parse", "--is-inside-work-tree", ...(baseRef ? [baseRef] : [])],
+    root,
+  );
+  const [insideWorkTree, resolvedBaseSha] = revCheck.stdout.trim().split(/\r?\n/);
+  if (insideWorkTree?.trim() !== "true") {
     return {
       ok: false,
       error: "Workspace is not a git repository.",
@@ -127,15 +128,14 @@ export async function executeGitWorktree(
         await fs.rm(targetPath, { recursive: true, force: true }).catch(() => {});
       }
 
-      // Resolve base commit SHA
-      const shaRes = await execGit(["rev-parse", input.baseSha ?? "HEAD"], root);
-      if (shaRes.exitCode !== 0) {
+      // Base commit SHA, resolved by the rev-parse above
+      if (revCheck.exitCode !== 0 || !resolvedBaseSha) {
         return {
           ok: false,
-          error: `Failed to resolve base ref '${input.baseSha ?? "HEAD"}': ${shaRes.stderr}`,
+          error: `Failed to resolve base ref '${baseRef}': ${revCheck.stderr}`,
         };
       }
-      const resolvedSha = shaRes.stdout.trim();
+      const resolvedSha = resolvedBaseSha.trim();
       const branchName = input.branch ?? `rylow/${agentId}`;
 
       let addRes = await execGit(
@@ -333,8 +333,10 @@ export async function executeGitWorktree(
         }
       }
 
-      const diffRes = await execGit(["diff", baseSha, "--binary"], targetPath);
-      const numstatRes = await execGit(["diff", baseSha, "--numstat"], targetPath);
+      const [diffRes, numstatRes] = await Promise.all([
+        execGit(["diff", baseSha, "--binary"], targetPath),
+        execGit(["diff", baseSha, "--numstat"], targetPath),
+      ]);
 
       const files: Array<{ path: string; added: number; removed: number }> = [];
       for (const line of numstatRes.stdout.split(/\r?\n/)) {

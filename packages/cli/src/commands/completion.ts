@@ -1,102 +1,12 @@
 import { defaultModelCatalog, defaultRegistry } from "@rylow/ai";
 import type { ParsedArgs } from "../args.js";
 import type { DoctorIO } from "./doctor.js";
+import { COMMAND_REGISTRY, type CommandSpec } from "./registry.js";
 
 export const SUPPORTED_SHELLS = ["bash", "zsh", "fish", "powershell"] as const;
 export type SupportedShell = (typeof SUPPORTED_SHELLS)[number];
 
-export interface CommandSpec {
-  name: string;
-  description: string;
-  subcommands?: string[] | undefined;
-  flags?: string[] | undefined;
-}
-
-export const COMMAND_REGISTRY: Record<string, CommandSpec> = {
-  agents: {
-    name: "agents",
-    description: "Monitor and manage subagents",
-    subcommands: ["list", "cancel"],
-  },
-  auth: {
-    name: "auth",
-    description: "Manage credentials and API keys",
-    subcommands: ["status", "login", "logout"],
-    flags: ["--json"],
-  },
-  doctor: {
-    name: "doctor",
-    description: "Probe terminal capabilities and system diagnostics",
-    flags: ["--json"],
-  },
-  provider: {
-    name: "provider",
-    description: "Inspect and manage AI LLM providers and endpoints",
-    subcommands: ["list", "show", "test", "add", "remove"],
-    flags: ["--json", "--allow-paid", "--model", "--family", "--base-url", "--api-key-env"],
-  },
-  model: {
-    name: "model",
-    description: "Inspect, select, and refresh AI model catalog",
-    subcommands: ["list", "info", "set", "refresh"],
-    flags: ["--json", "--provider", "--role", "--free", "--force", "--offline"],
-  },
-  resume: {
-    name: "resume",
-    description: "Resume previous session",
-    flags: ["--json"],
-  },
-  run: {
-    name: "run",
-    description: "Run coding agent in headless or interactive mode",
-    flags: ["-p", "--json", "--yes", "--mode", "--model", "--plain"],
-  },
-  config: {
-    name: "config",
-    description: "Manage Rylow settings and configurations",
-    subcommands: ["get", "set", "unset", "edit", "path", "validate"],
-    flags: ["--scope", "--explain"],
-  },
-  theme: {
-    name: "theme",
-    description: "Configure and preview terminal UI themes",
-    subcommands: ["list", "set", "import", "export", "preview"],
-  },
-  skills: {
-    name: "skills",
-    description: "Manage Agent Skills",
-    subcommands: ["list", "install", "remove", "update", "trust", "validate"],
-    flags: ["--scope"],
-  },
-  mcp: {
-    name: "mcp",
-    description: "Manage Model Context Protocol servers",
-    subcommands: ["list", "add", "remove", "enable", "disable", "test", "login", "logout"],
-    flags: ["--url"],
-  },
-  completion: {
-    name: "completion",
-    description: "Generate shell completion scripts",
-    subcommands: ["bash", "zsh", "fish", "powershell"],
-  },
-  bench: {
-    name: "bench",
-    description: "Run offline performance and capability benchmark suites",
-    subcommands: [
-      "startup",
-      "render",
-      "memory",
-      "tools-schema",
-      "edit",
-      "recovery",
-      "streaming",
-      "longctx",
-      "multiagent",
-      "security",
-    ],
-    flags: ["--allow-paid", "--ci"],
-  },
-};
+export { COMMAND_REGISTRY, type CommandSpec };
 
 /**
  * Fast dynamic completions for `rylow __complete <words...>`

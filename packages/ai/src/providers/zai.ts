@@ -16,7 +16,7 @@ export const zaiProvider: ProviderDef = {
   baseUrl: ZAI_BASE_URLS.paas,
   authType: "bearer",
   apiKeyEnv: "ZAI_API_KEY",
-  defaultModel: "glm-4-plus",
+  defaultModel: "glm-5.4",
   docUrl: "https://open.bigmodel.cn/dev/api",
   quirks: {
     streamUsage: true,

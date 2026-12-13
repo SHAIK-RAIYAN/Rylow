@@ -1,3 +1,18 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+// Isolate every test worker from the developer's real ~/.rylow: settings,
+// credentials and sessions written or read through RYLOW_HOME land in a
+// throwaway directory. Tests that need a specific home still set their own.
+if (!process.env.RYLOW_HOME) {
+  process.env.RYLOW_HOME = mkdtempSync(join(tmpdir(), "rylow-test-home-"));
+}
+
+// Never read or write the developer's real OS keychain (@napi-rs/keyring is
+// installed as an optional dependency). Tests inject fake keyrings instead.
+process.env.RYLOW_KEYCHAIN = "off";
+
 // Global test setup and offline network guard
 const originalFetch = globalThis.fetch;
 

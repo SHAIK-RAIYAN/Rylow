@@ -1,4 +1,4 @@
-import { rylowUserAgent } from "@rylow/protocol";
+import { RYLOW_VERSION } from "@rylow/protocol";
 import { describe, expect, it } from "vitest";
 import {
   BraveSearchAdapter,
@@ -57,7 +57,7 @@ describe("Web Search Adapters (M5-T01)", () => {
     expect(capturedUrl).toContain("count=5");
     expect(capturedUrl).toContain("freshness=pw");
     expect(capturedHeaders["X-Subscription-Token"]).toBe("brave_test_key_123");
-    expect(capturedHeaders["User-Agent"]).toBe(rylowUserAgent());
+    expect(capturedHeaders["User-Agent"]).toContain(`rylow/${RYLOW_VERSION}`);
   });
 
   it("TavilySearchAdapter formats POST body and normalizes output", async () => {

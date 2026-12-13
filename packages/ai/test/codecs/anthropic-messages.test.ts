@@ -207,6 +207,20 @@ describe("anthropic-messages codec (M3-T03)", () => {
         metadata: { sessionId: "s1", agentId: "main", role: "main" },
       };
 
+      // P06-T05: effort is sent only when the catalog maps the level, so this
+      // model carries a catalog effort mapping (a bare `reasoning: true` sends none).
+      req.model = {
+        ...req.model,
+        caps: {
+          ...req.model.caps,
+          reasoning: {
+            param: "output_config.effort",
+            levels: { minimal: null, low: "low", medium: "medium", high: "high", max: "max" },
+            canDisable: false,
+            crossModelReplay: false,
+          },
+        },
+      };
       const payload = buildAnthropicRequest(req);
       expect(payload.model).toBe("claude-3-5-sonnet");
       expect(payload.stream).toBe(true);
@@ -214,7 +228,8 @@ describe("anthropic-messages codec (M3-T03)", () => {
       // Verify system cache control
       expect(payload.system).toBeDefined();
       expect(payload.system?.[0]?.cache_control).toEqual({ type: "ephemeral" });
-      expect(payload.system?.[1]?.cache_control).toBeUndefined();
+      // P06-T05: the last system block always carries a breakpoint.
+      expect(payload.system?.[1]?.cache_control).toEqual({ type: "ephemeral" });
 
       // Verify tool cache control on last tool only
       expect(payload.tools).toHaveLength(2);

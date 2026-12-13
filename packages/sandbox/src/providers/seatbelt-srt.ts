@@ -1,4 +1,6 @@
 import { execFile } from "node:child_process";
+import { realpathSync } from "node:fs";
+import * as path from "node:path";
 import process from "node:process";
 import { promisify } from "node:util";
 import type {
@@ -43,6 +45,33 @@ export async function defaultSeatbeltProbeExec(
 }
 
 /**
+ * Resolves symlinks in the longest existing prefix of a path (macOS /tmp is /private/tmp, and
+ * Seatbelt matches real paths). Paths that do not exist yet keep their literal tail.
+ */
+export function realPathLoose(p: string): string {
+  if (process.platform === "win32") return p;
+  let current = p;
+  const tail: string[] = [];
+  for (let i = 0; i < 64; i++) {
+    try {
+      const real = realpathSync.native(current);
+      return tail.length > 0 ? path.join(real, ...tail.reverse()) : real;
+    } catch {
+      const parent = path.dirname(current);
+      if (parent === current) return p;
+      tail.push(path.basename(current));
+      current = parent;
+    }
+  }
+  return p;
+}
+
+/** Escapes a path for use inside a double-quoted Seatbelt string. */
+function sbString(p: string): string {
+  return realPathLoose(p).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+}
+
+/**
  * Generates an Apple Seatbelt Tiny Profile string for macOS sandboxing
  */
 export function generateSeatbeltProfile(policy: SandboxPolicy): string {
@@ -52,28 +81,34 @@ export function generateSeatbeltProfile(policy: SandboxPolicy): string {
     "(allow process-exec)",
     "(allow process-fork)",
     "(allow sysctl-read)",
+    // Needed by almost every real program (dyld, libc, ttys); without them even `echo` fails.
+    "(allow mach-lookup)",
+    "(allow signal (target self))",
+    "(allow ipc-posix-shm)",
+    "(allow file-ioctl)",
+    '(allow file-write* (literal "/dev/null") (regex #"^/dev/tty"))',
   ];
 
   // Allow reads
   for (const root of policy.readRoots) {
-    lines.push(`(allow file-read* (subpath "${root}"))`);
+    lines.push(`(allow file-read* (subpath "${sbString(root)}"))`);
   }
 
   // Deny sensitive reads (secrets)
   for (const deny of policy.denyRead) {
-    lines.push(`(deny file-read* (subpath "${deny}"))`);
+    lines.push(`(deny file-read* (subpath "${sbString(deny)}"))`);
   }
 
   // Allow writes
   if (policy.mode === "workspace-write") {
     for (const root of policy.writeRoots) {
-      lines.push(`(allow file-write* (subpath "${root}"))`);
+      lines.push(`(allow file-write* (subpath "${sbString(root)}"))`);
     }
   }
 
   // Deny protected writes
   for (const deny of policy.denyWrite) {
-    lines.push(`(deny file-write* (subpath "${deny}"))`);
+    lines.push(`(deny file-write* (subpath "${sbString(deny)}"))`);
   }
 
   // Network policy

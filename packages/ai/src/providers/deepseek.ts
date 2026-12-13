@@ -1,7 +1,7 @@
 import type { ProviderDef } from "./ollama.js";
 
 /**
- * DeepSeek provider definition (DeepSeek V3 / R1 / V4).
+ * DeepSeek provider definition (DeepSeek V4; ids in the seed catalog).
  * Normative reference: docs/blueprint/providers/PROVIDER_ADAPTERS.md §4.1, §5 & PROVIDER_MATRIX.md.
  * Auth is strictly API key via Bearer token (DEEPSEEK_API_KEY).
  *
@@ -17,7 +17,7 @@ export const deepseekProvider: ProviderDef = {
   baseUrl: "https://api.deepseek.com/v1",
   authType: "bearer",
   apiKeyEnv: "DEEPSEEK_API_KEY",
-  defaultModel: "deepseek-reasoner",
+  defaultModel: "deepseek-v4-pro",
   docUrl: "https://api-docs.deepseek.com/guides/thinking_mode/",
   quirks: {
     streamUsage: true,

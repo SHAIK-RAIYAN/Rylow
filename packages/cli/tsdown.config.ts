@@ -1,8 +1,9 @@
-import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
 import { defineConfig } from "tsdown";
 
-const require = createRequire(import.meta.url);
-const pkg = require("./package.json") as { version: string };
+const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as {
+  version: string;
+};
 
 export default defineConfig({
   entry: {
@@ -11,12 +12,15 @@ export default defineConfig({
   },
   format: ["esm"],
   clean: true,
-  dts: false,
   define: {
     __RYLOW_VERSION__: JSON.stringify(pkg.version),
   },
+  dts: false,
   deps: {
     alwaysBundle: [/^@rylow\//],
+    // Optional native module, loaded lazily; the CLI falls back to the
+    // credentials file when it is missing (DECISIONS.md DEC-0099).
+    neverBundle: ["@napi-rs/keyring"],
   },
   banner: {
     js: "#!/usr/bin/env node",

@@ -169,7 +169,7 @@ describe("Integration Scenario 9: Model Switch Mid-Session (M2-T10)", () => {
       },
     );
 
-    expect(outcome1.status).toBe("needs_input");
+    expect(outcome1.status).toBe("needs_input"); // turn limit (P04-T07)
 
     // Verify turn 1 messages contain tool_call and matching tool_result
     const events = session.getEvents();

@@ -180,57 +180,68 @@ describe("SessionStore (JSONL append, fsync policy, crash resilience)", () => {
     const state = recoveredStore.getState();
     expect(state.meta.status).toBe("active");
     expect(state.ledger.objective).toBe("First valid message");
-    expect(recoveredStore.getEvents()).toHaveLength(3); // session.started + user.message + turn.completed
+    // session.started + user.message + turn.completed, then the repair warning (P04-T02)
+    expect(recoveredStore.getEvents().map((e) => e.type)).toEqual([
+      "session.started",
+      "user.message",
+      "turn.completed",
+      "error.raised",
+    ]);
 
     await recoveredStore.close();
   });
 
-  it("repairs torn tail line before opening append handle so subsequent appends survive reopen (P04-T02)", async () => {
-    const store = await SessionStore.create({
+  it("P04-T02: truncates a torn tail so the next append survives a reopen", async () => {
+    const store = await SessionStore.create({ baseDir: tempDir, projectRoot: "/fake/repo" });
+    const sessionId = store.getState().meta.id;
+    const projectId = store.getState().meta.projectId;
+    await store.append(makeSyntheticEvent(sessionId, "user.message", { text: "valid line" }));
+    await store.close();
+
+    await fs.appendFile(store.eventsPath, '{"v":1,"id":"evt_torn","ts":"2026-11-', "utf8");
+
+    const reopened = await SessionStore.open({ baseDir: tempDir, projectId, sessionId });
+    const appended = makeSyntheticEvent(sessionId, "user.message", { text: "after crash" });
+    await reopened.append(appended);
+    await reopened.close();
+
+    const raw = await fs.readFile(store.eventsPath, "utf8");
+    expect(raw).not.toContain("evt_torn");
+    expect(raw.endsWith("\n")).toBe(true);
+
+    const warnings: string[] = [];
+    const again = await SessionStore.open({
       baseDir: tempDir,
-      projectRoot: "/fake/repo",
+      projectId,
+      sessionId,
+      onWarning: (w) => warnings.push(w),
     });
+    expect(warnings).toEqual([]);
+    expect(again.getEvents().map((e) => e.id)).toContain(appended.id);
+    const repair = again.getEvents().find((e) => e.type === "error.raised");
+    expect(repair?.type === "error.raised" && repair.data.severity).toBe("warning");
+    await again.close();
+  });
+
+  it("P04-T02: keeps a complete last event that only lacks its newline", async () => {
+    const store = await SessionStore.create({ baseDir: tempDir, projectRoot: "/fake/repo" });
     const sessionId = store.getState().meta.id;
     const projectId = store.getState().meta.projectId;
     await store.close();
+    const complete = makeSyntheticEvent(sessionId, "user.message", { text: "no newline" });
+    await fs.appendFile(store.eventsPath, JSON.stringify(complete), "utf8");
 
-    // Append half a JSON line (plus multibyte prefix earlier or without trailing newline)
-    await fs.appendFile(store.eventsPath, '{"v":1,"id":"evt_torn', "utf8");
-
-    const openWarnings: string[] = [];
-    const repaired = await SessionStore.open({
-      baseDir: tempDir,
-      projectId,
-      sessionId,
-      onWarning: (w) => openWarnings.push(w),
-    });
-    expect(openWarnings).toHaveLength(1);
-    expect(openWarnings[0]).toContain("Ignoring truncated tail line");
-
-    await repaired.append(
-      makeSyntheticEvent(sessionId, "user.message", {
-        text: "Recovered after torn tail",
-      }),
-    );
-    await repaired.close();
-
-    const reopenWarnings: string[] = [];
-    const reopened = await SessionStore.open({
-      baseDir: tempDir,
-      projectId,
-      sessionId,
-      onWarning: (w) => reopenWarnings.push(w),
-    });
-
-    expect(reopenWarnings).toEqual([]);
-    const events = reopened.getEvents();
-    expect(events).toHaveLength(2);
-    expect(events[1]?.type).toBe("user.message");
-    if (events[1]?.type === "user.message") {
-      expect(events[1].data.text).toBe("Recovered after torn tail");
-    }
-
+    const reopened = await SessionStore.open({ baseDir: tempDir, projectId, sessionId });
+    const next = makeSyntheticEvent(sessionId, "user.message", { text: "next" });
+    await reopened.append(next);
     await reopened.close();
+
+    const again = await SessionStore.open({ baseDir: tempDir, projectId, sessionId });
+    const ids = again.getEvents().map((e) => e.id);
+    expect(ids).toContain(complete.id);
+    expect(ids).toContain(next.id);
+    expect(again.getEvents().some((e) => e.type === "error.raised")).toBe(false);
+    await again.close();
   });
 
   it("skips corrupt JSON line in middle of file with warning and continues loading", async () => {

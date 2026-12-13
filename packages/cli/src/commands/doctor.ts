@@ -1,4 +1,7 @@
-import { createSandboxProvider } from "@rylow/sandbox";
+import * as os from "node:os";
+import * as path from "node:path";
+import { loadSettings } from "@rylow/core";
+import { createSandboxProvider, resolveSandbox } from "@rylow/sandbox";
 import type { TerminalCaps } from "@rylow/tui";
 import { probeCaps } from "@rylow/tui";
 import type { ParsedArgs } from "../args.js";
@@ -7,6 +10,10 @@ export interface DoctorIO {
   stdout?: { write: (str: string) => unknown } | undefined;
   stderr?: { write: (str: string) => unknown } | undefined;
   env?: NodeJS.ProcessEnv | undefined;
+  /** Workspace used to read settings.sandbox (default: process.cwd()). */
+  cwd?: string | (() => string) | undefined;
+  /** Settings home (default: RYLOW_HOME or ~/.rylow). */
+  rylowHome?: string | undefined;
 }
 
 /**
@@ -59,10 +66,37 @@ export async function runDoctor(args: ParsedArgs, io: DoctorIO = {}): Promise<nu
   const caps = await probeCaps(env, { timeoutMs: 150 });
   const sandbox = createSandboxProvider("auto");
   const sandboxProbe = await sandbox.probe();
+  const sandboxSettings = await loadSettings({
+    workspaceRoot: typeof io.cwd === "function" ? io.cwd() : (io.cwd ?? process.cwd()),
+    homeDir: io.rylowHome ?? env.RYLOW_HOME ?? path.join(os.homedir(), ".rylow"),
+    env,
+  })
+    .then((r) => r.settings.sandbox)
+    .catch(() => undefined);
+  const resolved = await resolveSandbox({
+    setting: sandboxSettings?.enabled,
+    network: sandboxSettings?.network,
+  });
 
   if (args.flags.json) {
     stdout.write(
-      `${JSON.stringify({ ...caps, sandbox: { kind: sandbox.kind, ...sandboxProbe } }, null, 2)}\n`,
+      `${JSON.stringify(
+        {
+          ...caps,
+          sandbox: {
+            kind: sandbox.kind,
+            ...sandboxProbe,
+            enabled: resolved.setting,
+            active: resolved.active,
+            failClosed: resolved.failClosed,
+            network: resolved.network,
+            effectiveNetwork: resolved.effectiveNetwork,
+            notes: resolved.notes,
+          },
+        },
+        null,
+        2,
+      )}\n`,
     );
   } else {
     stdout.write(formatCapsReport(caps));
@@ -77,6 +111,16 @@ export async function runDoctor(args: ParsedArgs, io: DoctorIO = {}): Promise<nu
     }
     if (sandboxProbe.fixHint) {
       stdout.write(`Fix:                ${sandboxProbe.fixHint}\n`);
+    }
+    stdout.write(`Setting:            sandbox.enabled = ${resolved.setting}\n`);
+    stdout.write(
+      `In use:             ${resolved.active ? "Yes (shell and run_check run sandboxed)" : "No (commands run unsandboxed; R2 needs approval in auto mode)"}\n`,
+    );
+    stdout.write(
+      `Network:            ${resolved.network} (enforced as ${resolved.effectiveNetwork})\n`,
+    );
+    for (const note of resolved.notes) {
+      stdout.write(`Note:               ${note}\n`);
     }
   }
 

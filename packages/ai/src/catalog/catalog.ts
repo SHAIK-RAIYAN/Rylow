@@ -3,8 +3,9 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { ModelInfo, SeedCatalog } from "@rylow/protocol";
 import { normalizeModelInfo, SeedCatalogSchema } from "@rylow/protocol";
+import { listerFor } from "../discovery.js";
 import { ProviderRegistry } from "../registry.js";
-import { checkCatalogFreshness, SEED_CATALOG } from "./seed.js";
+import { checkCatalogFreshness, SEED_CATALOG, SEED_CATALOG_DATE } from "./seed.js";
 
 export type CatalogRole = "main" | "plan" | "subagent" | "review" | "summarize" | "title";
 
@@ -24,6 +25,23 @@ export interface CatalogRefreshOptions {
   cachePath?: string | undefined;
   refreshHours?: number | undefined;
   remoteCatalog?: SeedCatalog | undefined;
+  /** fetch used for live discovery (tests inject fixtures). */
+  fetchFn?: typeof fetch | undefined;
+}
+
+export interface CatalogRefreshResult {
+  refreshed: string[];
+  /** Providers whose discovery failed, with the error message. */
+  failed: Array<{ provider: string; error: string }>;
+  /** Providers skipped because no credential is configured. */
+  skipped: string[];
+  count: number;
+}
+
+/** ~/.rylow/cache/catalog.json (RYLOW_HOME aware). */
+export function defaultCatalogCachePath(): string {
+  const home = process.env.RYLOW_HOME ?? path.join(os.homedir(), ".rylow");
+  return path.join(home, "cache", "catalog.json");
 }
 
 export class ModelCatalog {
@@ -39,10 +57,14 @@ export class ModelCatalog {
     registry?: ProviderRegistry | undefined;
     cachePath?: string | undefined;
     seed?: SeedCatalog | undefined;
+    /**
+     * Load models saved by `rylow model refresh` from the cache file on
+     * construction (the CLI does; library and test callers opt in).
+     */
+    loadCache?: boolean | undefined;
   }) {
     this.registry = options?.registry ?? new ProviderRegistry();
-    this.defaultCachePath =
-      options?.cachePath ?? path.join(os.homedir(), ".rylow", "cache", "catalog.json");
+    this.defaultCachePath = options?.cachePath ?? defaultCatalogCachePath();
 
     const seed = options?.seed ?? SEED_CATALOG;
     for (const m of seed.models) {
@@ -50,6 +72,13 @@ export class ModelCatalog {
         this.seedModels.set(m.ref, m);
       }
     }
+
+    if (options?.loadCache) this.loadCacheSync(this.defaultCachePath);
+  }
+
+  /** Path of the discovery cache this catalog reads and writes. */
+  getCachePath(): string {
+    return this.defaultCachePath;
   }
 
   /**
@@ -121,6 +150,60 @@ export class ModelCatalog {
   }
 
   /**
+   * Recommended model ref ("provider/model-id") for a provider when the user has
+   * not picked one: the provider's own `defaultModel` if the catalog knows it,
+   * else the provider's first verified catalog entry (seed order is curated),
+   * else the provider's `defaultModel` as-is (local servers and custom
+   * providers). Undefined for unknown providers.
+   */
+  defaultFor(providerId: string): string | undefined {
+    const def = this.registry.get(providerId);
+    const preferred = def?.defaultModel ? `${providerId}/${def.defaultModel}` : undefined;
+    if (preferred && this.getModel(preferred)) return preferred;
+    for (const m of this.seedModels.values()) {
+      if (m.provider === providerId && m.ref && m.evidence === "verified") return m.ref;
+    }
+    return preferred;
+  }
+
+  /**
+   * Models to offer in pickers: verified seed entries plus discovered/user
+   * entries, never unverified or deprecated ones. Seed order (curated, with
+   * each provider's recommended model first) is kept.
+   */
+  pickerModels(providerId?: string | undefined): ModelInfo[] {
+    const refs: string[] = [];
+    for (const ref of this.seedModels.keys()) refs.push(ref);
+    for (const ref of [...this.liveModels.keys(), ...this.userOverrides.keys()]) {
+      if (!refs.includes(ref)) refs.push(ref);
+    }
+    const out: ModelInfo[] = [];
+    for (const ref of refs) {
+      const m = this.getModel(ref);
+      if (!m || m.provider === "mock") continue;
+      if (providerId && m.provider !== providerId) continue;
+      if (m.lifecycle?.deprecated || m.availability === "not-listed") continue;
+      if (m.evidence === "primary-unverified" || m.evidence === "background") continue;
+      out.push(m);
+    }
+    // Recommended default first within each provider.
+    const def = providerId ? this.defaultFor(providerId) : undefined;
+    if (def) out.sort((a, b) => Number(b.ref === def) - Number(a.ref === def));
+    return out;
+  }
+
+  /**
+   * Finds a catalog entry by its provider-native id ("gpt-6.2-sol") when a ref
+   * has no provider prefix. Undefined when no or several providers list it.
+   */
+  findByBareId(id: string): ModelInfo | undefined {
+    const matches = this.listModels({ includeUnlisted: true }).filter(
+      (m) => m.id === id || (m.ref !== undefined && m.ref.slice(m.ref.indexOf("/") + 1) === id),
+    );
+    return matches.length === 1 ? matches[0] : undefined;
+  }
+
+  /**
    * Lists all models merged according to precedence.
    */
   listModels(options?: {
@@ -150,36 +233,6 @@ export class ModelCatalog {
     }
 
     return result.sort((a, b) => (a.ref ?? "").localeCompare(b.ref ?? ""));
-  }
-
-  /**
-   * Returns the preferred default model ref ("provider/model") for a provider ID.
-   */
-  defaultFor(providerId: string): string | undefined {
-    const normalized = providerId.toLowerCase() === "gemini" ? "google" : providerId.toLowerCase();
-    const preferredRefs: Record<string, string> = {
-      openai: "openai/gpt-5.3-codex",
-      anthropic: "anthropic/claude-sonnet-5-5",
-      google: "google/gemini-3.8-flash",
-      xai: "xai/grok-4.7",
-      deepseek: "deepseek/deepseek-v4-pro",
-      zai: "zai/glm-5.2",
-      moonshot: "moonshot/kimi-for-coding",
-    };
-
-    const preferred = preferredRefs[normalized];
-    if (preferred && this.getModel(preferred)) {
-      return preferred;
-    }
-
-    for (const model of this.seedModels.values()) {
-      if (model.provider === normalized && model.ref) {
-        return model.ref;
-      }
-    }
-
-    const listed = this.listModels({ provider: normalized });
-    return listed[0]?.ref;
   }
 
   /**
@@ -233,15 +286,21 @@ export class ModelCatalog {
   }
 
   /**
-   * Refreshes model catalog for a specific provider or all configured providers.
+   * Refreshes the catalog from the providers' live models endpoints
+   * (discovery.ts) for one provider or every provider with a credential
+   * (local servers need none). Results are cached; a fresh cache entry is
+   * reused unless `force` is set. Failures are reported per provider and the
+   * provider keeps its cached / seed models.
    */
   async refresh(
     providerId?: string,
     options: CatalogRefreshOptions = {},
-  ): Promise<{ refreshed: string[]; count: number }> {
+  ): Promise<CatalogRefreshResult> {
     const isOffline = options.offline || process.env.RYLOW_OFFLINE === "1";
     const cachePath = options.cachePath ?? this.defaultCachePath;
     const refreshHours = options.refreshHours ?? 168; // 1 week default
+    const fetchFn = options.fetchFn ?? globalThis.fetch;
+    const result: CatalogRefreshResult = { refreshed: [], failed: [], skipped: [], count: 0 };
 
     // If remote catalog provided, apply it
     if (options.remoteCatalog) {
@@ -251,14 +310,19 @@ export class ModelCatalog {
     // If offline, load from cache and return without network requests
     if (isOffline) {
       await this.loadCache(cachePath);
-      return { refreshed: [], count: this.listModels({ provider: providerId }).length };
+      result.count = this.listModels({ provider: providerId }).length;
+      return result;
     }
 
-    const providersToRefresh = providerId ? [providerId] : this.registry.list().map((p) => p.id);
+    const providersToRefresh = providerId
+      ? [providerId]
+      : this.registry
+          .list()
+          .map((p) => p.id)
+          .filter((id) => id !== "gemini"); // alias of google
 
     const cacheData = this.readCacheFile(cachePath);
     const now = Date.now();
-    const refreshedProviders: string[] = [];
 
     for (const pid of providersToRefresh) {
       const cacheEntry = cacheData.providers[pid];
@@ -266,60 +330,48 @@ export class ModelCatalog {
         cacheEntry && !options.force && now - cacheEntry.fetchedAt < refreshHours * 3600 * 1000;
 
       if (isFresh) {
-        // Use cached models
         this.applyLiveModels(pid, cacheEntry.models);
         continue;
       }
 
-      // Try live discovery for provider
       const provider = this.registry.get(pid);
-      if (!provider) continue;
+      if (!provider) {
+        result.failed.push({ provider: pid, error: "unknown provider" });
+        continue;
+      }
+      const lister = listerFor(provider);
+      if (!lister) {
+        result.skipped.push(pid);
+        continue;
+      }
+
+      const resolved = await this.registry.resolveProviderAsync(pid);
+      if (provider.authType !== "none" && !resolved?.apiKey) {
+        result.skipped.push(pid);
+        continue;
+      }
 
       try {
-        let models: ModelInfo[] = [];
-
-        // Check if provider has native discovery (e.g. Ollama)
-        if (pid === "ollama") {
-          const { fetchOllamaModels } = await import("../providers/ollama.js");
-          const ollamaModels = await fetchOllamaModels(provider.baseUrl);
-          models = ollamaModels.map((m) =>
-            normalizeModelInfo(m as unknown as Record<string, unknown>),
-          );
-        } else if (
-          typeof (
-            provider as unknown as {
-              listModels?: () => Promise<ModelInfo[]>;
-            }
-          ).listModels === "function"
-        ) {
-          models = await (
-            provider as unknown as { listModels: () => Promise<ModelInfo[]> }
-          ).listModels();
-        }
-
-        if (models.length > 0) {
-          this.applyLiveModels(pid, models);
-          cacheData.providers[pid] = {
-            fetchedAt: now,
-            models,
-          };
-          refreshedProviders.push(pid);
-        }
-      } catch {
-        // Live discovery failures are non-fatal; fall back to cache/seed
-        if (cacheEntry) {
-          this.applyLiveModels(pid, cacheEntry.models);
-        }
+        const headers = { ...(resolved?.headers ?? {}) };
+        delete headers["Content-Type"];
+        const models = await lister(fetchFn, provider.baseUrl, headers);
+        this.applyLiveModels(pid, models);
+        cacheData.providers[pid] = { fetchedAt: now, models };
+        result.refreshed.push(pid);
+      } catch (err) {
+        result.failed.push({
+          provider: pid,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        if (cacheEntry) this.applyLiveModels(pid, cacheEntry.models);
       }
     }
 
     // Atomically write updated cache
     await this.writeCacheFile(cachePath, cacheData);
 
-    return {
-      refreshed: refreshedProviders,
-      count: this.listModels({ provider: providerId }).length,
-    };
+    result.count = this.listModels({ provider: providerId }).length;
+    return result;
   }
 
   /**
@@ -409,7 +461,7 @@ export class ModelCatalog {
     return checkCatalogFreshness(
       {
         schemaVersion: 1,
-        generatedAt: "2026-11-15",
+        generatedAt: SEED_CATALOG_DATE,
         models: Array.from(this.seedModels.values()),
       },
       maxDays,
@@ -448,10 +500,15 @@ export class ModelCatalog {
   }
 
   async loadCache(cachePath: string): Promise<boolean> {
+    return this.loadCacheSync(cachePath);
+  }
+
+  /** Applies every provider's cached discovery results. False when unreadable. */
+  loadCacheSync(cachePath: string = this.defaultCachePath): boolean {
     try {
       const cacheData = this.readCacheFile(cachePath);
-      for (const [providerId, entry] of Object.entries(cacheData.providers)) {
-        this.applyLiveModels(providerId, entry.models);
+      for (const [providerId, entry] of Object.entries(cacheData.providers ?? {})) {
+        if (Array.isArray(entry?.models)) this.applyLiveModels(providerId, entry.models);
       }
       return true;
     } catch {

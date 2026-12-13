@@ -11,7 +11,6 @@ export interface HeadlessRunOptions {
   model?: string | undefined;
   mode?: ApprovalMode | undefined;
   effort?: string | undefined;
-  apiKey?: string | undefined;
   json?: boolean | undefined;
   streamDeltas?: boolean | undefined;
   yes?: boolean | undefined;

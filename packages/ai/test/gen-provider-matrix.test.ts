@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { generateProviderMatrix } from "../../../scripts/gen-provider-matrix.mjs";
+import {
+  generateProviderMatrix,
+  resolveOutputPath,
+} from "../../../scripts/gen-provider-matrix.mjs";
 
 describe("Generate Provider Matrix from catalog (M3-T15)", () => {
   it("generates markdown containing first-party, aggregator, and local provider tables", () => {
@@ -49,5 +52,14 @@ describe("Generate Provider Matrix from catalog (M3-T15)", () => {
     expect(markdown).toContain("2026-11-20");
     expect(markdown).toContain("total 1 catalog models across 1 providers");
     expect(markdown).toContain("`openai/custom-model`");
+  });
+
+  it("never targets argv[0] when --output is absent (P01-T09)", () => {
+    const argv = ["/usr/bin/node", "scripts/gen-provider-matrix.mjs", "--write"];
+    const out = resolveOutputPath(argv);
+    expect(out).not.toBe(argv[0]);
+    expect(out.endsWith("PROVIDER_MATRIX.md")).toBe(true);
+    expect(resolveOutputPath([...argv, "--output", "x.md"])).toBe("x.md");
+    expect(resolveOutputPath([...argv, "--output"]).endsWith("PROVIDER_MATRIX.md")).toBe(true);
   });
 });

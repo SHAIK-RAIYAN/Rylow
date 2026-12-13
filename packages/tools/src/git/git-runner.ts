@@ -15,7 +15,18 @@ export async function execGit(
   cwd: string,
   options?: { timeoutMs?: number; signal?: AbortSignal },
 ): Promise<GitExecResult> {
-  const fullArgs = ["-C", cwd, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=", ...args];
+  // --no-optional-locks: read commands (status, diff) skip the index refresh lock, so
+  // concurrent git calls never wait on each other or on the user's own git.
+  const fullArgs = [
+    "--no-optional-locks",
+    "-C",
+    cwd,
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.hooksPath=",
+    ...args,
+  ];
 
   return new Promise((resolve, reject) => {
     const cp = spawn("git", fullArgs, {

@@ -3,6 +3,7 @@ import type {
   CanonicalMessage,
   RiskLevel,
   RylowEvent,
+  CompactionSummary as StructuredSummary,
   TaskLedger,
 } from "@rylow/protocol";
 import { createEmptyTaskLedger } from "@rylow/protocol";
@@ -58,6 +59,10 @@ export interface SessionState {
   messages: CanonicalMessage[];
   ledger: TaskLedger;
   compactions: CompactionSummary[];
+  /** Structured summaries in force after the latest T1 compaction (absent in old snapshots). */
+  summaries?: StructuredSummary[] | undefined;
+  /** Arguments of proposed tool calls without a result yet (ledger file tracking). */
+  pendingCallArgs?: Record<string, unknown> | undefined;
   model: {
     main: string;
     roles: Record<string, string>;
@@ -108,6 +113,46 @@ export function createInitialSessionState(
 }
 
 /**
+ * True when `callId` is a tool call of the latest assistant message that has
+ * no result yet. Results for anything else (checks the loop runs itself,
+ * duplicates) stay out of the model history, which must pair every tool_call
+ * with exactly one tool_result.
+ */
+function awaitsToolResult(messages: SessionState["messages"], callId: string): boolean {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i];
+    if (!msg) continue;
+    if (msg.role === "tool") {
+      if (msg.content.some((b) => b.type === "tool_result" && b.toolCallId === callId)) {
+        return false;
+      }
+      continue;
+    }
+    return (
+      msg.role === "assistant" && msg.content.some((b) => b.type === "tool_call" && b.id === callId)
+    );
+  }
+  return false;
+}
+
+/** Heading of the message that stands in for compacted history. */
+export const SUMMARY_PREFIX = "[Summary of earlier conversation]\n";
+
+/**
+ * True when replacing messages[from..to] keeps every tool call paired with
+ * its result: the span must not begin with a result or end on a call whose
+ * result lies after it.
+ */
+export function isSafeCompactionCut(
+  messages: readonly CanonicalMessage[],
+  from: number,
+  to: number,
+): boolean {
+  if (messages[from]?.role === "tool") return false;
+  return messages[to + 1]?.role !== "tool";
+}
+
+/**
  * Apply a single event to a session state (in-place mutation on working copy).
  */
 export function applyEvent(state: SessionState, event: RylowEvent): void {
@@ -118,7 +163,8 @@ export function applyEvent(state: SessionState, event: RylowEvent): void {
   }
 
   // 1. Delegate ledger update to pure ledger projector
-  applyEventToLedger(state.ledger, event, state.meta.projectRoot);
+  state.pendingCallArgs ??= {};
+  applyEventToLedger(state.ledger, event, state.meta.projectRoot, state.pendingCallArgs);
 
   switch (event.type) {
     case "session.started": {
@@ -190,6 +236,7 @@ export function applyEvent(state: SessionState, event: RylowEvent): void {
     }
 
     case "tool.completed": {
+      if (!awaitsToolResult(state.messages, event.data.callId)) break;
       const outputText =
         typeof event.data.content === "string"
           ? event.data.content
@@ -214,6 +261,7 @@ export function applyEvent(state: SessionState, event: RylowEvent): void {
     }
 
     case "tool.failed": {
+      if (!awaitsToolResult(state.messages, event.data.callId)) break;
       state.messages.push({
         id: event.id,
         role: "tool",
@@ -233,6 +281,7 @@ export function applyEvent(state: SessionState, event: RylowEvent): void {
     }
 
     case "tool.cancelled": {
+      if (!awaitsToolResult(state.messages, event.data.callId)) break;
       state.messages.push({
         id: event.id,
         role: "tool",
@@ -324,18 +373,26 @@ export function applyEvent(state: SessionState, event: RylowEvent): void {
     }
 
     case "context.compacted": {
+      const { spanFromEventId, spanToEventId, summaryMarkdown } = event.data;
       state.compactions.push({
         id: event.id,
-        span: [event.id, event.id],
+        span: [spanFromEventId ?? event.id, spanToEventId ?? event.id],
         tier: event.data.tier,
-        summaryText: event.data.summaryArtifactId,
+        summaryText: summaryMarkdown ?? event.data.summaryArtifactId,
       });
-      if (event.data.tier === "T0" || event.data.tier === "T1") {
-        state.ledger.compactions.push({
-          id: event.id,
-          span: [event.id, event.id],
-          tier: event.data.tier,
-        });
+      // The ledger records the compaction itself (applyEventToLedger above).
+      if (event.data.summaries) state.summaries = event.data.summaries;
+      if (event.data.tier === "T1" && spanFromEventId && spanToEventId && summaryMarkdown) {
+        const from = state.messages.findIndex((m) => m.id === spanFromEventId);
+        const to = state.messages.findIndex((m) => m.id === spanToEventId);
+        if (from !== -1 && to >= from && isSafeCompactionCut(state.messages, from, to)) {
+          state.messages.splice(from, to - from + 1, {
+            id: event.id,
+            role: "user",
+            content: [{ type: "text", text: `${SUMMARY_PREFIX}${summaryMarkdown}` }],
+            ts: event.ts,
+          });
+        }
       }
       break;
     }

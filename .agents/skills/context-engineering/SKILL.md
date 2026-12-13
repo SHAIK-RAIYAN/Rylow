@@ -14,11 +14,10 @@ metadata:
 - Any change to what is sent to the model, or to the order in which it is sent.
 
 ## Read first
-1. `docs/blueprint/ARCHITECTURE.md` §6
-2. `docs/blueprint/agent/CONTEXT_ENGINEERING.md`
-3. `docs/blueprint/agent/LONG_SESSIONS_AND_COMPACTION.md` (summary schema, triggers)
-4. `docs/blueprint/agent/PROJECT_MEMORY_AND_SESSIONS.md`
-5. `docs/blueprint/quality/BENCHMARKS.md` §5 (longctx metrics and gates)
+1. `packages/core/src/context/` (`manager.ts`, `budgeter.ts`, `compaction-t0.ts`, `compaction-t1.ts`, `system-prompt.ts`, `summarizer.ts`, `repo-map.ts`)
+2. `packages/core/src/session/` (`index-sqlite.ts` recall index, `store.ts`)
+3. `packages/core/src/memory/` (project memory)
+4. `packages/bench/src/` (the `longctx` suite) and `DECISIONS.md`
 
 ## Workflow
 1. **The ledger is deterministic.** Files touched, commands and their results, check status and checkpoints are computed by folding events. Never ask an LLM for them. The model updates plan items and decisions only through `todo_write` and `memory_write`.
@@ -39,5 +38,5 @@ metadata:
 - Use provider prompt caching only where the catalog says it is supported (`caps.promptCache`).
 
 ## Definition of done
-- The longctx config C gates pass (docs/blueprint/quality/BENCHMARKS.md §5.6). Context assembly is within P15.
+- The `longctx` bench suite (`npm run bench -- longctx`) and the context tests in `packages/core/test/` pass.
 - `/context` shows an accurate manifest. The stable-prefix test passes.

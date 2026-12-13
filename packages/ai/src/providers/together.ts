@@ -11,7 +11,7 @@ export const togetherProvider: ProviderDef = {
   baseUrl: "https://api.together.xyz/v1",
   authType: "bearer",
   apiKeyEnv: "TOGETHER_API_KEY",
-  defaultModel: "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+  defaultModel: "moonshotai/Kimi-K3.1-Pro",
   docUrl: "https://docs.together.ai/",
   quirks: {
     streamUsage: true,

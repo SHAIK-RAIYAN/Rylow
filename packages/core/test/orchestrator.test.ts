@@ -7,6 +7,29 @@ import {
 } from "../src/orchestrator/index.js";
 
 describe("Orchestrator (M4-T01)", () => {
+  it("fails loudly with ORCHESTRATOR_NO_RUNNER when no runner is configured (P11-T01)", async () => {
+    const orchestrator = new Orchestrator();
+    const [res] = (await orchestrator.delegate({
+      agents: [
+        {
+          role: "explore",
+          task: "Explore the module layout.",
+          inputs: { files: [], ledgerSlice: ["objective"] },
+          dependsOn: [],
+          scope: { write: false, files: [], worktree: false, network: false },
+          budget: {},
+          successCriteria: "done",
+          output: "findings",
+        },
+      ],
+      mode: "wait",
+    })) as SubagentResult[];
+    expect(res?.status).toBe("failed");
+    expect(res?.summary).toContain("No subagent runner configured");
+    expect(res?.usage.inputTokens).toBe(0);
+    expect(res?.findings).toEqual([]);
+  });
+
   it("initializes with canonical defaults", () => {
     const orchestrator = new Orchestrator();
     const settings = orchestrator.getSettings();
@@ -365,17 +388,33 @@ describe("Orchestrator (M4-T01)", () => {
   });
 
   describe("Canonical tool definitions", () => {
-    it("creates delegate, agent_wait, and agent_cancel canonical tools with R0 risk", () => {
+    it("creates delegate, agent_wait, and agent_cancel as registrable tools with correct risk (P11-T03)", () => {
       const orchestrator = new Orchestrator();
       const tools = createOrchestratorTools(orchestrator);
 
-      expect(tools.length).toBe(3);
-      expect(tools[0]?.name).toBe("delegate");
-      expect(tools[0]?.risk).toBe("R0");
-      expect(tools[1]?.name).toBe("agent_wait");
-      expect(tools[1]?.risk).toBe("R0");
-      expect(tools[2]?.name).toBe("agent_cancel");
-      expect(tools[2]?.risk).toBe("R0");
+      expect(tools.map((t) => t.contract.name)).toEqual(["delegate", "agent_wait", "agent_cancel"]);
+      expect(tools.map((t) => typeof t.execute)).toEqual(["function", "function", "function"]);
+      expect(tools[1]?.contract.risk).toBe("R0");
+      expect(tools[2]?.contract.risk).toBe("R0");
+
+      const delegate = tools[0]?.contract;
+      const reader = { agents: [{ role: "explore", task: "Read the code carefully." }] };
+      const writer = {
+        agents: [
+          { role: "explore", task: "Read the code carefully." },
+          {
+            role: "implement",
+            task: "Edit the files carefully.",
+            scope: { write: true, files: ["a.ts"], worktree: true },
+          },
+        ],
+      };
+      expect(delegate?.riskOf?.(reader, { workspaceRoot: "." })).toBe("R0");
+      expect(delegate?.riskOf?.(writer, { workspaceRoot: "." })).toBe("R1");
+      // Unvalidated garbage is never treated as read-only.
+      expect(delegate?.riskOf?.({ agents: "x" }, { workspaceRoot: "." })).toBe("R1");
+      expect(delegate?.description).toContain("verify");
+      expect(delegate?.description).toContain("scope.files");
     });
   });
 });

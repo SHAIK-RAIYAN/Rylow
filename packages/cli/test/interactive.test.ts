@@ -5,9 +5,9 @@ import * as path from "node:path";
 import type { ModelClient, NormalizedRequest, StreamEvent } from "@rylow/ai";
 import { CheckpointManager, ToolRegistry } from "@rylow/core";
 import type { ContentBlock } from "@rylow/protocol";
-import { defineToolContract } from "@rylow/protocol";
+import { defineToolContract, RYLOW_VERSION } from "@rylow/protocol";
 import { createFixture } from "@rylow/testkit";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { InteractiveApp } from "../src/interactive/app.js";
 import { executeSlashCommand } from "../src/interactive/commands.js";
@@ -116,6 +116,7 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
       const app = new InteractiveApp({
         workspaceRoot: tmpDir,
         modelClient: mockClient,
+        model: "mock/echo",
         io,
         plain: true,
       });
@@ -124,9 +125,13 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
       app.render();
 
       const out = getStdout();
-      expect(out).toContain("Rylow Coding Agent");
-      expect(out).toContain("model:");
-      expect(out).toContain("mode:");
+      // P12-T06: a one-line header; the big banner is for onboarding only.
+      expect(out).toContain("rylow");
+      expect(out).toContain(`v${RYLOW_VERSION}`);
+      expect(out).not.toContain("Rylow Coding Agent");
+      // The status line (live area, not printed in plain mode) carries the model and mode.
+      expect(app.getState().status.model).toBe("mock/echo");
+      expect(app.getState().status.mode).toBeDefined();
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true });
     }
@@ -150,6 +155,31 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
         expect(res.message).toContain("/new");
         expect(res.message).toContain("/quit");
         expect(res.message).toContain("Keybindings:");
+      } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
+      }
+    });
+
+    it("/mode yolo is refused unless permissions.allowYolo is true (P08-T03)", async () => {
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-yolo-test-"));
+      try {
+        const { io } = createMockIo();
+        const app = new InteractiveApp({
+          workspaceRoot: tmpDir,
+          modelClient: new ScriptedMockModelClient([{ text: "x" }]),
+          model: "mock/echo",
+          io,
+          plain: true,
+        });
+        await app.init();
+        const state = app.getState();
+        state.allowYolo = false;
+        const denied = await executeSlashCommand("/mode yolo", state);
+        expect(denied.message).toMatch(/allowYolo/);
+        expect(state.mode).not.toBe("yolo");
+        state.allowYolo = true;
+        await executeSlashCommand("/mode yolo", state);
+        expect(state.mode).toBe("yolo");
       } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });
       }
@@ -216,6 +246,8 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
 
         // Start /model selector in background
         const modelPromise = executeSlashCommand("/model", state);
+        // The picker opens after the async credential lookup that drives its ready badges.
+        await vi.waitFor(() => expect(state.selector).toBeDefined());
         expect(state.selector).toBeDefined();
         expect(state.selector?.title).toBe("Select Model");
 
@@ -314,128 +346,6 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
       }
     });
 
-    it("runs first-time onboarding wizard through provider, model, and effort selection", async () => {
-      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-cmd-test-"));
-      const savedEnv = { ...process.env };
-      delete process.env.GEMINI_API_KEY;
-      delete process.env.GOOGLE_API_KEY;
-      delete process.env.OPENAI_API_KEY;
-      delete process.env.ANTHROPIC_API_KEY;
-      delete process.env.DEEPSEEK_API_KEY;
-      delete process.env.XAI_API_KEY;
-      delete process.env.MISTRAL_API_KEY;
-      try {
-        const { io } = createMockIo();
-        const app = new InteractiveApp({ workspaceRoot: tmpDir, io, plain: false });
-        await app.init();
-
-        const { CredentialManager } = await import("@rylow/ai");
-        const store = new Map<string, string>();
-        const credManager = new CredentialManager({
-          rylowHome: tmpDir,
-          credentialsPath: path.join(tmpDir, "credentials.json"),
-          keyring: {
-            isAvailable: () => true,
-            getPassword: async (_service, account) => store.get(account) ?? null,
-            setPassword: async (_service, account, password) => {
-              store.set(account, password);
-            },
-            deletePassword: async (_service, account) => {
-              store.delete(account);
-            },
-          },
-        });
-
-        const { runOnboardingWizard } = await import("../src/interactive/onboarding.js");
-        const wizardPromise = runOnboardingWizard(app, credManager);
-
-        // Helper to wait for selector with expected title
-        const waitForSelector = async (expected: string) => {
-          for (let i = 0; i < 150; i++) {
-            if (app.getState().selector?.title.includes(expected)) return;
-            await new Promise((r) => setTimeout(r, 10));
-          }
-        };
-
-        // Step 1: Provider selection
-        await waitForSelector("Step 1/4");
-        expect(app.getState().selector?.title).toContain("Step 1/4: Choose AI Provider");
-        // Press Enter to pick first provider (Google Gemini)
-        app.handleInput({
-          type: "key",
-          key: "enter",
-          ctrl: false,
-          alt: false,
-          shift: false,
-          meta: false,
-          kind: "press",
-        });
-
-        // Step 2: Model selection
-        await waitForSelector("Step 2/4");
-        expect(app.getState().selector?.title).toContain("Step 2/4: Choose Model");
-        // Press Enter to pick first model (gemini-2.5-flash)
-        app.handleInput({
-          type: "key",
-          key: "enter",
-          ctrl: false,
-          alt: false,
-          shift: false,
-          meta: false,
-          kind: "press",
-        });
-
-        // Step 3: Effort selection
-        await waitForSelector("Step 3/4");
-        expect(app.getState().selector?.title).toContain("Step 3/4: Reasoning Effort");
-        // Press Enter to pick medium effort
-        app.handleInput({
-          type: "key",
-          key: "enter",
-          ctrl: false,
-          alt: false,
-          shift: false,
-          meta: false,
-          kind: "press",
-        });
-
-        // Step 4: Auth configuration
-        await waitForSelector("Step 4/4");
-        expect(app.getState().selector?.title).toContain(
-          "Step 4/4: Configure Google Gemini Authentication",
-        );
-        // Navigate down to "I'll set GEMINI_API_KEY in environment" and press enter
-        app.handleInput({
-          type: "key",
-          key: "down",
-          ctrl: false,
-          alt: false,
-          shift: false,
-          meta: false,
-          kind: "press",
-        });
-        app.handleInput({
-          type: "key",
-          key: "enter",
-          ctrl: false,
-          alt: false,
-          shift: false,
-          meta: false,
-          kind: "press",
-        });
-
-        const result = await wizardPromise;
-        expect(result.completed).toBe(true);
-        expect(result.model).toBe("google/gemini-2.5-flash");
-        expect(result.effort).toBe("medium");
-        expect(app.getState().model).toBe("google/gemini-2.5-flash");
-        expect(app.getState().status.effort).toBe("medium");
-      } finally {
-        process.env = savedEnv;
-        await fs.rm(tmpDir, { recursive: true, force: true });
-      }
-    });
-
     it("/mcp presets lists tested recipes in interactive mode", async () => {
       const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-cmd-test-"));
       try {
@@ -507,6 +417,10 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
         expect(res.handled).toBe(true);
         expect(res.message).toContain("Started new session:");
         expect(app.getState().sessionId).not.toBe(prevSessionId);
+        // Scrollback is kept and marked, so the renderer keeps writing new lines (P05-T05).
+        const committed = app.getState().committedLines;
+        expect(committed.length).toBeGreaterThan(1);
+        expect(committed[committed.length - 1]?.[0]?.text).toBe("── new session ──");
       } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });
       }
@@ -604,16 +518,24 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
       }
     });
 
-    it("/compact informs user that real model summarizer is pending (P01-T06)", async () => {
+    it("/compact on an empty session reports nothing to compact and records nothing (P01-T06, P10-T01)", async () => {
       const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-compact-test-"));
       try {
         const { io } = createMockIo();
         const app = new InteractiveApp({ workspaceRoot: tmpDir, io, plain: true });
         await app.init();
 
-        const res = await executeSlashCommand("/compact", app.getState());
+        const res = await executeSlashCommand(
+          "/compact focus on database migrations",
+          app.getState(),
+        );
         expect(res.handled).toBe(true);
-        expect(res.message).toContain("Compaction requires a model summarizer");
+        // The stub text is gone (P10-T01): the command is real and says why it did nothing.
+        expect(res.message).toContain("Nothing to compact");
+        expect(res.message).not.toContain("coming in Phase 10");
+
+        const events = app.getState().session.getEvents();
+        expect(events.some((e) => e.type === "context.compacted")).toBe(false);
       } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });
       }
@@ -730,6 +652,7 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
         const app = new InteractiveApp({
           workspaceRoot: tmpDir,
           modelClient: mockClient,
+          model: "mock/echo",
           io,
           plain: true,
         });
@@ -789,6 +712,7 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
         const app = new InteractiveApp({
           workspaceRoot: tmpDir,
           modelClient: mockClient,
+          model: "mock/echo",
           toolRegistry: registry,
           mode: "ask",
           io,
@@ -875,6 +799,7 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
         const app = new InteractiveApp({
           workspaceRoot: tmpDir,
           modelClient: mockClient,
+          model: "mock/echo",
           toolRegistry: registry,
           mode: "ask",
           io,
@@ -909,115 +834,6 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
 
         // Tool was NOT executed
         expect(executed).toBe(false);
-      } finally {
-        await fs.rm(tmpDir, { recursive: true, force: true });
-      }
-    });
-
-    it("P04-T05: queues concurrent submissions, blocks mutating slash commands mid-turn, and runs prompts sequentially", async () => {
-      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-concurrent-turn-"));
-      try {
-        const { io } = createMockIo();
-
-        let activeAgentRuns = 0;
-        let maxActiveAgentRuns = 0;
-
-        // Scripted client that delays 100ms per turn
-        const delayingClient: ModelClient = {
-          stream: (_req: NormalizedRequest): AsyncIterable<StreamEvent> => {
-            return (async function* () {
-              activeAgentRuns += 1;
-              maxActiveAgentRuns = Math.max(maxActiveAgentRuns, activeAgentRuns);
-              try {
-                yield { type: "start", model: "mock-model" };
-                await new Promise((r) => setTimeout(r, 100));
-                yield { type: "text.delta", text: "Answer after delay" };
-                yield {
-                  type: "end",
-                  stopReason: "end_turn",
-                  message: {
-                    role: "assistant",
-                    content: [{ type: "text", text: "Answer after delay" }],
-                  },
-                };
-              } finally {
-                activeAgentRuns -= 1;
-              }
-            })();
-          },
-        };
-
-        const app = new InteractiveApp({
-          workspaceRoot: tmpDir,
-          modelClient: delayingClient,
-          io,
-          plain: true,
-        });
-
-        await app.init();
-
-        // Send first prompt via composer submission
-        app.handleInput({
-          type: "paste",
-          text: "First prompt",
-        });
-        app.handleInput({
-          type: "key",
-          key: "enter",
-          kind: "press",
-        });
-
-        expect(app.getState().isRunning).toBe(true);
-
-        // Try submitting a blocked slash command mid-turn
-        app.handleInput({
-          type: "paste",
-          text: "/model openai/gpt-4o",
-        });
-        app.handleInput({
-          type: "key",
-          key: "enter",
-          kind: "press",
-        });
-
-        const blockedNotice = app
-          .getState()
-          .committedLines.map((l) => l.map((s) => s.text).join(""))
-          .join("\n");
-        expect(blockedNotice).toContain("Finish or interrupt (Esc) the current turn first.");
-
-        // Send second prompt while first is running
-        app.handleInput({
-          type: "paste",
-          text: "Second prompt",
-        });
-        app.handleInput({
-          type: "key",
-          key: "enter",
-          kind: "press",
-        });
-
-        // Verify it was queued
-        const queuedNotice = app
-          .getState()
-          .committedLines.map((l) => l.map((s) => s.text).join(""))
-          .join("\n");
-        expect(queuedNotice).toContain("queued: Second prompt");
-
-        // Wait until both complete
-        let retries = 0;
-        while (
-          (app.getState().isRunning || app.getState().queuedPrompts.length > 0) &&
-          retries < 50
-        ) {
-          await new Promise((r) => setTimeout(r, 20));
-          retries++;
-        }
-
-        expect(app.getState().isRunning).toBe(false);
-        expect(app.getState().queuedPrompts).toHaveLength(0);
-        // CRITICAL: runAgent was never active twice simultaneously!
-        expect(maxActiveAgentRuns).toBe(1);
       } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });
       }

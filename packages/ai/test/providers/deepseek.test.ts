@@ -17,7 +17,7 @@ describe("DeepSeek Provider & Quirks F1/F2 (M3-T07 / PA-4)", () => {
     expect(deepseekProvider.baseUrl).toBe("https://api.deepseek.com/v1");
     expect(deepseekProvider.authType).toBe("bearer");
     expect(deepseekProvider.apiKeyEnv).toBe("DEEPSEEK_API_KEY");
-    expect(deepseekProvider.defaultModel).toBe("deepseek-reasoner");
+    expect(deepseekProvider.defaultModel).toBe("deepseek-v4-pro");
     expect(deepseekProvider.quirks?.replayReasoningField).toBe(true);
     expect(deepseekProvider.quirks?.reasoningField).toBe("reasoning_content");
     expect(deepseekProvider.quirks?.stripParams).toEqual([

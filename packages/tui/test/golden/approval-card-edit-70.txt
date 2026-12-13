@@ -1,0 +1,11 @@
+╭─ Approve edit to src/auth/token.ts? ───────────────────────── R2 ─╮
+│       @@ -40,7 +40,9 @@                                           │
+│ 40 40  function check(exp: number, now: number) {                 │
+│ 41    -  if (exp < now) return false;                             │
+│    41 +  if (exp <= now) return false;                            │
+│    42 +  // expired exactly now                                   │
+│ 42 43    return true;                                             │
+│ 43 44  }                                                          │
+│                                                                   │
+│ [y] yes  [s] yes for session  [a] always  [n] no   esc=no         │
+╰───────────────────────────────────────────────────────────────────╯

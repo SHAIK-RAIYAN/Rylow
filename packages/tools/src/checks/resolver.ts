@@ -6,6 +6,17 @@ export interface ChecksResolverOptions {
   settingsCommands?: Partial<Record<CheckKind, string | string[]>> | undefined;
   agentsMdContent?: string | undefined;
   confirmedKinds?: CheckKind[] | undefined;
+  /** When false (default), detected commands must not modify files (check mode). */
+  fix?: boolean | undefined;
+}
+
+/** True when an npm script body passes flags that rewrite files (--write, --fix, -w). */
+function scriptWrites(body: unknown): boolean {
+  return /(^|\s)(--write|--fix|-w)(\s|=|$)/.test(String(body));
+}
+
+function findScript(scripts: Record<string, unknown>, names: string[]): string | undefined {
+  return names.find((n) => typeof scripts[n] === "string" && !scriptWrites(scripts[n]));
 }
 
 /**
@@ -140,7 +151,7 @@ export class ChecksResolver {
     }
 
     // 3. Manifest detection
-    this.detectFromManifests(projectRoot, result, options?.confirmedKinds);
+    this.detectFromManifests(projectRoot, result, options?.confirmedKinds, options?.fix ?? false);
 
     return result;
   }
@@ -251,6 +262,7 @@ export class ChecksResolver {
     projectRoot: string,
     result: Map<CheckKind, DetectedCheckCommand>,
     confirmedKinds?: CheckKind[],
+    fix = false,
   ): void {
     // A. Node / JS / TS (package.json)
     const pkgPath = path.join(projectRoot, "package.json");
@@ -287,14 +299,40 @@ export class ChecksResolver {
         }
 
         // lint
+        const hasBiome =
+          fs.existsSync(path.join(projectRoot, "biome.json")) ||
+          fs.existsSync(path.join(projectRoot, "biome.jsonc"));
         if (!result.has("lint") && scripts.lint) {
-          result.set("lint", {
-            kind: "lint",
-            command: splitCommandToArgv(`${runCmd} lint`),
-            source: "manifest",
-            confirmed: confirmedKinds?.includes("lint") ?? false,
-            description: `Detected in package.json: ${runCmd} lint`,
-          });
+          if (!fix && scriptWrites(scripts.lint)) {
+            // The lint script rewrites files; in check mode use a read-only equivalent.
+            const readOnly = findScript(scripts, ["lint:check", "check:lint", "lint-check"]);
+            if (readOnly) {
+              result.set("lint", {
+                kind: "lint",
+                command: splitCommandToArgv(`${runCmd} ${readOnly}`),
+                source: "manifest",
+                confirmed: confirmedKinds?.includes("lint") ?? false,
+                description: `Detected in package.json: ${runCmd} ${readOnly}`,
+              });
+            } else if (hasBiome) {
+              result.set("lint", {
+                kind: "lint",
+                command: ["npx", "@biomejs/biome", "check", "."],
+                source: "manifest",
+                confirmed: confirmedKinds?.includes("lint") ?? false,
+                description:
+                  "Detected biome.json (lint script writes files): npx @biomejs/biome check .",
+              });
+            }
+          } else {
+            result.set("lint", {
+              kind: "lint",
+              command: splitCommandToArgv(`${runCmd} lint`),
+              source: "manifest",
+              confirmed: confirmedKinds?.includes("lint") ?? false,
+              description: `Detected in package.json: ${runCmd} lint`,
+            });
+          }
         }
 
         // typecheck
@@ -335,7 +373,15 @@ export class ChecksResolver {
 
         // format
         if (!result.has("format")) {
-          if (scripts.format) {
+          const checkScript = findScript(scripts, [
+            "format:check",
+            "format-check",
+            "check:format",
+            "check-format",
+            "fmt:check",
+          ]);
+          const formatScriptWrites = scripts.format && scriptWrites(scripts.format);
+          if (scripts.format && (fix || !formatScriptWrites)) {
             result.set("format", {
               kind: "format",
               command: splitCommandToArgv(`${runCmd} format`),
@@ -343,16 +389,22 @@ export class ChecksResolver {
               confirmed: confirmedKinds?.includes("format") ?? false,
               description: `Detected in package.json: ${runCmd} format`,
             });
-          } else if (
-            fs.existsSync(path.join(projectRoot, "biome.json")) ||
-            fs.existsSync(path.join(projectRoot, "biome.jsonc"))
-          ) {
+          } else if (checkScript) {
             result.set("format", {
               kind: "format",
-              command: ["npx", "@biomejs/biome", "format", "--write", "."],
+              command: splitCommandToArgv(`${runCmd} ${checkScript}`),
               source: "manifest",
               confirmed: confirmedKinds?.includes("format") ?? false,
-              description: "Detected biome.json: npx @biomejs/biome format --write .",
+              description: `Detected in package.json: ${runCmd} ${checkScript}`,
+            });
+          } else if (hasBiome) {
+            // Check mode never writes; run-check appends --write only when fix is true.
+            result.set("format", {
+              kind: "format",
+              command: ["npx", "@biomejs/biome", "format", "."],
+              source: "manifest",
+              confirmed: confirmedKinds?.includes("format") ?? false,
+              description: "Detected biome.json: npx @biomejs/biome format .",
             });
           } else if (
             fs.existsSync(path.join(projectRoot, ".prettierrc")) ||
@@ -546,14 +598,22 @@ export class ChecksResolver {
             description: "Detected Makefile: make build",
           });
         }
-        if (!result.has("format") && /^(?:fmt|format):/m.test(makeContent)) {
-          result.set("format", {
-            kind: "format",
-            command: ["make", "fmt"],
-            source: "manifest",
-            confirmed: confirmedKinds?.includes("format") ?? false,
-            description: "Detected Makefile: make fmt",
-          });
+        if (!result.has("format")) {
+          // `make fmt` normally rewrites files: only use it when fixing; otherwise a check target.
+          const checkTarget = /^(fmt-check|format-check|check-fmt|check-format):/m.exec(
+            makeContent,
+          )?.[1];
+          const fmtTarget = /^(fmt|format):/m.exec(makeContent)?.[1];
+          const target = fix ? (fmtTarget ?? checkTarget) : checkTarget;
+          if (target) {
+            result.set("format", {
+              kind: "format",
+              command: ["make", target],
+              source: "manifest",
+              confirmed: confirmedKinds?.includes("format") ?? false,
+              description: `Detected Makefile: make ${target}`,
+            });
+          }
         }
       } catch {
         // ignore

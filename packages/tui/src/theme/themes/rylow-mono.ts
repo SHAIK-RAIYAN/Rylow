@@ -42,6 +42,22 @@ export const rylowMonoTheme: Theme = {
     "md.bold": { bold: true },
     "md.italic": { italic: true },
     "md.code": { underline: true },
+    "md.heading": { bold: true },
+    "md.link": { underline: true },
+    "md.strike": { strikethrough: true },
+
+    "syntax.keyword": { bold: true },
+    "syntax.comment": { dim: true, italic: true },
+    "syntax.string": { italic: true },
+    "syntax.punctuation": { dim: true },
+
+    "border.default": { dim: true },
+    spinner: { bold: true },
+
+    "status.mode.plan": { bold: true },
+    "status.mode.auto-edit": { bold: true },
+    "status.mode.auto": { bold: true },
+    "status.mode.yolo": { bold: true, underline: true },
 
     "status.segment.ctx.crit": { bold: true, underline: true },
   },

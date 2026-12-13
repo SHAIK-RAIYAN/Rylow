@@ -9,23 +9,22 @@
     "node": ">=22.19.0"
   },
   "scripts": {
-    "prebuild": "node -e \"require('fs').copyFileSync('LICENSE','packages/cli/LICENSE')\"",
     "build": "npm run build -w @rylow-ai/cli",
     "typecheck": "tsc -b",
     "lint": "biome check .",
     "format": "biome format --write .",
     "test": "vitest run",
     "test:golden": "vitest run -t golden",
-    "bench": "node packages/cli/dist/cli.mjs bench",
     "check:deps": "node scripts/check-deps.mjs --run",
     "gen:schema": "npm run typecheck && node scripts/gen-schema.mjs",
     "gen:fixtures": "node scripts/gen-fixtures.mjs",
-    "gen:matrix": "node scripts/gen-provider-matrix.mjs"
+    "gen:matrix": "node scripts/gen-provider-matrix.mjs",
+    "gen:guide": "npm run typecheck && node scripts/gen-guide.mjs",
+    "bench": "node packages/cli/dist/cli.mjs bench"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.8",
     "@types/node": "^26.6.6",
-    "get-east-asian-width": "^1.7.0",
     "tsdown": "0.23.7",
     "typescript": "7.0.2",
     "vitest": "5.1.1"

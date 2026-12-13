@@ -6,6 +6,7 @@ import {
   encodeResponsesToolChoice,
   parseOpenAIResponsesError,
   parseOpenAIResponsesStream,
+  unpackReasoningOpaque,
 } from "../../src/codecs/openai-responses.js";
 import type { ModelInfo, NormalizedRequest, StreamEvent } from "../../src/types.js";
 
@@ -197,7 +198,10 @@ describe("openai-responses codec (M3-T01)", () => {
       expect(reasoningItem).toBeDefined();
       if (reasoningItem?.type === "reasoning") {
         expect(reasoningItem.encrypted_content).toBe("xai_enc_blob_789");
-        expect(reasoningItem.summary).toBe("Grok thinking steps");
+        // P06-T06: summary is an array of summary_text parts.
+        expect(reasoningItem.summary).toEqual([
+          { type: "summary_text", text: "Grok thinking steps" },
+        ]);
       }
     });
 
@@ -224,10 +228,11 @@ describe("openai-responses codec (M3-T01)", () => {
       ];
 
       const wire = encodeResponsesHistory(messages, currentModel);
-      const compactionItems = wire.filter((i) => i.type === "compaction_item");
+      // P06-T06: the wire item is the documented { type: "compaction", encrypted_content }.
+      const compactionItems = wire.filter((i) => i.type === "compaction");
       expect(compactionItems).toHaveLength(1);
-      if (compactionItems[0]?.type === "compaction_item") {
-        expect(compactionItems[0].opaque).toBe("compact_payload_abc");
+      if (compactionItems[0]?.type === "compaction") {
+        expect(compactionItems[0].encrypted_content).toBe("compact_payload_abc");
       }
     });
   });
@@ -263,6 +268,19 @@ describe("openai-responses codec (M3-T01)", () => {
         },
       };
 
+      // P06-T06: effort is sent only for catalog-mapped levels.
+      req.model = {
+        ...req.model,
+        caps: {
+          ...req.model.caps,
+          reasoning: {
+            param: "reasoning.effort",
+            levels: { minimal: "minimal", low: "low", medium: "medium", high: "high", max: null },
+            canDisable: false,
+            crossModelReplay: false,
+          },
+        },
+      };
       const payload = buildOpenAIResponsesRequest(req);
       expect(payload.model).toBe("gpt-4o");
       expect(payload.store).toBe(false); // Stateless / zero-retention (F4)
@@ -329,7 +347,7 @@ describe("openai-responses codec (M3-T01)", () => {
         'event: response.function_call_arguments.delta\ndata: {"output_index": 2, "delta": "{\\"path\\": "}\n\n',
         'event: response.function_call_arguments.delta\ndata: {"output_index": 2, "delta": "\\"src\\"}"}\n\n',
         'event: response.output_item.done\ndata: {"output_index": 2, "item": {"id": "call_01", "type": "function_call", "call_id": "call_git1", "name": "git_status", "arguments": "{\\"path\\": \\"src\\"}"}}\n\n',
-        'event: response.completed\ndata: {"response": {"id": "resp_999", "status": "completed", "usage": {"input_tokens": 100, "output_tokens": 50, "input_token_details": {"cached_tokens": 20}, "output_token_details": {"reasoning_tokens": 15}}}}\n\n',
+        'event: response.completed\ndata: {"response": {"id": "resp_999", "status": "completed", "usage": {"input_tokens": 100, "output_tokens": 50, "input_tokens_details": {"cached_tokens": 20}, "output_tokens_details": {"reasoning_tokens": 15}}}}\n\n',
         "data: [DONE]\n\n",
       ];
 
@@ -368,7 +386,11 @@ describe("openai-responses codec (M3-T01)", () => {
         (e): e is Extract<StreamEvent, { type: "reasoning.done" }> => e.type === "reasoning.done",
       );
       expect(reasoningDone).toBeDefined();
-      expect(reasoningDone?.block.opaque).toBe("enc_secret_token");
+      // P06-T06: opaque carries the item id with the encrypted content.
+      expect(unpackReasoningOpaque(reasoningDone?.block.opaque ?? "")).toEqual({
+        id: "reason_01",
+        encrypted: "enc_secret_token",
+      });
       expect(reasoningDone?.block.text).toBe("Checking directory structure");
       expect(reasoningDone?.block.provider).toBe("openai");
 
@@ -433,7 +455,9 @@ describe("openai-responses codec (M3-T01)", () => {
       );
       expect(reasoningDone).toBeDefined();
       expect(reasoningDone?.block.provider).toBe("xai");
-      expect(reasoningDone?.block.opaque).toBe("xai_blob_123");
+      expect(unpackReasoningOpaque(reasoningDone?.block.opaque ?? "").encrypted).toBe(
+        "xai_blob_123",
+      );
     });
 
     it("repairs malformed JSON in tool call arguments", async () => {
@@ -465,7 +489,8 @@ describe("openai-responses codec (M3-T01)", () => {
   });
 
   describe("Error Handling", () => {
-    it("handles response.failed event in stream and throws classified error", async () => {
+    it("throws a retryable error on a response.failed event in the stream", async () => {
+      // Mid-stream errors must reject the stream (P06-T01); an error event was silently dropped.
       const sseChunks = [
         'event: response.failed\ndata: {"response": {"error": {"code": "rate_limit_exceeded", "message": "Rate limit exceeded"}}}\n\n',
       ];
@@ -474,16 +499,12 @@ describe("openai-responses codec (M3-T01)", () => {
         for (const chunk of sseChunks) yield chunk;
       }
 
-      await expect(async () => {
-        for await (const _event of parseOpenAIResponsesStream(generateChunks(), {
-          model: "gpt-4o",
-        })) {
-          // consume
+      const run = async () => {
+        for await (const _ of parseOpenAIResponsesStream(generateChunks(), { model: "gpt-4o" })) {
+          // drain
         }
-      }).rejects.toMatchObject({
-        code: "PROVIDER_RETRYABLE",
-        retryable: true,
-      });
+      };
+      await expect(run()).rejects.toMatchObject({ code: "PROVIDER_RETRYABLE", retryable: true });
     });
 
     it("parses HTTP error statuses via parseOpenAIResponsesError", () => {

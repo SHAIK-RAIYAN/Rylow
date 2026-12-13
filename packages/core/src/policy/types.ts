@@ -34,6 +34,8 @@ export interface PolicyInput {
   workspace: WorkspaceContext;
   sandbox?: SandboxContext | undefined;
   rules?: PolicyRule[] | undefined;
+  /** permissions.allowYolo; when false, mode "yolo" is treated as "ask". */
+  allowYolo?: boolean | undefined;
   isSubagent?: boolean | undefined;
   writeScope?: string[] | undefined;
 }

@@ -13,9 +13,9 @@ metadata:
 - Every task. Each change ships with tests. Use this skill especially when writing scenarios, fixtures, goldens or benchmark code.
 
 ## Read first
-1. `docs/blueprint/quality/TEST_STRATEGY.md`
-2. `docs/blueprint/quality/BENCHMARKS.md`
-3. `docs/blueprint/quality/PERFORMANCE_BUDGETS.md`
+1. `vitest.config.ts`, `vitest.setup.ts` and `packages/testkit/` (scripted model clients, fake clock, fixtures)
+2. `packages/bench/src/` (offline benchmark suites; run with `npm run bench -- list`)
+3. `DECISIONS.md` and `KNOWN_ISSUES.md`
 
 ## Workflow
 1. Pick the lowest layer that proves the behavior: unit, then contract, then integration, then golden, then e2e.
@@ -23,7 +23,7 @@ metadata:
 3. Agent behavior: write a `mock/scripted` scenario YAML in `packages/testkit/scenarios/`, with `expect` blocks on the requests Rylow sends and `assertFinal` on files, ledger and events. Use `faults` for error paths.
 4. Providers: write contract fixtures (handwritten from docs, with a `meta.docs` URL) for every required case.
 5. TUI: golden frames at 80×24, 120×40 and 40×20 in 4 color modes plus ASCII. Update them with `-u` only on purpose, and say so in the PR.
-6. Security: add `SEC-<area>-<n>` cases and map them to the threat-model entry.
+6. Security: add `SEC-<area>-<n>` cases and map them to the matching entry in `packages/sandbox/src/threat-matrix.ts`.
 7. Benchmarks: run the affected suite on `main` and on your branch with the same seed. Attach `--compare`. Never cherry-pick runs.
 8. Run `npm run lint && npm run typecheck && npm test` and paste the summary lines.
 

@@ -6,12 +6,12 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
-
-permissions:
-  contents: read
 
 jobs:
   test:
@@ -21,6 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        # 22.19.0 is the engines floor; 24 is the current LTS line.
         node: ["22.19.0", "24"]
 
     steps:
@@ -36,17 +37,18 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Check dependency layer rules
-        run: npm run check:deps
-
       - name: Verify code style & lint
         run: npm run lint
+
+      - name: Layer dependency check
+        run: npm run check:deps
 
       - name: Type check
         run: npm run typecheck
 
-      - name: Build monorepo
+      - name: Build @rylow-ai/cli
         run: npm run build
 
+      # npm test already includes the golden frame tests.
       - name: Run offline unit & integration tests
         run: npm test

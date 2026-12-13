@@ -4,6 +4,29 @@ import type { MultiModelReviewResult } from "./types.js";
  * Formats a MultiModelReviewResult into clear Markdown / terminal-friendly text.
  */
 export function formatReviewReport(result: MultiModelReviewResult): string {
+  if (result.error === "NEEDS_CONFIRMATION") {
+    return [
+      `Review not run: ${result.models.length} models are estimated to cost about $${result.estimatedCostUsd.toFixed(4)}.`,
+      "Run /review with --yes to go ahead, or use fewer models.",
+    ].join("\n");
+  }
+  if (result.error) {
+    const why =
+      result.error === "NO_REVIEWER"
+        ? "No reviewer is configured, so nothing was reviewed."
+        : "No review model was selected, so nothing was reviewed.";
+    return `Review not run (${result.error}): ${why}`;
+  }
+
+  const failed = result.results.filter((r) => r.error);
+  const completed = result.results.length - failed.length;
+  if (result.diff.trim().length > 0 && completed === 0) {
+    return [
+      "Review failed: no reviewer finished, so nothing was reviewed.",
+      ...failed.map((r) => `  - ${r.model}: ${r.error}`),
+    ].join("\n");
+  }
+
   const lines: string[] = [];
 
   lines.push(`### Parallel Code Review (${result.models.join(", ")})`);
@@ -20,8 +43,15 @@ export function formatReviewReport(result: MultiModelReviewResult): string {
   );
   lines.push("");
 
+  for (const r of failed) lines.push(`⚠ Reviewer ${r.model} failed: ${r.error}`);
+  if (failed.length > 0) lines.push("");
+
   if (result.mergedFindings.length === 0) {
-    lines.push("✓ No issues, bugs, or security vulnerabilities detected in this diff.");
+    lines.push(
+      result.diff.trim().length === 0
+        ? "No changes to review."
+        : "✓ No issues, bugs, or security vulnerabilities detected in this diff.",
+    );
     return lines.join("\n");
   }
 

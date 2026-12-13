@@ -1,22 +1,23 @@
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { defineToolContract, type ToolContract, type ToolExecutionResult } from "@rylow/protocol";
-import { canonicalWorkspaceRoot, resolveInJail } from "@rylow/sandbox";
+import { canonicalWorkspaceRoot, isSecretPath, moveToTrash, resolveInJail } from "@rylow/sandbox";
 import { z } from "zod";
-import { atomicWriteFile } from "./atomic-write.js";
-import { detectEol, generateUnifiedDiff, hasUtf8Bom } from "./diff-util.js";
+import { type PreparedWrite, prepareAtomicWrite } from "./atomic-write.js";
+import { detectEol, findClosestLine, generateUnifiedDiff, stripUtf8Bom } from "./diff-util.js";
 import { defaultReadTracker, type ReadTracker } from "./read-tracker.js";
 
 export const applyPatchInputSchema = z.object({
   patch: z
     .string()
-    .describe("Patch payload in Rylow Envelope format or standard Unified Diff format."),
+    .describe(
+      "Patch text: either a unified diff (---/+++ headers, @@ -a,b +c,d @@ hunks) or an envelope starting '*** Begin Patch' with '*** Add File: <path>', '*** Update File: <path>' (optionally followed by '*** Move to: <path>'), '*** Delete File: <path>' sections and ending '*** End Patch'. Paths are workspace-relative.",
+    ),
   dryRun: z
     .boolean()
     .default(false)
-    .describe("Validate hunks and return preview diff without writing files when true."),
+    .describe("Validate the patch and report the result without writing files."),
 });
 export type ApplyPatchInput = z.infer<typeof applyPatchInputSchema>;
 
@@ -25,6 +26,7 @@ export const patchFileResultSchema = z.object({
   op: z.enum(["add", "update", "delete", "move"]),
   hunks: z.number(),
   movedFrom: z.string().optional(),
+  note: z.string().optional(),
 });
 export type PatchFileResult = z.infer<typeof patchFileResultSchema>;
 
@@ -37,11 +39,22 @@ export type ApplyPatchOutput = z.infer<typeof applyPatchOutputSchema>;
 export const applyPatchContract: ToolContract<ApplyPatchInput, ApplyPatchOutput> =
   defineToolContract({
     name: "apply_patch",
-    description:
-      "Applies multi-file patches in Envelope or Unified Diff format with all-or-nothing atomicity and conflict detection.",
+    description: [
+      "Applies a multi-file patch all-or-nothing: if any hunk fails, no file changes.",
+      "Every hunk must match the file exactly once; include 2-3 unchanged context lines (prefixed with a space) around each change.",
+      "Files you update, move or overwrite must be read with read_file first. Example:",
+      "*** Begin Patch",
+      "*** Update File: src/app.ts",
+      "@@",
+      "-const a = 1;",
+      "+const a = 2;",
+      "*** End Patch",
+    ].join("\n"),
     inputSchema: applyPatchInputSchema,
     outputSchema: applyPatchOutputSchema,
     risk: "R1",
+    // Patching a secret file (.env, keys) always asks, whatever the mode.
+    riskOf: (input) => (patchPaths(input.patch).some(isSecretPath) ? "R3" : "R1"),
     concurrencySafe: false,
   });
 
@@ -50,10 +63,16 @@ export interface ExecuteApplyPatchOptions {
   bypassReadCheck?: boolean | undefined;
 }
 
+interface HunkOp {
+  kind: " " | "-" | "+";
+  text: string;
+}
+
 interface ParsedHunk {
-  contextLines: string[];
-  oldLines: string[];
-  newLines: string[];
+  ops: HunkOp[];
+  /** 1-based old start line from the @@ header, when given. */
+  oldStart?: number | undefined;
+  oldCount?: number | undefined;
 }
 
 interface ParsedFilePatch {
@@ -64,226 +83,350 @@ interface ParsedFilePatch {
   hunks: ParsedHunk[];
 }
 
+type Failure = { ok: false; error: string; code: string };
+const fail = (code: string, error: string): Failure => ({ ok: false, code, error });
+
+const FULL_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
+const HINT_HEADER = /^@@ -(\d+)(?:,(\d+))?/;
+
+function parseHunkHeader(line: string): { hunk: ParsedHunk; newCount?: number } {
+  const full = FULL_HEADER.exec(line);
+  if (full) {
+    const oldCount = full[2] === undefined ? 1 : Number(full[2]);
+    const newCount = full[4] === undefined ? 1 : Number(full[4]);
+    return { hunk: { ops: [], oldStart: Number(full[1]), oldCount }, newCount };
+  }
+  const hint = HINT_HEADER.exec(line);
+  if (hint) {
+    const oldCount = hint[2] === undefined ? undefined : Number(hint[2]);
+    return { hunk: { ops: [], oldStart: Number(hint[1]), oldCount } };
+  }
+  return { hunk: { ops: [] } };
+}
+
+/** Converts one hunk body line into an op. Returns undefined for "\ No newline" markers. */
+function toOp(line: string): HunkOp | undefined {
+  if (line.startsWith("\\")) return undefined;
+  if (line.startsWith("-")) return { kind: "-", text: line.slice(1) };
+  if (line.startsWith("+")) return { kind: "+", text: line.slice(1) };
+  return { kind: " ", text: line.startsWith(" ") ? line.slice(1) : line };
+}
+
+/**
+ * Collects hunk lines without counts. Raw empty lines are only kept when more hunk lines
+ * follow, so blank separators before the next section don't become phantom context.
+ */
+class FreeHunkCollector {
+  private pendingBlanks = 0;
+  constructor(private readonly hunk: ParsedHunk) {}
+  push(line: string): void {
+    if (line === "") {
+      this.pendingBlanks++;
+      return;
+    }
+    const op = toOp(line);
+    if (!op) return;
+    for (; this.pendingBlanks > 0; this.pendingBlanks--)
+      this.hunk.ops.push({ kind: " ", text: "" });
+    this.hunk.ops.push(op);
+  }
+}
+
+/** Every path a patch touches (targets and move sources). */
+export function patchPaths(rawPatch: string): string[] {
+  return parsePatch(rawPatch).flatMap((p) => (p.movedFrom ? [p.path, p.movedFrom] : [p.path]));
+}
+
 /**
  * Parses envelope or unified diff patch into structured file operations.
  */
 function parsePatch(rawPatch: string): ParsedFilePatch[] {
   const lines = rawPatch.replace(/\r\n/g, "\n").split("\n");
+  while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
   const isEnvelope = lines.some((l) => l.trim().startsWith("*** Begin Patch"));
-
-  if (isEnvelope) {
-    return parseEnvelopePatch(lines);
-  }
-  return parseUnifiedDiffPatch(lines);
+  return isEnvelope ? parseEnvelopePatch(lines) : parseUnifiedDiffPatch(lines);
 }
 
 function parseEnvelopePatch(lines: string[]): ParsedFilePatch[] {
   const result: ParsedFilePatch[] = [];
-  let currentFile: ParsedFilePatch | null = null;
-  let currentHunk: ParsedHunk | null = null;
+  let current: ParsedFilePatch | null = null;
+  let collector: FreeHunkCollector | null = null;
+  let addLines: string[] = [];
+  let addBlanks = 0;
 
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i] ?? "";
+  const finish = () => {
+    if (!current) return;
+    if (current.op === "add") {
+      current.addContent = addLines.length > 0 ? `${addLines.join("\n")}\n` : "";
+    }
+    result.push(current);
+    current = null;
+  };
+  const start = (filePath: string, op: ParsedFilePatch["op"]) => {
+    finish();
+    current = { path: filePath, op, hunks: [] };
+    collector = null;
+    addLines = [];
+    addBlanks = 0;
+  };
+
+  for (const line of lines) {
     const trimmed = line.trim();
-
+    if (trimmed.startsWith("*** Begin Patch") || trimmed === "*** End of File") continue;
+    if (trimmed.startsWith("*** End Patch")) break;
     if (trimmed.startsWith("*** Add File:")) {
-      if (currentFile) result.push(currentFile);
-      const filePath = trimmed.slice("*** Add File:".length).trim();
-      currentFile = { path: filePath, op: "add", hunks: [] };
-      currentHunk = null;
+      start(trimmed.slice("*** Add File:".length).trim(), "add");
       continue;
     }
-
     if (trimmed.startsWith("*** Delete File:")) {
-      if (currentFile) result.push(currentFile);
-      const filePath = trimmed.slice("*** Delete File:".length).trim();
-      currentFile = { path: filePath, op: "delete", hunks: [] };
-      currentHunk = null;
+      start(trimmed.slice("*** Delete File:".length).trim(), "delete");
       continue;
     }
-
     if (trimmed.startsWith("*** Update File:")) {
-      if (currentFile) result.push(currentFile);
-      const filePath = trimmed.slice("*** Update File:".length).trim();
-      currentFile = { path: filePath, op: "update", hunks: [] };
-      currentHunk = null;
+      start(trimmed.slice("*** Update File:".length).trim(), "update");
       continue;
     }
 
-    if (trimmed.startsWith("*** Move to:") && currentFile) {
-      const newPath = trimmed.slice("*** Move to:".length).trim();
-      currentFile.op = "move";
-      currentFile.movedFrom = currentFile.path;
-      currentFile.path = newPath;
+    const file = current as ParsedFilePatch | null;
+    if (!file) continue;
+
+    if (trimmed.startsWith("*** Move to:")) {
+      file.op = "move";
+      file.movedFrom = file.path;
+      file.path = trimmed.slice("*** Move to:".length).trim();
       continue;
     }
 
-    if (trimmed.startsWith("*** End Patch")) {
-      break;
-    }
-
-    if (!currentFile) continue;
-
-    if (currentFile.op === "add") {
-      const addedLine = line.startsWith("+") ? line.slice(1) : line;
-      currentFile.addContent =
-        currentFile.addContent !== undefined
-          ? `${currentFile.addContent}\n${addedLine}`
-          : addedLine;
-      continue;
-    }
-
-    if (currentFile.op === "update" || currentFile.op === "move") {
-      if (line.startsWith("@@")) {
-        currentHunk = { contextLines: [], oldLines: [], newLines: [] };
-        currentFile.hunks.push(currentHunk);
+    if (file.op === "add") {
+      if (line === "") {
+        addBlanks++;
         continue;
       }
+      for (; addBlanks > 0; addBlanks--) addLines.push("");
+      addLines.push(line.startsWith("+") ? line.slice(1) : line);
+      continue;
+    }
 
-      if (!currentHunk) {
-        currentHunk = { contextLines: [], oldLines: [], newLines: [] };
-        currentFile.hunks.push(currentHunk);
+    if (file.op === "update" || file.op === "move") {
+      if (line.startsWith("@@")) {
+        const { hunk } = parseHunkHeader(line);
+        file.hunks.push(hunk);
+        collector = new FreeHunkCollector(hunk);
+        continue;
       }
-
-      if (line.startsWith("-")) {
-        const text = line.slice(1);
-        currentHunk.oldLines.push(text);
-      } else if (line.startsWith("+")) {
-        const text = line.slice(1);
-        currentHunk.newLines.push(text);
-      } else {
-        const text = line.startsWith(" ") ? line.slice(1) : line;
-        currentHunk.oldLines.push(text);
-        currentHunk.newLines.push(text);
-        currentHunk.contextLines.push(text);
+      if (!collector) {
+        const hunk: ParsedHunk = { ops: [] };
+        file.hunks.push(hunk);
+        collector = new FreeHunkCollector(hunk);
       }
+      collector.push(line);
     }
   }
-
-  if (currentFile) {
-    result.push(currentFile);
-  }
-
+  finish();
   return result;
 }
+
+/** Strips a/ b/ prefixes and trailing "\t<timestamp>" from a ---/+++ header path. */
+function headerPath(raw: string): string {
+  const p = (raw.split("\t")[0] ?? "").trim();
+  return p === "/dev/null" ? p : p.replace(/^[ab]\//, "");
+}
+
+const isFileHeader = (lines: string[], i: number) =>
+  (lines[i] ?? "").startsWith("--- ") && (lines[i + 1] ?? "").startsWith("+++ ");
 
 function parseUnifiedDiffPatch(lines: string[]): ParsedFilePatch[] {
   const result: ParsedFilePatch[] = [];
-  let currentFile: ParsedFilePatch | null = null;
-  let currentHunk: ParsedHunk | null = null;
+  let current: ParsedFilePatch | null = null;
+  let i = 0;
 
-  for (let i = 0; i < lines.length; i++) {
+  while (i < lines.length) {
     const line = lines[i] ?? "";
 
-    if (line.startsWith("--- ")) {
-      if (currentFile) result.push(currentFile);
-      const rawPath = line.slice(4).trim();
-      const cleanPath = rawPath.replace(/^[ab]\//, "");
-      currentFile = { path: cleanPath, op: "update", hunks: [] };
-      currentHunk = null;
+    if (isFileHeader(lines, i)) {
+      if (current) result.push(current);
+      const from = headerPath(line.slice(4));
+      const to = headerPath((lines[i + 1] ?? "").slice(4));
+      if (from === "/dev/null") current = { path: to, op: "add", hunks: [] };
+      else if (to === "/dev/null") current = { path: from, op: "delete", hunks: [] };
+      else if (from !== to) current = { path: to, op: "move", movedFrom: from, hunks: [] };
+      else current = { path: to, op: "update", hunks: [] };
+      i += 2;
       continue;
     }
 
-    if (line.startsWith("+++ ") && currentFile) {
-      const rawPath = line.slice(4).trim();
-      if (rawPath === "/dev/null") {
-        currentFile.op = "delete";
-      } else {
-        const cleanPath = rawPath.replace(/^[ab]\//, "");
-        if (currentFile.path === "/dev/null") {
-          currentFile.op = "add";
-          currentFile.path = cleanPath;
-        } else if (currentFile.path !== cleanPath) {
-          currentFile.op = "move";
-          currentFile.movedFrom = currentFile.path;
-          currentFile.path = cleanPath;
-        }
+    if (!current || !line.startsWith("@@")) {
+      i++;
+      continue;
+    }
+
+    const { hunk, newCount } = parseHunkHeader(line);
+    current.hunks.push(hunk);
+    i++;
+
+    if (newCount !== undefined && hunk.oldCount !== undefined) {
+      // Counted hunk: consume exactly oldCount/newCount lines, so removed lines such as
+      // "-- comment" (rendered "--- comment") are never mistaken for file headers.
+      let oldSeen = 0;
+      let newSeen = 0;
+      while (i < lines.length && (oldSeen < hunk.oldCount || newSeen < newCount)) {
+        const op = toOp(lines[i] ?? "");
+        i++;
+        if (!op) continue;
+        hunk.ops.push(op);
+        if (op.kind !== "+") oldSeen++;
+        if (op.kind !== "-") newSeen++;
       }
+      while ((lines[i] ?? "").startsWith("\\")) i++;
       continue;
     }
 
-    if (!currentFile) continue;
-
-    if (line.startsWith("@@")) {
-      currentHunk = { contextLines: [], oldLines: [], newLines: [] };
-      currentFile.hunks.push(currentHunk);
-      continue;
-    }
-
-    if (currentHunk) {
-      if (line.startsWith("-")) {
-        currentHunk.oldLines.push(line.slice(1));
-      } else if (line.startsWith("+")) {
-        currentHunk.newLines.push(line.slice(1));
-      } else if (line.startsWith(" ") || line === "") {
-        const text = line.startsWith(" ") ? line.slice(1) : line;
-        currentHunk.oldLines.push(text);
-        currentHunk.newLines.push(text);
-        currentHunk.contextLines.push(text);
-      }
+    const collector = new FreeHunkCollector(hunk);
+    while (i < lines.length) {
+      const l = lines[i] ?? "";
+      if (l.startsWith("@@") || l.startsWith("diff --git") || isFileHeader(lines, i)) break;
+      collector.push(l);
+      i++;
     }
   }
 
-  if (currentFile) {
-    result.push(currentFile);
-  }
+  if (current) result.push(current);
 
+  for (const file of result) {
+    if (file.op === "add" && file.addContent === undefined) {
+      const added = file.hunks.flatMap((h) =>
+        h.ops.filter((o) => o.kind === "+").map((o) => o.text),
+      );
+      file.addContent = added.length > 0 ? `${added.join("\n")}\n` : "";
+    }
+  }
   return result;
 }
 
+function findBlock(lines: string[], block: string[], norm: (s: string) => string): number[] {
+  const target = block.map(norm);
+  const found: number[] = [];
+  for (let i = 0; i + target.length <= lines.length; i++) {
+    let match = true;
+    for (let j = 0; j < target.length; j++) {
+      if (norm(lines[i + j] ?? "") !== target[j]) {
+        match = false;
+        break;
+      }
+    }
+    if (match) found.push(i);
+  }
+  return found;
+}
+
+const clip = (s: string) => (s.length > 120 ? `${s.slice(0, 117)}...` : s);
+
 /**
- * Applies a list of hunks to an in-memory string buffer.
- * Returns the modified string, or null if context match fails.
+ * Applies hunks to the file's lines (LF-split). Each hunk's old block must match exactly once,
+ * or the @@ line hint picks the nearest match. Falls back to a whitespace-insensitive match.
  */
-function applyHunksToBuffer(
-  buffer: string,
+function applyHunks(
+  original: string[],
   hunks: ParsedHunk[],
-): { ok: boolean; newBuffer?: string; failedHunkIndex?: number } {
-  let lines = buffer.split("\n");
+  relPath: string,
+): { ok: true; lines: string[]; fuzzy: boolean } | Failure {
+  const lines = [...original];
+  let delta = 0;
+  let fuzzy = false;
 
   for (let hIdx = 0; hIdx < hunks.length; hIdx++) {
     const hunk = hunks[hIdx];
     if (!hunk) continue;
+    const oldBlock = hunk.ops.filter((o) => o.kind !== "+").map((o) => o.text);
+    const added = hunk.ops.filter((o) => o.kind === "+").map((o) => o.text);
+    const hint = hunk.oldStart !== undefined ? hunk.oldStart - 1 + delta : undefined;
 
-    const targetOld = hunk.oldLines.join("\n");
-    const targetNew = hunk.newLines.join("\n");
-
-    const currentText = lines.join("\n");
-    const matchIdx = currentText.indexOf(targetOld);
-
-    if (matchIdx !== -1) {
-      const before = currentText.slice(0, matchIdx);
-      const after = currentText.slice(matchIdx + targetOld.length);
-      const updated = before + targetNew + after;
-      lines = updated.split("\n");
-    } else {
-      // Fuzzy whitespace assist check
-      let fuzzyFound = false;
-      const normTargetLines = hunk.oldLines.map((l) => l.trim()).filter(Boolean);
-
-      for (let i = 0; i <= lines.length - normTargetLines.length; i++) {
-        let match = true;
-        for (let j = 0; j < normTargetLines.length; j++) {
-          if (lines[i + j]?.trim() !== normTargetLines[j]) {
-            match = false;
-            break;
-          }
-        }
-        if (match) {
-          // Replace matching line range with new lines
-          lines.splice(i, normTargetLines.length, ...hunk.newLines);
-          fuzzyFound = true;
-          break;
-        }
+    if (oldBlock.length === 0) {
+      if (hunk.oldStart === undefined) {
+        return fail(
+          "INVALID_PATCH",
+          `INVALID_PATCH: hunk ${hIdx + 1} for '${relPath}' only adds lines; include context lines or an @@ -N,0 +M,K @@ header so the insertion point is known.`,
+        );
       }
+      // "@@ -N,0" inserts after line N; a bare "@@ -N" hint inserts before line N.
+      const at = hunk.oldCount === 0 ? hunk.oldStart + delta : hunk.oldStart - 1 + delta;
+      const pos = Math.max(0, Math.min(at, lines.length));
+      lines.splice(pos, 0, ...added);
+      delta += added.length;
+      continue;
+    }
 
-      if (!fuzzyFound) {
-        return { ok: false, failedHunkIndex: hIdx };
+    let isFuzzy = false;
+    let matches = findBlock(lines, oldBlock, (s) => s);
+    if (matches.length === 0) {
+      matches = findBlock(lines, oldBlock, (s) => s.trim());
+      isFuzzy = matches.length > 0;
+    }
+
+    if (matches.length === 0) {
+      const expected = oldBlock.find((l) => l.trim() !== "") ?? oldBlock[0] ?? "";
+      const closest = findClosestLine(lines, expected);
+      const near = hint !== undefined ? ` near line ${hint + 1}` : "";
+      const candidate =
+        closest >= 0
+          ? `closest match at line ${closest + 1}: "${clip(lines[closest] ?? "")}"`
+          : "no similar line found";
+      return fail(
+        "PATCH_CONFLICT",
+        `PATCH_CONFLICT: hunk ${hIdx + 1} does not apply to '${relPath}': expected "${clip(expected)}"${near}; ${candidate}. Re-read the file and regenerate the hunk.`,
+      );
+    }
+
+    let start = matches[0] ?? 0;
+    if (matches.length > 1) {
+      if (hint === undefined) {
+        const at = matches
+          .slice(0, 5)
+          .map((m) => m + 1)
+          .join(", ");
+        return fail(
+          "PATCH_AMBIGUOUS",
+          `PATCH_AMBIGUOUS: hunk ${hIdx + 1} for '${relPath}' matches at lines ${at} — add more context lines`,
+        );
+      }
+      start = matches.reduce((best, m) => (Math.abs(m - hint) < Math.abs(best - hint) ? m : best));
+    }
+
+    const replacement: string[] = [];
+    let pos = start;
+    for (const op of hunk.ops) {
+      if (op.kind === " ") {
+        // Keep the file's own line (and indentation) for context lines.
+        replacement.push(lines[pos] ?? op.text);
+        pos++;
+      } else if (op.kind === "-") {
+        pos++;
+      } else {
+        replacement.push(op.text);
       }
     }
+    lines.splice(start, oldBlock.length, ...replacement);
+    delta += replacement.length - oldBlock.length;
+    fuzzy ||= isFuzzy;
   }
 
-  return { ok: true, newBuffer: lines.join("\n") };
+  return { ok: true, lines, fuzzy };
+}
+
+/** In-memory view of one file while the patch is simulated. */
+interface VirtualFile {
+  targetPath: string;
+  relPath: string;
+  origExists: boolean;
+  origContent: string;
+  sha256: string;
+  exists: boolean;
+  /** LF-normalized content. */
+  content: string;
+  eol: "\r\n" | "\n";
+  bom: boolean;
+  /** True once read-before-write was verified or the file was produced by this patch. */
+  verified: boolean;
 }
 
 export async function executeApplyPatch(
@@ -294,214 +437,202 @@ export async function executeApplyPatch(
   const filePatches = parsePatch(input.patch);
 
   if (filePatches.length === 0) {
-    return {
-      ok: false,
-      error: "INVALID_PATCH: No valid patch envelope or unified diff found",
-      code: "INVALID_PATCH",
-    };
+    return fail("INVALID_PATCH", "INVALID_PATCH: No valid patch envelope or unified diff found");
   }
 
   const tracker = options?.readTracker ?? defaultReadTracker;
-  const inMemoryChanges = new Map<
-    string,
-    {
-      targetPath: string;
-      relPath: string;
-      op: "add" | "update" | "delete" | "move";
-      movedFrom?: string | undefined;
-      oldContent: string;
-      newContent: string;
-      eol: "\r\n" | "\n";
-      bom: boolean;
-      hunkCount: number;
-    }
-  >();
+  const root = canonicalWorkspaceRoot(workspaceRoot);
+  const files = new Map<string, VirtualFile>();
+  const keyOf = (rel: string) => (process.platform === "win32" ? rel.toLowerCase() : rel);
 
-  // Validation phase: check paths, read-before-write, and simulate application
-  for (const patch of filePatches) {
-    const check = resolveInJail(patch.path, { workspaceRoot });
+  /** Jail + protected check, then load the file (once) into the virtual view. */
+  const load = async (p: string): Promise<VirtualFile | Failure> => {
+    const check = resolveInJail(p, { workspaceRoot });
     if (!check.valid || !check.inJail) {
-      return {
-        ok: false,
-        error: check.error || `PATH_OUTSIDE_WORKSPACE: '${patch.path}'`,
-        code: "PATH_OUTSIDE_WORKSPACE",
-      };
+      return fail("PATH_OUTSIDE_WORKSPACE", check.error || `PATH_OUTSIDE_WORKSPACE: '${p}'`);
     }
     if (check.isProtected) {
-      return {
-        ok: false,
-        error: `PROTECTED_PATH: Cannot patch protected path '${patch.path}'`,
-        code: "PROTECTED_PATH",
-      };
+      return fail("PROTECTED_PATH", `PROTECTED_PATH: Cannot patch protected path '${p}'`);
     }
+    const relPath = path.relative(root, check.resolvedPath).replace(/\\/g, "/");
+    const cached = files.get(keyOf(relPath));
+    if (cached) return cached;
 
-    const targetPath = check.resolvedPath;
-    const relPath = path
-      .relative(canonicalWorkspaceRoot(workspaceRoot), targetPath)
-      .replace(/\\/g, "/");
-    const exists = existsSync(targetPath);
-
-    if (patch.op === "add") {
-      const content = patch.addContent ?? "";
-      inMemoryChanges.set(relPath, {
-        targetPath,
-        relPath,
-        op: "add",
-        oldContent: "",
-        newContent: content,
-        eol: "\n",
-        bom: false,
-        hunkCount: 1,
-      });
-    } else if (patch.op === "delete") {
-      if (!exists) {
-        return {
-          ok: false,
-          error: `NOT_FOUND: File to delete '${relPath}' does not exist`,
-          code: "NOT_FOUND",
-        };
-      }
-      const rawBuf = await fs.readFile(targetPath);
-      inMemoryChanges.set(relPath, {
-        targetPath,
-        relPath,
-        op: "delete",
-        oldContent: rawBuf.toString("utf8"),
-        newContent: "",
-        eol: "\n",
-        bom: false,
-        hunkCount: 1,
-      });
-    } else if (patch.op === "update" || patch.op === "move") {
-      const sourcePath = patch.movedFrom
-        ? resolveInJail(patch.movedFrom, { workspaceRoot }).resolvedPath
-        : targetPath;
-
-      if (!existsSync(sourcePath)) {
-        return {
-          ok: false,
-          error: `NOT_FOUND: File to patch '${patch.movedFrom ?? relPath}' does not exist`,
-          code: "NOT_FOUND",
-        };
-      }
-
-      // Read-before-write check
-      if (!options?.bypassReadCheck) {
-        const checkSource = patch.movedFrom ?? relPath;
-        const recorded = tracker.get(checkSource);
-        if (!recorded) {
-          return {
-            ok: false,
-            error: `NOT_READ: File '${checkSource}' has not been read in this session. Call read_file first.`,
-            code: "NOT_READ",
-          };
-        }
-        const sourceBuf = await fs.readFile(sourcePath);
-        const currentSha = createHash("sha256").update(sourceBuf).digest("hex");
-        if (currentSha !== recorded.sha256) {
-          return {
-            ok: false,
-            error: `STALE_READ: File '${checkSource}' has been modified externally since it was last read.`,
-            code: "STALE_READ",
-          };
-        }
-      }
-
-      const rawBuf = await fs.readFile(sourcePath);
-      const bom = hasUtf8Bom(rawBuf);
-      const oldText = rawBuf.toString("utf8");
-      const eol = detectEol(oldText);
-      const normText = oldText.replace(/\r\n/g, "\n");
-
-      const simResult = applyHunksToBuffer(normText, patch.hunks);
-      if (!simResult.ok) {
-        return {
-          ok: false,
-          error: `PATCH_CONFLICT: Failed to apply hunk ${(simResult.failedHunkIndex ?? 0) + 1} to '${relPath}'. Expected context not found.`,
-          code: "PATCH_CONFLICT",
-        };
-      }
-
-      inMemoryChanges.set(relPath, {
-        targetPath,
-        relPath,
-        op: patch.op,
-        movedFrom: patch.movedFrom,
-        oldContent: oldText,
-        newContent: simResult.newBuffer ?? "",
-        eol,
-        bom,
-        hunkCount: patch.hunks.length,
+    const stat = await fs.stat(check.resolvedPath).catch(() => undefined);
+    if (stat?.isDirectory()) {
+      return fail("IS_DIRECTORY", `IS_DIRECTORY: '${relPath}' is a directory`);
+    }
+    const vf: VirtualFile = {
+      targetPath: check.resolvedPath,
+      relPath,
+      origExists: false,
+      origContent: "",
+      sha256: "",
+      exists: false,
+      content: "",
+      eol: "\n",
+      bom: false,
+      verified: false,
+    };
+    if (stat) {
+      const buf = await fs.readFile(check.resolvedPath);
+      const { hasBom, content } = stripUtf8Bom(buf);
+      Object.assign(vf, {
+        origExists: true,
+        origContent: content,
+        sha256: createHash("sha256").update(buf).digest("hex"),
+        exists: true,
+        content: content.replace(/\r\n/g, "\n"),
+        eol: detectEol(content),
+        bom: hasBom,
       });
     }
-  }
+    files.set(keyOf(relPath), vf);
+    return vf;
+  };
 
-  // Generate aggregate unified diff
-  const diffs: string[] = [];
+  /** Read-before-write: an on-disk file must have been read, and not changed since. */
+  const verifyRead = (vf: VirtualFile, unreadCode: "NOT_READ" | "FILE_EXISTS"): Failure | null => {
+    if (vf.verified || options?.bypassReadCheck) return null;
+    const recorded = tracker.get(vf.relPath);
+    if (!recorded) {
+      return unreadCode === "FILE_EXISTS"
+        ? fail(
+            "FILE_EXISTS",
+            `FILE_EXISTS: '${vf.relPath}' already exists: use Update File or read it first`,
+          )
+        : fail(
+            "NOT_READ",
+            `NOT_READ: File '${vf.relPath}' has not been read in this session. Call read_file first.`,
+          );
+    }
+    if (recorded.sha256 !== vf.sha256) {
+      return fail(
+        "STALE_READ",
+        `STALE_READ: File '${vf.relPath}' has been modified externally since it was last read.`,
+      );
+    }
+    vf.verified = true;
+    return null;
+  };
+
+  const isFailure = (v: unknown): v is Failure =>
+    typeof v === "object" && v !== null && (v as Failure).ok === false;
+
   const results: PatchFileResult[] = [];
 
-  for (const item of inMemoryChanges.values()) {
-    results.push({
-      path: item.relPath,
-      op: item.op,
-      hunks: item.hunkCount,
-      movedFrom: item.movedFrom,
-    });
-    const d = generateUnifiedDiff(item.relPath, item.oldContent, item.newContent);
-    if (d) diffs.push(d);
-  }
+  // Simulation phase: every check runs before anything touches disk.
+  for (const patch of filePatches) {
+    const target = await load(patch.path);
+    if (isFailure(target)) return target;
 
-  // If dryRun, return simulation results without modifying filesystem
-  if (input.dryRun) {
-    return {
-      ok: true,
-      data: {
-        files: results,
-        diff: diffs.join("\n\n"),
-      },
-    };
-  }
-
-  // Apply phase: commit all changes atomically
-  for (const item of inMemoryChanges.values()) {
-    if (item.op === "delete") {
-      const trashDir = path.join(workspaceRoot, ".rylow", "trash");
-      await fs.mkdir(trashDir, { recursive: true });
-      const trashDest = path.join(trashDir, `${Date.now()}_${path.basename(item.targetPath)}`);
-      try {
-        await fs.rename(item.targetPath, trashDest);
-      } catch {
-        await fs.rm(item.targetPath, { force: true });
+    if (patch.op === "add") {
+      if (target.exists) {
+        const err = verifyRead(target, "FILE_EXISTS");
+        if (err) return err;
       }
-      tracker.remove(item.relPath);
-    } else {
-      if (item.op === "move" && item.movedFrom) {
-        const oldCheck = resolveInJail(item.movedFrom, { workspaceRoot });
-        try {
-          await fs.rm(oldCheck.resolvedPath, { force: true });
-        } catch {
-          // ignore
-        }
-        tracker.remove(item.movedFrom);
-      }
-
-      await atomicWriteFile(item.targetPath, item.newContent, {
-        eol: item.eol,
-        bom: item.bom,
-      });
-
-      const writtenBuf = await fs.readFile(item.targetPath);
-      const sha = createHash("sha256").update(writtenBuf).digest("hex");
-      const stat = await fs.stat(item.targetPath);
-      tracker.record(item.relPath, sha, stat.mtimeMs);
+      target.exists = true;
+      target.content = (patch.addContent ?? "").replace(/\r\n/g, "\n");
+      target.verified = true;
+      results.push({ path: target.relPath, op: "add", hunks: 1 });
+      continue;
     }
+
+    if (patch.op === "delete") {
+      if (!target.exists) {
+        return fail("NOT_FOUND", `NOT_FOUND: File to delete '${target.relPath}' does not exist`);
+      }
+      target.exists = false;
+      target.content = "";
+      results.push({ path: target.relPath, op: "delete", hunks: 1 });
+      continue;
+    }
+
+    const source = patch.movedFrom ? await load(patch.movedFrom) : target;
+    if (isFailure(source)) return source;
+    if (!source.exists) {
+      return fail("NOT_FOUND", `NOT_FOUND: File to patch '${source.relPath}' does not exist`);
+    }
+    const readErr = verifyRead(source, "NOT_READ");
+    if (readErr) return readErr;
+
+    const applied = applyHunks(source.content.split("\n"), patch.hunks, source.relPath);
+    if (!applied.ok) return applied;
+
+    if (source !== target) {
+      if (target.exists) {
+        const err = verifyRead(target, "FILE_EXISTS");
+        if (err) return err;
+      }
+      target.eol = source.eol;
+      target.bom = source.bom;
+      source.exists = false;
+      source.content = "";
+    }
+    target.exists = true;
+    target.content = applied.lines.join("\n");
+    target.verified = true;
+    results.push({
+      path: target.relPath,
+      op: patch.op,
+      hunks: patch.hunks.length,
+      movedFrom: source !== target ? source.relPath : undefined,
+      note: applied.fuzzy ? "applied with whitespace-insensitive match" : undefined,
+    });
   }
 
-  return {
-    ok: true,
-    data: {
-      files: results,
-      diff: diffs.join("\n\n"),
-    },
-  };
+  const changed = [...files.values()].filter(
+    (vf) =>
+      vf.exists !== vf.origExists ||
+      (vf.exists && vf.content !== vf.origContent.replace(/\r\n/g, "\n")),
+  );
+  const diffs = changed
+    .map((vf) => generateUnifiedDiff(vf.relPath, vf.origContent, vf.exists ? vf.content : ""))
+    .filter(Boolean);
+  const data = { files: results, diff: diffs.join("\n\n") };
+
+  if (input.dryRun) return { ok: true, data };
+
+  // Stage every write as an fsynced temp file first; if any fails, nothing changes.
+  const writes = changed.filter((vf) => vf.exists);
+  const removals = changed.filter((vf) => !vf.exists);
+  const prepared: PreparedWrite[] = [];
+  try {
+    for (const vf of writes) {
+      prepared.push(
+        await prepareAtomicWrite(vf.targetPath, vf.content, { eol: vf.eol, bom: vf.bom }),
+      );
+    }
+  } catch (err) {
+    await Promise.all(prepared.map((p) => p.discard().catch(() => undefined)));
+    return fail("WRITE_FAILED", `WRITE_FAILED: ${(err as Error).message}. No files were changed.`);
+  }
+
+  // Commit: rename all temp files into place, then move removed files to trash.
+  const done: string[] = [];
+  try {
+    for (const [i, p] of prepared.entries()) {
+      await p.commit();
+      done.push(writes[i]?.relPath ?? p.targetPath);
+    }
+    for (const vf of removals) {
+      await moveToTrash(workspaceRoot, vf.targetPath);
+      done.push(vf.relPath);
+    }
+  } catch (err) {
+    await Promise.all(prepared.map((p) => p.discard().catch(() => undefined)));
+    return fail(
+      "WRITE_FAILED",
+      `WRITE_FAILED: ${(err as Error).message}. Partially applied: ${done.join(", ") || "nothing"}.`,
+    );
+  }
+
+  for (const vf of writes) {
+    const buf = await fs.readFile(vf.targetPath);
+    const stat = await fs.stat(vf.targetPath);
+    tracker.record(vf.relPath, createHash("sha256").update(buf).digest("hex"), stat.mtimeMs);
+  }
+  for (const vf of removals) tracker.remove(vf.relPath);
+
+  return { ok: true, data };
 }

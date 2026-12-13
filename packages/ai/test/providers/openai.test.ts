@@ -57,7 +57,7 @@ describe("OpenAI Provider on Responses with Chat Fallback (M3-T02)", () => {
     expect(openaiProvider.baseUrl).toBe("https://api.openai.com/v1");
     expect(openaiProvider.authType).toBe("bearer");
     expect(openaiProvider.apiKeyEnv).toBe("OPENAI_API_KEY");
-    expect(openaiProvider.defaultModel).toBe("gpt-4o");
+    expect(openaiProvider.defaultModel).toBe("gpt-6.2-sol");
   });
 
   it("routes requests to /responses by default with Bearer auth and Rylow User-Agent", async () => {

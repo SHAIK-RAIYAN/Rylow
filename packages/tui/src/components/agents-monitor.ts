@@ -1,7 +1,7 @@
 import type { Line, StyledSpan } from "../renderer/interface.js";
 import type { TokenName } from "../theme/tokens.js";
 import type { Component, RenderCtx } from "./types.js";
-import { stringWidth, truncateMiddle } from "./utils.js";
+import { boxWidthFor, stringWidth, truncateMiddle } from "./utils.js";
 
 export type SubagentStatus =
   | "pending"
@@ -65,7 +65,7 @@ export const agentsMonitorComponent: Component<AgentsMonitorProps> = {
   render(props: AgentsMonitorProps, ctx: RenderCtx): Line[] {
     const isAscii = ctx.caps.unicode === "ascii";
     const width = Math.max(ctx.width, 40);
-    const boxWidth = Math.min(width, 100);
+    const boxWidth = boxWidthFor(width);
 
     const cornerTL = isAscii ? "+- " : "╭─ ";
     const cornerTR = isAscii ? " -+" : " ─╮";

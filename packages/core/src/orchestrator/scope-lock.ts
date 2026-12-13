@@ -3,102 +3,73 @@
  * Normative reference: CANONICAL_SPEC §8, MULTI_AGENT §8.2
  */
 
+import picomatch from "picomatch";
+
+/** Paths compare case-insensitively on Windows, where the file system does. */
+const NOCASE = process.platform === "win32";
+
+/** Forward slashes, no leading ./, and "dir/" meaning everything under dir. */
+function normalizePattern(p: string): string {
+  const n = p.replace(/\\/g, "/").replace(/^\.\//, "").trim();
+  return n.endsWith("/") ? `${n}**` : n;
+}
+
+function normalizePath(p: string): string {
+  return p.replace(/\\/g, "/").replace(/^\.\//, "").trim();
+}
+
+/** True when `a` equals `b` or is a parent directory of it. */
+function isDirPrefix(a: string, b: string): boolean {
+  const x = NOCASE ? a.toLowerCase() : a;
+  const y = NOCASE ? b.toLowerCase() : b;
+  return x === y || y.startsWith(`${x.replace(/\/+$/, "")}/`);
+}
+
+/**
+ * Whether a literal path is matched by a glob. A glob without a slash (*.ts) also counts
+ * anywhere in the tree here: for overlap detection, ambiguity must read as overlap.
+ */
+function globMatchesPath(glob: string, literal: string, anywhere: boolean): boolean {
+  return picomatch.isMatch(literal, glob, {
+    dot: true,
+    nocase: NOCASE,
+    matchBase: anywhere && !glob.includes("/"),
+  });
+}
+
 /**
  * Checks whether two glob or path patterns overlap.
  * Per MULTI_AGENT §8.2: Ambiguous overlap counts as overlap.
  */
 export function doPatternsOverlap(p1: string, p2: string): boolean {
-  // Normalize path separators and remove leading ./
-  const a = p1.replace(/\\/g, "/").replace(/^\.\//, "").trim();
-  const b = p2.replace(/\\/g, "/").replace(/^\.\//, "").trim();
+  const a = normalizePattern(p1);
+  const b = normalizePattern(p2);
+  if (a === "" || b === "" || a === b) return true;
 
-  // 1. Exact match
-  if (a === b) return true;
-
-  // 2. Global wildcard matches anything
-  if (
-    a === "**" ||
-    a === "*" ||
-    a === "**/*" ||
-    b === "**" ||
-    b === "*" ||
-    b === "**/*" ||
-    a === "" ||
-    b === ""
-  ) {
-    return true;
-  }
-
-  // 3. Extract directory roots before wildcards
-  const aBase = a.replace(/\/\*\*?.*$/, "");
-  const bBase = b.replace(/\/\*\*?.*$/, "");
-
-  // If one is a recursive wildcard on a directory:
-  if (a.includes("*") || b.includes("*")) {
-    // If the base directories match (e.g. "src/**" and "src/*.ts")
-    if (aBase === bBase) return true;
-
-    // If one base directory is a parent of the other (e.g. "src/**" and "src/auth/**" or "src/auth/token.ts")
-    if (a.includes("**") && (bBase === aBase || bBase.startsWith(`${aBase}/`))) {
-      return true;
-    }
-    if (b.includes("**") && (aBase === bBase || aBase.startsWith(`${bBase}/`))) {
-      return true;
-    }
-
-    // Extension wildcard overlaps (e.g. "*.ts" or "**/*.ts" and "src/auth.ts")
-    if (a.startsWith("*.") || a.startsWith("**/*.")) {
-      const ext = a.split(".").pop();
-      if (ext && b.endsWith(`.${ext}`)) return true;
-    }
-    if (b.startsWith("*.") || b.startsWith("**/*.")) {
-      const ext = b.split(".").pop();
-      if (ext && a.endsWith(`.${ext}`)) return true;
-    }
-
-    // Single folder wildcard (e.g. "src/*" and "src/index.ts")
-    if (a.endsWith("/*") && b.startsWith(`${aBase}/`)) {
-      const sub = b.slice(aBase.length + 1);
-      if (!sub.includes("/")) return true;
-    }
-    if (b.endsWith("/*") && a.startsWith(`${bBase}/`)) {
-      const sub = a.slice(bBase.length + 1);
-      if (!sub.includes("/")) return true;
-    }
-  }
-
-  // 4. Literal paths that don't match and have no wildcards do not overlap
-  return false;
+  const sa = picomatch.scan(a);
+  const sb = picomatch.scan(b);
+  if (!sa.isGlob && !sb.isGlob) return NOCASE ? a.toLowerCase() === b.toLowerCase() : false;
+  // A literal path against a glob: overlap exactly when the glob matches it.
+  if (!sa.isGlob) return globMatchesPath(b, a, true);
+  if (!sb.isGlob) return globMatchesPath(a, b, true);
+  // Two globs: they can match a common file when one's fixed directory contains the other's.
+  if (sa.base === "" || sb.base === "") return true;
+  return isDirPrefix(sa.base, sb.base) || isDirPrefix(sb.base, sa.base);
 }
 
 /**
  * Checks whether a concrete file path is covered by any of the declared scope patterns.
+ * Exact: "*.md" covers only top-level markdown files, "src/**" everything under src.
  */
 export function isFileInScope(patterns: string[], filePath: string): boolean {
   if (patterns.length === 0) return false;
-  const normFile = filePath.replace(/\\/g, "/").replace(/^\.\//, "").trim();
-
-  for (const pat of patterns) {
-    const normPat = pat.replace(/\\/g, "/").replace(/^\.\//, "").trim();
-
-    if (normPat === "**" || normPat === "*" || normPat === "**/*") return true;
-    if (normPat === normFile) return true;
-
-    if (normPat.endsWith("/**")) {
-      const prefix = normPat.slice(0, -3);
-      if (normFile === prefix || normFile.startsWith(`${prefix}/`)) return true;
-    } else if (normPat.endsWith("/*")) {
-      const prefix = normPat.slice(0, -2);
-      if (normFile.startsWith(`${prefix}/`) && !normFile.slice(prefix.length + 1).includes("/")) {
-        return true;
-      }
-    } else if (normPat.startsWith("*.") || normPat.startsWith("**/*.")) {
-      const ext = normPat.split(".").pop();
-      if (ext && normFile.endsWith(`.${ext}`)) return true;
-    }
-  }
-
-  return false;
+  const file = normalizePath(filePath);
+  if (file === "" || file.split("/").includes("..")) return false;
+  return patterns.some((pat) => {
+    const norm = normalizePattern(pat);
+    if (norm === "") return false;
+    return picomatch.isMatch(file, norm, { dot: true, nocase: NOCASE });
+  });
 }
 
 export interface ScopeConflict {

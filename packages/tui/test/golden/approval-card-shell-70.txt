@@ -1,0 +1,6 @@
+╭─ Approve shell command? ───────────────────────────────────── R2 ─╮
+│ npm install zod@4                                                 │
+│ Install zod dependency                                            │
+│                                                                   │
+│ [y] yes  [s] yes for session  [a] always  [n] no   esc=no         │
+╰───────────────────────────────────────────────────────────────────╯

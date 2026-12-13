@@ -14,12 +14,11 @@ metadata:
 - Adding or changing any tool, its schema, its risk level, or its output format.
 
 ## Read first
-1. `docs/blueprint/ARCHITECTURE.md` §4 (loop state machine, rules)
-2. `docs/blueprint/agent/AGENT_LOOP.md`
-3. `docs/blueprint/agent/TOOLS.md` (exact schemas, limits, risk levels)
-4. `docs/blueprint/agent/VERIFICATION_AND_RECOVERY.md`
-5. `docs/blueprint/CANONICAL_SPEC.md` §6–§8 (risk levels, modes, tool names, events)
-6. `docs/blueprint/security/PERMISSIONS_AND_APPROVALS.md`
+1. `packages/core/src/loop/` (`agent-runner.ts`, `guards.ts`: the loop state machine and doom-loop guard) and its tests in `packages/core/test/`
+2. `packages/tools/src/` and `packages/protocol/src/tools.ts` (tool contracts, risk levels, limits)
+3. `packages/core/src/policy/engine.ts` (the approval mode x risk table)
+4. `packages/protocol/src/events.ts` (event types)
+5. `DECISIONS.md` and `guide/SECURITY.md`
 
 ## Workflow
 1. A tool is a `ToolContract` with a zod input/output schema, `risk` (R0–R3, or a function of the arguments, for example `shell` asks the classifier), `concurrencySafe`, `timeoutMs`, and `maxOutputBytes`.

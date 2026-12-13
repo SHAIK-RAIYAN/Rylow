@@ -28,6 +28,21 @@ export function parseOsc11(response: string): BackgroundColor | undefined {
 }
 
 /**
+ * Terminal background from COLORFGBG ("fg;bg", set by rxvt, Konsole and some
+ * others): ANSI color 0-6 and 8 are dark, 7 and 9-15 are light.
+ */
+export function backgroundFromEnv(env: NodeJS.ProcessEnv): BackgroundColor | undefined {
+  const raw = env.COLORFGBG;
+  if (!raw) return undefined;
+  const idx = Number.parseInt(raw.split(";").pop() ?? "", 10);
+  if (!Number.isInteger(idx) || idx < 0 || idx > 15) return undefined;
+  const light = idx === 7 || idx >= 9;
+  return light
+    ? { r: 245, g: 245, b: 245, source: "COLORFGBG" }
+    : { r: 20, g: 20, b: 20, source: "COLORFGBG" };
+}
+
+/**
  * Actively probes terminal capabilities via ANSI queries on streams
  */
 export async function probeTerminal(

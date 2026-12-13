@@ -1,0 +1,42 @@
+Title with code and bold
+
+Second level
+
+Third level
+
+Fourth level emphasis
+
+A paragraph with bold, italic, strike, inline code, and a
+link (https://example.com/docs) that is long enough to wrap
+onto a second line at narrow widths.
+
+Plain link: https://example.com and same.
+
+1. First item
+2. Second item with a very long description that needs to
+   wrap around with a hanging indent under the number
+   • nested bullet one
+   • nested bullet two
+3. Tenth
+
+• [x] done task
+• [ ] open task
+
+│ A quoted line that is long enough to wrap and shows the
+│ bar on each row of the quote block.
+
+┌───────┬─────┬──────────────────────────────────────────┐
+│ Name  │ Qty │                  Notes                   │
+├───────┼─────┼──────────────────────────────────────────┤
+│ apple │   3 │ fresh and crunchy fruit from the orchard │
+│ fig   │  12 │                  dried                   │
+└───────┴─────┴──────────────────────────────────────────┘
+
+───────────────────────────────────────────────────────────
+
+│                                                        ts
+│ const total: number = items.reduce((a, b) => a + b.qty, …
+
+│ no language                                              
+
+Done.

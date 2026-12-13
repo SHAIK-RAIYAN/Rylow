@@ -7,12 +7,9 @@ import { z } from "zod";
 import { defaultReadTracker, type ReadTracker } from "./read-tracker.js";
 
 export const movePathInputSchema = z.object({
-  from: z.string().describe("Workspace-relative source file or directory path."),
-  to: z.string().describe("Workspace-relative destination file or directory path."),
-  overwrite: z
-    .boolean()
-    .default(false)
-    .describe("Overwrite destination if it already exists when true."),
+  from: z.string().describe("Workspace-relative path of the file or directory to move."),
+  to: z.string().describe("Workspace-relative destination path."),
+  overwrite: z.boolean().default(false).describe("Replace the destination if it already exists."),
 });
 export type MovePathInput = z.infer<typeof movePathInputSchema>;
 
@@ -96,9 +93,12 @@ export async function executeMovePath(
     await fs.rm(fromCheck.resolvedPath, { recursive: true, force: true });
   }
 
-  const canonicalRoot = canonicalWorkspaceRoot(workspaceRoot);
-  const fromRel = path.relative(canonicalRoot, fromCheck.resolvedPath).replace(/\\/g, "/");
-  const toRel = path.relative(canonicalRoot, toCheck.resolvedPath).replace(/\\/g, "/");
+  const fromRel = path
+    .relative(canonicalWorkspaceRoot(workspaceRoot), fromCheck.resolvedPath)
+    .replace(/\\/g, "/");
+  const toRel = path
+    .relative(canonicalWorkspaceRoot(workspaceRoot), toCheck.resolvedPath)
+    .replace(/\\/g, "/");
 
   const tracker = options?.readTracker ?? defaultReadTracker;
   tracker.remove(fromRel);

@@ -1,3 +1,5 @@
+import * as fs from "node:fs/promises";
+import * as path from "node:path";
 import type {
   AgentCancelInput,
   AgentWaitInput,
@@ -6,7 +8,7 @@ import type {
   SubagentResult,
   SubagentSpec,
 } from "@rylow/protocol";
-import { generateEventId, generateId } from "@rylow/protocol";
+import { createRylowError, ErrorCode, generateEventId, generateId } from "@rylow/protocol";
 import type { CheckpointManager } from "../session/checkpoints.js";
 import { isNodeReady, shouldSkipNode, validateSubagentDag } from "./dag.js";
 import { mergeSubagentWorktree, type SubagentMergeResult } from "./merge.js";
@@ -15,11 +17,37 @@ import type {
   OrchestratorOptions,
   OrchestratorSettings,
   SubagentExecutionContext,
+  SubagentMergeInfo,
   SubagentNode,
   SubagentRunnerFn,
   SubagentSummary,
 } from "./types.js";
 import { WorktreeManager } from "./worktree.js";
+
+/** Settles like `promise`, but rejects as soon as `signal` aborts. */
+function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    promise.catch(() => {});
+    return Promise.reject(new Error(String(signal.reason ?? "Aborted")));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new Error(String(signal.reason ?? "Aborted")));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (err: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
+/** Longest part of a merge or check message copied into a result. */
+const MERGE_NOTE_LIMIT = 1500;
 
 export const DEFAULT_ORCHESTRATOR_SETTINGS: OrchestratorSettings = {
   enabled: true,
@@ -31,6 +59,7 @@ export const DEFAULT_ORCHESTRATOR_SETTINGS: OrchestratorSettings = {
   defaultTimeoutSec: 900,
   defaultMaxTurns: 40,
   allowWritersWithoutWorktree: false,
+  autoMerge: true,
   keepWorktrees: false,
 };
 
@@ -56,16 +85,24 @@ export class Orchestrator {
   private readonly scopeLocks = new ScopeLockTable();
   private readonly worktreeManager: WorktreeManager;
   private readonly checkpointManager?: CheckpointManager | undefined;
-  private readonly onWarning?: ((message: string) => void) | undefined;
+  private readonly onWarning: (message: string) => void;
+  private readonly postMergeCheck?: OrchestratorOptions["postMergeCheck"];
+  /** Merges touch the one main tree, so they run one at a time. */
+  private mergeChain: Promise<unknown> = Promise.resolve();
 
   constructor(options: OrchestratorOptions = {}) {
     this.settings = { ...DEFAULT_ORCHESTRATOR_SETTINGS, ...(options.settings ?? {}) };
     this.currentDepth = options.currentDepth ?? 0;
-    this.sessionId = options.sessionId ?? "ses_main";
+    const store = options.sessionStore;
+    this.sessionId =
+      options.sessionId ??
+      (typeof store?.getState === "function" ? store.getState().meta.id : undefined) ??
+      "ses_main";
+    this.postMergeCheck = options.postMergeCheck;
     this.sessionStore = options.sessionStore;
     this.runnerFn = options.runnerFn;
     this.checkpointManager = options.checkpointManager;
-    this.onWarning = options.onWarning;
+    this.onWarning = options.onWarning ?? ((message) => process.emitWarning(message));
     this.remainingSessionTokens = options.remainingSessionTokens ?? 5_000_000;
     this.remainingSessionCostUsd = options.remainingSessionCostUsd ?? 50.0;
     this.workspaceRoot = options.workspaceRoot ?? process.cwd();
@@ -74,6 +111,10 @@ export class Orchestrator {
 
   getWorktreeManager(): WorktreeManager {
     return this.worktreeManager;
+  }
+
+  getWorkspaceRoot(): string {
+    return this.workspaceRoot;
   }
 
   getCheckpointManager(): CheckpointManager | undefined {
@@ -150,6 +191,19 @@ export class Orchestrator {
     return this.activeNodes.size;
   }
 
+  /** Subagents that are queued or running right now. */
+  getRunningCount(): number {
+    let count = 0;
+    const seen = new Set<string>();
+    for (const node of this.allNodes.values()) {
+      if (seen.has(node.id)) continue;
+      seen.add(node.id);
+      if (node.status === "pending" || node.status === "ready" || node.status === "running")
+        count++;
+    }
+    return count;
+  }
+
   getTotalSpawned(): number {
     return this.totalSessionSpawned;
   }
@@ -159,6 +213,7 @@ export class Orchestrator {
    */
   async delegate(
     input: DelegateInput,
+    options: { signal?: AbortSignal | undefined } = {},
   ): Promise<SubagentResult[] | Array<{ id: string; role: string; task: string; status: string }>> {
     // 1. Master switch check
     if (!this.settings.enabled) {
@@ -292,8 +347,13 @@ export class Orchestrator {
       });
     }
 
-    // 9. Process DAG execution
+    // 9. Process DAG execution. Cancelling the caller (Ctrl+C on the main run) cancels its subagents.
     const dagPromise = this.processDag(nodes);
+    const onCallerAbort = () => {
+      void this.agentCancel({ ids: nodes.map((n) => n.id), reason: "Cancelled by the lead agent" });
+    };
+    if (options.signal?.aborted) onCallerAbort();
+    else options.signal?.addEventListener("abort", onCallerAbort, { once: true });
 
     if (input.mode === "background") {
       // Don't wait for completion; return handles immediately
@@ -307,7 +367,11 @@ export class Orchestrator {
     }
 
     // In wait mode, wait for all nodes in the DAG to finish
-    await dagPromise;
+    try {
+      await dagPromise;
+    } finally {
+      options.signal?.removeEventListener("abort", onCallerAbort);
+    }
 
     return nodes.map((n) => {
       return (
@@ -340,33 +404,40 @@ export class Orchestrator {
 
   /**
    * Process DAG execution respecting dependency order and maxConcurrent limit.
+   * Resolves once every node is settled: finished, skipped, or cancelled before it started.
    */
   private async processDag(nodes: SubagentNode[]): Promise<void> {
     return new Promise<void>((resolve) => {
-      let settledCount = 0;
-      const totalCount = nodes.length;
+      const settled = new Set<string>();
+      const running = new Set<string>();
 
-      const checkTerminal = () => {
-        if (settledCount >= totalCount) {
-          resolve();
-        } else {
-          pump();
-        }
+      const settle = (node: SubagentNode) => {
+        settled.add(node.id);
+        this.activeNodes.delete(node.id);
+      };
+
+      const skip = (node: SubagentNode, reason: string) => {
+        node.status = "skipped";
+        node.error = reason;
+        settle(node);
+        this.emitEvent("agent.failed", { agentId: node.id, error: reason });
       };
 
       const pump = () => {
-        // First, check if any pending nodes should be skipped
+        // Cancelled before it started: nothing will run it, so it counts as settled.
         for (const node of nodes) {
-          if (shouldSkipNode(node, this.allNodes)) {
-            node.status = "skipped";
-            settledCount++;
-            this.activeNodes.delete(node.id);
-            this.emitEvent("agent.failed", {
-              agentId: node.id,
-              error: "Skipped because dependency failed or was cancelled",
-            });
-            checkTerminal();
-            return;
+          if (node.status === "cancelled" && !running.has(node.id)) settle(node);
+        }
+
+        // Skip nodes whose dependency failed (repeat: a skip can cascade).
+        let skipped = true;
+        while (skipped) {
+          skipped = false;
+          for (const node of nodes) {
+            if (shouldSkipNode(node, this.allNodes)) {
+              skip(node, "Skipped because dependency failed or was cancelled");
+              skipped = true;
+            }
           }
         }
 
@@ -383,6 +454,7 @@ export class Orchestrator {
           if (!readyNode) break;
 
           readyNode.status = "running";
+          running.add(readyNode.id);
           this.runningCount++;
 
           this.runNode(readyNode)
@@ -392,11 +464,23 @@ export class Orchestrator {
             })
             .finally(() => {
               this.runningCount--;
-              settledCount++;
-              this.activeNodes.delete(readyNode.id);
-              checkTerminal();
+              running.delete(readyNode.id);
+              settle(readyNode);
+              pump();
             });
         }
+
+        // Nothing can run any more (for example a dependency finished only partially):
+        // skip what is left instead of waiting forever.
+        if (running.size === 0 && !nodes.some((n) => n.status === "ready")) {
+          for (const node of nodes) {
+            if (!settled.has(node.id) && node.status === "pending") {
+              skip(node, "Skipped because a dependency did not complete");
+            }
+          }
+        }
+
+        if (nodes.every((n) => settled.has(n.id))) resolve();
       };
 
       pump();
@@ -479,8 +563,25 @@ export class Orchestrator {
 
     try {
       let result: SubagentResult;
-      if (this.runnerFn) {
-        result = await this.runnerFn(node, execContext);
+      if (node.tokensReserved > this.remainingSessionTokens) {
+        // Reserved more than the session has left: do not start the model.
+        result = {
+          id: node.id,
+          role: node.spec.role,
+          status: "budget_exceeded",
+          summary: "Token budget exceeded remaining session allocation",
+          findings: [],
+          artifacts: [],
+          filesChanged: [],
+          checks: [],
+          assumptions: [],
+          risks: [],
+          usage: { inputTokens: 0, outputTokens: 0, costUsd: 0, turns: 0 },
+          transcript: `sessions/${this.sessionId}/agents/${node.id}/events.jsonl`,
+        };
+      } else if (this.runnerFn) {
+        // A stuck runner must not hang the orchestrator: abort and timeout win the race.
+        result = await raceAbort(this.runnerFn(node, execContext), node.abortController.signal);
       } else {
         result = await this.defaultRunNode(node, execContext);
       }
@@ -502,6 +603,7 @@ export class Orchestrator {
         } else {
           result.filesChanged = changedFiles;
           if (diffRes.diff) {
+            await this.writePatchFile(node.id, diffRes.diff);
             result.artifacts.push({
               kind: "patch",
               ref: `patches/${node.id}.patch`,
@@ -509,6 +611,18 @@ export class Orchestrator {
             });
           }
         }
+      }
+
+      // A writer that finished cleanly has its changes merged into the workspace right away.
+      if (isWriter && node.worktreePath && result.status === "completed") {
+        if (this.settings.autoMerge) await this.autoMerge(node, result);
+      } else if (isWriter && node.worktreePath && (node.diff ?? "").length > 0) {
+        node.merge = {
+          status: "not_merged",
+          filesChanged: result.filesChanged,
+          detail: `Writer finished with status '${result.status}', so its changes were not merged into the workspace.`,
+        };
+        result.risks.push(node.merge.detail ?? "Writer changes were not merged.");
       }
 
       clearTimeout(timeoutTimer);
@@ -611,70 +725,142 @@ export class Orchestrator {
       this.emitEvent("agent.failed", { agentId: node.id, error: node.error });
     } finally {
       clearTimeout(timeoutTimer);
-      if (isWriter && node.status !== "completed") {
+      // Merging happens inside runNode, so the writer's file locks are done with either way,
+      // except when merging is left to mergeSubagent (autoMerge off): then the completed
+      // writer keeps its locks and worktree until it is merged.
+      const awaitingManualMerge = !this.settings.autoMerge && node.status === "completed";
+      if (isWriter && !awaitingManualMerge) {
         this.scopeLocks.release(node.id);
       }
-      if (node.worktreePath && !this.settings.keepWorktrees && node.status !== "completed") {
+      if (node.worktreePath && !this.settings.keepWorktrees && !awaitingManualMerge) {
         await this.worktreeManager.removeWorktree(node.worktreePath, node.id).catch(() => {});
       }
     }
   }
 
+  /** Saves a writer's patch under the session directory so the artifact reference is real. */
+  private async writePatchFile(agentId: string, diff: string): Promise<string | undefined> {
+    const dir = this.sessionStore?.sessionDir;
+    if (!dir) return undefined;
+    try {
+      await fs.mkdir(path.join(dir, "patches"), { recursive: true });
+      await fs.writeFile(path.join(dir, "patches", `${agentId}.patch`), diff, "utf8");
+      return `patches/${agentId}.patch`;
+    } catch (err) {
+      this.onWarning(
+        `Could not save the patch of ${agentId}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return undefined;
+    }
+  }
+
   /**
-   * Default in-process subagent runner when no custom runnerFn is supplied.
+   * Merges a finished writer's worktree diff into the workspace (checkpoint, dry run, 3-way
+   * apply, clean abort), then runs the post-merge checks. Records the outcome on the node and
+   * folds it into the result so the lead agent sees it.
+   */
+  private async autoMerge(node: SubagentNode, result: SubagentResult): Promise<void> {
+    const run = this.mergeChain.then(() => this.mergeOne(node, result));
+    this.mergeChain = run.catch(() => {});
+    await run;
+  }
+
+  private async mergeOne(node: SubagentNode, result: SubagentResult): Promise<void> {
+    const patchRef = node.diff ? await this.writePatchFile(node.id, node.diff) : undefined;
+    if (!node.diff || node.diff.trim().length === 0) {
+      node.merge = { status: "nothing_to_merge", filesChanged: [] };
+      return;
+    }
+    let merged: Awaited<ReturnType<Orchestrator["mergeSubagent"]>>;
+    try {
+      merged = await this.mergeSubagent({ subagentId: node.id, patch: node.diff });
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      node.merge = { status: "conflict", filesChanged: [], detail, patchRef };
+      result.status = "failed";
+      result.summary = `MERGE_FAILED: ${detail}. Original summary: ${result.summary}`.slice(
+        0,
+        6000,
+      );
+      return;
+    }
+
+    if (!merged.success && merged.conflict) {
+      const detail = merged.error ?? "Merge conflict";
+      node.merge = { status: "conflict", filesChanged: [], detail, patchRef };
+      result.status = "failed";
+      result.filesChanged = [];
+      result.summary =
+        `MERGE_CONFLICT: ${detail.slice(0, MERGE_NOTE_LIMIT)} Original summary: ${result.summary}`.slice(
+          0,
+          6000,
+        );
+      result.risks.push("The writer's changes were NOT applied to the workspace (merge conflict).");
+      return;
+    }
+
+    node.merge = { status: "merged", filesChanged: merged.filesChanged, patchRef };
+    result.filesChanged = merged.filesChanged;
+    if (merged.filesChanged.length === 0 || !this.postMergeCheck) {
+      if (merged.filesChanged.length > 0) {
+        node.merge.checks = {
+          ran: false,
+          ok: false,
+          summary: "No post-merge check is configured.",
+        };
+        result.risks.push(
+          "Post-merge checks were not run: none is configured. Run typecheck and tests yourself.",
+        );
+      }
+      return;
+    }
+    try {
+      const check = await this.postMergeCheck({
+        subagentId: node.id,
+        filesChanged: merged.filesChanged,
+        signal: node.abortController.signal,
+      });
+      node.merge.checks = check;
+      if (!check.ran) {
+        result.risks.push(`Post-merge checks were not run: ${check.summary}`);
+      } else {
+        result.checks.push({
+          command: "run_check typecheck+test (main tree, after merge)",
+          status: check.ok ? "pass" : "fail",
+          event: `merge:${node.id}`,
+        });
+        if (!check.ok) {
+          result.status = "partial";
+          result.risks.push(
+            `Post-merge checks FAILED in the workspace: ${check.summary.slice(0, MERGE_NOTE_LIMIT)}`,
+          );
+        }
+      }
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      node.merge.checks = { ran: false, ok: false, summary: detail };
+      result.risks.push(`Post-merge checks could not run: ${detail}`);
+    }
+  }
+
+  /** What happened to a writer's changes (undefined for readers and unknown ids). */
+  getMergeInfo(id: string): SubagentMergeInfo | undefined {
+    return this.allNodes.get(id)?.merge;
+  }
+
+  /**
+   * Without a configured runner there is nothing real to execute a subagent:
+   * fail loudly instead of returning invented results.
    */
   private async defaultRunNode(
-    node: SubagentNode,
+    _node: SubagentNode,
     _context: SubagentExecutionContext,
   ): Promise<SubagentResult> {
-    if (node.abortController.signal.aborted) {
-      throw new Error("Aborted");
-    }
-
-    // Check budget violation before execution
-    if (node.tokensReserved > this.remainingSessionTokens) {
-      return {
-        id: node.id,
-        role: node.spec.role,
-        status: "budget_exceeded",
-        summary: "Token budget exceeded remaining session allocation",
-        findings: [],
-        artifacts: [],
-        filesChanged: [],
-        checks: [],
-        assumptions: [],
-        risks: [],
-        usage: { inputTokens: 0, outputTokens: 0, costUsd: 0, turns: 0 },
-        transcript: `sessions/${this.sessionId}/agents/${node.id}/events.jsonl`,
-      };
-    }
-
-    // Default simulated execution
-    return {
-      id: node.id,
-      role: node.spec.role,
-      status: "completed",
-      summary: `Subagent '${node.spec.role}' successfully performed task: ${node.spec.task}`,
-      findings: [
-        {
-          claim: `Completed ${node.spec.role} analysis.`,
-          evidence: ["task_objective:1"],
-          confidence: "high",
-        },
-      ],
-      artifacts: [],
-      filesChanged: [],
-      checks: [],
-      assumptions: [],
-      risks: [],
-      usage: {
-        inputTokens: 150,
-        outputTokens: 75,
-        costUsd: 0.001,
-        turns: 1,
-      },
-      transcript: `sessions/${this.sessionId}/agents/${node.id}/events.jsonl`,
-    };
+    throw createRylowError({
+      code: ErrorCode.ORCHESTRATOR_NO_RUNNER,
+      class: "agent",
+      userMessage: "No subagent runner configured",
+    });
   }
 
   /**
@@ -825,19 +1011,19 @@ export class Orchestrator {
     if (!this.sessionStore) return;
 
     const event = {
+      v: 1,
       id: generateEventId(),
+      ts: new Date().toISOString(),
+      session: this.sessionId,
+      agent: "main",
       type,
-      timestamp: Date.now(),
       data,
     } as unknown as RylowEvent;
 
     this.sessionStore.append(event).catch((err: unknown) => {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (this.onWarning) {
-        this.onWarning(`Failed to persist orchestrator event "${type}": ${msg}`);
-      } else {
-        process.emitWarning(`Failed to persist orchestrator event "${type}": ${msg}`);
-      }
+      this.onWarning(
+        `Failed to record ${type} in the session: ${err instanceof Error ? err.message : String(err)}`,
+      );
     });
   }
 }

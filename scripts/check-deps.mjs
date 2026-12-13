@@ -54,34 +54,37 @@ export function checkPackageDependencies(packagesDir) {
     // 2. Scan source files in src/
     const srcDir = path.join(packagesDir, pkgName, "src");
     if (fs.existsSync(srcDir)) {
-      scanSourceDir(srcDir, pkgName, allowed, deps, errors);
+      scanSourceDir(srcDir, pkgName, allowed, errors, deps);
     }
   }
 
   return errors;
 }
 
-function scanSourceDir(dir, pkgName, allowed, declaredDeps, errors) {
+// Matches static imports/re-exports (`from "@rylow/x"`) and dynamic or
+// type-position imports (`import("@rylow/x")`), including subpaths
+// (`@rylow/x/sub`). Capture group 1 is the bare package name.
+export const RYLOW_IMPORT_RE = /(?:from\s+|import\s*\(\s*)["'](@rylow\/[a-z-]+)(?:\/[^"']*)?["']/g;
+
+function scanSourceDir(dir, pkgName, allowed, errors, declared) {
   const entries = fs.readdirSync(dir, { withFileTypes: true });
   for (const entry of entries) {
     const fullPath = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      scanSourceDir(fullPath, pkgName, allowed, declaredDeps, errors);
+      scanSourceDir(fullPath, pkgName, allowed, errors, declared);
     } else if (entry.isFile() && (entry.name.endsWith(".ts") || entry.name.endsWith(".js"))) {
       const content = fs.readFileSync(fullPath, "utf-8");
-      // Check for forbidden or undeclared @rylow/* static and dynamic imports (including subpaths)
-      const importMatches = content.matchAll(
-        /(?:from\s+|import\s*\(\s*)["'](@rylow\/[a-z-]+)(?:\/[^"']*)?["']/g,
-      );
+      // Check for forbidden @rylow/* imports
+      const importMatches = content.matchAll(RYLOW_IMPORT_RE);
       for (const match of importMatches) {
         const imported = match[1];
         if (!allowed.includes(imported)) {
           errors.push(
             `[Forbidden import] ${fullPath} imports '${imported}', which violates layer ordering.`,
           );
-        } else if (!Object.hasOwn(declaredDeps, imported)) {
+        } else if (!Object.hasOwn(declared, imported)) {
           errors.push(
-            `[Undeclared dependency] ${fullPath} imports '${imported}' without declaring it in ${pkgName}/package.json.`,
+            `[Undeclared dependency] ${fullPath} imports '${imported}', but packages/${pkgName}/package.json does not declare it.`,
           );
         }
       }
@@ -122,11 +125,13 @@ if (isDirectRun || process.argv.includes("--run")) {
     }
     process.exit(1);
   } else {
-    const pkgCount = fs
+    const count = fs
       .readdirSync(pkgsDir, { withFileTypes: true })
-      .filter((e) => e.isDirectory() && ALLOWED_DEPENDENCIES[e.name]).length;
+      .filter(
+        (e) => e.isDirectory() && fs.existsSync(path.join(pkgsDir, e.name, "package.json")),
+      ).length;
     console.log(
-      `✓ Dependency direction check passed: all ${pkgCount} packages conform to layer rules.`,
+      `✓ Dependency direction check passed: all ${count} packages conform to layer rules.`,
     );
     process.exit(0);
   }

@@ -1,619 +1,382 @@
+import { getGraphemes } from "../components/utils.js";
 import type { InputEvent, KeyName } from "./interface.js";
 
+const PASTE_START = "\x1b[200~";
+const PASTE_END = "\x1b[201~";
+
+/** How long an incomplete escape sequence may wait for the rest of its bytes. */
+export const ESCAPE_TIMEOUT_MS = 30;
+
+type KeyEvent = Extract<InputEvent, { type: "key" }>;
+
+function key(name: KeyName, mods: Partial<KeyEvent> = {}): KeyEvent {
+  return {
+    type: "key",
+    key: name,
+    ctrl: false,
+    alt: false,
+    shift: false,
+    meta: false,
+    kind: "press",
+    ...mods,
+  };
+}
+
+/** Modifier bits of an xterm/kitty modifier parameter (value = 1 + bits). */
+function modifiers(param: string | undefined): Pick<KeyEvent, "shift" | "alt" | "ctrl" | "meta"> {
+  const bits = Math.max(0, Number.parseInt(param ?? "1", 10) - 1) || 0;
+  return {
+    shift: (bits & 1) !== 0,
+    alt: (bits & 2) !== 0,
+    ctrl: (bits & 4) !== 0,
+    meta: (bits & 8) !== 0,
+  };
+}
+
+/** SS3 (ESC O x) keys: arrows, Home and End from application cursor mode. */
+const SS3_KEYS: Record<string, KeyName> = {
+  A: "up",
+  B: "down",
+  C: "right",
+  D: "left",
+  H: "home",
+  F: "end",
+};
+
+/** Parse result: an event (or null for a consumed sequence that means nothing), or "incomplete". */
+type Parsed = { event: InputEvent | null; length: number } | "incomplete";
+
 export interface InputDecoderOptions {
-  onEvents?: ((events: InputEvent[]) => void) | undefined;
+  /**
+   * Receives events released by the escape timeout (a lone Esc press, or an
+   * Alt+key that looked like the start of a sequence). Without it, pending
+   * bytes wait for the next feed() or flush().
+   */
+  onTimeout?: ((events: InputEvent[]) => void) | undefined;
+  escapeTimeoutMs?: number | undefined;
 }
 
 /**
- * Stateful terminal input decoder.
- * Buffers chunks across bracketed paste and partial escape sequences,
- * and iterates printable characters by Unicode code point / grapheme cluster.
+ * Stateful terminal input decoder. Bytes arrive in arbitrary chunks, so it
+ * keeps state between feed() calls:
+ * - a bracketed paste is buffered until its end marker and emitted as one
+ *   paste event, however many chunks it spans;
+ * - an escape sequence cut at a chunk boundary is held until the rest
+ *   arrives, or until a short timeout turns a lone ESC into the Esc key;
+ * - printable text is split by grapheme, never by UTF-16 unit.
  */
 export class InputDecoder {
-  private inPaste = false;
-  private pasteBuffer = "";
   private pending = "";
-  private pendingTimer: NodeJS.Timeout | null = null;
-  private lastCharWasCR = false;
-  private onEvents?: ((events: InputEvent[]) => void) | undefined;
-  private static segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  private paste: string | null = null;
+  private endedWithCR = false;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private readonly onTimeout: InputDecoderOptions["onTimeout"];
+  private readonly escapeTimeoutMs: number;
 
-  constructor(options?: InputDecoderOptions) {
-    this.onEvents = options?.onEvents;
+  constructor(options: InputDecoderOptions = {}) {
+    this.onTimeout = options.onTimeout;
+    this.escapeTimeoutMs = options.escapeTimeoutMs ?? ESCAPE_TIMEOUT_MS;
   }
 
-  public dispose(): void {
-    if (this.pendingTimer) {
-      clearTimeout(this.pendingTimer);
-      this.pendingTimer = null;
-    }
-    this.pending = "";
-    this.pasteBuffer = "";
-    this.inPaste = false;
-    this.lastCharWasCR = false;
-  }
+  feed(chunk: string | Buffer): InputEvent[] {
+    let data = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+    this.clearTimer();
+    // A CRLF split across chunks is still one Enter, not Enter + Ctrl+J.
+    if (this.endedWithCR && this.paste === null && data.startsWith("\n")) data = data.slice(1);
+    this.endedWithCR = data.endsWith("\r");
 
-  public flush(): InputEvent[] {
-    if (this.pendingTimer) {
-      clearTimeout(this.pendingTimer);
-      this.pendingTimer = null;
+    // Fallback paste detection when bracketed paste is unavailable: several
+    // printable characters plus an Enter that is not the last character can
+    // only come from a paste, and must not submit half of it.
+    if (this.paste === null && this.pending === "" && isUnbracketedPaste(data)) {
+      return [{ type: "paste", text: data }];
     }
-    const events: InputEvent[] = [];
-    if (this.pending) {
-      const p = this.pending;
-      this.pending = "";
-      if (p === "\x1b") {
-        events.push({
-          type: "key",
-          key: "escape",
-          ctrl: false,
-          alt: false,
-          shift: false,
-          meta: false,
-          kind: "press",
-        });
-      } else {
-        events.push(...this.decodeChunk(p, true));
-      }
+
+    const events = this.decode(this.pending + data, false);
+    if (this.pending !== "" && this.onTimeout) {
+      this.timer = setTimeout(() => {
+        this.timer = undefined;
+        const released = this.decode(this.takePending(), true);
+        if (released.length > 0) this.onTimeout?.(released);
+      }, this.escapeTimeoutMs);
+      this.timer.unref?.();
     }
     return events;
   }
 
-  public feed(chunk: string | Buffer): InputEvent[] {
-    const rawStr = typeof chunk === "string" ? chunk : chunk.toString("utf8");
-    if (!rawStr) return [];
-
-    if (this.pendingTimer) {
-      clearTimeout(this.pendingTimer);
-      this.pendingTimer = null;
+  /** Releases everything buffered: pending escapes as keys, an unfinished paste as a paste. */
+  flush(): InputEvent[] {
+    this.clearTimer();
+    const events = this.decode(this.takePending(), true);
+    if (this.paste !== null) {
+      events.push({ type: "paste", text: this.paste });
+      this.paste = null;
     }
+    return events;
+  }
 
-    const str = this.pending + rawStr;
+  /** Stops the escape timer; call when input is detached. */
+  dispose(): void {
+    this.clearTimer();
+  }
+
+  private takePending(): string {
+    const p = this.pending;
     this.pending = "";
-
-    return this.decodeChunk(str, false);
+    return p;
   }
 
-  private schedulePendingTimer(): void {
-    if (this.pendingTimer) {
-      clearTimeout(this.pendingTimer);
+  private clearTimer(): void {
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = undefined;
     }
-    this.pendingTimer = setTimeout(() => {
-      this.pendingTimer = null;
-      const events = this.flush();
-      if (events.length > 0 && this.onEvents) {
-        this.onEvents(events);
-      }
-    }, 30);
   }
 
-  private decodeChunk(str: string, isFlush: boolean): InputEvent[] {
+  private decode(str: string, final: boolean): InputEvent[] {
     const events: InputEvent[] = [];
-
-    // 1. If currently inside bracketed paste:
-    if (this.inPaste) {
-      this.pasteBuffer += str;
-      const endIdx = this.pasteBuffer.indexOf("\x1b[201~");
-      if (endIdx !== -1) {
-        const text = this.pasteBuffer.slice(0, endIdx);
-        const remainder = this.pasteBuffer.slice(endIdx + 6);
-        this.pasteBuffer = "";
-        this.inPaste = false;
-        events.push({ type: "paste", text });
-        if (remainder) {
-          events.push(...this.decodeChunk(remainder, isFlush));
-        }
-      }
-      return events;
-    }
-
-    // 2. Check for bracketed paste start
-    const pasteStartIdx = str.indexOf("\x1b[200~");
-    if (pasteStartIdx !== -1) {
-      if (pasteStartIdx > 0) {
-        events.push(...this.decodeChunk(str.slice(0, pasteStartIdx), isFlush));
-      }
-      this.inPaste = true;
-      this.pasteBuffer = "";
-      const remainder = str.slice(pasteStartIdx + 6);
-      events.push(...this.decodeChunk(remainder, isFlush));
-      return events;
-    }
-
-    // 3. Fallback paste detection (when not in bracketed paste)
-    if (!isFlush && !str.includes("\x1b")) {
-      let printableCount = 0;
-      for (const ch of str) {
-        const code = ch.codePointAt(0);
-        if (code !== undefined && code >= 32 && code !== 127) {
-          printableCount++;
-        }
-      }
-      const rIdx = str.indexOf("\r");
-      const nIdx = str.indexOf("\n");
-      const hasInteriorNewline =
-        (rIdx !== -1 && rIdx < str.length - 1) || (nIdx !== -1 && nIdx < str.length - 1);
-      if (printableCount > 1 && hasInteriorNewline) {
-        return [{ type: "paste", text: str }];
-      }
-    }
-
-    // 4. Token-by-token parsing
     let i = 0;
     while (i < str.length) {
-      // Escape sequence: starts with \x1b
-      if (str.charCodeAt(i) === 0x1b) {
-        // Incomplete sequence check (unless flushing)
-        if (!isFlush) {
-          // Lone \x1b at the very end
-          if (i === str.length - 1) {
-            this.pending = str.slice(i);
-            this.schedulePendingTimer();
-            break;
-          }
-          // \x1b[ at the end or incomplete CSI sequence (no byte in 0x40..0x7E)
-          if (str[i + 1] === "[") {
-            let hasFinalByte = false;
-            for (let j = i + 2; j < str.length; j++) {
-              const code = str.charCodeAt(j);
-              if (code >= 0x40 && code <= 0x7e) {
-                hasFinalByte = true;
-                break;
-              }
-            }
-            if (!hasFinalByte) {
-              this.pending = str.slice(i);
-              this.schedulePendingTimer();
-              break;
-            }
-          } else if (str[i + 1] === "O" && i + 2 >= str.length) {
-            // \x1bO waiting for final char
-            this.pending = str.slice(i);
-            this.schedulePendingTimer();
-            break;
-          } else if (str[i + 1] === "\x1b" && i + 2 >= str.length) {
-            // \x1b\x1b waiting
-            this.pending = str.slice(i);
-            this.schedulePendingTimer();
-            break;
-          }
+      // Inside a bracketed paste: buffer until the end marker.
+      if (this.paste !== null) {
+        const buffered = this.paste + str.slice(i);
+        const end = buffered.indexOf(PASTE_END);
+        if (end === -1) {
+          this.paste = buffered;
+          return events;
         }
+        events.push({ type: "paste", text: buffered.slice(0, end) });
+        this.paste = null;
+        // Continue with what followed the end marker.
+        str = buffered.slice(end + PASTE_END.length);
+        i = 0;
+        continue;
+      }
 
-        // Standalone escape at end of chunk (during flush or if not handled by pending)
-        if (i + 1 >= str.length) {
-          events.push({
-            type: "key",
-            key: "escape",
-            ctrl: false,
-            alt: false,
-            shift: false,
-            meta: false,
-            kind: "press",
-          });
-          i++;
-          continue;
-        }
-
-        const nextChar = str[i + 1];
-
-        // Alt + Enter: \x1b\r or \x1b\n
-        if (nextChar === "\r" || nextChar === "\n") {
-          let skip = 2;
-          if (nextChar === "\r" && str[i + 2] === "\n") {
-            skip = 3;
-          }
-          events.push({
-            type: "key",
-            key: "enter",
-            ctrl: false,
-            alt: true,
-            shift: false,
-            meta: false,
-            text: "\n",
-            kind: "press",
-          });
-          i += skip;
-          continue;
-        }
-
-        // Alt + Arrow: \x1b\x1b[A, \x1b\x1b[B, etc.
-        if (str.startsWith("\x1b\x1b[A", i)) {
-          events.push({
-            type: "key",
-            key: "up",
-            ctrl: false,
-            alt: true,
-            shift: false,
-            meta: false,
-            kind: "press",
-          });
-          i += 4;
-          continue;
-        }
-        if (str.startsWith("\x1b\x1b[B", i)) {
-          events.push({
-            type: "key",
-            key: "down",
-            ctrl: false,
-            alt: true,
-            shift: false,
-            meta: false,
-            kind: "press",
-          });
-          i += 4;
-          continue;
-        }
-        if (str.startsWith("\x1b\x1b[C", i)) {
-          events.push({
-            type: "key",
-            key: "right",
-            ctrl: false,
-            alt: true,
-            shift: false,
-            meta: false,
-            kind: "press",
-          });
-          i += 4;
-          continue;
-        }
-        if (str.startsWith("\x1b\x1b[D", i)) {
-          events.push({
-            type: "key",
-            key: "left",
-            ctrl: false,
-            alt: true,
-            shift: false,
-            meta: false,
-            kind: "press",
-          });
-          i += 4;
-          continue;
-        }
-
-        // CSI sequences: \x1b[
-        if (nextChar === "[") {
-          // Focus events: \x1b[I or \x1b[O
-          if (str.startsWith("\x1b[I", i) || str.startsWith("\x1b[O", i)) {
-            i += 3;
-            continue;
-          }
-
-          // Kitty keyboard protocol: \x1b[<codepoint>;<modifiers>u or \x1b[<codepoint>u
-          // biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI escape character in terminal parser
-          const kittyMatch = str.slice(i).match(/^\x1b\[(\d+)(?:;(\d+))?(?::(\d+))?u/);
-          if (kittyMatch) {
-            const codepoint = Number.parseInt(kittyMatch[1] ?? "0", 10);
-            const rawMod = Number.parseInt(kittyMatch[2] ?? "1", 10) - 1;
-            const shift = (rawMod & 1) !== 0;
-            const alt = (rawMod & 2) !== 0;
-            const ctrl = (rawMod & 4) !== 0;
-            const meta = (rawMod & 8) !== 0;
-
-            const key = kittyCodepointToKey(codepoint);
-            const text =
-              key === "char" ? String.fromCodePoint(codepoint) : key === "enter" ? "\n" : undefined;
-
-            events.push({
-              type: "key",
-              key,
-              ctrl,
-              alt,
-              shift,
-              meta,
-              text,
-              kind: "press",
-            });
-            i += kittyMatch[0].length;
-            continue;
-          }
-
-          // Standard ANSI cursor & navigation keys
-          // biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI escape character in terminal parser
-          const seqMatch = str.slice(i).match(/^\x1b\[([0-9;]*)([A-Za-z~])/);
-          if (seqMatch) {
-            const finalChar = seqMatch[2];
-            const code = seqMatch[1] ?? "";
-            let key: KeyName = "char";
-            let shift = finalChar === "Z";
-            let ctrl = false;
-            let alt = false;
-
-            // Parse modifiers
-            if (code.startsWith("27;")) {
-              const parts = code.split(";");
-              const mod = Number.parseInt(parts[1] ?? "1", 10) - 1;
-              const cp = Number.parseInt(parts[2] ?? "0", 10);
-              if (cp === 13) {
-                key = "enter";
-                shift = (mod & 1) !== 0;
-                alt = (mod & 2) !== 0;
-                ctrl = (mod & 4) !== 0;
-              }
-            } else if (code.startsWith("13;")) {
-              const parts = code.split(";");
-              const mod = Number.parseInt(parts[1] ?? "1", 10) - 1;
-              key = "enter";
-              shift = (mod & 1) !== 0;
-              alt = (mod & 2) !== 0;
-              ctrl = (mod & 4) !== 0;
-            } else if (code.includes(";")) {
-              const parts = code.split(";");
-              const mod = Number.parseInt(parts[parts.length - 1] ?? "1", 10) - 1;
-              shift = (mod & 1) !== 0 || shift;
-              alt = (mod & 2) !== 0;
-              ctrl = (mod & 4) !== 0;
-            }
-
-            if (key === "enter") {
-              // already determined above
-            } else if (code === "27;2;13" || code === "13;2") {
-              key = "enter";
-              shift = true;
-            } else {
-              switch (finalChar) {
-                case "A":
-                  key = "up";
-                  break;
-                case "B":
-                  key = "down";
-                  break;
-                case "C":
-                  key = "right";
-                  break;
-                case "D":
-                  key = "left";
-                  break;
-                case "H":
-                  key = "home";
-                  break;
-                case "F":
-                  key = "end";
-                  break;
-                case "Z":
-                  key = "tab";
-                  shift = true; // Shift-tab
-                  break;
-                case "~":
-                  if (code === "1" || code.startsWith("1;")) key = "home";
-                  else if (code === "4" || code.startsWith("4;")) key = "end";
-                  else if (code === "7" || code.startsWith("7;")) key = "home";
-                  else if (code === "8" || code.startsWith("8;")) key = "end";
-                  else if (code === "3" || code.startsWith("3;")) key = "delete";
-                  else if (code === "2" || code.startsWith("2;")) key = "insert";
-                  else if (code === "5" || code.startsWith("5;")) key = "pageup";
-                  else if (code === "6" || code.startsWith("6;")) key = "pagedown";
-                  break;
-              }
-            }
-
-            events.push({
-              type: "key",
-              key,
-              ctrl,
-              alt,
-              shift,
-              meta: false,
-              text: key === "enter" ? "\n" : undefined,
-              kind: "press",
-            });
-            i += seqMatch[0].length;
-            continue;
-          }
-
-          // Unrecognized CSI, consume \x1b[
-          i += 2;
-          continue;
-        }
-
-        // SS3 sequences: \x1bO[A-D,H,F]
-        if (nextChar === "O") {
-          const ss3Char = str[i + 2];
-          let key: KeyName | null = null;
-          if (ss3Char === "A") key = "up";
-          else if (ss3Char === "B") key = "down";
-          else if (ss3Char === "C") key = "right";
-          else if (ss3Char === "D") key = "left";
-          else if (ss3Char === "H") key = "home";
-          else if (ss3Char === "F") key = "end";
-
-          if (key) {
-            events.push({
-              type: "key",
-              key,
-              ctrl: false,
-              alt: false,
-              shift: false,
-              meta: false,
-              kind: "press",
-            });
-            i += 3;
-            continue;
-          }
-        }
-
-        // Alt + character: \x1b<char>
-        const nextCp = str.codePointAt(i + 1) ?? 0;
-        const nextGrapheme = String.fromCodePoint(nextCp);
-        events.push({
-          type: "key",
-          key: "char",
-          ctrl: false,
-          alt: true,
-          shift: false,
-          meta: false,
-          text: nextGrapheme,
-          kind: "press",
-        });
-        i += 1 + nextGrapheme.length;
+      if (str.startsWith(PASTE_START, i)) {
+        this.paste = "";
+        i += PASTE_START.length;
         continue;
       }
 
       const code = str.charCodeAt(i);
 
-      // 0x00 (Ctrl+Space) -> ignore
-      if (code === 0) {
-        i++;
+      if (code === 0x1b) {
+        const parsed = parseEscape(str, i, final);
+        if (parsed === "incomplete") {
+          this.pending = str.slice(i);
+          return events;
+        }
+        if (parsed.event) events.push(parsed.event);
+        i += parsed.length;
         continue;
       }
 
-      // Enter (CR or LF)
       if (code === 13) {
-        this.lastCharWasCR = true;
-        if (str.charCodeAt(i + 1) === 10) {
-          i++;
-        }
-        events.push({
-          type: "key",
-          key: "enter",
-          ctrl: false,
-          alt: false,
-          shift: false,
-          meta: false,
-          text: "\n",
-          kind: "press",
-        });
+        // CRLF counts as one Enter.
+        if (str.charCodeAt(i + 1) === 10) i++;
+        events.push(key("enter", { text: "\n" }));
         i++;
         continue;
       }
 
       if (code === 10) {
-        if (this.lastCharWasCR) {
-          this.lastCharWasCR = false;
-          i++;
-          continue;
-        }
-        this.lastCharWasCR = false;
-        // Lone \n: Ctrl+J / Shift+Enter
-        events.push({
-          type: "key",
-          key: "enter",
-          ctrl: false,
-          alt: false,
-          shift: true,
-          meta: false,
-          text: "\n",
-          kind: "press",
-        });
+        // A lone LF is Ctrl+J (and Ctrl+Enter in Windows Terminal): a newline
+        // key that works where Shift+Enter is indistinguishable from Enter.
+        events.push(key("enter", { shift: true, text: "\n" }));
         i++;
         continue;
       }
 
-      this.lastCharWasCR = false;
-
       if (code === 127 || code === 8) {
-        // Backspace
-        events.push({
-          type: "key",
-          key: "backspace",
-          ctrl: false,
-          alt: false,
-          shift: false,
-          meta: false,
-          kind: "press",
-        });
+        events.push(key("backspace"));
         i++;
         continue;
       }
 
       if (code === 9) {
-        // Tab
-        events.push({
-          type: "key",
-          key: "tab",
-          ctrl: false,
-          alt: false,
-          shift: false,
-          meta: false,
-          kind: "press",
-        });
-        i++;
-        continue;
-      }
-
-      if (code === 3) {
-        // Ctrl+C
-        events.push({
-          type: "key",
-          key: "char",
-          ctrl: true,
-          alt: false,
-          shift: false,
-          meta: false,
-          text: "c",
-          kind: "press",
-        });
-        i++;
-        continue;
-      }
-
-      if (code === 4) {
-        // Ctrl+D
-        events.push({
-          type: "key",
-          key: "char",
-          ctrl: true,
-          alt: false,
-          shift: false,
-          meta: false,
-          text: "d",
-          kind: "press",
-        });
+        events.push(key("tab"));
         i++;
         continue;
       }
 
       if (code >= 1 && code <= 26) {
-        const letter = String.fromCharCode(96 + code);
-        events.push({
-          type: "key",
-          key: "char",
-          ctrl: true,
-          alt: false,
-          shift: false,
-          meta: false,
-          text: letter,
-          kind: "press",
-        });
+        // Ctrl+A .. Ctrl+Z (Ctrl+C is 3, Ctrl+D is 4).
+        events.push(key("char", { ctrl: true, text: String.fromCharCode(96 + code) }));
         i++;
         continue;
       }
 
-      // Printable character by grapheme cluster / code point
-      const remainingStr = str.slice(i);
-      const [firstSegment] = InputDecoder.segmenter.segment(remainingStr);
-      const nextCp = str.codePointAt(i) ?? 0;
-      const ch = firstSegment ? firstSegment.segment : String.fromCodePoint(nextCp);
+      if (code < 32) {
+        // Remaining C0 controls (NUL, FS..US) carry no key meaning here.
+        i++;
+        continue;
+      }
 
-      events.push({
-        type: "key",
-        key: "char",
-        ctrl: false,
-        alt: false,
-        shift: false,
-        meta: false,
-        text: ch,
-        kind: "press",
-      });
-      i += ch.length;
+      // A run of printable text, emitted one grapheme at a time.
+      let end = i;
+      while (end < str.length) {
+        const c = str.charCodeAt(end);
+        if (c < 32 || c === 127) break;
+        end++;
+      }
+      for (const g of getGraphemes(str.slice(i, end))) {
+        events.push(key("char", { text: g }));
+      }
+      i = end;
     }
-
     return events;
   }
 }
 
+function isUnbracketedPaste(data: string): boolean {
+  if (data.includes("\x1b")) return false;
+  const cr = data.indexOf("\r");
+  if (cr === -1 || cr === data.length - 1) return false;
+  let printable = 0;
+  for (const ch of data) {
+    if ((ch.codePointAt(0) ?? 0) >= 32) printable++;
+    if (printable > 1) return true;
+  }
+  return false;
+}
+
 /**
- * Decodes raw terminal input bytes/strings into normalized InputEvents.
- * Handles Kitty keyboard protocol, bracketed paste, ANSI escape sequences,
- * control codes, and standard printable UTF-8 characters.
+ * Parses the escape sequence starting at str[i] (an ESC). Returns
+ * "incomplete" when the chunk ends mid-sequence, unless `final` is set, in
+ * which case a lone ESC is the Esc key and ESC + char is Alt+char.
  */
-export function decodeInput(data: string | Buffer): InputEvent[] {
-  const decoder = new InputDecoder();
-  return decoder.feed(data).concat(decoder.flush());
+function parseEscape(str: string, i: number, final: boolean): Parsed {
+  if (i + 1 >= str.length) {
+    return final ? { event: key("escape"), length: 1 } : "incomplete";
+  }
+  const next = str[i + 1] ?? "";
+
+  if (next === "[") {
+    // CSI: parameter bytes 0x30-0x3F, intermediate bytes 0x20-0x2F, final byte 0x40-0x7E.
+    let j = i + 2;
+    while (j < str.length && str.charCodeAt(j) >= 0x20 && str.charCodeAt(j) <= 0x3f) j++;
+    const finalCode = str.charCodeAt(j);
+    if (j >= str.length) {
+      return final ? altChar(next) : "incomplete";
+    }
+    if (finalCode < 0x40 || finalCode > 0x7e) {
+      // Malformed: drop the ESC [ prefix and carry on.
+      return { event: null, length: 2 };
+    }
+    const params = str.slice(i + 2, j);
+    return { event: csiEvent(params, str[j] ?? ""), length: j + 1 - i };
+  }
+
+  if (next === "O") {
+    // SS3: ESC O <char>
+    if (i + 2 >= str.length) return final ? altChar(next) : "incomplete";
+    const name = SS3_KEYS[str[i + 2] ?? ""] ?? null;
+    return { event: name ? key(name) : null, length: 3 };
+  }
+
+  // ESC followed by a whole escape sequence: Alt + that key (e.g. ESC ESC [ A
+  // is Alt+Up). A second ESC alone is Alt+Esc.
+  if (next === "\x1b") {
+    const inner = parseEscape(str, i + 1, final);
+    if (inner === "incomplete") return "incomplete";
+    const event = inner.event?.type === "key" ? { ...inner.event, alt: true } : inner.event;
+    return { event, length: inner.length + 1 };
+  }
+
+  // Alt+Enter: ESC CR or ESC LF.
+  if (next === "\r" || next === "\n") {
+    return { event: key("enter", { alt: true, text: "\n" }), length: 2 };
+  }
+
+  // Alt + character: ESC <char> (one code point).
+  const cp = str.codePointAt(i + 1) ?? 0;
+  const ch = String.fromCodePoint(cp);
+  return { event: key("char", { alt: true, text: ch }), length: 1 + ch.length };
+}
+
+function altChar(ch: string): { event: InputEvent; length: number } {
+  return { event: key("char", { alt: true, text: ch }), length: 2 };
+}
+
+/** Maps a complete CSI sequence (parameters + final byte) to a key event. */
+function csiEvent(params: string, finalByte: string): InputEvent | null {
+  const parts = params.split(";");
+
+  if (finalByte === "u") {
+    // Kitty keyboard protocol: CSI codepoint[:alternates] ; modifiers[:event] u
+    const cp = Number.parseInt((parts[0] ?? "").split(":")[0] ?? "", 10);
+    if (!Number.isFinite(cp)) return null;
+    return codepointEvent(cp, modifiers((parts[1] ?? "").split(":")[0] || "1"));
+  }
+
+  if (finalByte === "~") {
+    const first = parts[0] ?? "";
+    if (first === "27" && parts.length >= 3) {
+      // xterm modifyOtherKeys: CSI 27 ; modifiers ; codepoint ~
+      const cp = Number.parseInt(parts[2] ?? "", 10);
+      if (!Number.isFinite(cp)) return null;
+      return codepointEvent(cp, modifiers(parts[1]));
+    }
+    if (first === "13" && parts[1] === "2") return key("enter", { shift: true, text: "\n" });
+    const mods = modifiers(parts[1]);
+    const name: KeyName | null =
+      first === "1" || first === "7"
+        ? "home"
+        : first === "4" || first === "8"
+          ? "end"
+          : first === "3"
+            ? "delete"
+            : first === "2"
+              ? "insert"
+              : first === "5"
+                ? "pageup"
+                : first === "6"
+                  ? "pagedown"
+                  : null;
+    return name ? key(name, mods) : null;
+  }
+
+  const mods = modifiers(parts.length > 1 ? parts[parts.length - 1] : "1");
+  switch (finalByte) {
+    case "A":
+      return key("up", mods);
+    case "B":
+      return key("down", mods);
+    case "C":
+      return key("right", mods);
+    case "D":
+      return key("left", mods);
+    case "H":
+      return key("home", mods);
+    case "F":
+      return key("end", mods);
+    case "Z":
+      return key("tab", { ...mods, shift: true });
+    default:
+      return null;
+  }
+}
+
+/** Key event for a kitty / modifyOtherKeys codepoint with modifiers. */
+function codepointEvent(
+  cp: number,
+  mods: Pick<KeyEvent, "shift" | "alt" | "ctrl" | "meta">,
+): InputEvent | null {
+  const name = kittyCodepointToKey(cp);
+  if (name === "enter") return key("enter", { ...mods, text: "\n" });
+  if (name !== "char") return key(name, mods);
+  // Unmapped functional keys live in the Unicode private use area: never insert them.
+  if (cp >= 0xe000 && cp <= 0xf8ff) return null;
+  const text = String.fromCodePoint(cp);
+  // Ctrl+letter is reported lower-case, like the legacy control bytes.
+  return key("char", { ...mods, text: mods.ctrl ? text.toLowerCase() : text });
 }
 
 function kittyCodepointToKey(cp: number): KeyName {
   switch (cp) {
     case 13:
+    case 57414: // keypad Enter
       return "enter";
     case 27:
       return "escape";
@@ -645,4 +408,13 @@ function kittyCodepointToKey(cp: number): KeyName {
     default:
       return "char";
   }
+}
+
+/**
+ * Decodes one self-contained chunk of terminal input. Kept for callers and
+ * tests that have the whole input at once; live input uses InputDecoder.
+ */
+export function decodeInput(data: string | Buffer): InputEvent[] {
+  const decoder = new InputDecoder();
+  return decoder.feed(data).concat(decoder.flush());
 }

@@ -1,8 +1,20 @@
 import * as crypto from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { defineToolContract, type ToolContract, type ToolExecutionResult } from "@rylow/protocol";
 import { resolveInJail } from "@rylow/sandbox";
 import { z } from "zod";
+
+/**
+ * node:sqlite is loaded on first use, not at import: importing it prints an
+ * ExperimentalWarning, and most sessions never need it.
+ */
+function openDatabase(location: string): DatabaseSync {
+  const mod = process.getBuiltinModule?.("node:sqlite") as typeof import("node:sqlite") | undefined;
+  if (!mod) {
+    throw new Error("SQLITE_UNAVAILABLE: node:sqlite is not available on this Node version.");
+  }
+  return new mod.DatabaseSync(location);
+}
 
 /**
  * Computes cosine similarity between two float vectors.
@@ -105,7 +117,7 @@ export class SemanticVectorIndex {
   private readonly db: DatabaseSync;
 
   constructor(location: string = ":memory:") {
-    this.db = new DatabaseSync(location);
+    this.db = openDatabase(location);
     this.initSchema();
   }
 
@@ -381,22 +393,9 @@ export function getOrCreateSemanticIndex(workspaceRoot: string): SemanticVectorI
 }
 
 export const semanticSearchInputSchema = z.object({
-  query: z
-    .string()
-    .min(1)
-    .max(1000)
-    .describe("Natural-language query or symbol/concept terms to search the repository for."),
-  path: z
-    .string()
-    .optional()
-    .describe("Optional workspace-relative subdirectory to restrict search scope."),
-  k: z
-    .number()
-    .int()
-    .min(1)
-    .max(50)
-    .default(10)
-    .describe("Maximum number of ranked hits to return (default 10, max 50)."),
+  query: z.string().min(1).max(1000),
+  path: z.string().optional(),
+  k: z.number().int().min(1).max(50).default(10),
 });
 export type SemanticSearchInput = z.infer<typeof semanticSearchInputSchema>;
 

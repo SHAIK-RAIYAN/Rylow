@@ -35,7 +35,6 @@ export function classifyProviderError(
 
   // Extract HTTP status if present
   let status: number | undefined;
-  let retryAfter: number | undefined;
   if (err && typeof err === "object") {
     if ("status" in err && typeof (err as { status: unknown }).status === "number") {
       status = (err as { status: number }).status;
@@ -52,46 +51,6 @@ export function classifyProviderError(
     ) {
       status = (err as { cause: { status: number } }).cause.status;
     }
-
-    if ("retryAfter" in err) {
-      const val = (err as { retryAfter: unknown }).retryAfter;
-      if (typeof val === "number") {
-        retryAfter = val;
-      } else if (typeof val === "string") {
-        const parsed = parseFloat(val);
-        if (!Number.isNaN(parsed)) retryAfter = parsed;
-      }
-    }
-  }
-
-  // Extract code if present
-  const rawCode =
-    err && typeof err === "object" && "code" in err
-      ? String((err as { code: unknown }).code)
-      : undefined;
-
-  // 1a. Missing API credentials
-  if (
-    rawCode === ErrorCode.PROVIDER_AUTH_MISSING ||
-    lowerMsg.includes("provider_auth_missing") ||
-    lowerMsg.includes("no api key for")
-  ) {
-    return createRylowError({
-      code: ErrorCode.PROVIDER_AUTH_MISSING,
-      class: "auth",
-      retryable: false,
-      userMessage:
-        rawMessage ||
-        `No API key configured for provider '${context?.provider ?? "unknown"}'. Run /login to configure your API key.`,
-      detail: rawMessage,
-      hint: `Run /login${context?.provider ? ` ${context.provider}` : ""} or set your provider API key env var.`,
-      audience: "user",
-      cause: {
-        code: ErrorCode.PROVIDER_AUTH_MISSING,
-        message: rawMessage,
-        provider: context?.provider,
-      },
-    });
   }
 
   // 1. Authentication (401, 403)
@@ -104,7 +63,6 @@ export function classifyProviderError(
       detail: rawMessage,
       audience: "user",
       cause: { status, message: rawMessage, provider: context?.provider },
-      retryAfter,
     });
   }
 
@@ -125,7 +83,6 @@ export function classifyProviderError(
       detail: rawMessage,
       audience: "user",
       cause: { status, message: rawMessage, provider: context?.provider },
-      retryAfter,
     });
   }
 
@@ -139,7 +96,6 @@ export function classifyProviderError(
       detail: rawMessage,
       audience: "user",
       cause: { status, message: rawMessage, provider: context?.provider },
-      retryAfter,
     });
   }
 
@@ -154,7 +110,6 @@ export function classifyProviderError(
     status === 503 ||
     status === 504 ||
     status === 529 ||
-    lowerMsg.includes("overloaded") ||
     lowerMsg.includes("rate limit") ||
     lowerMsg.includes("too many requests") ||
     lowerMsg.includes("econnreset") ||
@@ -173,7 +128,6 @@ export function classifyProviderError(
       detail: rawMessage,
       audience: "user",
       cause: { status, message: rawMessage, provider: context?.provider },
-      retryAfter,
     });
   }
 
@@ -195,7 +149,6 @@ export function classifyProviderError(
       detail: rawMessage,
       audience: "user",
       cause: { status, message: rawMessage, provider: context?.provider },
-      retryAfter,
     });
   }
 
@@ -225,7 +178,6 @@ export function classifyProviderError(
       detail: rawMessage,
       audience: "user",
       cause: { status, message: rawMessage, provider: context?.provider },
-      retryAfter,
     });
   }
 
@@ -269,7 +221,6 @@ export function classifyProviderError(
       detail: rawMessage,
       audience: "user",
       cause: { status, message: rawMessage, provider: context?.provider },
-      retryAfter,
     });
   }
 
@@ -283,6 +234,50 @@ export function classifyProviderError(
     audience: "user",
     cause: { status, message: rawMessage, provider: context?.provider },
   });
+}
+
+/**
+ * Error for a provider stream whose body ended without the codec's terminal
+ * marker (dropped connection, proxy cut-off). Retryable: nothing was lost
+ * server-side, but the turn is incomplete and must not be treated as an answer.
+ */
+export function streamTruncatedError(provider: string): RylowError {
+  return createRylowError({
+    code: ErrorCode.PROVIDER_STREAM_TRUNCATED,
+    class: "provider",
+    retryable: true,
+    userMessage: `The response stream from ${provider} ended before it was complete. Try again.`,
+    audience: "user",
+    cause: { provider, message: "stream ended without a terminal event" },
+  });
+}
+
+/**
+ * HTTP status equivalent of an error `type` sent inside a provider stream
+ * (Anthropic `event: error`, OpenAI/OpenRouter `{"error":{...}}` chunks), so a
+ * mid-stream error is classified exactly like the same error before headers.
+ */
+export function streamErrorStatus(type: string | undefined): number {
+  switch (type) {
+    case "overloaded_error":
+      return 529;
+    case "rate_limit_error":
+    case "rate_limit_exceeded":
+      return 429;
+    case "invalid_request_error":
+    case "invalid_prompt":
+      return 400;
+    case "authentication_error":
+      return 401;
+    case "permission_error":
+      return 403;
+    case "not_found_error":
+      return 404;
+    case "request_too_large":
+      return 413;
+    default:
+      return 500;
+  }
 }
 
 export interface RequestRepairResult {
@@ -301,8 +296,25 @@ export function repairRequestOn400(req: NormalizedRequest, err: unknown): Reques
   const rawMessage = extractErrorMessage(err);
   const lowerMsg = rawMessage.toLowerCase();
 
-  // 1. Repair 'stop' parameter
-  if (lowerMsg.includes("stop")) {
+  // 0. Newer OpenAI models reject max_tokens in favor of max_completion_tokens.
+  if (
+    lowerMsg.includes("max_tokens") &&
+    (lowerMsg.includes("max_completion_tokens") || lowerMsg.includes("unsupported")) &&
+    req.providerOptions?.maxTokensField !== "max_completion_tokens"
+  ) {
+    return {
+      repaired: true,
+      request: {
+        ...req,
+        providerOptions: { ...req.providerOptions, maxTokensField: "max_completion_tokens" },
+      },
+      strippedParam: "max_tokens",
+      note: "Sent max_completion_tokens instead of unsupported 'max_tokens'",
+    };
+  }
+
+  // 1. Repair 'stop' parameter (only when the request actually sent one)
+  if (req.stop !== undefined && lowerMsg.includes("stop")) {
     const updated: NormalizedRequest = {
       ...req,
       stop: undefined,
@@ -545,12 +557,14 @@ export async function* streamWithRetryAndFallback(
         });
       }
 
+      // Set once output reached the caller. A bare `start` event carries no
+      // output, so a failure right after it can still be retried cleanly.
       let hasYielded = false;
       try {
         const stream = client.stream(activeReq, signal);
 
         for await (const evt of stream) {
-          hasYielded = true;
+          if (evt.type !== "start") hasYielded = true;
           yield evt;
         }
 
@@ -562,10 +576,10 @@ export async function* streamWithRetryAndFallback(
           model: currentModel,
         });
 
-        // Mid-stream retry duplicates output: once anything has been yielded, throw instead of retrying
-        if (hasYielded) {
-          throw classified;
-        }
+        // Mid-stream failure: retrying from scratch would duplicate the output
+        // already shown, so never retry or fall back. The loop surfaces the
+        // error and the user can re-ask.
+        if (hasYielded) throw classified;
 
         lastError = classified;
 
@@ -590,14 +604,14 @@ export async function* streamWithRetryAndFallback(
         // 2. Retryable error handling (429, 500, etc.)
         if (classified.retryable) {
           if (attempt < maxRetries) {
+            // Provider hint in seconds, attached by the HTTP client from
+            // retry-after-ms / Retry-After / Gemini RetryInfo.retryDelay.
             let retryAfterHeader: string | number | undefined;
-            if (typeof err === "object" && err !== null && "retryAfter" in err) {
-              const val = (err as { retryAfter: unknown }).retryAfter;
-              if (typeof val === "number" || typeof val === "string") {
-                retryAfterHeader = val;
-              }
-            } else if (classified.retryAfter !== undefined) {
-              retryAfterHeader = classified.retryAfter;
+            const hinted = (err as { retryAfter?: unknown } | null)?.retryAfter;
+            if (typeof hinted === "number" && Number.isFinite(hinted)) {
+              retryAfterHeader = hinted;
+            } else if (typeof hinted === "string") {
+              retryAfterHeader = hinted;
             } else if (classified.cause?.status === 429 && classified.cause.message) {
               const msMatch = classified.cause.message.match(/retryAfterMs:\s*(\d+)/i);
               if (msMatch?.[1]) {

@@ -26,6 +26,10 @@ export interface McpStdioConfig {
       }
     | undefined;
   exposure?: "eager" | "lazy" | undefined;
+  /** Per-tool risk override (tool name -> R0..R3). Project-scope servers can only raise risk. */
+  toolRisk?: Record<string, "R0" | "R1" | "R2" | "R3"> | undefined;
+  /** false skips the server entirely. */
+  enabled?: boolean | undefined;
 }
 
 export interface McpHttpConfig {
@@ -50,6 +54,10 @@ export interface McpHttpConfig {
       }
     | undefined;
   exposure?: "eager" | "lazy" | undefined;
+  /** Per-tool risk override (tool name -> R0..R3). Project-scope servers can only raise risk. */
+  toolRisk?: Record<string, "R0" | "R1" | "R2" | "R3"> | undefined;
+  /** false skips the server entirely. */
+  enabled?: boolean | undefined;
 }
 
 export type McpServerConfig = McpStdioConfig | McpHttpConfig;

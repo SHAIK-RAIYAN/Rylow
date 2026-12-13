@@ -18,7 +18,7 @@ export const xaiProvider: ProviderDef = {
   baseUrl: "https://api.x.ai/v1",
   authType: "bearer",
   apiKeyEnv: "XAI_API_KEY",
-  defaultModel: "grok-2-1212",
+  defaultModel: "grok-4.7",
   docUrl: "https://docs.x.ai/developers/model-capabilities/text/reasoning",
   quirks: {
     streamUsage: true,

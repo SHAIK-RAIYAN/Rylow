@@ -74,6 +74,27 @@ export const SYMBOL_KIND_NAMES: Record<number, string> = {
 
 // --- Model Tool Schemas ---
 
+export const lspDiagnosticsInputSchema = z.object({
+  path: z.string().describe("Relative or absolute file path to get diagnostics for"),
+});
+export type LspDiagnosticsInput = z.infer<typeof lspDiagnosticsInputSchema>;
+
+export const lspDiagnosticsOutputSchema = z.object({
+  path: z.string(),
+  diagnostics: z.array(
+    z.object({
+      line: z.number(),
+      column: z.number(),
+      severity: z.string(),
+      code: z.string().optional(),
+      message: z.string(),
+    }),
+  ),
+  total: z.number(),
+  content: z.string(),
+});
+export type LspDiagnosticsOutput = z.infer<typeof lspDiagnosticsOutputSchema>;
+
 export const lspSymbolsInputSchema = z.object({
   path: z.string().describe("Relative or absolute file path to inspect symbols for"),
 });

@@ -31,6 +31,10 @@ description: Useful testing playbook
         model: "openai/gpt-4o",
         status: { subagents: 0 },
         toolCallCounts: {},
+        session: { append: async () => undefined },
+        // An untrusted skill is only loaded after the person agrees.
+        openSelector: async (_t: string, items: { id: string }[]) =>
+          items.find((i) => i.id === "once") ?? null,
       } as unknown as InteractiveState;
 
       // 1. /skills list
@@ -43,7 +47,6 @@ description: Useful testing playbook
       const activateRes = await executeSlashCommand("/skills test-skill", state);
       expect(activateRes.handled).toBe(true);
       expect(activateRes.message).toContain("Skill 'test-skill' activated");
-      expect(activateRes.message).toContain('<skill name="test-skill"');
 
       // 3. /skills trust test-skill
       const trustRes = await executeSlashCommand("/skills trust test-skill", state);
@@ -53,7 +56,7 @@ description: Useful testing playbook
       // 4. /skills block test-skill
       const blockRes = await executeSlashCommand("/skills block test-skill", state);
       expect(blockRes.handled).toBe(true);
-      expect(blockRes.message).toContain("Skill 'test-skill' has been blocked");
+      expect(blockRes.message).toContain("Skill 'test-skill' is now blocked");
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
     }

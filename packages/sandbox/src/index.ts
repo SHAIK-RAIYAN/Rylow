@@ -7,13 +7,16 @@ import type { SandboxProvider } from "./types.js";
 export const SANDBOX_LAYER = "sandbox";
 
 export * from "./classifier/index.js";
+export * from "./ignore.js";
 export * from "./path-jail.js";
 export * from "./providers/bwrap-srt.js";
 export * from "./providers/none.js";
 export * from "./providers/seatbelt-srt.js";
 export * from "./redact.js";
+export * from "./resolve.js";
 export * from "./runner.js";
 export * from "./threat-matrix.js";
+export * from "./trash.js";
 export * from "./types.js";
 export * from "./windows-eval.js";
 

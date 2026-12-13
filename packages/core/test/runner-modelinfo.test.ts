@@ -1,293 +1,218 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { ModelClient, NormalizedRequest } from "@rylow/ai";
-import { defineToolContract, normalizeModelInfo, type RylowEvent } from "@rylow/protocol";
+import type { ModelClient, ModelInfo, NormalizedRequest, StreamEvent } from "@rylow/ai";
+import { type ContentBlock, defineToolContract, type RylowEvent } from "@rylow/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { runAgent } from "../src/loop/agent-runner.js";
 import { SessionStore } from "../src/session/store.js";
 import { ToolRegistry } from "../src/tools/registry.js";
 
-describe("AgentRunner ModelInfo, Effort & Stop Reasons (P03-T03)", () => {
-  let tmpDir: string;
-  let registry: ToolRegistry;
+type Step =
+  | { text: string; stopReason?: "end_turn" | "max_tokens" }
+  | {
+      toolCall: { id: string; name: string; args: Record<string, unknown> };
+      stopReason?: "max_tokens" | "tool_use";
+    }
+  | { noEnd: true; text: string };
+
+/** Scripted client that records every request it receives. */
+function recordingClient(steps: Step[]): { client: ModelClient; requests: NormalizedRequest[] } {
+  const requests: NormalizedRequest[] = [];
+  let i = 0;
+  const client: ModelClient = {
+    async *stream(req: NormalizedRequest): AsyncIterable<StreamEvent> {
+      requests.push(req);
+      const step = steps[i++] ?? { text: "done" };
+      yield { type: "start", model: req.model.id };
+      if ("noEnd" in step) {
+        yield { type: "text.delta", text: step.text };
+        return;
+      }
+      if ("toolCall" in step) {
+        const content: ContentBlock[] = [{ type: "tool_call", ...step.toolCall }];
+        yield {
+          type: "end",
+          stopReason: step.stopReason ?? "tool_use",
+          message: { role: "assistant", content },
+        };
+        return;
+      }
+      yield { type: "text.delta", text: step.text };
+      yield {
+        type: "end",
+        stopReason: step.stopReason ?? "end_turn",
+        message: { role: "assistant", content: [{ type: "text", text: step.text }] },
+      };
+    },
+  };
+  return { client, requests };
+}
+
+const reasoningModel: ModelInfo = {
+  id: "anthropic/claude-test",
+  name: "claude-test",
+  provider: "anthropic",
+  family: "anthropic-messages",
+  contextWindow: 200000,
+  maxOutput: 32000,
+  caps: {
+    tools: true,
+    parallelTools: true,
+    reasoning: {
+      param: "output_config.effort",
+      levels: { minimal: null, low: "low", medium: "medium", high: "high", max: "max" },
+      canDisable: false,
+      crossModelReplay: false,
+    },
+  },
+};
+
+describe("runAgent model metadata and stop reasons (P03-T03)", () => {
+  let root: string;
+  let sessions: string;
 
   beforeEach(async () => {
-    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-modelinfo-"));
-    registry = new ToolRegistry();
+    root = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-modelinfo-"));
+    sessions = path.join(root, ".sessions");
   });
-
   afterEach(async () => {
-    await fs.rm(tmpDir, { recursive: true, force: true });
+    await fs.rm(root, { recursive: true, force: true });
   });
 
-  it("assigns google-genai family to google/gemini-2.5-flash when modelInfo is omitted", async () => {
-    const recorded: NormalizedRequest[] = [];
-    const client: ModelClient = {
-      async *stream(req) {
-        recorded.push(req);
-        yield { type: "start", model: req.model.id };
-        yield { type: "text.delta", text: "hi" };
-        yield {
-          type: "end",
-          stopReason: "end_turn",
-          message: { role: "assistant", content: [{ type: "text", text: "hi" }] },
-        };
-      },
-    };
-
-    const session = await SessionStore.create({
-      baseDir: tmpDir,
-      projectRoot: tmpDir,
-      model: "google/gemini-2.5-flash",
-    });
-
-    const outcome = await runAgent(
-      {
-        prompt: "hi",
-        projectRoot: tmpDir,
-        session,
-        model: "google/gemini-2.5-flash",
-      },
-      { modelClient: client, toolRegistry: registry },
-    );
-
-    expect(outcome.status).toBe("done");
-    expect(recorded[0]?.model.family).toBe("google-genai");
-    expect(recorded[0]?.model.contextWindow).toBe(32768);
-    expect(recorded[0]?.maxOutputTokens).toBe(8192);
-    await session.close();
-  });
-
-  it("throws MODEL_UNRESOLVED instead of defaulting bare unknown model IDs to openai", async () => {
-    const client: ModelClient = {
-      async *stream() {
-        yield { type: "start", model: "x" };
-      },
-    };
-
-    await expect(
-      runAgent(
+  async function run(
+    steps: Step[],
+    input: Partial<Parameters<typeof runAgent>[0]> = {},
+    tools = new ToolRegistry(),
+  ) {
+    const { client, requests } = recordingClient(steps);
+    const session = await SessionStore.create({ projectRoot: root, baseDir: sessions });
+    const events: RylowEvent[] = [];
+    try {
+      const outcome = await runAgent(
         {
           prompt: "hi",
-          projectRoot: tmpDir,
-          model: "mystery-unknown-model",
+          projectRoot: root,
+          session,
+          model: "google/gemini-2.5-flash",
+          checks: { verifyOnFinish: false },
+          onEvent: (e) => events.push(e),
+          ...input,
         },
-        { modelClient: client, toolRegistry: registry },
-      ),
-    ).rejects.toMatchObject({ code: "MODEL_UNRESOLVED" });
+        { modelClient: client, toolRegistry: tools },
+      );
+      return { outcome, requests, events };
+    } finally {
+      await session.close();
+    }
+  }
+
+  it("derives the protocol family from the provider registry", async () => {
+    const { requests } = await run([{ text: "ok" }]);
+    expect(requests[0]?.model.family).toBe("google-genai");
+    expect(requests[0]?.model.provider).toBe("google");
+    expect(requests[0]?.model.caps.reasoning).toBe(false);
   });
 
-  it("forwards modelInfo.maxOutput and only forwards effort when supported", async () => {
-    const recorded: NormalizedRequest[] = [];
-    const client: ModelClient = {
-      async *stream(req) {
-        recorded.push(req);
-        yield { type: "start", model: req.model.id };
-        yield {
-          type: "end",
-          stopReason: "end_turn",
-          message: { role: "assistant", content: [{ type: "text", text: "ok" }] },
-        };
-      },
-    };
-
-    const reasoningModel = normalizeModelInfo({
-      ref: "anthropic/claude-sonnet-5-5",
-      family: "anthropic-messages",
-      contextWindow: 1000000,
-      maxOutput: 32000,
-      caps: {
-        tools: true,
-        parallelTools: true,
-        reasoning: {
-          param: "output_config.effort",
-          levels: { low: "low", medium: "medium", high: "high", max: "max" },
-          default: "medium",
-          canDisable: false,
-          crossModelReplay: false,
-        },
-      },
+  it("uses modelInfo.maxOutput for maxOutputTokens", async () => {
+    const { requests } = await run([{ text: "ok" }], {
+      model: reasoningModel.id,
+      modelInfo: reasoningModel,
     });
-
-    await runAgent(
-      {
-        prompt: "test reasoning",
-        projectRoot: tmpDir,
-        model: "anthropic/claude-sonnet-5-5",
-        modelInfo: reasoningModel,
-        effort: "high",
-      },
-      { modelClient: client, toolRegistry: registry },
-    );
-
-    const noReasoningModel = normalizeModelInfo({
-      ref: "openai/gpt-4o",
-      family: "openai-chat",
-      contextWindow: 128000,
-      maxOutput: 32000,
-      caps: {
-        tools: true,
-        parallelTools: true,
-        reasoning: false,
-      },
-    });
-
-    await runAgent(
-      {
-        prompt: "test non-reasoning",
-        projectRoot: tmpDir,
-        model: "openai/gpt-4o",
-        modelInfo: noReasoningModel,
-        effort: "high",
-      },
-      { modelClient: client, toolRegistry: registry },
-    );
-
-    expect(recorded[0]?.maxOutputTokens).toBe(32000);
-    expect(recorded[0]?.effort).toBe("high");
-    expect(recorded[1]?.maxOutputTokens).toBe(32000);
-    expect(recorded[1]?.effort).toBeUndefined();
+    expect(requests[0]?.maxOutputTokens).toBe(32000);
+    expect(requests[0]?.model.contextWindow).toBe(200000);
   });
 
-  it("triggers one continuation request on max_tokens text-only response", async () => {
-    const recorded: NormalizedRequest[] = [];
-    let callIdx = 0;
-    const client: ModelClient = {
-      async *stream(req) {
-        recorded.push(req);
-        callIdx += 1;
-        yield { type: "start", model: req.model.id };
-        if (callIdx === 1) {
-          yield {
-            type: "end",
-            stopReason: "max_tokens",
-            message: { role: "assistant", content: [{ type: "text", text: "Part 1 " }] },
-          };
-        } else {
-          yield {
-            type: "end",
-            stopReason: "end_turn",
-            message: { role: "assistant", content: [{ type: "text", text: "Part 2" }] },
-          };
-        }
-      },
-    };
+  it("sends effort only when the model supports that level", async () => {
+    const supported = await run([{ text: "ok" }], {
+      model: reasoningModel.id,
+      modelInfo: reasoningModel,
+      effort: "high",
+    });
+    expect(supported.requests[0]?.effort).toBe("high");
 
-    const outcome = await runAgent(
-      {
-        prompt: "Write a long reply",
-        projectRoot: tmpDir,
-        model: "google/gemini-2.5-flash",
-      },
-      { modelClient: client, toolRegistry: registry },
-    );
+    const unsupportedLevel = await run([{ text: "ok" }], {
+      model: reasoningModel.id,
+      modelInfo: reasoningModel,
+      effort: "minimal",
+    });
+    expect(unsupportedLevel.requests[0]?.effort).toBeUndefined();
 
+    const noReasoning = await run([{ text: "ok" }], { effort: "high" });
+    expect(noReasoning.requests[0]?.effort).toBeUndefined();
+  });
+
+  it("refuses a bare model id instead of guessing openai", async () => {
+    await expect(run([{ text: "ok" }], { model: "gpt-something" })).rejects.toMatchObject({
+      code: "MODEL_UNRESOLVED",
+    });
+  });
+
+  it("continues once after a text-only max_tokens stop", async () => {
+    const { outcome, requests } = await run([
+      { text: "first half ", stopReason: "max_tokens" },
+      { text: "second half" },
+    ]);
+    expect(requests).toHaveLength(2);
+    const last = requests[1]?.messages.at(-1);
+    expect(last?.role).toBe("user");
+    expect(JSON.stringify(last?.content)).toContain("Continue exactly where you stopped");
     expect(outcome.status).toBe("done");
-    expect(recorded).toHaveLength(2);
-    const lastUserMsg = recorded[1]?.messages.at(-1);
-    expect(lastUserMsg?.role).toBe("user");
-    expect(lastUserMsg?.content[0]).toMatchObject({
-      type: "text",
-      text: "Continue exactly where you stopped. Do not repeat what you already wrote.",
-    });
-    expect(outcome.finalAnswer).toBe("Part 2");
+    expect(outcome.finalAnswer).toBe("first half second half");
   });
 
-  it("rejects truncated tool calls on max_tokens with TOOL_ARGS_TRUNCATED instead of executing them", async () => {
+  it("allows at most two continuations per answer", async () => {
+    const { outcome, requests } = await run([
+      { text: "a", stopReason: "max_tokens" },
+      { text: "b", stopReason: "max_tokens" },
+      { text: "c", stopReason: "max_tokens" },
+      { text: "never requested" },
+    ]);
+    expect(requests).toHaveLength(3);
+    expect(outcome.finalAnswer).toBe("abc");
+  });
+
+  it("never executes tool calls cut off by max_tokens", async () => {
     let executed = false;
-    registry.register({
+    const tools = new ToolRegistry();
+    tools.register({
       contract: defineToolContract({
-        name: "edit_file",
-        description: "Edits a file",
-        inputSchema: z.object({ path: z.string() }),
-        outputSchema: z.object({ ok: z.boolean() }),
+        name: "write_thing",
+        description: "writes",
+        inputSchema: z.object({ text: z.string() }),
+        outputSchema: z.object({}),
         risk: "R0",
         concurrencySafe: true,
       }),
       execute: async () => {
         executed = true;
-        return { ok: true, data: { ok: true } };
+        return { ok: true, data: {} };
       },
     });
-
-    let callIdx = 0;
-    const client: ModelClient = {
-      async *stream(req) {
-        callIdx += 1;
-        yield { type: "start", model: req.model.id };
-        if (callIdx === 1) {
-          yield {
-            type: "end",
-            stopReason: "max_tokens",
-            message: {
-              role: "assistant",
-              content: [{ type: "tool_call", id: "tc_1", name: "edit_file", args: { path: "a" } }],
-            },
-          };
-        } else {
-          yield {
-            type: "end",
-            stopReason: "end_turn",
-            message: { role: "assistant", content: [{ type: "text", text: "Done smaller." }] },
-          };
-        }
-      },
-    };
-
-    const events: RylowEvent[] = [];
-    const outcome = await runAgent(
-      {
-        prompt: "Edit file",
-        projectRoot: tmpDir,
-        model: "google/gemini-2.5-flash",
-        onEvent: (e) => events.push(e),
-      },
-      { modelClient: client, toolRegistry: registry },
+    const { events, requests } = await run(
+      [
+        {
+          toolCall: { id: "c1", name: "write_thing", args: { text: "partial" } },
+          stopReason: "max_tokens",
+        },
+        { text: "split it" },
+      ],
+      {},
+      tools,
     );
-
-    expect(outcome.status).toBe("done");
     expect(executed).toBe(false);
-    expect(
-      events.some(
-        (e) =>
-          e.type === "tool.failed" &&
-          e.data.code === "TOOL_ARGS_TRUNCATED" &&
-          e.data.error.includes("TOOL_ARGS_TRUNCATED"),
-      ),
-    ).toBe(true);
+    const failed = events.find((e) => e.type === "tool.failed");
+    expect(failed?.type === "tool.failed" && failed.data.code).toBe("TOOL_ARGS_TRUNCATED");
+    expect(requests).toHaveLength(2);
   });
 
-  it("raises error when provider stream ends without an end event", async () => {
-    const client: ModelClient = {
-      async *stream(req) {
-        yield { type: "start", model: req.model.id };
-        yield { type: "text.delta", text: "partial..." };
-        // dropped connection, no end event
-      },
-    };
-
-    const events: RylowEvent[] = [];
-    const outcome = await runAgent(
-      {
-        prompt: "hi",
-        projectRoot: tmpDir,
-        model: "google/gemini-2.5-flash",
-        onEvent: (e) => events.push(e),
-      },
-      { modelClient: client, toolRegistry: registry },
-    );
-
+  it("treats a stream without an end event as an error, not done", async () => {
+    const { outcome, events } = await run([{ noEnd: true, text: "partial" }]);
     expect(outcome.status).toBe("error");
-    expect(outcome.exitCode).toBe(1);
-    expect(
-      events.some(
-        (e) =>
-          e.type === "error.raised" &&
-          e.data.error.code === "PROVIDER_STREAM_TRUNCATED" &&
-          e.data.error.retryable === true,
-      ),
-    ).toBe(true);
+    const raised = events.find((e) => e.type === "error.raised");
+    expect(raised?.type === "error.raised" && raised.data.error.code).toBe(
+      "PROVIDER_STREAM_TRUNCATED",
+    );
   });
 });

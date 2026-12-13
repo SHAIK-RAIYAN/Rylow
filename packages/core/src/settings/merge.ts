@@ -17,7 +17,18 @@ const APPEND_ARRAY_KEYS = new Set([
   "shell.dangerousCommands",
 ]);
 
-const USER_OR_MANAGED_ONLY_KEYS = new Set(["permissions.allowYolo", "shell.safeCommands"]);
+const USER_OR_MANAGED_ONLY_KEYS = new Set([
+  "permissions.allowYolo",
+  "permissions.allowSecretRead",
+  "shell.safeCommands",
+]);
+
+/** Maps a settings layer onto the PolicyRule scope vocabulary. */
+function ruleScopeOf(scope: SettingsScope): "user" | "project" | "local" | "session" | "managed" {
+  if (scope === "project" || scope === "local" || scope === "managed") return scope;
+  // defaults/user are the user's own; env vars and CLI flags are set by the person at launch.
+  return scope === "env" || scope === "flags" || scope === "session" ? "session" : "user";
+}
 
 /**
  * Checks if a setting key path is forbidden from being set in the specified scope.
@@ -30,6 +41,19 @@ export function isScopeForbidden(keyPath: string, scope: SettingsScope): boolean
   }
 
   if (USER_OR_MANAGED_ONLY_KEYS.has(keyPath)) {
+    return true;
+  }
+
+  // Language-server commands are executed; a repo must not choose them.
+  if (keyPath === "lsp.servers" || keyPath.startsWith("lsp.servers.")) {
+    return true;
+  }
+
+  // A repo must never approve its own MCP servers (SEC-MCP-002/003).
+  if (
+    keyPath === "mcp.approvedProjectServers" ||
+    keyPath.startsWith("mcp.approvedProjectServers.")
+  ) {
     return true;
   }
 
@@ -173,10 +197,20 @@ export function mergeLayer(
 
     // 6. Array handling: append vs replace
     if (Array.isArray(sourceVal)) {
+      let items: unknown[] = sourceVal as unknown[];
+      if (keyPath === "permissions.rules") {
+        // Record provenance: the engine caps project/local rules (no R3 auto-allow, ignored when
+        // untrusted). The layer decides the scope; a scope written inside the file is not trusted.
+        items = items.map((item) =>
+          item && typeof item === "object"
+            ? { ...(item as Record<string, unknown>), scope: ruleScopeOf(scope) }
+            : item,
+        );
+      }
       if (APPEND_ARRAY_KEYS.has(keyPath)) {
         const existing = Array.isArray(target[key]) ? (target[key] as unknown[]) : [];
         const merged = [...existing];
-        for (const item of sourceVal) {
+        for (const item of items) {
           const itemSerialized = JSON.stringify(item);
           const alreadyHas = merged.some((m) => JSON.stringify(m) === itemSerialized);
           if (!alreadyHas) {
@@ -185,7 +219,7 @@ export function mergeLayer(
         }
         target[key] = merged;
       } else {
-        target[key] = [...sourceVal];
+        target[key] = [...items];
       }
       origins.set(keyPath, { scope, file, keyPath });
       continue;

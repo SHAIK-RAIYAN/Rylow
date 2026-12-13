@@ -1,7 +1,5 @@
-import * as fs from "node:fs/promises";
-import * as path from "node:path";
 import { defineToolContract, type ToolContract, type ToolExecutionResult } from "@rylow/protocol";
-import { canonicalWorkspaceRoot, isSecretPath, resolveInJail } from "@rylow/sandbox";
+import { resolveInJail } from "@rylow/sandbox";
 import { z } from "zod";
 
 export const repoMapInputSchema = z.object({
@@ -23,7 +21,7 @@ export type RepoMapInput = z.infer<typeof repoMapInputSchema>;
 export const repoMapOutputSchema = z.object({
   map: z.string().describe("Formatted tree of ranked files and symbol signatures"),
   files: z.number().int().describe("Total number of files analyzed and indexed"),
-  engine: z.enum(["regex"]).describe("Parsing engine used (regex-based symbol extraction)"),
+  engine: z.enum(["regex"]).describe("Symbol extraction engine (regex-based)"),
   stale: z.boolean().describe("Whether the index was stale or freshly updated"),
 });
 export type RepoMapOutput = z.infer<typeof repoMapOutputSchema>;
@@ -31,7 +29,7 @@ export type RepoMapOutput = z.infer<typeof repoMapOutputSchema>;
 export const repoMapContract: ToolContract<RepoMapInput, RepoMapOutput> = defineToolContract({
   name: "repo_map",
   description:
-    "Returns a ranked repository symbol map using regex-based symbol extraction for a path and optional query, showing top files and their symbol signatures within token budget.",
+    "Returns a ranked repository symbol map for a path and optional query, showing top files and their symbol signatures within token budget. Symbols come from regex-based symbol extraction (not a full parser).",
   inputSchema: repoMapInputSchema,
   outputSchema: repoMapOutputSchema,
   risk: "R0",
@@ -82,64 +80,11 @@ export async function executeRepoMap(
     }
   }
 
-  // Fallback standalone implementation when no service is injected
-  try {
-    const lines: string[] = [];
-    let fileCount = 0;
-    const maxTokens = input.maxTokens ?? 2000;
-    let tokensEstimate = 0;
-
-    async function walk(dir: string): Promise<void> {
-      let entries: string[];
-      try {
-        entries = await fs.readdir(dir);
-      } catch {
-        return;
-      }
-
-      for (const entry of entries) {
-        if (entry === "node_modules" || entry === ".git" || entry === "dist") continue;
-        const full = path.join(dir, entry);
-        if (isSecretPath(full)) continue;
-
-        let stat: import("node:fs").Stats;
-        try {
-          stat = await fs.stat(full);
-        } catch {
-          continue;
-        }
-
-        if (stat.isDirectory()) {
-          await walk(full);
-        } else {
-          fileCount++;
-          const rel = path
-            .relative(canonicalWorkspaceRoot(workspaceRoot), full)
-            .replace(/\\/g, "/");
-          const cost = Math.ceil(rel.length / 4);
-          if (tokensEstimate + cost <= maxTokens) {
-            lines.push(rel);
-            tokensEstimate += cost;
-          }
-        }
-      }
-    }
-
-    await walk(check.resolvedPath);
-
-    return {
-      ok: true,
-      data: {
-        map: lines.join("\n"),
-        files: fileCount,
-        engine: "regex",
-        stale: false,
-      },
-    };
-  } catch (err: unknown) {
-    return {
-      ok: false,
-      error: `Failed to read path: ${err instanceof Error ? err.message : String(err)}`,
-    };
-  }
+  // The map is built by the core repo-map service (symbols, ranking, ignore rules,
+  // secret exclusion). There is deliberately no second implementation here.
+  return {
+    ok: false,
+    error: "REPO_MAP_UNAVAILABLE: no repo-map service is attached to this tool.",
+    code: "REPO_MAP_UNAVAILABLE",
+  };
 }

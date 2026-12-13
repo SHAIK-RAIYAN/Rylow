@@ -1,9 +1,12 @@
 import type { InputEvent, Line } from "../renderer/interface.js";
 import type { Component, RenderCtx } from "./types.js";
 import {
+  boxRow,
+  boxWidthFor,
   getGraphemes,
   getNextGraphemeOffset,
   getPreviousGraphemeOffset,
+  graphemeWidth,
   stringWidth,
   truncateLine,
 } from "./utils.js";
@@ -14,6 +17,7 @@ export interface InputModalState {
   cursor: number;
   placeholder?: string | undefined;
   masked?: boolean | undefined;
+  /** First visible grapheme of the input row (horizontal scroll). */
   viewStart?: number | undefined;
 }
 
@@ -31,201 +35,120 @@ export function createInputModalState(
   };
 }
 
-export interface InputModalView {
-  boxWidth: number;
+const PREFIX = "> ";
+
+interface InputRowLayout {
   innerWidth: number;
+  boxWidth: number;
+  /** Visible slice of the (masked) input. */
+  visible: string;
+  clippedLeft: boolean;
+  clippedRight: boolean;
   viewStart: number;
-  beforeText: string;
-  afterText: string;
-  hasLeftEllipsis: boolean;
-  hasRightEllipsis: boolean;
+  /** Column of the hardware cursor, counted from the box's left border. */
   cursorCol: number;
 }
 
-export function getInputModalView(state: InputModalState, ctx?: RenderCtx): InputModalView {
-  const width = ctx?.width || 80;
-  const boxWidth = Math.min(Math.max(10, width - 1), 100);
-  const innerWidth = Math.max(6, boxWidth - 4);
+/**
+ * Lays out the input row: "│ > " + left marker + window + right marker + " │".
+ * The window scrolls horizontally so it always contains the cursor; a
+ * marker is "…" when text is clipped on that side.
+ */
+function layoutInputRow(state: InputModalState, ctx?: RenderCtx): InputRowLayout {
+  const boxWidth = boxWidthFor(Math.max(ctx?.width || 80, 20));
+  const innerWidth = Math.max(10, boxWidth - 4);
+  const windowWidth = Math.max(1, innerWidth - stringWidth(PREFIX) - 2);
 
-  const graphemes = getGraphemes(state.buffer);
-  const graphemeCount = graphemes.length;
+  const graphemes = getGraphemes(state.buffer).map((g) => (state.masked ? "•" : g));
+  const cursorIndex = getGraphemes(state.buffer.slice(0, state.cursor)).length;
+  const widthOf = (from: number, to: number) =>
+    graphemes.slice(from, to).reduce((w, g) => w + graphemeWidth(g), 0);
 
-  let cursorGraphemeIdx = 0;
-  let charCount = 0;
-  for (let i = 0; i < graphemeCount; i++) {
-    if (charCount >= state.cursor) {
-      cursorGraphemeIdx = i;
-      break;
-    }
-    charCount += graphemes[i]?.length ?? 1;
-    if (charCount >= state.cursor) {
-      cursorGraphemeIdx = i + 1;
-      break;
-    }
+  let viewStart = Math.min(state.viewStart ?? 0, cursorIndex);
+  // Keep one cell after the cursor inside the window.
+  while (viewStart < cursorIndex && widthOf(viewStart, cursorIndex) > windowWidth - 1) viewStart++;
+
+  let end = viewStart;
+  let used = 0;
+  while (end < graphemes.length) {
+    const w = graphemeWidth(graphemes[end] ?? "");
+    if (used + w > windowWidth) break;
+    used += w;
+    end++;
   }
-  if (state.cursor >= state.buffer.length) {
-    cursorGraphemeIdx = graphemeCount;
-  }
-
-  const displayGraphemes = state.masked
-    ? Array.from({ length: graphemeCount }, () => "•")
-    : graphemes;
-
-  // Walk backwards from cursorGraphemeIdx to find how much beforeText fits
-  let viewStart = cursorGraphemeIdx;
-  let beforeCols = 0;
-  while (viewStart > 0) {
-    const prevG = displayGraphemes[viewStart - 1] ?? "";
-    const prevW = stringWidth(prevG);
-    const leftEllipsisW = viewStart - 1 > 0 ? 1 : 0;
-    const rightEllipsisW = cursorGraphemeIdx < displayGraphemes.length ? 1 : 0;
-    if (beforeCols + prevW + leftEllipsisW + rightEllipsisW + 2 + 1 > innerWidth) {
-      break;
-    }
-    beforeCols += prevW;
-    viewStart--;
-  }
-
-  const hasLeftEllipsis = viewStart > 0;
-
-  // Walk forward from cursorGraphemeIdx to find how much afterText fits
-  let viewEnd = cursorGraphemeIdx;
-  let afterCols = 0;
-  while (viewEnd < displayGraphemes.length) {
-    const nextG = displayGraphemes[viewEnd] ?? "";
-    const nextW = stringWidth(nextG);
-    const rightEllipsisW = viewEnd + 1 < displayGraphemes.length ? 1 : 0;
-    const total =
-      2 + (hasLeftEllipsis ? 1 : 0) + beforeCols + 1 + afterCols + nextW + rightEllipsisW;
-    if (total > innerWidth) {
-      break;
-    }
-    afterCols += nextW;
-    viewEnd++;
-  }
-
-  const hasRightEllipsis = viewEnd < displayGraphemes.length;
-  const beforeText = displayGraphemes.slice(viewStart, cursorGraphemeIdx).join("");
-  const afterText = displayGraphemes.slice(cursorGraphemeIdx, viewEnd).join("");
-
-  state.viewStart = viewStart;
-
-  // cursorCol: border "│ " (2) + prefix "> " (2) + left ellipsis (0 or 1) + beforeText
-  const cursorCol = 2 + 2 + (hasLeftEllipsis ? 1 : 0) + stringWidth(beforeText);
 
   return {
-    boxWidth,
     innerWidth,
+    boxWidth,
+    visible: graphemes.slice(viewStart, end).join(""),
+    clippedLeft: viewStart > 0,
+    clippedRight: end < graphemes.length,
     viewStart,
-    beforeText,
-    afterText,
-    hasLeftEllipsis,
-    hasRightEllipsis,
-    cursorCol,
+    cursorCol: 2 + stringWidth(PREFIX) + 1 + widthOf(viewStart, cursorIndex),
   };
 }
 
+/** Column of the hardware cursor inside the modal's input row (row 1 of the box). */
 export function getInputModalCursorCol(state: InputModalState, ctx?: RenderCtx): number {
-  return getInputModalView(state, ctx).cursorCol;
+  return layoutInputRow(state, ctx).cursorCol;
 }
 
 export const inputModalComponent: Component<InputModalState> = {
   id: "input-modal",
   render(state: InputModalState, ctx?: RenderCtx): Line[] {
-    const view = getInputModalView(state, ctx);
-    const { boxWidth, innerWidth, beforeText, afterText, hasLeftEllipsis, hasRightEllipsis } = view;
     const isAscii = ctx?.caps?.unicode === "ascii";
-
     const cornerTL = isAscii ? "+" : "╭";
     const cornerTR = isAscii ? "+" : "╮";
     const cornerBL = isAscii ? "+" : "╰";
     const cornerBR = isAscii ? "+" : "╯";
     const borderH = isAscii ? "-" : "─";
     const borderV = isAscii ? "|" : "│";
-    const cursorChar = isAscii ? "_" : "▏";
+    const ellipsis = isAscii ? "." : "…";
 
-    // Top border with title: ╭─ [Title] ────────╮
-    const maxTitleLen = Math.max(0, boxWidth - 8);
-    const safeTitle =
-      stringWidth(state.title) > maxTitleLen ? truncateLine(state.title, maxTitleLen) : state.title;
-    const titleTag = ` [${safeTitle}] `;
-    const leftDashes = borderH.repeat(2);
-    const rightDashes = borderH.repeat(
-      Math.max(0, boxWidth - 2 - stringWidth(leftDashes) - stringWidth(titleTag)),
-    );
-    const topBar = `${leftDashes}${titleTag}${rightDashes}`;
+    const layout = layoutInputRow(state, ctx);
+    const { boxWidth, innerWidth } = layout;
+    state.viewStart = layout.viewStart;
 
+    // Top border with title: ╭── [Title] ────────╮ (title clipped to fit)
+    const title = truncateLine([{ text: state.title }], Math.max(0, boxWidth - 8))[0]?.text ?? "";
+    const titleTag = ` [${title}] `;
+    const rightDashes = borderH.repeat(Math.max(0, boxWidth - 4 - stringWidth(titleTag)));
     const result: Line[] = [
       [
         { text: cornerTL, style: "border" },
-        { text: topBar, style: "prompt.symbol" },
+        { text: `${borderH.repeat(2)}${titleTag}${rightDashes}`, style: "prompt.symbol" },
         { text: cornerTR, style: "border" },
       ],
     ];
 
-    // Content row: │ > masked/text ▏ │
-    const prefix = "> ";
-    const prefixWidth = stringWidth(prefix);
-
+    // Input row. The hardware cursor marks the insertion point.
+    const content: Line = [{ text: PREFIX, style: "prompt.symbol" }];
     if (!state.buffer) {
-      const maxPlaceholderWidth = Math.max(0, innerWidth - prefixWidth - stringWidth(cursorChar));
-      const safePlaceholder =
-        stringWidth(state.placeholder || "") > maxPlaceholderWidth
-          ? truncateLine(state.placeholder || "", maxPlaceholderWidth)
-          : state.placeholder || "";
-      const promptContentWidth =
-        prefixWidth + stringWidth(cursorChar) + stringWidth(safePlaceholder);
-      const padding = " ".repeat(Math.max(0, innerWidth - promptContentWidth));
-      result.push([
-        { text: `${borderV} `, style: "border" },
-        { text: prefix, style: "prompt.symbol" },
-        { text: cursorChar, style: "prompt.cursor" },
-        { text: safePlaceholder, style: "prompt.placeholder" },
-        { text: padding },
-        { text: ` ${borderV}`, style: "border" },
-      ]);
+      content.push({ text: " " }, { text: state.placeholder || "", style: "prompt.placeholder" });
     } else {
-      const leftEllipsis = hasLeftEllipsis ? "…" : "";
-      const rightEllipsis = hasRightEllipsis ? "…" : "";
-      const usedWidth =
-        prefixWidth +
-        stringWidth(leftEllipsis) +
-        stringWidth(beforeText) +
-        stringWidth(cursorChar) +
-        stringWidth(afterText) +
-        stringWidth(rightEllipsis);
-      const padding = " ".repeat(Math.max(0, innerWidth - usedWidth));
-
-      result.push([
-        { text: `${borderV} `, style: "border" },
-        { text: prefix, style: "prompt.symbol" },
-        hasLeftEllipsis ? { text: leftEllipsis, style: "text.subtle" } : { text: "" },
-        { text: beforeText, style: "prompt.text" },
-        { text: cursorChar, style: "prompt.cursor" },
-        { text: afterText, style: "prompt.text" },
-        hasRightEllipsis ? { text: rightEllipsis, style: "text.subtle" } : { text: "" },
-        { text: padding },
-        { text: ` ${borderV}`, style: "border" },
-      ]);
+      content.push(
+        { text: layout.clippedLeft ? ellipsis : " ", style: "text.subtle" },
+        { text: layout.visible, style: "prompt.text" },
+      );
+      const pad = innerWidth - stringWidth(PREFIX) - 2 - stringWidth(layout.visible);
+      if (pad > 0) content.push({ text: " ".repeat(pad) });
+      content.push({ text: layout.clippedRight ? ellipsis : " ", style: "text.subtle" });
     }
+    result.push(boxRow(content, innerWidth, borderV));
 
-    // Hint row: │ Press Enter to confirm · Esc to cancel │
-    const rawHint = "Press Enter to confirm · Esc to cancel";
-    const safeHint =
-      stringWidth(rawHint) > innerWidth ? truncateLine(rawHint, innerWidth) : rawHint;
-    const hintPadding = " ".repeat(Math.max(0, innerWidth - stringWidth(safeHint)));
-    result.push([
-      { text: `${borderV} `, style: "border" },
-      { text: safeHint, style: "text.subtle" },
-      { text: hintPadding },
-      { text: ` ${borderV}`, style: "border" },
-    ]);
+    // Hint row
+    result.push(
+      boxRow(
+        [{ text: "Press Enter to confirm · Esc to cancel", style: "text.subtle" }],
+        innerWidth,
+        borderV,
+      ),
+    );
 
-    // Bottom border: ╰────────────╯
-    const bottomBar = borderH.repeat(Math.max(0, boxWidth - 2));
+    // Bottom border
     result.push([
       { text: cornerBL, style: "border" },
-      { text: bottomBar, style: "border" },
+      { text: borderH.repeat(boxWidth - 2), style: "border" },
       { text: cornerBR, style: "border" },
     ]);
 

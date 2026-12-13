@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -61,29 +62,17 @@ describe("repo_map Tool Contract and Execution", () => {
     expect(res.data.map).toContain("src/auth.ts");
     expect(res.data.map).toContain("AuthService");
     expect(capturedOptions).toEqual({
-      targetPath: path.resolve(tmpDir, "."),
+      // resolveInJail returns realpath'd targets (tmpdir may be an 8.3 or symlinked path).
+      targetPath: realpathSync.native(path.resolve(tmpDir, ".")),
       query: "auth service",
       maxTokens: 1500,
     });
   });
 
-  it("runs standalone fallback mode when no build service is injected", async () => {
-    const srcDir = path.join(tmpDir, "src");
-    await fs.mkdir(srcDir, { recursive: true });
-    await fs.writeFile(path.join(srcDir, "index.ts"), "export const ok = true;");
-    await fs.writeFile(path.join(srcDir, "util.ts"), "export function util() {}");
-
-    // Hidden or secret file should be ignored
-    await fs.writeFile(path.join(tmpDir, ".env"), "SECRET=true");
-
+  it("fails with a clear error when no repo-map service is attached (no duplicate implementation)", async () => {
+    await fs.writeFile(path.join(tmpDir, "index.ts"), "export const ok = true;");
     const res = await executeRepoMap({ path: ".", maxTokens: 2000 }, tmpDir);
-
-    expect(res.ok).toBe(true);
-    if (!res.ok) return;
-
-    expect(res.data.files).toBe(2);
-    expect(res.data.map).toContain("src/index.ts");
-    expect(res.data.map).toContain("src/util.ts");
-    expect(res.data.map).not.toContain(".env");
+    expect(res.ok).toBe(false);
+    expect(res.code).toBe("REPO_MAP_UNAVAILABLE");
   });
 });

@@ -31,6 +31,8 @@ export interface LspClientOptions {
   workspaceRoot: string;
   name?: string | undefined;
   requestTimeoutMs?: number | undefined;
+  /** Called once when the client shuts down (kills the server process). */
+  onShutdown?: (() => void) | undefined;
 }
 
 export class LspClient {
@@ -38,6 +40,7 @@ export class LspClient {
   private readonly workspaceRoot: string;
   private readonly name: string;
   private readonly requestTimeoutMs: number;
+  private readonly onShutdown: (() => void) | undefined;
   private readonly pendingRequests = new Map<
     string | number,
     {
@@ -49,6 +52,7 @@ export class LspClient {
   private readonly diagnostics = new Map<string, LspDiagnostic[]>();
   private readonly diagnosticListeners = new Map<string, Array<(diags: LspDiagnostic[]) => void>>();
   private readonly documentVersions = new Map<string, number>();
+  private readonly documentText = new Map<string, string>();
   private nextId = 1;
   private isInitialized = false;
   private isShuttingDown = false;
@@ -57,6 +61,7 @@ export class LspClient {
     this.workspaceRoot = options.workspaceRoot;
     this.name = options.name ?? "lsp";
     this.requestTimeoutMs = options.requestTimeoutMs ?? 10000;
+    this.onShutdown = options.onShutdown;
 
     this.framer = new LspFramer(input, output, (msg) => {
       this.handleMessage(msg);
@@ -173,6 +178,22 @@ export class LspClient {
     });
   }
 
+  /**
+   * Makes the language server's view of a file match the given text: didOpen the
+   * first time, didChange afterwards (skipped when the text is unchanged).
+   */
+  syncDocument(filePath: string, text: string, languageId = "plaintext"): void {
+    const key = path.resolve(filePath);
+    const last = this.documentText.get(key);
+    if (last === undefined) {
+      this.documentText.set(key, text);
+      this.didOpen(key, text, languageId);
+    } else if (last !== text) {
+      this.documentText.set(key, text);
+      this.didChange(key, text);
+    }
+  }
+
   didChange(filePath: string, text: string): void {
     const uri = pathToFileUri(filePath);
     const version = (this.documentVersions.get(filePath) ?? 1) + 1;
@@ -196,6 +217,11 @@ export class LspClient {
     this.sendNotification("textDocument/didClose", {
       textDocument: { uri },
     });
+  }
+
+  /** Forgets stored diagnostics for a file (they are stale after an edit). */
+  clearDiagnostics(filePath: string): void {
+    this.diagnostics.delete(path.resolve(filePath));
   }
 
   getDiagnostics(filePath: string): LspDiagnostic[] {
@@ -290,6 +316,7 @@ export class LspClient {
       // Ignore shutdown errors
     } finally {
       this.framer.close();
+      this.onShutdown?.();
       for (const [, req] of this.pendingRequests) {
         clearTimeout(req.timer);
         req.reject(new Error("LSP client was shutdown"));

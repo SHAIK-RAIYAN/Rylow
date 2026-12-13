@@ -105,7 +105,7 @@ describe("/effort slash command (M3-T13)", () => {
       workspaceRoot: "/test",
       sessionId: "sess_123",
       session: null as unknown as InteractiveState["session"],
-      model: "google/gemini-3.8-flash",
+      model: "openai/gpt-6.2-sol",
       mode: "ask",
       isRunning: false,
       shouldQuit: false,
@@ -115,7 +115,7 @@ describe("/effort slash command (M3-T13)", () => {
       composer: { text: "", cursor: 0 },
       approvalPrompt: null,
       status: {
-        model: "google/gemini-3.8-flash",
+        model: "openai/gpt-6.2-sol",
         mode: "ask",
         contextPercent: 0,
         contextTokens: "0",
@@ -129,7 +129,7 @@ describe("/effort slash command (M3-T13)", () => {
     const res = await executeSlashCommand("/effort", state);
     expect(res.handled).toBe(true);
     expect(res.message).toContain(
-      "Reasoning effort is not supported by model 'google/gemini-3.8-flash'",
+      "Reasoning effort is not supported by model 'openai/gpt-6.2-sol'",
     );
   });
 });

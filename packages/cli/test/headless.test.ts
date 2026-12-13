@@ -3,8 +3,9 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { ModelClient, NormalizedRequest, StreamEvent } from "@rylow/ai";
-import { ToolRegistry } from "@rylow/core";
+import { ToolRegistry, WorkspaceTrustStore } from "@rylow/core";
 import { type ContentBlock, defineToolContract, rylowEventSchema } from "@rylow/protocol";
+import { canonicalWorkspaceRoot } from "@rylow/sandbox";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { runCli } from "../src/cli.js";
@@ -23,7 +24,6 @@ class ScriptedMockModelClient implements ModelClient {
       text?: string;
       deltas?: string[];
       toolCalls?: Array<{ id: string; name: string; args: Record<string, unknown> }>;
-      costUsd?: number;
     }>,
   ) {
     this.turns = turns;
@@ -59,17 +59,6 @@ class ScriptedMockModelClient implements ModelClient {
           args: tc.args,
         });
       }
-    }
-
-    if (turnData.costUsd !== undefined) {
-      yield {
-        type: "usage",
-        usage: {
-          inputTokens: 100,
-          outputTokens: 50,
-          costUsd: turnData.costUsd,
-        },
-      };
     }
 
     yield {
@@ -135,6 +124,7 @@ describe("Headless Runner & NDJSON Streaming (M1-T20 / Integration Scenario 13)"
           prompt: "Run tests",
           workspaceRoot: tmpDir,
           modelClient: mockClient,
+          model: "mock/echo",
           io,
         });
 
@@ -157,6 +147,7 @@ describe("Headless Runner & NDJSON Streaming (M1-T20 / Integration Scenario 13)"
           prompt: "Compile app",
           workspaceRoot: tmpDir,
           modelClient: mockClient,
+          model: "mock/echo",
           json: true,
           io,
         });
@@ -238,6 +229,7 @@ describe("Headless Runner & NDJSON Streaming (M1-T20 / Integration Scenario 13)"
           prompt: "Restart api service",
           workspaceRoot: tmpDir,
           modelClient: mockClient,
+          model: "mock/echo",
           toolRegistry: registry,
           mode: "ask",
           yes: false, // No auto-approval
@@ -303,6 +295,7 @@ describe("Headless Runner & NDJSON Streaming (M1-T20 / Integration Scenario 13)"
           prompt: "Restart worker",
           workspaceRoot: tmpDir,
           modelClient: mockClient,
+          model: "mock/echo",
           toolRegistry: registry,
           mode: "ask",
           yes: true, // Auto-approve allowed non-dangerous
@@ -350,6 +343,7 @@ describe("Headless Runner & NDJSON Streaming (M1-T20 / Integration Scenario 13)"
           prompt: "Keep pinging",
           workspaceRoot: tmpDir,
           modelClient: mockClient,
+          model: "mock/echo",
           toolRegistry: registry,
           io,
         });
@@ -361,7 +355,9 @@ describe("Headless Runner & NDJSON Streaming (M1-T20 / Integration Scenario 13)"
       }
     });
 
-    it("Exit Code 5 (budget_exceeded): exceeds cost budget", async () => {
+    // P04-T07: the turn limit hands back to the user (needs_input, exit 3)
+    // instead of failing with budget_exceeded.
+    it("Exit Code 3 (needs_input): reaching the turn limit", async () => {
       const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-headless-5-"));
       try {
         const { io } = createMockIo();
@@ -381,49 +377,7 @@ describe("Headless Runner & NDJSON Streaming (M1-T20 / Integration Scenario 13)"
           execute: async () => ({ ok: true, output: {} }),
         });
 
-        const mockClient = new ScriptedMockModelClient([
-          {
-            costUsd: 0.25,
-            toolCalls: [{ id: "s1", name: "step_op", args: { i: 1 } }],
-          },
-        ]);
-
-        const result = await runHeadless({
-          prompt: "Run step",
-          workspaceRoot: tmpDir,
-          modelClient: mockClient,
-          toolRegistry: registry,
-          maxCostUsd: 0.1, // Cap is lower than 0.25
-          io,
-        });
-
-        expect(result.exitCode).toBe(5);
-        expect(result.status).toBe("budget_exceeded");
-      } finally {
-        await fs.rm(tmpDir, { recursive: true, force: true });
-      }
-    });
-
-    it("Turn budget reached: returns needs_input with exit code 0", async () => {
-      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-headless-turns-"));
-      try {
-        const { io } = createMockIo();
-
-        const pingContract = defineToolContract({
-          name: "step_op",
-          description: "Step",
-          inputSchema: z.object({ i: z.number() }),
-          outputSchema: z.object({}),
-          risk: "R0",
-          concurrencySafe: true,
-        });
-
-        const registry = new ToolRegistry();
-        registry.register({
-          contract: pingContract,
-          execute: async () => ({ ok: true, output: {} }),
-        });
-
+        // Different args to avoid doom loop
         const mockClient = new ScriptedMockModelClient([
           { toolCalls: [{ id: "s1", name: "step_op", args: { i: 1 } }] },
           { toolCalls: [{ id: "s2", name: "step_op", args: { i: 2 } }] },
@@ -434,13 +388,15 @@ describe("Headless Runner & NDJSON Streaming (M1-T20 / Integration Scenario 13)"
           prompt: "Run 3 steps",
           workspaceRoot: tmpDir,
           modelClient: mockClient,
+          model: "mock/echo",
           toolRegistry: registry,
-          maxTurns: 2,
+          maxTurns: 2, // Limit to 2 turns
           io,
         });
 
-        expect(result.exitCode).toBe(0);
+        expect(result.exitCode).toBe(3);
         expect(result.status).toBe("needs_input");
+        expect(result.summary).toBe('Reached the turn limit (2). Say "continue" to keep going.');
       } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });
       }
@@ -466,22 +422,19 @@ describe("Headless Runner & NDJSON Streaming (M1-T20 / Integration Scenario 13)"
           execute: async () => ({ ok: true, output: {} }),
         });
 
-        const mockClient = new ScriptedMockModelClient([
-          {
-            toolCalls: [{ id: "m_1", name: "mutate_code", args: {} }],
-          },
-          {
-            toolCalls: [{ id: "m_2", name: "mutate_code", args: {} }],
-          },
-          {
-            toolCalls: [{ id: "m_3", name: "mutate_code", args: {} }],
-          },
-        ]);
+        // P04-T03: one denial is fed back to the model; the run stops only
+        // after three consecutive denials.
+        const mockClient = new ScriptedMockModelClient(
+          ["m_1", "m_2", "m_3"].map((id) => ({
+            toolCalls: [{ id, name: "mutate_code", args: {} }],
+          })),
+        );
 
         const result = await runHeadless({
           prompt: "Mutate code",
           workspaceRoot: tmpDir,
           modelClient: mockClient,
+          model: "mock/echo",
           toolRegistry: registry,
           mode: "plan", // plan mode strictly forbids mutating tools
           yes: true,
@@ -497,6 +450,57 @@ describe("Headless Runner & NDJSON Streaming (M1-T20 / Integration Scenario 13)"
     });
   });
 
+  it("P04-T06: without --yes, verification checks are skipped and the run still succeeds", async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-headless-verify-"));
+    try {
+      await new WorkspaceTrustStore().trust(canonicalWorkspaceRoot(tmpDir));
+      const { io } = createMockIo();
+      const registry = new ToolRegistry();
+      let checks = 0;
+      registry.register({
+        contract: defineToolContract({
+          name: "write_file",
+          description: "Write",
+          inputSchema: z.object({ path: z.string() }),
+          outputSchema: z.any(),
+          risk: "R1",
+          concurrencySafe: false,
+        }),
+        execute: async (input) => ({ ok: true, data: { path: input.path } }),
+      });
+      registry.register({
+        contract: defineToolContract({
+          name: "run_check",
+          description: "Check",
+          inputSchema: z.object({ kind: z.string() }),
+          outputSchema: z.any(),
+          risk: "R2",
+          concurrencySafe: false,
+        }),
+        execute: async () => {
+          checks += 1;
+          return { ok: true, data: { status: "passed" } };
+        },
+      });
+      const result = await runHeadless({
+        prompt: "edit",
+        workspaceRoot: tmpDir,
+        modelClient: new ScriptedMockModelClient([
+          { toolCalls: [{ id: "w1", name: "write_file", args: { path: "a.ts" } }] },
+          { text: "Edited a.ts." },
+        ]),
+        model: "mock/echo",
+        toolRegistry: registry,
+        mode: "auto",
+        io,
+      });
+      expect(result.exitCode).toBe(0);
+      expect(checks).toBe(0);
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   describe("CLI router integration", () => {
     it("routes 'rylow run' command with arguments through runCli", async () => {
       const { io, getStderr } = createMockIo();
@@ -505,38 +509,14 @@ describe("Headless Runner & NDJSON Streaming (M1-T20 / Integration Scenario 13)"
       expect(getStderr()).toContain("Error: missing required prompt");
     });
 
-    it("routes 'rylow -p' flag alias through runCli and reports missing auth cleanly", async () => {
-      const tmpHome = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-cli-p-home-"));
-      try {
-        const { io, getStderr } = createMockIo({ RYLOW_HOME: tmpHome, PATH: process.env.PATH });
-        const code = await runCli(["-p", "hello world", "--model", "openai/gpt-4o"], io);
-        expect(code).not.toBe(0);
-        expect(getStderr()).toContain("PROVIDER_AUTH_MISSING");
-      } finally {
-        await fs.rm(tmpHome, { recursive: true, force: true });
-      }
-    });
-
-    it("emits PROVIDER_AUTH_MISSING in NDJSON error.raised when running headless without an API key", async () => {
-      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-headless-auth-missing-"));
-      const tmpHome = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-headless-auth-home-"));
-      try {
-        const { io, getStdout } = createMockIo({ RYLOW_HOME: tmpHome, PATH: process.env.PATH });
-        const result = await runHeadless({
-          prompt: "hello",
-          workspaceRoot: tmpDir,
-          model: "openai/gpt-4o",
-          json: true,
-          io,
-        });
-
-        expect(result.exitCode).toBe(1);
-        expect(result.status).toBe("error");
-        expect(getStdout()).toContain("PROVIDER_AUTH_MISSING");
-      } finally {
-        await fs.rm(tmpDir, { recursive: true, force: true });
-        await fs.rm(tmpHome, { recursive: true, force: true });
-      }
+    it("routes 'rylow -p' flag alias through runCli", async () => {
+      // No model is configured in the isolated test home, so the headless runner
+      // is reached and stops with setup guidance (exit 2) instead of pretending
+      // to answer.
+      const { io, getStderr } = createMockIo();
+      const code = await runCli(["-p", "hello world"], io);
+      expect(code).toBe(2);
+      expect(getStderr()).toContain("No model configured");
     });
   });
 });

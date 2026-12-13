@@ -47,7 +47,7 @@ describe("Google (Gemini) Provider & Free-Tier Policy Gate (M3-T06)", () => {
     expect(googleProvider.authType).toBe("header");
     expect(googleProvider.authHeader).toBe("x-goog-api-key");
     expect(googleProvider.apiKeyEnv).toBe("GEMINI_API_KEY");
-    expect(googleProvider.defaultModel).toBe("gemini-2.0-flash");
+    expect(googleProvider.defaultModel).toBe("gemini-3.8-flash");
     expect(googleProvider.tier).toBe("free");
     expect(googleProvider.dataPolicyNote).toBe(GEMINI_FREE_TIER_DATA_POLICY_NOTE);
     expect(googleProvider.docUrl).toBe("https://ai.google.dev/gemini-api/terms");

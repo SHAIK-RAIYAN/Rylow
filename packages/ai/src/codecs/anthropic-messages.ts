@@ -1,13 +1,16 @@
 import {
   type ContentBlock,
-  createRylowError,
-  ErrorCode,
   generateEventId,
   generateId,
   type Message,
   type RylowError,
 } from "@rylow/protocol";
-import { classifyProviderError } from "../error-taxonomy.js";
+import { catalogEffortValue } from "../effort.js";
+import {
+  classifyProviderError,
+  streamErrorStatus,
+  streamTruncatedError,
+} from "../error-taxonomy.js";
 import type { Quirks } from "../quirks.js";
 import { parseSSEStream } from "../sse.js";
 import type {
@@ -18,7 +21,7 @@ import type {
   ToolChoice,
   Usage,
 } from "../types.js";
-import { repairJson } from "./openai-chat.js";
+import { parseToolArgs } from "./openai-chat.js";
 
 export interface AnthropicCacheControl {
   type: "ephemeral";
@@ -73,6 +76,12 @@ export interface AnthropicTool {
   cache_control?: AnthropicCacheControl | undefined;
 }
 
+export type AnthropicToolChoice =
+  | { type: "auto" }
+  | { type: "any" }
+  | { type: "none" }
+  | { type: "tool"; name: string };
+
 export interface AnthropicRequestPayload {
   model: string;
   messages: AnthropicWireMessage[];
@@ -82,7 +91,7 @@ export interface AnthropicRequestPayload {
   max_tokens: number;
   stream: true;
   tools?: AnthropicTool[] | undefined;
-  tool_choice?: { type: "auto" } | { type: "any" } | { type: "tool"; name: string } | undefined;
+  tool_choice?: AnthropicToolChoice | undefined;
   output_config?:
     | {
         effort?: string | undefined;
@@ -161,14 +170,15 @@ export function encodeAnthropicHistory(
 
       for (const b of msg.content) {
         if (b.type === "reasoning") {
-          // Thinking block replay (F5): Thinking blocks must be passed back unchanged.
-          // The API drops unbilled any block the current model cannot read.
-          if (b.opaque || b.signature) {
-            blocks.push({
-              type: "thinking",
-              thinking: b.text ?? "",
-              signature: b.signature ?? b.opaque ?? "",
-            });
+          // Thinking block replay (F5): blocks go back unchanged; the API drops,
+          // unbilled, any block the current model cannot read. Only Anthropic
+          // blocks are replayed: a signature from another provider means nothing here.
+          const fromAnthropic = b.provider === undefined || b.provider === "anthropic";
+          if (fromAnthropic && b.signature) {
+            blocks.push({ type: "thinking", thinking: b.text ?? "", signature: b.signature });
+          } else if (fromAnthropic && b.opaque) {
+            // redacted_thinking is stored as opaque data without a signature.
+            blocks.push({ type: "redacted_thinking", data: b.opaque });
           }
         } else if (b.type === "text") {
           blocks.push({
@@ -257,7 +267,10 @@ export function encodeAnthropicHistory(
 export function encodeAnthropicToolChoice(
   choice: ToolChoice,
   forcedToolChoiceAllowed = true,
-): { type: "auto" } | { type: "any" } | { type: "tool"; name: string } {
+): AnthropicToolChoice {
+  if (choice === "none") {
+    return { type: "none" };
+  }
   if (typeof choice === "string") {
     return { type: "auto" };
   }
@@ -320,51 +333,134 @@ export function buildAnthropicRequest(
     }
   }
 
-  // 3. Thinking and Effort (F5)
-  if (req.model.caps.reasoning) {
-    payload.output_config = {
-      effort: req.effort ?? "medium",
-    };
+  // 3. Effort (F5): output_config.effort, sent only when the catalog maps the
+  // requested level to a native value; "minimal" is never sent. With no effort
+  // (or no mapping) nothing is sent and the model default applies. No thinking
+  // config is sent: current models run adaptive thinking by default and
+  // reject budget_tokens.
+  const effort = catalogEffortValue(req.model.caps.reasoning, req.effort, ["minimal"]);
+  if (effort) {
+    payload.output_config = { effort };
   }
 
-  // 4. Sampling params (F5: omitted on newer models where caps.samplingParams === false)
+  // 4. Stop sequences
+  if (req.stop && req.stop.length > 0) {
+    payload.stop_sequences = req.stop;
+  }
+
+  // 5. Sampling params (F5: omitted on newer models where caps.samplingParams === false)
   if (req.temperature !== undefined && req.model.caps.samplingParams !== false) {
     payload.temperature = req.temperature;
   }
 
+  applyCacheBreakpoints(payload);
   return payload;
 }
 
-interface AnthropicToolAccumulator {
-  id: string;
-  name: string;
-  jsonFragments: string;
-  ended?: boolean | undefined;
-  emittedEnd?: boolean | undefined;
-  neededRepair?: boolean | undefined;
-  args?: Record<string, unknown> | undefined;
-  argsRaw?: string | undefined;
-  valid?: boolean | undefined;
-  error?: string | undefined;
+/** The API accepts at most this many cache_control breakpoints per request. */
+const MAX_CACHE_BREAKPOINTS = 4;
+
+/**
+ * Prompt caching: breakpoints on the last tool (set when tools are encoded),
+ * the last system block and the last cacheable block of the last user turn.
+ * The system prompt is stable across turns, so caching it saves real cost.
+ * Extra cacheHint markers are dropped, oldest first, to stay within the limit.
+ */
+function applyCacheBreakpoints(payload: AnthropicRequestPayload): void {
+  const ephemeral: AnthropicCacheControl = { type: "ephemeral" };
+  const lastSystem = payload.system?.[payload.system.length - 1];
+  if (lastSystem) lastSystem.cache_control = ephemeral;
+
+  let lastUserBlock: { cache_control?: AnthropicCacheControl | undefined } | undefined;
+  for (let i = payload.messages.length - 1; i >= 0 && !lastUserBlock; i--) {
+    const turn = payload.messages[i];
+    if (turn?.role !== "user") continue;
+    if (typeof turn.content === "string") {
+      turn.content = [{ type: "text", text: turn.content }];
+    }
+    for (let j = turn.content.length - 1; j >= 0; j--) {
+      const b = turn.content[j];
+      if (b && (b.type === "text" || b.type === "tool_result")) {
+        lastUserBlock = b;
+        break;
+      }
+    }
+  }
+  if (lastUserBlock) lastUserBlock.cache_control = ephemeral;
+
+  const required = new Set<object>();
+  for (const b of [lastSystem, lastUserBlock, payload.tools?.[payload.tools.length - 1]]) {
+    if (b?.cache_control) required.add(b);
+  }
+  const optional: Array<{ cache_control?: AnthropicCacheControl | undefined }> = [];
+  for (const sys of payload.system ?? []) {
+    if (sys.cache_control && !required.has(sys)) optional.push(sys);
+  }
+  for (const m of payload.messages) {
+    if (typeof m.content === "string") continue;
+    for (const b of m.content) {
+      if ("cache_control" in b && b.cache_control && !required.has(b)) optional.push(b);
+    }
+  }
+  let total = required.size + optional.length;
+  for (const b of optional) {
+    if (total <= MAX_CACHE_BREAKPOINTS) break;
+    delete b.cache_control;
+    total--;
+  }
 }
+
+/** Per-index state of one streamed content block, kept in arrival order. */
+type AnthropicBlockState =
+  | { kind: "text"; text: string }
+  | { kind: "thinking"; text: string; signature: string; done: boolean }
+  | { kind: "redacted"; data: string; done: boolean }
+  | {
+      kind: "tool";
+      id: string;
+      name: string;
+      jsonFragments: string;
+      stopped: boolean;
+      args?: Record<string, unknown> | undefined;
+    };
 
 /**
  * Parses an SSE stream from the Anthropic Messages API into canonical StreamEvents.
+ *
+ * Content blocks are tracked by `index` in arrival order, so the final message
+ * keeps the model's order (thinking -> text -> tool_use). A thinking block is
+ * kept whenever it carries a signature, even with empty text: newer Claude
+ * models omit thinking text by default but still require the signed block to
+ * be replayed. `redacted_thinking` is stored opaquely (data in `opaque`, no
+ * signature) and replayed unchanged.
  */
 export async function* parseAnthropicStream(
   byteStream: AsyncIterable<Uint8Array | string>,
   options: { model: string; quirks?: Quirks | undefined },
 ): AsyncGenerator<StreamEvent, void, unknown> {
   const model = options.model;
-  let accumulatedText = "";
-  let accumulatedThinking = "";
-  let accumulatedSignature = "";
   let stopReason: StopReason = "end_turn";
   let finalUsage: Usage | undefined;
-  let seenMessageStop = false;
+  let sawMessageStop = false;
 
-  const toolCalls = new Map<number, AnthropicToolAccumulator>();
-  const emittedBlocks: ContentBlock[] = [];
+  const blocks = new Map<number, AnthropicBlockState>();
+  // tool_call.end events for args that only parsed after repair: held back
+  // until stop_reason is known, since max_tokens means they were cut off.
+  const deferredToolEnds: Extract<StreamEvent, { type: "tool_call.end" }>[] = [];
+
+  const reasoningBlock = (
+    b: Extract<AnthropicBlockState, { kind: "thinking" | "redacted" }>,
+  ): Extract<ContentBlock, { type: "reasoning" }> =>
+    b.kind === "thinking"
+      ? {
+          type: "reasoning",
+          text: b.text,
+          opaque: b.signature,
+          signature: b.signature,
+          provider: "anthropic",
+          model,
+        }
+      : { type: "reasoning", opaque: b.data, provider: "anthropic", model };
 
   for await (const sse of parseSSEStream(byteStream)) {
     let parsed: Record<string, unknown>;
@@ -410,7 +506,7 @@ export async function* parseAnthropicStream(
       continue;
     }
 
-    // 2. content_block_start: start of text, thinking, or tool_use block
+    // 2. content_block_start: a text, thinking, redacted_thinking or tool_use block
     if (eventType === "content_block_start") {
       const index = typeof parsed.index === "number" ? parsed.index : 0;
       const block = parsed.content_block as Record<string, unknown> | undefined;
@@ -420,18 +516,30 @@ export async function* parseAnthropicStream(
         if (blockType === "tool_use") {
           const callId = typeof block.id === "string" ? block.id : generateId("call");
           const name = typeof block.name === "string" ? block.name : "";
-          toolCalls.set(index, {
-            id: callId,
-            name,
-            jsonFragments: "",
-          });
-
+          blocks.set(index, { kind: "tool", id: callId, name, jsonFragments: "", stopped: false });
           yield {
             type: "tool_call.start",
             index,
             id: callId,
             name,
           };
+        } else if (blockType === "thinking") {
+          blocks.set(index, {
+            kind: "thinking",
+            text: typeof block.thinking === "string" ? block.thinking : "",
+            signature: typeof block.signature === "string" ? block.signature : "",
+            done: false,
+          });
+        } else if (blockType === "redacted_thinking") {
+          blocks.set(index, {
+            kind: "redacted",
+            data: typeof block.data === "string" ? block.data : "",
+            done: false,
+          });
+        } else if (blockType === "text") {
+          const text = typeof block.text === "string" ? block.text : "";
+          blocks.set(index, { kind: "text", text });
+          if (text) yield { type: "text.delta", text };
         }
       }
       continue;
@@ -443,31 +551,36 @@ export async function* parseAnthropicStream(
       const delta = parsed.delta as Record<string, unknown> | undefined;
       if (delta) {
         const deltaType = typeof delta.type === "string" ? delta.type : "";
+        const state = blocks.get(index);
 
         if (deltaType === "text_delta") {
           const text = typeof delta.text === "string" ? delta.text : "";
           if (text) {
-            accumulatedText += text;
+            if (state?.kind === "text") state.text += text;
+            else if (!state) blocks.set(index, { kind: "text", text });
             yield { type: "text.delta", text };
           }
         } else if (deltaType === "thinking_delta") {
           const thinking = typeof delta.thinking === "string" ? delta.thinking : "";
           if (thinking) {
-            accumulatedThinking += thinking;
+            if (state?.kind === "thinking") state.text += thinking;
+            else if (!state) {
+              blocks.set(index, { kind: "thinking", text: thinking, signature: "", done: false });
+            }
             yield { type: "reasoning.delta", text: thinking };
           }
         } else if (deltaType === "signature_delta") {
           const sig = typeof delta.signature === "string" ? delta.signature : "";
           if (sig) {
-            accumulatedSignature += sig;
+            if (state?.kind === "thinking") state.signature += sig;
+            else if (!state) {
+              blocks.set(index, { kind: "thinking", text: "", signature: sig, done: false });
+            }
           }
         } else if (deltaType === "input_json_delta") {
           const partial = typeof delta.partial_json === "string" ? delta.partial_json : "";
           if (partial) {
-            const tool = toolCalls.get(index);
-            if (tool) {
-              tool.jsonFragments += partial;
-            }
+            if (state?.kind === "tool") state.jsonFragments += partial;
             yield {
               type: "tool_call.args.delta",
               index,
@@ -479,78 +592,33 @@ export async function* parseAnthropicStream(
       continue;
     }
 
-    // 4. content_block_stop: completion of active block
+    // 4. content_block_stop: completion of one block
     if (eventType === "content_block_stop") {
       const index = typeof parsed.index === "number" ? parsed.index : 0;
-      const tool = toolCalls.get(index);
+      const state = blocks.get(index);
 
-      if (tool) {
-        tool.ended = true;
-        const rawArgs = tool.jsonFragments || "{}";
-        tool.argsRaw = rawArgs;
-        let parsedArgs: Record<string, unknown> = {};
-        let valid = true;
-        let neededRepair = false;
+      if (state?.kind === "tool") {
+        state.stopped = true;
+        const rawArgs = state.jsonFragments || "{}";
+        const parsedArgs = parseToolArgs(rawArgs);
+        state.args = parsedArgs.args;
 
-        try {
-          const p = JSON.parse(rawArgs);
-          if (typeof p === "object" && p !== null && !Array.isArray(p)) {
-            parsedArgs = p as Record<string, unknown>;
-          } else {
-            parsedArgs = { value: p };
-          }
-        } catch {
-          try {
-            const repaired = repairJson(rawArgs);
-            const p = JSON.parse(repaired);
-            if (typeof p === "object" && p !== null && !Array.isArray(p)) {
-              parsedArgs = p as Record<string, unknown>;
-            } else {
-              parsedArgs = { value: p };
-            }
-            neededRepair = true;
-          } catch {
-            parsedArgs = {};
-            valid = false;
-          }
-        }
-
-        tool.args = parsedArgs;
-        tool.neededRepair = neededRepair;
-        tool.valid = valid;
-
-        if (!neededRepair && valid) {
-          tool.emittedEnd = true;
-          emittedBlocks.push({
-            type: "tool_call",
-            id: tool.id,
-            name: tool.name,
-            args: parsedArgs,
-          });
-
-          yield {
-            type: "tool_call.end",
-            index,
-            args: parsedArgs,
-            argsRaw: rawArgs,
-            valid: true,
-          };
-        }
-      } else if (accumulatedThinking) {
-        const reasoningBlock: Extract<ContentBlock, { type: "reasoning" }> = {
-          type: "reasoning",
-          text: accumulatedThinking,
-          opaque: accumulatedSignature,
-          signature: accumulatedSignature,
-          provider: "anthropic",
-          model,
+        const endEvent = {
+          type: "tool_call.end" as const,
+          index,
+          args: parsedArgs.args,
+          argsRaw: rawArgs,
+          valid: parsedArgs.valid,
         };
-
-        emittedBlocks.push(reasoningBlock);
-        yield {
-          type: "reasoning.done",
-          block: reasoningBlock,
-        };
+        if (parsedArgs.repaired) {
+          deferredToolEnds.push(endEvent);
+        } else {
+          yield endEvent;
+        }
+      } else if (state?.kind === "thinking" || state?.kind === "redacted") {
+        state.done = true;
+        const keep = state.kind === "thinking" ? state.signature || state.text : state.data;
+        if (keep) yield { type: "reasoning.done", block: reasoningBlock(state) };
       }
       continue;
     }
@@ -574,71 +642,6 @@ export async function* parseAnthropicStream(
         stopReason = "stop_sequence";
       }
 
-      // Finalize any tool calls that were waiting on stop_reason or whose content_block_stop never arrived
-      for (const [index, tool] of toolCalls.entries()) {
-        if (!tool.emittedEnd) {
-          const rawArgs = tool.jsonFragments || "{}";
-          let parsedArgs: Record<string, unknown> = tool.args ?? {};
-          let valid = tool.valid ?? true;
-          let neededRepair = tool.neededRepair ?? false;
-
-          if (tool.args === undefined) {
-            try {
-              const p = JSON.parse(rawArgs);
-              if (typeof p === "object" && p !== null && !Array.isArray(p)) {
-                parsedArgs = p as Record<string, unknown>;
-              } else {
-                parsedArgs = { value: p };
-              }
-            } catch {
-              try {
-                const repaired = repairJson(rawArgs);
-                const p = JSON.parse(repaired);
-                if (typeof p === "object" && p !== null && !Array.isArray(p)) {
-                  parsedArgs = p as Record<string, unknown>;
-                } else {
-                  parsedArgs = { value: p };
-                }
-                neededRepair = true;
-              } catch {
-                parsedArgs = {};
-                valid = false;
-              }
-            }
-          }
-
-          let error: string | undefined;
-          const isTruncated =
-            stopReason === "max_tokens" || (stopReason as string) === "length" || !tool.ended;
-
-          if (isTruncated && neededRepair) {
-            valid = false;
-            error = "TOOL_ARGS_TRUNCATED";
-          }
-
-          tool.emittedEnd = true;
-          tool.valid = valid;
-          tool.args = parsedArgs;
-          tool.error = error;
-
-          emittedBlocks.push({
-            type: "tool_call",
-            id: tool.id,
-            name: tool.name,
-            args: parsedArgs,
-          });
-
-          yield {
-            type: "tool_call.end",
-            index,
-            args: parsedArgs,
-            argsRaw: rawArgs,
-            valid,
-            ...(error ? { error } : {}),
-          };
-        }
-      }
-
       const usageObj = parsed.usage as Record<string, unknown> | undefined;
       if (usageObj) {
         const outputTokens =
@@ -656,128 +659,68 @@ export async function* parseAnthropicStream(
 
     // 6. message_stop: stream completion
     if (eventType === "message_stop") {
-      seenMessageStop = true;
+      sawMessageStop = true;
       break;
     }
 
-    // 7. error: stream-level failure
+    // 7. error: stream-level failure (e.g. overloaded_error) ends the turn.
     if (eventType === "error") {
       const errObj = (parsed.error as Record<string, unknown> | undefined) ?? {};
+      const type = typeof errObj.type === "string" ? errObj.type : undefined;
       const message =
         typeof errObj.message === "string" ? errObj.message : "Anthropic stream error";
-      const errType = typeof errObj.type === "string" ? errObj.type : "";
-      const status =
-        errType === "overloaded_error"
-          ? 529
-          : errType === "rate_limit_error"
-            ? 429
-            : errType === "invalid_request_error"
-              ? 400
-              : 500;
       throw classifyProviderError(
-        {
-          status,
-          message: `${errType ? `${errType}: ` : ""}${message}`,
-        },
-        { provider: "anthropic" },
+        { status: streamErrorStatus(type), message, code: type },
+        { provider: "anthropic", model },
       );
     }
   }
 
-  // Finalize any tool calls that were never closed before stream end
-  for (const [index, tool] of toolCalls.entries()) {
-    if (!tool.emittedEnd) {
-      const rawArgs = tool.jsonFragments || "{}";
-      let parsedArgs: Record<string, unknown> = tool.args ?? {};
-      let valid = tool.valid ?? true;
-      let neededRepair = tool.neededRepair ?? false;
+  if (!sawMessageStop) throw streamTruncatedError("anthropic");
 
-      if (tool.args === undefined) {
-        try {
-          const p = JSON.parse(rawArgs);
-          if (typeof p === "object" && p !== null && !Array.isArray(p)) {
-            parsedArgs = p as Record<string, unknown>;
-          } else {
-            parsedArgs = { value: p };
-          }
-        } catch {
-          try {
-            const repaired = repairJson(rawArgs);
-            const p = JSON.parse(repaired);
-            if (typeof p === "object" && p !== null && !Array.isArray(p)) {
-              parsedArgs = p as Record<string, unknown>;
-            } else {
-              parsedArgs = { value: p };
-            }
-            neededRepair = true;
-          } catch {
-            parsedArgs = {};
-            valid = false;
-          }
-        }
-      }
-
-      let error: string | undefined;
-      const isTruncated =
-        stopReason === "max_tokens" ||
-        (stopReason as string) === "length" ||
-        !tool.ended ||
-        !seenMessageStop;
-
-      if (isTruncated && neededRepair) {
-        valid = false;
-        error = "TOOL_ARGS_TRUNCATED";
-      }
-
-      tool.emittedEnd = true;
-      tool.valid = valid;
-      tool.args = parsedArgs;
-      tool.error = error;
-
-      emittedBlocks.push({
-        type: "tool_call",
-        id: tool.id,
-        name: tool.name,
-        args: parsedArgs,
-      });
-
-      yield {
-        type: "tool_call.end",
-        index,
-        args: parsedArgs,
-        argsRaw: rawArgs,
-        valid,
-        ...(error ? { error } : {}),
-      };
-    }
+  // Repaired args are valid only when the turn did not hit the output limit.
+  for (const evt of deferredToolEnds) {
+    yield { ...evt, valid: evt.valid && stopReason !== "max_tokens" };
   }
 
-  if (!seenMessageStop) {
-    throw createRylowError({
-      code: ErrorCode.PROVIDER_STREAM_TRUNCATED,
-      class: "provider",
-      retryable: true,
-      userMessage:
-        "Anthropic stream ended unexpectedly without message_stop marker (PROVIDER_STREAM_TRUNCATED).",
-      audience: "user",
-    });
-  }
-
-  // Final message assembly
+  // Final message assembly, in block arrival order.
   const finalBlocks: ContentBlock[] = [];
-  if (accumulatedText) {
-    finalBlocks.push({ type: "text", text: accumulatedText });
-  }
-  for (const b of emittedBlocks) {
-    const alreadyPresent = finalBlocks.some((existing) => {
-      if (existing.type !== b.type) return false;
-      if (existing.type === "tool_call" && b.type === "tool_call") {
-        return existing.id === b.id;
+  for (const [index, state] of blocks.entries()) {
+    if (state.kind === "text") {
+      if (state.text) finalBlocks.push({ type: "text", text: state.text });
+    } else if (state.kind === "thinking") {
+      if (state.signature || state.text) {
+        const block = reasoningBlock(state);
+        if (!state.done) yield { type: "reasoning.done", block };
+        finalBlocks.push(block);
       }
-      return false;
-    });
-    if (!alreadyPresent) {
-      finalBlocks.push(b);
+    } else if (state.kind === "redacted") {
+      if (state.data) {
+        const block = reasoningBlock(state);
+        if (!state.done) yield { type: "reasoning.done", block };
+        finalBlocks.push(block);
+      }
+    } else if (state.stopped) {
+      finalBlocks.push({
+        type: "tool_call",
+        id: state.id,
+        name: state.name,
+        args: state.args ?? {},
+      });
+    } else {
+      // A tool block cut off before content_block_stop. On max_tokens surface
+      // it (the loop answers it with TOOL_ARGS_TRUNCATED), never as a valid
+      // call; otherwise the stream itself is incomplete.
+      if (stopReason !== "max_tokens") throw streamTruncatedError("anthropic");
+      const rawArgs = state.jsonFragments || "{}";
+      const parsedArgs = parseToolArgs(rawArgs);
+      finalBlocks.push({
+        type: "tool_call",
+        id: state.id,
+        name: state.name,
+        args: parsedArgs.args,
+      });
+      yield { type: "tool_call.end", index, args: parsedArgs.args, argsRaw: rawArgs, valid: false };
     }
   }
 

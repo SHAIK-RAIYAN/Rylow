@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { ModelCatalog } from "../catalog/catalog.js";
 import type { ModelRole } from "../types.js";
 
 export type { ModelRole };
@@ -37,6 +38,8 @@ export interface RoutingEvaluationContext {
   mode?: RoutingMode | undefined;
   contextTokens?: number | undefined;
   availableModels?: string[] | undefined;
+  /** Source of prices; without it only model-name tiers can tell cheap from dear. */
+  catalog?: ModelCatalog | undefined;
 }
 
 export type FallbackReasonType =

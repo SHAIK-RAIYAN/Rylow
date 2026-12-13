@@ -1,4 +1,5 @@
 import type { ApprovalMode, RiskLevel } from "@rylow/protocol";
+import { tokenizeCommand } from "@rylow/sandbox";
 import type { PolicyDecision, PolicyInput, PolicyRule, RuleEffect } from "./types.js";
 
 /**
@@ -11,6 +12,58 @@ function matchesWildcard(pattern: string, val: string): boolean {
     return val.startsWith(prefix);
   }
   return false;
+}
+
+const HARMLESS_REDIRECT_TARGETS = new Set(["/dev/null", "nul", "nul:", "$null"]);
+
+/** True when a pattern is a literal command (no trailing wildcard). */
+function isLiteralPattern(pattern: string): boolean {
+  return pattern !== "*" && !pattern.endsWith("*");
+}
+
+/**
+ * Splits a shell command into top-level segments (on ; && || | newline, with quoting
+ * handled by the sandbox tokenizer). `ok` is false when the command cannot be segmented
+ * reliably: unparseable, or it hides commands in $(...), backticks, subshells or process
+ * substitution. `redirects` is true when any segment writes to a real file with > or >>.
+ */
+function splitShellSegments(cmd: string): { ok: boolean; segments: string[]; redirects: boolean } {
+  const res = tokenizeCommand(cmd);
+  if (!res.ok || res.hasSubshellOrSubstitution || res.subcommands.length === 0) {
+    // Conservative fallback so deny/ask rules still see every piece.
+    const naive = cmd
+      .split(/;|&&|\|\||\||&|\n|`|\$\(|\)/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    return { ok: false, segments: naive, redirects: true };
+  }
+  const redirects = res.subcommands.some((sc) =>
+    sc.redirects.some((r) => !HARMLESS_REDIRECT_TARGETS.has(r.target.toLowerCase())),
+  );
+  return {
+    ok: true,
+    segments: res.subcommands.map((sc) => sc.raw.trim()).filter(Boolean),
+    redirects,
+  };
+}
+
+/**
+ * Matches a shell-command pattern against a (possibly chained) command.
+ * - allow: every segment must match, none may redirect to a file (unless the pattern itself
+ *   mentions a redirect), and the command must be segmentable. An exact literal pattern
+ *   equal to the whole command is also accepted (that is what "approve for session" stores).
+ * - deny / ask: any segment matching is enough, so `echo hi; curl x` trips a `curl*` rule.
+ */
+function matchesCommandPattern(rule: PolicyRule, pattern: string, cmd: string): boolean {
+  const trimmed = cmd.trim();
+  if (isLiteralPattern(pattern) && pattern.trim() === trimmed) return true;
+  const { ok, segments, redirects } = splitShellSegments(trimmed);
+  if (rule.effect === "allow") {
+    if (!ok || segments.length === 0) return false;
+    if (redirects && !/[<>]/.test(pattern)) return false;
+    return segments.every((seg) => matchesWildcard(pattern, seg));
+  }
+  return matchesWildcard(pattern, trimmed) || segments.some((seg) => matchesWildcard(pattern, seg));
 }
 
 /**
@@ -27,7 +80,7 @@ export function matchesRule(rule: PolicyRule, tool: string, args?: unknown): boo
   // 2. Pattern match (for shell command)
   if (rule.pattern) {
     const cmd = typeof argsObj?.command === "string" ? argsObj.command : "";
-    if (!matchesWildcard(rule.pattern, cmd)) {
+    if (!matchesCommandPattern(rule, rule.pattern, cmd)) {
       return false;
     }
   }
@@ -60,6 +113,36 @@ export function matchesRule(rule: PolicyRule, tool: string, args?: unknown): boo
   }
 
   return true;
+}
+
+/** project/local settings live in the repository; they are not the person's own choice. */
+function isRepoControlledScope(scope: PolicyRule["scope"]): boolean {
+  return scope === "project" || scope === "local";
+}
+
+/** Only rules the person set themselves (user, managed, session) may auto-allow R3. */
+function canAutoAllowR3(scope: PolicyRule["scope"]): boolean {
+  return scope === "user" || scope === "managed" || scope === "session";
+}
+
+/** Slash-normalized; lowercased on Windows where paths are case-insensitive. */
+function normalizeGuardPath(p: string): string {
+  const slashed = p.replace(/\\/g, "/");
+  return process.platform === "win32" ? slashed.toLowerCase() : slashed;
+}
+
+const SECRET_NAME_IN_COMMAND =
+  /(?:^|[\s/\\"'=:])(\.env(?:\.[\w.-]+)?|id_(?:rsa|ed25519|ecdsa|dsa)[\w.-]*|credentials[\w.-]*\.json|\.npmrc|\.pypirc|\.netrc)(?=$|[\s"'])/gi;
+
+/** True when a shell command names a secret file (.env, id_rsa, credentials.json, .npmrc, ...). */
+function commandReferencesSecretFile(command: string): boolean {
+  if (!command) return false;
+  for (const m of command.matchAll(SECRET_NAME_IN_COMMAND)) {
+    const name = (m[1] ?? "").toLowerCase();
+    if (name.endsWith(".example") || name.endsWith(".sample")) continue;
+    return true;
+  }
+  return false;
 }
 
 export class PolicyEngine {
@@ -105,17 +188,28 @@ export class PolicyEngine {
 
   /**
    * Full policy evaluation:
-   * 1. Untrusted workspace -> forced plan mode
+   * 1. Untrusted workspace -> mode capped at "ask", project-scope allow rules ignored
    * 2. Deny rules (always win)
    * 3. Hard invariants (credential protection)
    * 4. Mode x risk baseline table
    * 5. Rule overrides (escalate allow to ask, or permit ask to allow)
    */
   evaluate(input: PolicyInput): PolicyDecision {
-    // 1. Untrusted workspace check: untrusted workspaces are forced into plan mode
-    const effectiveMode: ApprovalMode = input.workspace.trusted ? input.mode : "plan";
+    // 1. Untrusted workspace: nothing runs without approval (mode capped at
+    // "ask"; "plan" stays "plan") and the repository's own allow rules do not count.
+    const trusted = input.workspace.trusted;
+    let effectiveMode: ApprovalMode = trusted || input.mode === "plan" ? input.mode : "ask";
+    // permissions.allowYolo=false: yolo is never honored, whatever asked for it.
+    if (effectiveMode === "yolo" && input.allowYolo === false) {
+      effectiveMode = "ask";
+    }
 
-    const rules = input.rules ?? [];
+    // Repository-controlled scopes (project, local) never count in an untrusted workspace.
+    const rules = trusted
+      ? (input.rules ?? [])
+      : (input.rules ?? []).filter(
+          (r) => !(r.effect === "allow" && isRepoControlledScope(r.scope)),
+        );
 
     // 2. Deny rules: a deny rule anywhere always wins
     const matchingDeny = rules.find(
@@ -134,16 +228,19 @@ export class PolicyEngine {
     // 3. Hard invariants: protect credential storage
     const argsObj =
       input.args && typeof input.args === "object" ? (input.args as Record<string, unknown>) : null;
-    const targetPath =
+    const targetPath = normalizeGuardPath(
       typeof argsObj?.path === "string"
         ? argsObj.path
         : typeof argsObj?.file === "string"
           ? argsObj.file
-          : "";
+          : "",
+    );
+    const commandText = typeof argsObj?.command === "string" ? argsObj.command : "";
 
     if (
       targetPath.includes(".rylow/credentials.json") ||
-      targetPath.includes(".rylow\\credentials.json")
+      normalizeGuardPath(commandText).includes(".rylow/credentials.json") ||
+      commandReferencesSecretFile(commandText)
     ) {
       return {
         effect: "deny",
@@ -167,9 +264,7 @@ export class PolicyEngine {
     if (baselineEffect === "deny") {
       let reason: string;
       let code = "POLICY_DENIED";
-      if (!input.workspace.trusted) {
-        reason = "Workspace is untrusted; mode forced to plan which denies modifications";
-      } else if (effectiveMode === "auto" && input.risk === "R2" && !sandboxActive && failClosed) {
+      if (effectiveMode === "auto" && input.risk === "R2" && !sandboxActive && failClosed) {
         reason = "OS sandbox is unavailable and sandbox.failClosed is enabled";
         code = "SANDBOX_UNAVAILABLE";
       } else {
@@ -209,7 +304,7 @@ export class PolicyEngine {
     );
     if (matchingAllow) {
       // For R3 actions, project-scope rules cannot auto-allow; only user/managed scopes can
-      if (input.risk === "R3" && matchingAllow.scope === "project") {
+      if (input.risk === "R3" && !canAutoAllowR3(matchingAllow.scope)) {
         return {
           effect: "ask",
           risk: input.risk,
@@ -229,7 +324,9 @@ export class PolicyEngine {
     return {
       effect: "ask",
       risk: input.risk,
-      reason: `Approval required for risk level '${input.risk}' in mode '${effectiveMode}'`,
+      reason: trusted
+        ? `Approval required for risk level '${input.risk}' in mode '${effectiveMode}'`
+        : `Approval required for risk level '${input.risk}': workspace is not trusted`,
     };
   }
 }

@@ -57,7 +57,7 @@ describe("Provider Adapters & Definitions (M3-T09)", () => {
       expect(qwenProvider.family).toBe("openai-chat");
       expect(qwenProvider.baseUrl).toBe(QWEN_BASE_URLS.intl);
       expect(qwenProvider.apiKeyEnv).toBe("DASHSCOPE_API_KEY");
-      expect(qwenProvider.defaultModel).toBe("qwen-plus");
+      expect(qwenProvider.defaultModel).toBe("qwen3.7-plus");
       expect(QWEN_BASE_URLS.cn).toBe("https://dashscope.aliyuncs.com/compatible-mode/v1");
     });
   });
@@ -68,7 +68,7 @@ describe("Provider Adapters & Definitions (M3-T09)", () => {
       expect(moonshotProvider.family).toBe("openai-chat");
       expect(moonshotProvider.baseUrl).toBe(MOONSHOT_BASE_URLS.platform);
       expect(moonshotProvider.apiKeyEnv).toBe("MOONSHOT_API_KEY");
-      expect(moonshotProvider.defaultModel).toBe("moonshot-v1-auto");
+      expect(moonshotProvider.defaultModel).toBe("kimi-k3.1-pro");
       expect(moonshotProvider.quirks?.requiresUserAgent).toBe(true);
       expect(MOONSHOT_BASE_URLS.codingOverseas).toBe("https://api.kimi.ai/coding/v1");
       expect(MOONSHOT_BASE_URLS.codingCn).toBe("https://api.kimi.com/coding/v1");
@@ -81,7 +81,7 @@ describe("Provider Adapters & Definitions (M3-T09)", () => {
       expect(zaiProvider.family).toBe("openai-chat");
       expect(zaiProvider.baseUrl).toBe(ZAI_BASE_URLS.paas);
       expect(zaiProvider.apiKeyEnv).toBe("ZAI_API_KEY");
-      expect(zaiProvider.defaultModel).toBe("glm-4-plus");
+      expect(zaiProvider.defaultModel).toBe("glm-5.4");
     });
   });
 
@@ -91,7 +91,7 @@ describe("Provider Adapters & Definitions (M3-T09)", () => {
       expect(groqProvider.family).toBe("openai-chat");
       expect(groqProvider.baseUrl).toBe("https://api.groq.com/openai/v1");
       expect(groqProvider.apiKeyEnv).toBe("GROQ_API_KEY");
-      expect(groqProvider.defaultModel).toBe("llama-3.3-70b-versatile");
+      expect(groqProvider.defaultModel).toBe("openai/gpt-oss-120b");
       expect(groqProvider.quirks?.rateLimitHeaders).toBe(true);
     });
 
@@ -100,7 +100,7 @@ describe("Provider Adapters & Definitions (M3-T09)", () => {
       expect(togetherProvider.family).toBe("openai-chat");
       expect(togetherProvider.baseUrl).toBe("https://api.together.xyz/v1");
       expect(togetherProvider.apiKeyEnv).toBe("TOGETHER_API_KEY");
-      expect(togetherProvider.defaultModel).toBe("meta-llama/Llama-3.3-70B-Instruct-Turbo");
+      expect(togetherProvider.defaultModel).toBe("moonshotai/Kimi-K3.1-Pro");
     });
 
     it("configures fireworks with fireworks model", () => {
@@ -108,9 +108,7 @@ describe("Provider Adapters & Definitions (M3-T09)", () => {
       expect(fireworksProvider.family).toBe("openai-chat");
       expect(fireworksProvider.baseUrl).toBe("https://api.fireworks.ai/inference/v1");
       expect(fireworksProvider.apiKeyEnv).toBe("FIREWORKS_API_KEY");
-      expect(fireworksProvider.defaultModel).toBe(
-        "accounts/fireworks/models/llama-v3p3-70b-instruct",
-      );
+      expect(fireworksProvider.defaultModel).toBe("accounts/fireworks/models/glm-5p3");
     });
 
     it("configures cerebras with cerebras model", () => {
@@ -118,7 +116,7 @@ describe("Provider Adapters & Definitions (M3-T09)", () => {
       expect(cerebrasProvider.family).toBe("openai-chat");
       expect(cerebrasProvider.baseUrl).toBe("https://api.cerebras.ai/v1");
       expect(cerebrasProvider.apiKeyEnv).toBe("CEREBRAS_API_KEY");
-      expect(cerebrasProvider.defaultModel).toBe("llama3.3-70b");
+      expect(cerebrasProvider.defaultModel).toBe("gpt-oss-120b");
     });
   });
 

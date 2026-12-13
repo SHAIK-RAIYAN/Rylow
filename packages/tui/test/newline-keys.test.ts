@@ -1,166 +1,75 @@
 import { describe, expect, it } from "vitest";
-import { composerComponent, createComposerState } from "../src/components/index.js";
-import { decodeInput } from "../src/renderer/input.js";
+import { composerComponent, createComposerState } from "../src/components/composer.js";
+import { PiTuiRenderer } from "../src/renderer/adapter-pitui.js";
+import { decodeInput, InputDecoder } from "../src/renderer/input.js";
+import type { InputEvent } from "../src/renderer/interface.js";
+import { ttyCaps } from "./helpers/virtual-term.js";
 
-describe("Newline and Shift+Enter Keys (P05-T07)", () => {
-  describe("Decoder mappings", () => {
-    it("decodes \\x1b\\r and \\x1b\\n as enter with alt", () => {
-      const altEnter1 = decodeInput("\x1b\r");
-      expect(altEnter1).toEqual([
-        {
-          type: "key",
-          key: "enter",
-          ctrl: false,
-          alt: true,
-          shift: false,
-          meta: false,
-          kind: "press",
-          text: "\n",
-        },
-      ]);
+const one = (s: string) => {
+  const events = decodeInput(s);
+  expect(events).toHaveLength(1);
+  return events[0];
+};
 
-      const altEnter2 = decodeInput("\x1b\n");
-      expect(altEnter2).toEqual([
-        {
-          type: "key",
-          key: "enter",
-          ctrl: false,
-          alt: true,
-          shift: false,
-          meta: false,
-          kind: "press",
-          text: "\n",
-        },
-      ]);
-    });
-
-    it("decodes lone \\n as enter with shift (Ctrl+J, Ctrl+Enter in WT)", () => {
-      const loneLf = decodeInput("\n");
-      expect(loneLf).toEqual([
-        {
-          type: "key",
-          key: "enter",
-          ctrl: false,
-          alt: false,
-          shift: true,
-          meta: false,
-          kind: "press",
-          text: "\n",
-        },
-      ]);
-    });
-
-    it("decodes \\x1b[13;2u and \\x1b[27;2;13~ as enter with shift", () => {
-      const kittyShiftEnter = decodeInput("\x1b[13;2u");
-      expect(kittyShiftEnter).toMatchObject([
-        {
-          type: "key",
-          key: "enter",
-          shift: true,
-        },
-      ]);
-
-      const xtermShiftEnter = decodeInput("\x1b[27;2;13~");
-      expect(xtermShiftEnter).toMatchObject([
-        {
-          type: "key",
-          key: "enter",
-          shift: true,
-        },
-      ]);
-    });
+describe("newline keys (P05-T07)", () => {
+  it("decodes every newline key", () => {
+    expect(one("\x1b\r")).toMatchObject({ key: "enter", alt: true, shift: false });
+    expect(one("\x1b\n")).toMatchObject({ key: "enter", alt: true });
+    expect(one("\n")).toMatchObject({ key: "enter", shift: true });
+    expect(one("\x1b[13;2u")).toMatchObject({ key: "enter", shift: true });
+    expect(one("\x1b[27;2;13~")).toMatchObject({ key: "enter", shift: true });
+    // Plain Enter stays plain, and CRLF is a single Enter.
+    expect(one("\r")).toMatchObject({ key: "enter", shift: false, alt: false });
+    expect(one("\r\n")).toMatchObject({ key: "enter", shift: false });
   });
 
-  describe("Composer newline handling", () => {
-    it("inserts newline on Shift+Enter and does not submit", () => {
+  it("a CRLF split across chunks is one plain Enter", () => {
+    const d = new InputDecoder();
+    const events = [...d.feed("\r"), ...d.feed("\n")];
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ key: "enter", shift: false });
+  });
+
+  const press = (state: ReturnType<typeof createComposerState>, ev: InputEvent) =>
+    composerComponent.handleInput?.(ev, state);
+
+  it("Shift+Enter, Alt+Enter and Ctrl+J insert a newline instead of submitting", () => {
+    for (const seq of ["\x1b[13;2u", "\x1b\r", "\n"]) {
       const state = createComposerState();
-      state.buffer = "hello";
-      state.cursor = 5;
+      state.buffer = "ab";
+      state.cursor = 2;
+      for (const ev of decodeInput(seq)) expect(press(state, ev)).toBeNull();
+      expect(state.buffer).toBe("ab\n");
+    }
+  });
 
-      const res = composerComponent.handleInput?.(
-        {
-          type: "key",
-          key: "enter",
-          ctrl: false,
-          alt: false,
-          shift: true,
-          meta: false,
-          kind: "press",
-        },
-        state,
-      );
+  it("a trailing backslash plus Enter becomes a newline and does not submit", () => {
+    const state = createComposerState();
+    state.buffer = "abc\\";
+    state.cursor = 4;
+    expect(press(state, decodeInput("\r")[0] as InputEvent)).toBeNull();
+    expect(state.buffer).toBe("abc\n");
+    expect(state.cursor).toBe(4);
+    // Plain Enter afterwards submits the whole buffer.
+    state.buffer += "def";
+    state.cursor = state.buffer.length;
+    expect(press(state, decodeInput("\r")[0] as InputEvent)).toBe("abc\ndef");
+  });
 
-      expect(res).toBeNull();
-      expect(state.buffer).toBe("hello\n");
-      expect(state.cursor).toBe(6);
-    });
-
-    it("inserts newline on Alt+Enter and does not submit", () => {
-      const state = createComposerState();
-      state.buffer = "line1";
-      state.cursor = 5;
-
-      const res = composerComponent.handleInput?.(
-        {
-          type: "key",
-          key: "enter",
-          ctrl: false,
-          alt: true,
-          shift: false,
-          meta: false,
-          kind: "press",
-        },
-        state,
-      );
-
-      expect(res).toBeNull();
-      expect(state.buffer).toBe("line1\n");
-      expect(state.cursor).toBe(6);
-    });
-
-    it("replaces trailing backslash with newline on plain Enter and does not submit", () => {
-      const state = createComposerState();
-      state.buffer = "abc\\";
-      state.cursor = 4;
-
-      const res = composerComponent.handleInput?.(
-        {
-          type: "key",
-          key: "enter",
-          ctrl: false,
-          alt: false,
-          shift: false,
-          meta: false,
-          kind: "press",
-        },
-        state,
-      );
-
-      expect(res).toBeNull();
-      expect(state.buffer).toBe("abc\n");
-      expect(state.cursor).toBe(4);
-    });
-
-    it("submits buffer on plain Enter without trailing backslash", () => {
-      const state = createComposerState();
-      state.buffer = "abc";
-      state.cursor = 3;
-
-      const res = composerComponent.handleInput?.(
-        {
-          type: "key",
-          key: "enter",
-          ctrl: false,
-          alt: false,
-          shift: false,
-          meta: false,
-          kind: "press",
-        },
-        state,
-      );
-
-      expect(res).toBe("abc");
-      expect(state.buffer).toBe("");
-    });
+  it("the renderer enables kitty flags and modifyOtherKeys on every TTY and restores them", async () => {
+    let out = "";
+    const stdout = {
+      write: (s: string) => {
+        out += s;
+        return true;
+      },
+    } as unknown as NodeJS.WritableStream;
+    const r = new PiTuiRenderer(ttyCaps({ kittyKeyboard: false }), { stdout });
+    await r.start();
+    expect(out).toContain("\x1b[>1u");
+    expect(out).toContain("\x1b[>4;2m");
+    await r.stop();
+    expect(out).toContain("\x1b[<u");
+    expect(out).toContain("\x1b[>4;0m");
   });
 });

@@ -41,7 +41,6 @@ export const rylowErrorDataSchema = z.object({
   cause: errorCauseSchema.optional(),
   audience: errorAudienceSchema,
   eventId: z.string().optional(),
-  retryAfter: z.number().optional(),
 });
 export type RylowErrorData = z.infer<typeof rylowErrorDataSchema>;
 
@@ -58,12 +57,11 @@ export const ErrorCode = {
   PROVIDER_REQUEST_PARAM: "PROVIDER_REQUEST/param",
   PROVIDER_QUOTA: "PROVIDER_QUOTA",
   PROVIDER_MODEL_NOT_FOUND: "PROVIDER_MODEL_NOT_FOUND",
-  PROVIDER_STREAM_TRUNCATED: "PROVIDER_STREAM_TRUNCATED",
-  PROVIDER_STREAM_IDLE: "PROVIDER_STREAM_IDLE",
-  MODEL_UNRESOLVED: "MODEL_UNRESOLVED",
   PROVIDER_REFUSAL: "PROVIDER_REFUSAL",
   PROVIDER_POLICY_UNACKNOWLEDGED: "PROVIDER_POLICY_UNACKNOWLEDGED",
   PROVIDER_STREAM_PARSE: "PROVIDER_STREAM_PARSE",
+  PROVIDER_STREAM_TRUNCATED: "PROVIDER_STREAM_TRUNCATED",
+  PROVIDER_STREAM_IDLE: "PROVIDER_STREAM_IDLE",
   PROVIDER_RESPONSE_TOO_LARGE: "PROVIDER_RESPONSE_TOO_LARGE",
 
   // Context
@@ -126,6 +124,8 @@ export const ErrorCode = {
   AGENT_SCOPE_CONFLICT: "AGENT_SCOPE_CONFLICT",
   AGENT_TIMEOUT: "AGENT_TIMEOUT",
   AGENT_RESULT_INVALID: "AGENT_RESULT_INVALID",
+  ORCHESTRATOR_NO_RUNNER: "ORCHESTRATOR_NO_RUNNER",
+  REVIEW_NO_REVIEWER: "REVIEW_NO_REVIEWER",
   WORKTREE_FAILED: "WORKTREE_FAILED",
   BLOCKED_LOOP: "BLOCKED_LOOP",
   BLOCKED_CHECKS: "BLOCKED_CHECKS",
@@ -141,14 +141,15 @@ export const ErrorCode = {
 
   // Config & Usage
   CONFIG_INVALID: "CONFIG_INVALID",
-  CONFIG_LOCKED: "CONFIG_LOCKED",
   SETTINGS_MANAGED_INVALID: "SETTINGS_MANAGED_INVALID",
+  CONFIG_LOCKED: "CONFIG_LOCKED",
   CONFIG_VERSION_UNSUPPORTED: "CONFIG_VERSION_UNSUPPORTED",
   CONFIG_MIGRATION_FAILED: "CONFIG_MIGRATION_FAILED",
   CONFIG_THEME_INVALID: "CONFIG_THEME_INVALID",
   HOOK_FAILED: "HOOK_FAILED",
   USAGE_UNKNOWN_FLAG: "USAGE_UNKNOWN_FLAG",
   USAGE_UNKNOWN_MODEL: "USAGE_UNKNOWN_MODEL",
+  MODEL_UNRESOLVED: "MODEL_UNRESOLVED",
   USAGE_EFFORT_UNSUPPORTED: "USAGE_EFFORT_UNSUPPORTED",
   USAGE_NO_TTY: "USAGE_NO_TTY",
 
@@ -197,6 +198,11 @@ export class RylowError extends Error {
   readonly cause?: ErrorCause | undefined;
   readonly audience: ErrorAudience;
   readonly eventId?: string | undefined;
+  /**
+   * Seconds the provider asked us to wait before retrying (retry-after-ms,
+   * Retry-After, or a Gemini RetryInfo.retryDelay). A runtime hint for the
+   * retry backoff only; it is not part of the serialized error.
+   */
   retryAfter?: number | undefined;
 
   constructor(data: RylowErrorData) {
@@ -211,7 +217,6 @@ export class RylowError extends Error {
     this.cause = data.cause;
     this.audience = data.audience;
     this.eventId = data.eventId;
-    this.retryAfter = data.retryAfter;
   }
 
   toJSON(): RylowErrorData {
@@ -225,7 +230,6 @@ export class RylowError extends Error {
       ...(this.cause ? { cause: this.cause } : {}),
       audience: this.audience,
       ...(this.eventId ? { eventId: this.eventId } : {}),
-      ...(this.retryAfter !== undefined ? { retryAfter: this.retryAfter } : {}),
     };
   }
 }
@@ -240,7 +244,6 @@ export function createRylowError(data: {
   hint?: string | undefined;
   cause?: ErrorCause | undefined;
   eventId?: string | undefined;
-  retryAfter?: number | undefined;
 }): RylowError {
   return new RylowError({
     code: data.code,
@@ -252,7 +255,6 @@ export function createRylowError(data: {
     hint: data.hint,
     cause: data.cause,
     eventId: data.eventId,
-    retryAfter: data.retryAfter,
   });
 }
 

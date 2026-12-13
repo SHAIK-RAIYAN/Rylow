@@ -10,22 +10,22 @@ export const ledgerItemStatusSchema = z.enum([
 export type LedgerItemStatus = z.infer<typeof ledgerItemStatusSchema>;
 
 export const planItemSchema = z.object({
-  id: z.string().describe("Unique short identifier for this plan step (e.g. 'step-1')."),
-  title: z.string().max(200).describe("Short imperative task title (max 200 chars)."),
-  status: ledgerItemStatusSchema.describe(
-    "Current step status: 'pending', 'in_progress', 'done', 'blocked', or 'dropped'.",
-  ),
-  acceptance: z.string().optional().describe("Optional verification criteria for marking done."),
+  id: z.string().describe("Stable id of the plan item, e.g. '1' or 'tests'."),
+  title: z.string().max(200).describe("Short description of the step."),
+  status: ledgerItemStatusSchema.describe("Current status of the step."),
+  acceptance: z.string().optional().describe("How to tell the step is done."),
   evidence: z
     .array(z.string())
     .default([])
-    .describe("Observed command outputs or file paths proving completion."),
+    .describe("Proof the step is done, e.g. passing check output or file paths."),
 });
 export type PlanItem = z.infer<typeof planItemSchema>;
 
 export const taskLedgerSchema = z.object({
   // Model-maintained
   objective: z.string().max(2000),
+  /** The last few earlier objectives (oldest first), kept when a new prompt replaces it. */
+  objectiveHistory: z.array(z.string().max(2000)).max(3).default([]),
   constraints: z.array(z.object({ text: z.string(), source: z.string() })).default([]),
   plan: z.array(planItemSchema).default([]),
   decisions: z
@@ -136,6 +136,7 @@ export type TaskLedger = z.infer<typeof taskLedgerSchema>;
 export function createEmptyTaskLedger(objective = ""): TaskLedger {
   return {
     objective,
+    objectiveHistory: [],
     constraints: [],
     plan: [],
     decisions: [],

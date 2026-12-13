@@ -424,6 +424,36 @@ src/index.ts:15:3  error  'unusedVar' is defined but never used  @typescript-esl
       expect(res.data?.summary.passed).toBe(5);
     });
 
+    it.runIf(process.platform === "win32")(
+      "runs .cmd shims via cmd.exe and rejects cmd metacharacters in target (P02-T03)",
+      async () => {
+        const shim = path.join(tmpDir, "check.cmd");
+        fs.writeFileSync(
+          shim,
+          ["@echo off", 'echo ran %1> "%~dp0marker.txt"', "exit /b 0", ""].join("\r\n"),
+        );
+
+        const ok = await executeRunCheck({ kind: "test", target: "safe-target" }, tmpDir, {
+          settingsCommands: { test: [shim] },
+        });
+        expect(ok.data?.status).toBe("passed");
+        expect(fs.readFileSync(path.join(tmpDir, "marker.txt"), "utf8")).toContain(
+          "ran safe-target",
+        );
+
+        const bad = await executeRunCheck(
+          { kind: "test", target: "x & echo pwned> pwned.txt" },
+          tmpDir,
+          { settingsCommands: { test: [shim] } },
+        );
+        // P08-T04: the target is now rejected before anything runs (the runner's own
+        // UNSAFE_CMD_ARGUMENT check stays as a second layer, covered in sandbox tests).
+        expect(bad.ok).toBe(false);
+        expect(bad.code).toBe("INVALID_TARGET");
+        expect(fs.existsSync(path.join(tmpDir, "pwned.txt"))).toBe(false);
+      },
+    );
+
     it("appends target argument when provided", async () => {
       const res = await executeRunCheck(
         { kind: "test", target: "packages/core/test/foo.test.ts" },

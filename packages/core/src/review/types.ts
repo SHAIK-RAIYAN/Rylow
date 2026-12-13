@@ -46,6 +46,8 @@ export interface MultiModelReviewResult {
   estimatedCostUsd: number;
   requiresConfirmation: boolean;
   durationMs: number;
+  /** Set when no review could run: "NO_REVIEWER" (no reviewerFn) or "NO_MODELS". */
+  error?: "NO_REVIEWER" | "NO_MODELS" | "NEEDS_CONFIRMATION" | undefined;
 }
 
 export interface ReviewOptions {
@@ -56,6 +58,14 @@ export interface ReviewOptions {
   confirmAboveUsd?: number | undefined;
   verifyFindings?: boolean | undefined;
   reviewerFn?:
-    | ((model: string, diff: string, workspaceRoot: string) => Promise<ModelReviewResult>)
+    | ((
+        model: string,
+        diff: string,
+        workspaceRoot: string,
+        signal?: AbortSignal,
+      ) => Promise<ModelReviewResult>)
     | undefined;
+  /** The person agreed to the estimated cost of a multi-model review. */
+  confirmed?: boolean | undefined;
+  signal?: AbortSignal | undefined;
 }

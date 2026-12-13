@@ -1,5 +1,10 @@
 import type { ProviderDef } from "./ollama.js";
 
+/**
+ * Kimi Code plan endpoints (OpenAI-compatible) per https://www.kimi.com/code/docs/en/
+ * (checked 2026-12-13): overseas api.kimi.ai, China api.kimi.com. The pay-as-you-go
+ * platform (platform.kimi.ai) uses api.moonshot.ai.
+ */
 export const MOONSHOT_BASE_URLS = {
   platform: "https://api.moonshot.ai/v1",
   codingOverseas: "https://api.kimi.ai/coding/v1",
@@ -18,7 +23,7 @@ export const moonshotProvider: ProviderDef = {
   baseUrl: MOONSHOT_BASE_URLS.platform,
   authType: "bearer",
   apiKeyEnv: "MOONSHOT_API_KEY",
-  defaultModel: "moonshot-v1-auto",
+  defaultModel: "kimi-k3.1-pro",
   docUrl: "https://platform.moonshot.ai/docs",
   quirks: {
     streamUsage: true,

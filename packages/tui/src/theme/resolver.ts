@@ -1,8 +1,16 @@
+import { stringWidth } from "../components/utils.js";
 import type { Line, StyledSpan } from "../renderer/interface.js";
 import { toAscii } from "./ascii.js";
 import { formatAnsiClose, formatAnsiOpen } from "./palette.js";
 import { getTheme } from "./themes/index.js";
 import type { Theme, TokenName, TokenStyle } from "./tokens.js";
+
+export interface FormatLineOptions {
+  /** Token whose `bg` fills the whole row. */
+  bg?: string | undefined;
+  /** Pad the row with background-colored spaces up to this many columns. */
+  fillWidth?: number | undefined;
+}
 
 export interface ThemeResolverOptions {
   theme?: Theme | string | undefined;
@@ -54,19 +62,32 @@ export class ThemeResolver {
 
   /**
    * Resolves a token name (e.g. "tool.running") into a TokenStyle object.
+   * A style may combine tokens as "a+b" (later tokens win), which is how a
+   * span gets a foreground token and a background token at once.
    */
   resolveStyle(styleRef?: string): TokenStyle | null {
     if (!styleRef) return null;
+    if (styleRef.includes("+")) {
+      let merged: TokenStyle | null = null;
+      for (const part of styleRef.split("+")) {
+        const one = this.resolveSingle(part);
+        if (one) merged = { ...(merged ?? {}), ...one };
+      }
+      return merged;
+    }
+    return this.resolveSingle(styleRef);
+  }
 
-    // Check theme token
-    const token = this.theme.tokens[styleRef as TokenName];
-    if (token) return token;
-
-    // Check ansi16 override if colorDepth <= 4
+  private resolveSingle(styleRef: string): TokenStyle | null {
+    // At 16 colors or fewer the theme's ansi16 override wins: hex tokens
+    // quantize badly to the 16 ANSI slots, so a theme names ANSI colors itself.
     if (this.colorDepth <= 4 && this.theme.ansi16) {
       const a16 = this.theme.ansi16[styleRef as TokenName];
       if (a16) return a16;
     }
+
+    const token = this.theme.tokens[styleRef as TokenName];
+    if (token) return token;
 
     // Fallbacks for core status and prompt tokens so text is never invisible
     if (styleRef === "error" || styleRef === "tool.error") return { fg: "red", bold: true };
@@ -81,15 +102,17 @@ export class ThemeResolver {
     if (styleRef === "prompt.symbol") return { fg: "cyan", bold: true };
     if (styleRef === "prompt.cursor") return { inverse: true };
     if (styleRef === "prompt.placeholder") return { dim: true };
-    if (styleRef === "border") return { dim: true };
+    if (styleRef === "border" || styleRef === "border.default") return { dim: true };
 
     return null;
   }
 
   /**
    * Formats a text span with ANSI escape sequences and ASCII replacements.
+   * With `keepBg`, the closing sequence leaves the background alone (the row
+   * background stays active for what follows).
    */
-  formatText(text: string, styleRef?: string): string {
+  formatText(text: string, styleRef?: string, keepBg?: string): string {
     if (!text) return "";
 
     const cleanText = this.unicode === "ascii" ? toAscii(text) : text;
@@ -100,13 +123,15 @@ export class ThemeResolver {
     }
 
     const open = formatAnsiOpen(style, this.colorDepth, this.theme.palette);
-    const close = formatAnsiClose(style, this.colorDepth);
+    const close = formatAnsiClose(style, this.colorDepth, keepBg !== undefined);
 
     if (!open && !close) {
       return cleanText;
     }
 
-    return `${open}${cleanText}${close}`;
+    // After a close, put the row background back (it was part of the open of
+    // an earlier span, or the close dropped it).
+    return `${open}${cleanText}${close}${close && keepBg ? keepBg : ""}`;
   }
 
   /**
@@ -118,8 +143,30 @@ export class ThemeResolver {
 
   /**
    * Formats an entire Line of StyledSpans into a single rendered string.
+   * With `bg` every span is drawn on that background: the background SGR is
+   * re-emitted after every span's close (closing with a reset that keeps the
+   * background), and the row is padded with background-colored spaces to
+   * `fillWidth` columns. At color depth 0 no background is drawn and no
+   * padding is added.
    */
-  formatLine(line: Line): string {
-    return line.map((span) => this.formatSpan(span)).join("");
+  formatLine(line: Line, opts: FormatLineOptions = {}): string {
+    const bgStyle = opts.bg ? this.resolveStyle(opts.bg) : null;
+    const bgOpen =
+      bgStyle?.bg && this.colorDepth > 0
+        ? formatAnsiOpen({ bg: bgStyle.bg }, this.colorDepth, this.theme.palette)
+        : "";
+    if (!bgOpen) {
+      return line.map((span) => this.formatSpan(span)).join("");
+    }
+    let out = bgOpen;
+    let width = 0;
+    for (const span of line) {
+      out += this.formatText(span.text, span.style, bgOpen);
+      width += stringWidth(this.unicode === "ascii" ? toAscii(span.text) : span.text);
+    }
+    if (opts.fillWidth !== undefined && opts.fillWidth > width) {
+      out += " ".repeat(opts.fillWidth - width);
+    }
+    return `${out}[0m`;
   }
 }

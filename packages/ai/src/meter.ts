@@ -1,4 +1,5 @@
 import type { ModelInfo } from "@rylow/protocol";
+import type { ProtocolFamily, Usage } from "./types.js";
 
 export interface UsageRecord {
   agent: string;
@@ -142,34 +143,32 @@ export function calculateTokenCost(
     return { costUsd: null, costSource: "unknown" };
   }
 
-  // Check tiered pricing for input tokens
-  let inputCost = 0;
-  if (model.pricing.tiers && model.pricing.tiers.length > 0) {
-    const tier = model.pricing.tiers[0];
-    if (tier && tokens.input > tier.aboveInputTokens) {
-      const baseTokens = tier.aboveInputTokens;
-      const tierTokens = tokens.input - tier.aboveInputTokens;
-      inputCost =
-        (baseTokens * effectiveInputPerM) / 1_000_000 + (tierTokens * tier.inputPerM) / 1_000_000;
-    } else {
-      inputCost = (tokens.input * effectiveInputPerM) / 1_000_000;
-    }
-  } else {
-    inputCost = (tokens.input * effectiveInputPerM) / 1_000_000;
-  }
-
-  const outputCost = (tokens.output * effectiveOutputPerM) / 1_000_000;
-
-  // Cached input pricing
-  let cachedInputCost = 0;
+  // Long-context tiers re-price the WHOLE request once the prompt (input +
+  // cache reads + cache writes) exceeds the threshold: Anthropic ("a request
+  // whose prompt is over 100,000 tokens pays higher prices", Haiku 5.5),
+  // OpenAI (>272K), xAI (>=200K) and Alibaba document it this way. The
+  // highest tier whose threshold is exceeded applies.
   const cacheRead = tokens.cacheRead ?? 0;
-  if (cacheRead > 0) {
-    const cachedRate =
-      model.pricing.cachedInputPerM !== undefined && model.pricing.cachedInputPerM !== null
-        ? model.pricing.cachedInputPerM
-        : effectiveInputPerM;
-    cachedInputCost = (cacheRead * cachedRate) / 1_000_000;
+  const promptTokens = tokens.input + cacheRead + (tokens.cacheWrite ?? 0);
+  let cachedRate =
+    model.pricing.cachedInputPerM !== undefined && model.pricing.cachedInputPerM !== null
+      ? model.pricing.cachedInputPerM
+      : effectiveInputPerM;
+  const tier = [...(model.pricing.tiers ?? [])]
+    .sort((a, b) => b.aboveInputTokens - a.aboveInputTokens)
+    .find((t) => promptTokens > t.aboveInputTokens);
+  if (tier) {
+    // A tier without its own cached rate keeps the base cached/input ratio.
+    cachedRate =
+      tier.cachedInputPerM ??
+      (effectiveInputPerM > 0 ? (cachedRate * tier.inputPerM) / effectiveInputPerM : cachedRate);
+    effectiveInputPerM = tier.inputPerM;
+    effectiveOutputPerM = tier.outputPerM;
   }
+
+  const inputCost = (tokens.input * effectiveInputPerM) / 1_000_000;
+  const outputCost = (tokens.output * effectiveOutputPerM) / 1_000_000;
+  const cachedInputCost = (cacheRead * cachedRate) / 1_000_000;
 
   // Cache write pricing
   let cacheWriteCost = 0;
@@ -549,4 +548,40 @@ export class UsageMeter {
 
     return lines.join("\n");
   }
+}
+
+/**
+ * Prices one `usage` event. Usage is first normalized to the catalog's
+ * convention (input = uncached input tokens):
+ * - OpenAI (Chat / Responses) and Gemini report input tokens INCLUDING cached
+ *   ones, so cache reads are subtracted. Gemini output already includes
+ *   thought tokens (the codec adds them).
+ * - Anthropic reports input EXCLUDING cache reads and writes.
+ * Returns costUsd undefined when the model has no pricing (the status line
+ * then shows "$?" instead of a misleading $0.00).
+ */
+export function priceUsage(
+  model: ModelInfo | undefined,
+  usage: Usage,
+  family: ProtocolFamily | undefined,
+  options?: { referenceDate?: Date | undefined },
+): {
+  costUsd: number | undefined;
+  costSource: "catalog" | "provider-reported" | "unknown" | "free";
+} {
+  if (usage.costUsd !== undefined) {
+    return { costUsd: usage.costUsd, costSource: usage.costSource ?? "provider-reported" };
+  }
+  const cacheRead = usage.cacheReadTokens ?? 0;
+  const inclusive = family !== "anthropic-messages";
+  const input = inclusive ? Math.max(0, usage.inputTokens - cacheRead) : usage.inputTokens;
+  const result = calculateTokenCost(
+    model,
+    { input, output: usage.outputTokens, cacheRead, cacheWrite: usage.cacheWriteTokens ?? 0 },
+    { referenceDate: options?.referenceDate },
+  );
+  return {
+    costUsd: result.costUsd === null ? undefined : result.costUsd,
+    costSource: result.costSource,
+  };
 }

@@ -176,7 +176,11 @@ export function formatAnsiOpen(
 /**
  * Returns ANSI reset sequence when formatting was applied.
  */
-export function formatAnsiClose(style: TokenStyle, colorDepth: 0 | 4 | 8 | 24): string {
+export function formatAnsiClose(
+  style: TokenStyle,
+  colorDepth: 0 | 4 | 8 | 24,
+  keepBg = false,
+): string {
   const hasFormatting =
     style.bold ||
     style.dim ||
@@ -187,7 +191,9 @@ export function formatAnsiClose(style: TokenStyle, colorDepth: 0 | 4 | 8 | 24): 
   const hasColor = colorDepth > 0 && (style.fg || style.bg);
 
   if (hasFormatting || hasColor) {
-    return "\x1b[0m";
+    // Intensity, italic, underline, inverse, strikethrough and foreground off;
+    // the background stays so a filled row is not broken mid-line.
+    return keepBg ? "[22;23;24;27;29;39m" : "[0m";
   }
   return "";
 }

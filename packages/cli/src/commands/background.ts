@@ -1,11 +1,13 @@
 import { spawn } from "node:child_process";
 import * as fsSync from "node:fs";
+import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import process from "node:process";
-import { computeProjectId, loadSettings, SessionStore, writeBackgroundMeta } from "@rylow/core";
-import type { ApprovalMode } from "@rylow/protocol";
+import { computeProjectId, SessionStore, ToolRegistry, writeBackgroundMeta } from "@rylow/core";
+import { type ApprovalMode, isRylowError } from "@rylow/protocol";
 import type { ParsedArgs } from "../args.js";
 import type { CliIO } from "../cli.js";
+import { createRuntime } from "../runtime/bootstrap.js";
 
 export type BackgroundSpawnWorkerFn = (
   args: string[],
@@ -46,41 +48,46 @@ export async function runBackgroundSession(
     typeof parsed.flags.cwd === "string" ? parsed.flags.cwd : io.cwd ? io.cwd() : process.cwd(),
   );
 
-  const { settings } = await loadSettings({ workspaceRoot });
+  const baseDir = env.RYLOW_HOME ? path.join(env.RYLOW_HOME, "sessions") : undefined;
+  const resumeId = typeof parsed.flags.session === "string" ? parsed.flags.session : undefined;
+
+  // Model, mode and settings come from the same runtime the TUI and `rylow run` use,
+  // so a background run never falls back to a hard-coded model. The runtime brings
+  // no tools or servers: the detached worker builds its own.
+  let runtime: Awaited<ReturnType<typeof createRuntime>>;
+  try {
+    runtime = await createRuntime({
+      cwd: workspaceRoot,
+      flags: {
+        model: typeof parsed.flags.model === "string" ? parsed.flags.model : undefined,
+        mode: typeof parsed.flags.mode === "string" ? parsed.flags.mode : undefined,
+      },
+      requireModel: true,
+      env,
+      rylowHome: env.RYLOW_HOME,
+      sessionsBaseDir: baseDir,
+      resumeSessionId: resumeId,
+      toolRegistry: new ToolRegistry(),
+    });
+  } catch (err) {
+    const message = isRylowError(err) ? err.userMessage : (err as Error).message;
+    stderr.write(`Error: ${message}
+`);
+    return 2;
+  }
+  const { settings } = runtime;
+  const session = runtime.session;
+  const sessionId = session.getState().meta.id;
+  const projectId = computeProjectId(workspaceRoot);
   const allowed = Boolean(settings.agents.background || parsed.flags["allow-background"]);
+  await runtime.dispose();
   if (!allowed) {
+    // Do not leave behind the empty session the runtime just created.
+    if (!resumeId) await fs.rm(session.sessionDir, { recursive: true, force: true });
     stderr.write(
       "Error: Background agent execution requires 'agents.background: true' in settings or passing '--allow-background'.\n",
     );
     return 1;
-  }
-
-  const model = typeof parsed.flags.model === "string" ? parsed.flags.model : settings.model.main;
-  const mode =
-    typeof parsed.flags.mode === "string"
-      ? (parsed.flags.mode as ApprovalMode)
-      : settings.permissions.mode;
-  const baseDir = env.RYLOW_HOME ? path.join(env.RYLOW_HOME, "sessions") : undefined;
-
-  let session: SessionStore;
-  let sessionId: string;
-  const projectId = computeProjectId(workspaceRoot);
-
-  if (typeof parsed.flags.session === "string") {
-    sessionId = parsed.flags.session;
-    session = await SessionStore.open({
-      projectId,
-      sessionId,
-      baseDir,
-    });
-  } else {
-    session = await SessionStore.create({
-      projectRoot: workspaceRoot,
-      model,
-      mode,
-      baseDir,
-    });
-    sessionId = session.getState().meta.id;
   }
 
   const sessionDir = session.sessionDir;

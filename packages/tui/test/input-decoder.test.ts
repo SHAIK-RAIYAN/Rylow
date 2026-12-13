@@ -1,82 +1,62 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { decodeInput, InputDecoder } from "../src/renderer/input.js";
+import type { InputEvent } from "../src/renderer/interface.js";
+
+const keys = (events: InputEvent[]) =>
+  events.map((e) => (e.type === "key" ? `${e.key}${e.text ? `:${e.text}` : ""}` : e.type));
 
 describe("InputDecoder (P05-T06)", () => {
-  it("buffers bracketed paste across chunks and emits exactly one paste event", () => {
-    const decoder = new InputDecoder();
-    const ev1 = decoder.feed("\x1b[200~ab");
-    expect(ev1).toEqual([]);
-
-    const ev2 = decoder.feed("c\rd\x1b[201~");
-    expect(ev2).toEqual([{ type: "paste", text: "abc\rd" }]);
+  it("a paste split across chunks is one paste event, and its Enter does not submit", () => {
+    const d = new InputDecoder();
+    expect(d.feed("\x1b[200~ab")).toEqual([]);
+    expect(d.feed("c\rd\x1b[201~")).toEqual([{ type: "paste", text: "abc\rd" }]);
   });
 
-  it("buffers incomplete CSI escape sequence across chunks", () => {
-    const decoder = new InputDecoder();
-    const ev1 = decoder.feed("\x1b[");
-    expect(ev1).toEqual([]);
+  it("the paste end marker may itself be split", () => {
+    const d = new InputDecoder();
+    expect(d.feed("\x1b[200~line1\nline2\x1b[20")).toEqual([]);
+    const events = d.feed("1~x");
+    expect(events[0]).toEqual({ type: "paste", text: "line1\nline2" });
+    expect(keys(events.slice(1))).toEqual(["char:x"]);
+  });
 
-    const ev2 = decoder.feed("A");
-    expect(ev2).toEqual([
-      {
-        type: "key",
-        key: "up",
-        ctrl: false,
-        alt: false,
-        shift: false,
-        meta: false,
-        kind: "press",
-        text: undefined,
-      },
+  it("an escape sequence split across chunks is one key", () => {
+    const d = new InputDecoder();
+    expect(d.feed("\x1b[")).toEqual([]);
+    const events = d.feed("A");
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ type: "key", key: "up" });
+
+    const d2 = new InputDecoder();
+    expect(d2.feed("\x1b")).toEqual([]);
+    expect(d2.feed("[1;")).toEqual([]);
+    expect(d2.feed("5C")[0]).toMatchObject({ key: "right", ctrl: true });
+  });
+
+  it("a lone ESC becomes the Esc key after the timeout", async () => {
+    const released: InputEvent[] = [];
+    const d = new InputDecoder({ onTimeout: (e) => released.push(...e), escapeTimeoutMs: 5 });
+    expect(d.feed("\x1b")).toEqual([]);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(released).toHaveLength(1);
+    expect(released[0]).toMatchObject({ type: "key", key: "escape" });
+  });
+
+  it("emoji are single char events", () => {
+    expect(keys(decodeInput("😀"))).toEqual(["char:😀"]);
+    expect(keys(decodeInput("a👨‍👩‍👧b"))).toEqual(["char:a", "char:👨‍👩‍👧", "char:b"]);
+  });
+
+  it("detects an unbracketed multi-line paste", () => {
+    expect(new InputDecoder().feed("first\rsecond")).toEqual([
+      { type: "paste", text: "first\rsecond" },
     ]);
+    // Text followed by a final Enter is typing, not a paste.
+    expect(keys(new InputDecoder().feed("hi\r"))).toEqual(["char:h", "char:i", "enter:\n"]);
   });
 
-  it("iterates emoji as a single char event", () => {
-    const events = decodeInput("😀");
-    expect(events).toHaveLength(1);
-    expect(events[0]).toMatchObject({
-      type: "key",
-      key: "char",
-      text: "😀",
-    });
-  });
-
-  it("iterates complex emoji graphemes as single char events", () => {
-    const events = decodeInput("👨‍👩‍👧");
-    expect(events).toHaveLength(1);
-    expect(events[0]).toMatchObject({
-      type: "key",
-      key: "char",
-      text: "👨‍👩‍👧",
-    });
-  });
-
-  it("handles fallback paste detection when chunk contains multiple chars and interior newline", () => {
-    const decoder = new InputDecoder();
-    const events = decoder.feed("line1\r\nline2");
-    expect(events).toEqual([{ type: "paste", text: "line1\r\nline2" }]);
-  });
-
-  it("flushes lone escape after 30ms timeout", async () => {
-    vi.useFakeTimers();
-    try {
-      const dispatched: unknown[] = [];
-      const decoder = new InputDecoder({
-        onEvents: (events) => dispatched.push(...events),
-      });
-
-      decoder.feed("\x1b");
-      expect(dispatched).toHaveLength(0);
-
-      vi.advanceTimersByTime(35);
-      expect(dispatched).toHaveLength(1);
-      expect(dispatched[0]).toMatchObject({
-        type: "key",
-        key: "escape",
-      });
-      decoder.dispose();
-    } finally {
-      vi.useRealTimers();
-    }
+  it("decodes kitty and modifyOtherKeys Ctrl+C as Ctrl+C", () => {
+    expect(decodeInput("\x1b[99;5u")[0]).toMatchObject({ key: "char", ctrl: true, text: "c" });
+    expect(decodeInput("\x1b[27;5;99~")[0]).toMatchObject({ key: "char", ctrl: true, text: "c" });
   });
 });

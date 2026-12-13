@@ -90,7 +90,7 @@ export interface ToolSpec {
 
 export type ToolChoice = "auto" | "none" | { required: true } | { name: string };
 
-export type Effort = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+export type Effort = "minimal" | "low" | "medium" | "high" | "max";
 
 export type ModelRole =
   | "main"
@@ -147,7 +147,7 @@ export interface Usage {
   cacheWriteTokens?: number | undefined;
   reasoningTokens?: number | undefined;
   costUsd?: number | undefined;
-  costSource?: "catalog" | "provider-reported" | "unknown" | undefined;
+  costSource?: "catalog" | "provider-reported" | "unknown" | "free" | undefined;
   estimated?: boolean | undefined;
 }
 
@@ -158,21 +158,13 @@ export type StreamEvent =
   | { type: "reasoning.done"; block: Extract<ContentBlock, { type: "reasoning" }> }
   | { type: "tool_call.start"; index: number; id: string; name: string }
   | { type: "tool_call.args.delta"; index: number; json: string }
-  | {
-      type: "tool_call.end";
-      index: number;
-      args: unknown;
-      argsRaw: string;
-      valid: boolean;
-      error?: string | undefined;
-    }
+  | { type: "tool_call.end"; index: number; args: unknown; argsRaw: string; valid: boolean }
   | {
       type: "compaction";
       block: { type: "compaction_item"; provider: string; model: string; opaque: string };
     }
   | { type: "usage"; usage: Usage }
-  | { type: "end"; stopReason: StopReason; message: Message }
-  | { type: "error"; error: RylowError };
+  | { type: "end"; stopReason: StopReason; message: Message };
 
 export interface ModelClient {
   stream(req: NormalizedRequest, signal?: AbortSignal): AsyncIterable<StreamEvent>;

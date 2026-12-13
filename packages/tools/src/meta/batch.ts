@@ -5,15 +5,15 @@ export const batchInputSchema = z.object({
   calls: z
     .array(
       z.object({
-        tool: z.string().describe("Name of an R0 concurrency-safe read tool to invoke."),
+        tool: z.string().describe("Name of a read-only tool, e.g. read_file or grep."),
         input: z
           .record(z.string(), z.unknown())
-          .describe("Input arguments object matching the target tool's schema."),
+          .describe("Arguments for that tool, as it would receive them directly."),
       }),
     )
     .min(1)
     .max(12)
-    .describe("1 to 12 independent read-only R0 tool calls to execute concurrently."),
+    .describe("1-12 independent read-only calls to run in parallel."),
 });
 export type BatchInput = z.infer<typeof batchInputSchema>;
 
@@ -32,7 +32,7 @@ export type BatchOutput = z.infer<typeof batchOutputSchema>;
 export const batchContract: ToolContract<BatchInput, BatchOutput> = defineToolContract({
   name: "batch",
   description:
-    "Executes up to 12 R0 concurrency-safe read tools in parallel. Nested batches or modifying tools are forbidden.",
+    "Runs up to 12 independent read-only tool calls (read_file, grep, glob, list_dir, ...) in parallel and returns each result. Each input is validated like a direct call. Tools that modify anything, and nested batch calls, are rejected.",
   inputSchema: batchInputSchema,
   outputSchema: batchOutputSchema,
   risk: "R0",
@@ -41,7 +41,11 @@ export const batchContract: ToolContract<BatchInput, BatchOutput> = defineToolCo
 
 export interface BatchExecutionContext {
   executeTool: (name: string, input: Record<string, unknown>) => Promise<ToolExecutionResult>;
-  getToolRisk: (name: string) => { risk: string; concurrencySafe: boolean } | undefined;
+  /** Risk of one inner call (contract.riskOf(input) when the tool defines it). */
+  getToolRisk: (
+    name: string,
+    input: Record<string, unknown>,
+  ) => { risk: string; concurrencySafe: boolean } | undefined;
 }
 
 export async function executeBatch(
@@ -58,7 +62,7 @@ export async function executeBatch(
       };
     }
 
-    const info = ctx.getToolRisk(call.tool);
+    const info = ctx.getToolRisk(call.tool, call.input);
     if (!info) {
       return {
         ok: false,

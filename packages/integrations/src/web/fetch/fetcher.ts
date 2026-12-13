@@ -2,10 +2,10 @@ import { redactSecrets } from "@rylow/core";
 import { rylowUserAgent } from "@rylow/protocol";
 import type { WebFetchCache } from "./cache.js";
 import { htmlToMarkdown } from "./html-to-md.js";
+import { createPinnedFetch } from "./pinned-fetch.js";
 import { checkUrlSafety } from "./ssrf.js";
 import type { WebFetchInput, WebFetchOptions, WebFetchOutput } from "./types.js";
 
-const DEFAULT_USER_AGENT = rylowUserAgent();
 const MAX_REDIRECTS = 5;
 
 /**
@@ -40,7 +40,14 @@ export async function fetchUrl(
     throw new Error(initialSafety.reason ?? "POLICY_SSRF_BLOCKED: URL failed safety check");
   }
 
-  const fetchImpl = options.fetchFn ?? fetch;
+  // Default transport pins each connection to the address vetted at connect time, so a
+  // hostname cannot resolve to a public IP for the check and a private IP for the connect.
+  const fetchImpl =
+    options.fetchFn ??
+    createPinnedFetch({
+      allowPrivateNetwork: options.allowPrivateNetwork,
+      resolve: options.lookupFn,
+    });
   const timeoutMs = options.timeoutMs ?? 20000;
   const maxBytes = Math.min(input.maxBytes ?? 200000, options.maxFetchBytes ?? 200000);
 
@@ -64,7 +71,7 @@ export async function fetchUrl(
       response = await fetchImpl(currentUrl.toString(), {
         method: "GET",
         headers: {
-          "User-Agent": DEFAULT_USER_AGENT,
+          "User-Agent": rylowUserAgent(),
           Accept:
             "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,application/json;q=0.7,*/*;q=0.5",
         },

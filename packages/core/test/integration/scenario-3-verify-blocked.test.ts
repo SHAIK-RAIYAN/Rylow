@@ -160,7 +160,7 @@ describe("Integration Scenario 3: Retry Budget Exhausted -> Blocked Report (M2-T
 
     const session = await SessionStore.create({
       projectRoot: tempDir,
-      model: "scripted-mock",
+      model: "mock/scripted",
       mode: "auto",
     });
 
@@ -176,6 +176,8 @@ describe("Integration Scenario 3: Retry Budget Exhausted -> Blocked Report (M2-T
           maxFixAttempts: 3,
         },
         onEvent: (e) => collectedEvents.push(e),
+        // run_check (R2) goes through policy since P04-T06; auto mode without a
+        // sandbox asks, so the user approves the verification checks here.
         onApprovalRequest: async () => ({ decision: "approve_once" }),
       },
       {

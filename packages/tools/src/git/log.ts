@@ -10,15 +10,9 @@ export const gitLogInputSchema = z.object({
     .min(1)
     .max(200)
     .default(20)
-    .describe("Maximum number of commits to return (1 to 200, default 20)."),
-  path: z
-    .string()
-    .optional()
-    .describe("Optional workspace-relative file or directory path to filter commit history."),
-  ref: z
-    .string()
-    .optional()
-    .describe("Optional git ref or branch name to start log traversal from."),
+    .describe("Number of commits to return (1-200, default 20)."),
+  path: z.string().optional().describe("Only commits touching this workspace-relative path."),
+  ref: z.string().optional().describe("Branch, tag or commit to start from (default: HEAD)."),
 });
 export type GitLogInput = z.infer<typeof gitLogInputSchema>;
 

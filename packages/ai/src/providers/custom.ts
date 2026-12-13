@@ -16,5 +16,6 @@ export function createCustomProvider(
     apiKeyEnv: config.apiKeyEnv,
     quirks: config.quirks,
     defaultModel: config.defaultModel,
+    headers: config.headers,
   };
 }

@@ -1,16 +1,12 @@
-import { execFile } from "node:child_process";
+import * as fs from "node:fs/promises";
+import * as path from "node:path";
 import process from "node:process";
-import { promisify } from "node:util";
 import type { ApprovalMode } from "@rylow/protocol";
 import { getShellInfo } from "@rylow/sandbox";
 import { ProjectMemoryManager } from "../memory/manager.js";
 import { discoverSkills } from "../skills/discovery.js";
 import { buildSkillIndex } from "../skills/index-injection.js";
 import { assembleInstructionChain, discoverInstructionFiles } from "./instructions.js";
-
-const execFileAsync = promisify(execFile);
-
-const MAX_INSTRUCTIONS_CHARS = 32_768;
 
 export interface SystemPromptInput {
   workspaceRoot: string;
@@ -19,15 +15,22 @@ export interface SystemPromptInput {
   mode: ApprovalMode;
   model: string;
   toolNames: string[];
+  /** AGENTS.md / RYLOW.md instruction chain. */
   instructionsText?: string | undefined;
+  /** Skill index lines ("- name: description"). */
   skillIndexText?: string | undefined;
   memoryFacts?: string[] | undefined;
   gitBranch?: string | undefined;
   isGitRepo: boolean;
+  /** YYYY-MM-DD; defaults to today (local time). */
   date?: string | undefined;
 }
 
-const APPROVAL_MODE_RULES: Record<ApprovalMode, string> = {
+/** Project instructions are capped at ~8k tokens. */
+const MAX_INSTRUCTIONS_CHARS = 32 * 1024;
+const MAX_MEMORY_FACTS = 50;
+
+const MODE_RULES: Record<ApprovalMode, string> = {
   plan: "You are in PLAN mode: you may only read and search. Do not attempt edits or commands that modify anything; instead, produce a concrete step-by-step plan for the user to approve.",
   ask: "Edits and commands require user approval; the user will be prompted. If a call is denied, adapt: do not retry the same call.",
   "auto-edit": "File edits inside the workspace are auto-approved; shell commands need approval.",
@@ -35,59 +38,62 @@ const APPROVAL_MODE_RULES: Record<ApprovalMode, string> = {
   yolo: "All actions are auto-approved. Be extra careful with destructive operations.",
 };
 
-function formatPlatformLabel(platform: NodeJS.Platform): string {
+function platformLabel(platform: NodeJS.Platform): string {
   if (platform === "win32") return "Windows";
   if (platform === "darwin") return "macOS";
-  return "Linux";
+  if (platform === "linux") return "Linux";
+  return platform;
 }
 
-function formatShellLabel(
-  platform: NodeJS.Platform,
-  shell: { name: string; supportsAndAnd: boolean },
-): string {
-  if (platform === "win32") {
-    return shell.name.toLowerCase() === "pwsh" ? "pwsh (PowerShell 7)" : "Windows PowerShell 5.1";
-  }
-  return shell.name || "sh";
+function shellLabel(shell: SystemPromptInput["shell"]): string {
+  if (shell.name === "pwsh") return "pwsh (PowerShell 7)";
+  if (shell.name === "powershell") return "Windows PowerShell 5.1";
+  return shell.name;
+}
+
+function localDate(): string {
+  const d = new Date();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${mm}-${dd}`;
 }
 
 /**
- * Builds the deterministic, cache-friendly system prompt for Rylow agent turns.
+ * Builds the main agent system prompt. The output depends only on the input
+ * (plus the date when none is given), so it is byte-identical across the turns
+ * of a session and provider prompt caching keeps working.
  */
 export function buildSystemPrompt(i: SystemPromptInput): string {
-  const dateStr = i.date ?? new Date().toISOString().slice(0, 10);
-  const sortedTools = [...i.toolNames].sort();
-  const gitLine = i.isGitRepo ? `yes, branch "${i.gitBranch || "HEAD"}"` : "no";
-
+  const isWindows = i.platform === "win32";
+  const andAndWorks = i.shell.supportsAndAnd;
   const sections: string[] = [];
 
   sections.push(
     "You are Rylow, a terminal-based AI coding agent. You help the user with software engineering tasks in their local repository by reading code, editing files, and running commands through the tools provided.",
   );
 
-  const envLines = [
+  const env = [
     "# Environment",
     `- Working directory (workspace root): ${i.workspaceRoot}`,
-    `- Platform: ${formatPlatformLabel(i.platform)}`,
-    `- Shell used by the \`shell\` tool: ${formatShellLabel(i.platform, i.shell)}`,
-    `- Git repository: ${gitLine}`,
-    `- Date: ${dateStr}`,
+    `- Platform: ${platformLabel(i.platform)}`,
+    `- Shell used by the \`shell\` tool: ${shellLabel(i.shell)}`,
+    `- Git repository: ${i.isGitRepo ? `yes, branch "${i.gitBranch ?? "unknown"}"` : "no"}`,
+    `- Date: ${i.date ?? localDate()}`,
     `- Approval mode: ${i.mode}`,
   ];
-  if (sortedTools.length > 0) {
-    envLines.push(`- Tools: ${sortedTools.join(", ")}`);
+  if (i.toolNames.length > 0) {
+    env.push(`- Tools: ${[...i.toolNames].sort().join(", ")}`);
   }
-  sections.push(envLines.join("\n"));
+  sections.push(env.join("\n"));
 
-  if (i.platform === "win32") {
-    const chainingRule = i.shell.supportsAndAnd
-      ? "- `&&` and `||` work."
-      : "- Do NOT use `&&` or `||`; separate commands with `;` and check `$LASTEXITCODE`.";
+  if (isWindows) {
     sections.push(
       [
         "# Shell rules (Windows)",
         '- Commands run in PowerShell, not bash. Use PowerShell syntax: `$env:NAME = "x"`, `Get-ChildItem`, `Remove-Item`, `Select-String`, `$null`.',
-        chainingRule,
+        andAndWorks
+          ? "- `&&` and `||` work."
+          : "- Do NOT use `&&` or `||`; separate commands with `;` and check `$LASTEXITCODE`.",
         "- Paths may use forward slashes in tool arguments. Quote paths containing spaces.",
       ].join("\n"),
     );
@@ -109,7 +115,7 @@ export function buildSystemPrompt(i: SystemPromptInput): string {
     ].join("\n"),
   );
 
-  sections.push([`# Approval mode: ${i.mode}`, APPROVAL_MODE_RULES[i.mode]].join("\n"));
+  sections.push(`# Approval mode: ${i.mode}\n${MODE_RULES[i.mode]}`);
 
   sections.push(
     [
@@ -127,9 +133,7 @@ export function buildSystemPrompt(i: SystemPromptInput): string {
   }
 
   if (i.memoryFacts && i.memoryFacts.length > 0) {
-    sections.push(
-      `# Remembered project facts\n${i.memoryFacts.map((fact) => `- ${fact}`).join("\n")}`,
-    );
+    sections.push(`# Remembered project facts\n${i.memoryFacts.map((f) => `- ${f}`).join("\n")}`);
   }
 
   if (i.skillIndexText?.trim()) {
@@ -138,11 +142,78 @@ export function buildSystemPrompt(i: SystemPromptInput): string {
     );
   }
 
-  return sections.join("\n\n");
+  return `${sections.join("\n\n")}\n`;
 }
 
 /**
- * Gathers live workspace environment, git branch, instructions, skills, and trusted memory facts.
+ * The current git branch, read from .git/HEAD (no process is spawned, so it is
+ * fast and leaves nothing running in the folder). Walks up from `cwd` to the
+ * repository, follows a worktree's `.git` file, and returns "HEAD" for a
+ * detached head like `git rev-parse --abbrev-ref HEAD`. Undefined outside a repo.
+ */
+export async function currentGitBranch(cwd: string): Promise<string | undefined> {
+  try {
+    let dir = path.resolve(cwd);
+    for (;;) {
+      const dotGit = path.join(dir, ".git");
+      let stat: Awaited<ReturnType<typeof fs.stat>> | undefined;
+      try {
+        stat = await fs.stat(dotGit);
+      } catch {
+        stat = undefined;
+      }
+      if (stat) {
+        let gitDir = dotGit;
+        if (stat.isFile()) {
+          const pointer = /^gitdir:\s*(.+)$/m.exec(await fs.readFile(dotGit, "utf8"));
+          if (!pointer?.[1]) return undefined;
+          gitDir = path.resolve(dir, pointer[1].trim());
+        }
+        const head = (await fs.readFile(path.join(gitDir, "HEAD"), "utf8")).trim();
+        const ref = /^ref:\s*refs\/heads\/(.+)$/.exec(head);
+        if (ref?.[1]) return ref[1];
+        return head ? "HEAD" : undefined;
+      }
+      const parent = path.dirname(dir);
+      if (parent === dir) return undefined;
+      dir = parent;
+    }
+  } catch {
+    return undefined;
+  }
+}
+
+/** Drops a leading markdown heading that duplicates the section header. */
+function stripLeadingHeading(text: string): string {
+  return text.replace(/^#{1,6} [^\n]*\n+/, "");
+}
+
+async function loadInstructionsText(workspaceRoot: string): Promise<string | undefined> {
+  const files = await discoverInstructionFiles(workspaceRoot);
+  const { text } = assembleInstructionChain(files, MAX_INSTRUCTIONS_CHARS / 4);
+  if (!text) return undefined;
+  const body = stripLeadingHeading(text);
+  if (body.length <= MAX_INSTRUCTIONS_CHARS) return body;
+  return `${body.slice(0, MAX_INSTRUCTIONS_CHARS)}\n[... project instructions truncated at 32 KB ...]`;
+}
+
+async function loadSkillIndexText(workspaceRoot: string): Promise<string | undefined> {
+  const { skills } = await discoverSkills({ workspaceRoot });
+  const { indexText } = buildSkillIndex(skills);
+  return indexText ? stripLeadingHeading(indexText) : undefined;
+}
+
+async function loadMemoryFacts(workspaceRoot: string): Promise<string[]> {
+  const facts = await ProjectMemoryManager.loadFacts(workspaceRoot);
+  return facts
+    .filter((f) => f.status === "active" && !f.source.untrusted)
+    .slice(0, MAX_MEMORY_FACTS)
+    .map((f) => f.text);
+}
+
+/**
+ * Collects everything the system prompt needs from the machine and workspace:
+ * shell, git branch, AGENTS.md chain, skills and remembered facts.
  */
 export async function gatherSystemPromptInput(
   workspaceRoot: string,
@@ -150,70 +221,25 @@ export async function gatherSystemPromptInput(
   model: string,
   toolNames: string[],
 ): Promise<SystemPromptInput> {
-  const shellInfo = getShellInfo();
-
-  let isGitRepo = false;
-  let gitBranch: string | undefined;
-  try {
-    const { stdout } = await execFileAsync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
-      cwd: workspaceRoot,
-      timeout: 1000,
-    });
-    const branch = stdout.trim();
-    if (branch) {
-      isGitRepo = true;
-      gitBranch = branch;
-    }
-  } catch {
-    isGitRepo = false;
-  }
-
-  let instructionsText = "";
-  try {
-    const files = await discoverInstructionFiles(workspaceRoot, workspaceRoot);
-    const assembled = assembleInstructionChain(files, 8000);
-    if (assembled.text.length > MAX_INSTRUCTIONS_CHARS) {
-      instructionsText = `${assembled.text.slice(0, MAX_INSTRUCTIONS_CHARS)}\n\n[... Project instructions truncated at 8k token (~32 KB) budget ...]`;
-    } else {
-      instructionsText = assembled.text;
-    }
-  } catch {
-    instructionsText = "";
-  }
-
-  let skillIndexText = "";
-  try {
-    const { skills } = await discoverSkills({ workspaceRoot });
-    skillIndexText = buildSkillIndex(skills).indexText;
-  } catch {
-    skillIndexText = "";
-  }
-
-  let memoryFacts: string[] = [];
-  try {
-    const allFacts = await ProjectMemoryManager.loadFacts(workspaceRoot);
-    memoryFacts = allFacts
-      .filter((f) => f.status === "active" && !f.source.untrusted)
-      .slice(0, 50)
-      .map((f) => f.text);
-  } catch {
-    memoryFacts = [];
-  }
-
+  const shell = getShellInfo();
+  const [branch, instructionsText, skillIndexText, memoryFacts] = await Promise.all([
+    currentGitBranch(workspaceRoot),
+    loadInstructionsText(workspaceRoot),
+    loadSkillIndexText(workspaceRoot),
+    loadMemoryFacts(workspaceRoot),
+  ]);
   return {
     workspaceRoot,
     platform: process.platform,
-    shell: {
-      name: shellInfo.name,
-      supportsAndAnd: shellInfo.supportsAndAnd,
-    },
+    shell: { name: shell.name, supportsAndAnd: shell.supportsAndAnd },
     mode,
     model,
-    toolNames: [...toolNames].sort(),
-    instructionsText: instructionsText || undefined,
-    skillIndexText: skillIndexText || undefined,
-    memoryFacts: memoryFacts.length > 0 ? memoryFacts : undefined,
-    gitBranch,
-    isGitRepo,
+    toolNames,
+    instructionsText,
+    skillIndexText,
+    memoryFacts,
+    gitBranch: branch,
+    isGitRepo: branch !== undefined,
+    date: localDate(),
   };
 }

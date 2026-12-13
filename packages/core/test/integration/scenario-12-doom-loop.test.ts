@@ -131,7 +131,7 @@ describe("Integration Scenario 12: Doom-Loop Guard (M2-T08)", () => {
 
     const session = await SessionStore.create({
       projectRoot: tempDir,
-      model: "scripted-mock",
+      model: "mock/scripted",
       mode: "auto",
     });
 

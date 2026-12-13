@@ -13,11 +13,10 @@ metadata:
 - `packages/sandbox/**`, `packages/core/src/policy/**`, any tool that touches paths, processes or the network, and any `SEC-*` test.
 
 ## Read first
-1. `docs/blueprint/security/THREAT_MODEL.md`
-2. `docs/blueprint/security/PERMISSIONS_AND_APPROVALS.md`
-3. `docs/blueprint/security/SANDBOXING.md`
-4. `docs/blueprint/CANONICAL_SPEC.md` §6 (risk levels and modes table, which is normative)
-5. `docs/blueprint/quality/TEST_STRATEGY.md` §8
+1. `packages/sandbox/src/` (`path-jail.ts`, `classifier/`, `redact.ts`, `resolve.ts`, `providers/`, `threat-matrix.ts`) and its tests
+2. `packages/core/src/policy/engine.ts` (the approval mode x risk table)
+3. `guide/SECURITY.md`
+4. `KNOWN_ISSUES.md` (KI-002, KI-008, KI-009) and `DECISIONS.md`
 
 ## Workflow
 1. **Path jail.** Resolve the absolute path, normalize it, check its prefix against the root(s), then `realpath` the nearest existing ancestor and re-check. After opening, re-check the realpath of the file descriptor's path where possible (TOCTOU).
@@ -35,7 +34,7 @@ metadata:
 4. **OS sandbox** (`SandboxProvider`):
    - macOS uses Seatbelt and Linux uses bubblewrap, both via `@anthropic-ai/sandbox-runtime`. It is Apache-2.0 and **beta**, so pin it. Network is denied by default with per-domain allowlists. Source: https://github.com/anthropics/sandbox-runtime, checked 2026-11-15.
    - Windows defaults to **no OS sandbox**, so the `auto` mode falls back to asking. The srt Windows alpha needs a one-time elevated install, and OS TLS fails inside it. It is opt-in only.
-5. **Policy engine.** Implement the CANONICAL_SPEC §6 table exactly, and test it exhaustively.
+5. **Policy engine.** Implement the approval mode x risk table in `PolicyEngine.evaluateMode` exactly (see `guide/SECURITY.md`), and test it exhaustively.
    - `deny` rules win.
    - Project settings cannot raise permissions until the workspace is trusted.
    - Managed policy locks win over everything.

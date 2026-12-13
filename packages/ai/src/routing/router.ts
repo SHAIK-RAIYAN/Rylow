@@ -1,3 +1,5 @@
+import type { ModelCatalog } from "../catalog/catalog.js";
+import { defaultCatalogModel } from "./fallback.js";
 import type {
   ModelRole,
   RoutingEvaluationContext,
@@ -15,30 +17,37 @@ export interface ModelRoleSettings {
 }
 
 /**
- * Resolves the designated model for a given agent role.
+ * Resolves the designated model for a given agent role. When no main model is
+ * configured the catalog's recommended model is used; with neither it throws
+ * instead of guessing an id.
  * Normative reference: docs/blueprint/CANONICAL_SPEC.md §3
  */
 export function resolveModelForRole(
   role: ModelRole,
   settings: { model?: ModelRoleSettings | undefined } = {},
+  catalog?: ModelCatalog | undefined,
 ): string {
-  const modelConfig = settings.model ?? { main: "openai/gpt-4o" };
+  const configured = settings.model;
+  const main = configured?.main || (catalog ? defaultCatalogModel(catalog) : undefined);
+  if (!main) {
+    throw new Error(
+      "MODEL_UNRESOLVED: no main model is configured and no catalog was given to pick a default from.",
+    );
+  }
 
   switch (role) {
-    case "main":
-      return modelConfig.main;
     case "plan":
-      return modelConfig.plan || modelConfig.main;
+      return configured?.plan || main;
     case "subagent":
-      return modelConfig.subagent || modelConfig.main;
+      return configured?.subagent || main;
     case "review":
-      return modelConfig.review || modelConfig.main;
+      return configured?.review || main;
     case "summarize":
-      return modelConfig.summarize || modelConfig.main;
+      return configured?.summarize || main;
     case "title":
-      return modelConfig.title || modelConfig.main;
+      return configured?.title || main;
     default:
-      return modelConfig.main;
+      return main;
   }
 }
 
@@ -97,13 +106,28 @@ export function classifyTaskComplexity(prompt: string): RoutingTaskComplexity {
   return "standard";
 }
 
+/** Name parts that mark a provider's small, fast tier. */
+const LIGHT_TIER = /(mini|flash|haiku|lite|nano|small)/i;
+
+/** Output price per million tokens from the catalog, when it knows it. */
+function outputPrice(ref: string, catalog: ModelCatalog | undefined): number | undefined {
+  const price = catalog?.getModel(ref)?.pricing?.outputPerM;
+  return typeof price === "number" && price > 0 ? price : undefined;
+}
+
+/** A model must be this many times cheaper (or dearer) before routing suggests a switch. */
+const PRICE_GAP = 3;
+
 /**
  * Evaluates whether a prompt or role warrants a different model suggestion or auto-switch.
+ * Candidates come from `availableModels`; prices from the catalog. No model id is hard-coded:
+ * with no usable price or name signal the current model is kept.
  * Normative reference: docs/blueprint/CANONICAL_SPEC.md §3 & SETTINGS.md
  */
 export function evaluateRouting(context: RoutingEvaluationContext): RoutingRecommendation {
   const mode = context.mode ?? "suggest";
   const current = context.currentModel;
+  const catalog = context.catalog;
 
   if (mode === "off") {
     return {
@@ -116,53 +140,56 @@ export function evaluateRouting(context: RoutingEvaluationContext): RoutingRecom
   }
 
   const complexity = classifyTaskComplexity(context.prompt);
-  const available = context.availableModels ?? [];
+  const candidates = (context.availableModels ?? []).filter((m) => m !== current);
+  const currentPrice = outputPrice(current, catalog);
+  const priced = candidates
+    .map((ref) => ({ ref, price: outputPrice(ref, catalog) }))
+    .filter((c): c is { ref: string; price: number } => c.price !== undefined);
 
-  // 1. Trivial or Summarization task on an expensive flagship model
-  const isExpensiveFlagship =
-    current.includes("claude-3-5-sonnet") || current.includes("gpt-4o") || current.includes("o1");
-
-  if (
-    (complexity === "trivial" || context.role === "title" || context.role === "summarize") &&
-    isExpensiveFlagship
-  ) {
-    const cheapTarget =
-      available.find(
-        (m) => m.includes("gemini-2.0-flash") || m.includes("gpt-4o-mini") || m.includes("haiku"),
-      ) ?? "google/gemini-2.0-flash";
-
-    if (cheapTarget !== current) {
+  // 1. Trivial or summarization task on an expensive model: suggest a clearly cheaper one
+  if (complexity === "trivial" || context.role === "title" || context.role === "summarize") {
+    let target: { ref: string; ratio: number } | undefined;
+    if (currentPrice !== undefined && priced.length > 0) {
+      const cheapest = priced.reduce((a, b) => (b.price < a.price ? b : a));
+      if (cheapest.price * PRICE_GAP <= currentPrice) {
+        target = { ref: cheapest.ref, ratio: cheapest.price / currentPrice };
+      }
+    } else if (!LIGHT_TIER.test(current)) {
+      const light = candidates.find((m) => LIGHT_TIER.test(m));
+      if (light) target = { ref: light, ratio: 0.2 };
+    }
+    if (target) {
       return {
         currentModel: current,
-        suggestedModel: cheapTarget,
-        reason: `Task is ${complexity} (or ${context.role ?? "utility"}); switching to lighter model saves ~80% tokens with near-instant latency.`,
+        suggestedModel: target.ref,
+        reason: `Task is ${complexity} (or ${context.role ?? "utility"}); a lighter model costs about ${Math.round(target.ratio * 100)}% as much with lower latency.`,
         complexity,
-        estimatedCostRatio: 0.2,
+        estimatedCostRatio: target.ratio,
         action: "switch",
       };
     }
   }
 
-  // 2. High reasoning requirement on a standard fast model
-  const isLightweight =
-    current.includes("mini") || current.includes("flash") || current.includes("haiku");
-
-  if (complexity === "reasoning" && isLightweight) {
-    const reasoningTarget =
-      available.find(
-        (m) => m.includes("o1") || m.includes("deepseek-reasoner") || m.includes("sonnet"),
-      ) ?? "openai/o1";
-
-    if (reasoningTarget !== current) {
-      return {
-        currentModel: current,
-        suggestedModel: reasoningTarget,
-        reason:
-          "Prompt requires deep analytical reasoning and invariant verification; recommending high-reasoning model.",
-        complexity,
-        estimatedCostRatio: 3.5,
-        action: "switch",
-      };
+  // 2. High reasoning requirement on a small model: suggest a clearly stronger (dearer) one
+  if (complexity === "reasoning") {
+    const currentIsLight =
+      LIGHT_TIER.test(current) ||
+      (currentPrice !== undefined && priced.some((c) => c.price >= currentPrice * PRICE_GAP));
+    if (currentIsLight && priced.length > 0) {
+      const strongest = priced.reduce((a, b) => (b.price > a.price ? b : a));
+      if (currentPrice === undefined || strongest.price >= currentPrice * PRICE_GAP) {
+        return {
+          currentModel: current,
+          suggestedModel: strongest.ref,
+          reason:
+            "Prompt requires deep analytical reasoning and invariant verification; recommending a stronger model.",
+          complexity,
+          ...(currentPrice !== undefined
+            ? { estimatedCostRatio: strongest.price / currentPrice }
+            : {}),
+          action: "switch",
+        };
+      }
     }
   }
 

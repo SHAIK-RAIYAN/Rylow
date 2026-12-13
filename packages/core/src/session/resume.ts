@@ -167,3 +167,78 @@ export async function resumeSession(options: ResumeSessionOptions): Promise<Resu
     resumedEventId: resumeEvent.id,
   };
 }
+
+/** One row of the session picker: what the person needs to recognise a session. */
+export interface SessionListing {
+  id: string;
+  /** mtime of events.jsonl, ms since the epoch. */
+  updatedAt: number;
+  /** First thing the person typed (empty when the session has no prompt yet). */
+  firstPrompt: string;
+  turns: number;
+  /** Model at the end of the session. */
+  model: string;
+}
+
+/**
+ * Lists a project's sessions, newest first, read from their event logs.
+ * Sessions without any turn are skipped (nothing to resume). A malformed line
+ * is skipped, never fatal.
+ */
+export async function listProjectSessions(
+  projectRoot: string,
+  options: { baseDir?: string | undefined; limit?: number | undefined; excludeId?: string } = {},
+): Promise<SessionListing[]> {
+  const rootSessionsDir =
+    options.baseDir ??
+    path.join(
+      process.env.RYLOW_HOME ||
+        path.join(process.env.USERPROFILE || process.env.HOME || ".", ".rylow"),
+      "sessions",
+    );
+  const projectDir = path.join(rootSessionsDir, computeProjectId(projectRoot));
+  let ids: string[];
+  try {
+    ids = (await fs.readdir(projectDir, { withFileTypes: true }))
+      .filter((e) => e.isDirectory() && e.name !== options.excludeId)
+      .map((e) => e.name);
+  } catch {
+    return [];
+  }
+
+  const rows: SessionListing[] = [];
+  for (const id of ids) {
+    const eventsPath = path.join(projectDir, id, "events.jsonl");
+    let stat: Awaited<ReturnType<typeof fs.stat>>;
+    let raw: string;
+    try {
+      stat = await fs.stat(eventsPath);
+      raw = await fs.readFile(eventsPath, "utf8");
+    } catch {
+      continue;
+    }
+    let firstPrompt = "";
+    let turns = 0;
+    let model = "";
+    for (const line of raw.split("\n")) {
+      if (!line.trim()) continue;
+      let ev: { type?: string; data?: Record<string, unknown> };
+      try {
+        ev = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      const d = ev.data ?? {};
+      if (ev.type === "session.started" && typeof d.model === "string") model = d.model;
+      else if (ev.type === "model.switched" && typeof d.newModel === "string") model = d.newModel;
+      else if (ev.type === "turn.started") turns++;
+      else if (ev.type === "user.message" && !firstPrompt && d.origin !== "loop") {
+        firstPrompt = typeof d.text === "string" ? d.text : "";
+      }
+    }
+    if (turns === 0 && !firstPrompt) continue;
+    rows.push({ id, updatedAt: Number(stat.mtimeMs), firstPrompt, turns, model });
+  }
+  rows.sort((a, b) => b.updatedAt - a.updatedAt);
+  return rows.slice(0, options.limit ?? 20);
+}

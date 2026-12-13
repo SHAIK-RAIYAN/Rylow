@@ -1,8 +1,6 @@
-import * as fs from "node:fs";
-import * as os from "node:os";
-import * as path from "node:path";
-import { ModelCatalog } from "@rylow/ai";
+import { defaultRegistry, ModelCatalog } from "@rylow/ai";
 import type { ParsedArgs } from "../args.js";
+import { applyUserProviderSettings, updateUserSettings } from "../runtime/settings-io.js";
 import type { DoctorIO } from "./doctor.js";
 
 /**
@@ -10,12 +8,14 @@ import type { DoctorIO } from "./doctor.js";
  */
 export async function runModelCommand(
   args: ParsedArgs,
-  io: DoctorIO,
+  io: DoctorIO & { fetchFn?: typeof fetch | undefined },
   catalogInstance?: ModelCatalog,
 ): Promise<number> {
   const stdout = io.stdout ?? process.stdout;
   const subcommand = args.positionals[0] ?? "list";
-  const catalog = catalogInstance ?? new ModelCatalog();
+  if (!catalogInstance) await applyUserProviderSettings(defaultRegistry);
+  const catalog =
+    catalogInstance ?? new ModelCatalog({ registry: defaultRegistry, loadCache: true });
 
   if (subcommand === "list") {
     const providerFilter =
@@ -153,27 +153,13 @@ export async function runModelCommand(
       stdout.write(`Warning: Model '${ref}' is unlisted. Pinned to user settings.\n`);
     }
 
-    try {
-      const settingsPath = path.join(os.homedir(), ".rylow", "settings.json");
-      let settings: Record<string, unknown> = {};
-      if (fs.existsSync(settingsPath)) {
-        settings = JSON.parse(fs.readFileSync(settingsPath, "utf-8")) as Record<string, unknown>;
-      } else {
-        const dir = path.dirname(settingsPath);
-        if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-      }
-
-      const modelConfig = (settings.model ?? {}) as Record<string, unknown>;
-      modelConfig.main = ref;
-      settings.model = modelConfig;
-
-      fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2), "utf-8");
-      stdout.write(`Default model set to ${ref}\n`);
-      return 0;
-    } catch (err) {
-      stdout.write(`Failed to update settings: ${(err as Error).message}\n`);
+    const saved = await updateUserSettings({ model: { main: ref } });
+    if (!saved.ok) {
+      stdout.write(`Failed to update settings: ${saved.error}\n`);
       return 1;
     }
+    stdout.write(`Default model set to ${ref}\n`);
+    return 0;
   }
 
   if (subcommand === "refresh") {
@@ -187,10 +173,25 @@ export async function runModelCommand(
     const result = await catalog.refresh(providerId, {
       force: true,
       offline: Boolean(args.flags.offline),
+      fetchFn: io.fetchFn,
     });
 
-    stdout.write(`Catalog refreshed: ${result.count} model(s) available.\n`);
-    return 0;
+    for (const pid of result.refreshed) {
+      const n = catalog.listModels({ provider: pid }).length;
+      stdout.write(`  ✓ ${pid}: ${n} model(s)\n`);
+    }
+    for (const f of result.failed) {
+      stdout.write(`  ✗ ${f.provider}: ${f.error}\n`);
+    }
+    if (result.skipped.length > 0) {
+      stdout.write(
+        `  - skipped (no credential configured): ${result.skipped.join(", ")}. Run 'rylow auth login <provider>'.\n`,
+      );
+    }
+    stdout.write(
+      `Catalog refreshed: ${result.count} model(s) available. Cache: ${catalog.getCachePath()}\n`,
+    );
+    return result.failed.length > 0 && result.refreshed.length === 0 ? 1 : 0;
   }
 
   stdout.write(

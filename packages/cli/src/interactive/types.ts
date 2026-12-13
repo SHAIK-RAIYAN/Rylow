@@ -11,6 +11,12 @@ import type {
   StatusLineProps,
 } from "@rylow/tui";
 
+/** Options of an interactive selector. */
+export interface SelectorOptions<T = string> {
+  /** Called with the highlighted item as the person moves through the list (live previews). */
+  onHighlight?: ((item: SelectorItem<T>) => void) | undefined;
+}
+
 export interface CliStreamWriter {
   write: (chunk: string) => unknown;
   columns?: number | undefined;
@@ -23,12 +29,17 @@ export interface InteractiveAppOptions {
   model?: string | undefined;
   mode?: ApprovalMode | undefined;
   effort?: string | undefined;
-  apiKey?: string | undefined;
   prompt?: string | undefined;
   theme?: string | undefined;
   plain?: boolean | undefined;
   ascii?: boolean | undefined;
   noColor?: boolean | undefined;
+  /** Update check run at start-up (tests inject one; default is the cached registry check). */
+  updateCheck?:
+    | (() => Promise<{ updateAvailable: boolean; currentVersion: string; latestVersion: string }>)
+    | undefined;
+  /** Clock for elapsed times and notices (tests inject a fake one). Default Date.now. */
+  clock?: (() => number) | undefined;
   io?:
     | {
         stdin?: NodeJS.ReadableStream | undefined;
@@ -40,21 +51,14 @@ export interface InteractiveAppOptions {
   modelClient?: ModelClient | undefined;
   toolRegistry?: ToolRegistry | undefined;
   checkpointManager?: CheckpointManager | undefined;
+  /** Overrides the stored workspace-trust answer (tests and embedders). */
+  trusted?: boolean | undefined;
   orchestrator?: Orchestrator | undefined;
-  isTrusted?: boolean | undefined;
-  checks?:
-    | {
-        verifyOnFinish?: boolean | undefined;
-        verifyAfterEdit?: boolean | undefined;
-        verifyKinds?: string[] | undefined;
-        maxFixAttempts?: number | undefined;
-      }
-    | undefined;
-  onApprovalRequest?:
-    | ((
-        promptData: import("@rylow/core").ToolApprovalPrompt,
-      ) => Promise<import("@rylow/core").ToolApprovalResponse>)
-    | undefined;
+  /**
+   * Where exit, signal and crash handlers are registered (default: process).
+   * Tests pass an EventEmitter so they can emit these events safely.
+   */
+  processEvents?: NodeJS.EventEmitter | undefined;
 }
 
 export interface ActiveToolCard {
@@ -67,8 +71,11 @@ export interface ActiveToolCard {
   outputPreview?: string | undefined;
   durationMs?: number | undefined;
   summary?: string | undefined;
+  summaryIsError?: boolean | undefined;
   error?: string | undefined;
   startTime?: number | undefined;
+  /** Diff shown under the card (edit tools): from the result, or the approval preview. */
+  diff?: string | undefined;
 }
 
 export interface PendingApproval {
@@ -76,6 +83,10 @@ export interface PendingApproval {
   name: string;
   args: Record<string, unknown>;
   risk: RiskLevel;
+  /** Preview of the change for edit tools (redacted unified diff). */
+  diff?: string | undefined;
+  /** First visible diff row; scrolled with the arrow keys. */
+  diffOffset?: number | undefined;
   resolve: (resp: {
     decision: "approve_once" | "approve_session" | "approve_always" | "deny" | "edit";
     reason?: string | undefined;
@@ -88,12 +99,36 @@ export interface InteractiveState {
   session: SessionStore;
   model: string;
   mode: ApprovalMode;
+  /** permissions.allowYolo; /mode yolo is refused unless this is true. */
+  allowYolo?: boolean | undefined;
   isRunning: boolean;
+  /** Terminal width in columns, for text that adapts to it (/help). */
+  columns?: (() => number) | undefined;
+  /** Context window (tokens) of a model, for the status line's ctx percentage. */
+  contextWindowOf?: ((model: string) => number | undefined) | undefined;
+  /** Input tokens of the last model request: what is in the context right now. */
+  lastContextTokens?: number | undefined;
+  /** Clock for elapsed times; tests inject a fake one (default Date.now). */
+  now?: (() => number) | undefined;
+  /** Animation frame counter for spinners; bumped by the app ticker. */
+  tick?: number | undefined;
+  /** When the model turn in progress started (for the elapsed time on the lifecycle line). */
+  turnStartedAt?: number | undefined;
+  /** Reasoning text streamed so far this turn (shown collapsed, in full, or not at all). */
+  reasoning?: { text: string; startedAt: number; endedAt?: number | undefined } | undefined;
+  showReasoning?: "collapsed" | "full" | "hidden" | undefined;
+  /** True from the moment an interrupt is sent until the turn settles. */
+  interrupting?: boolean | undefined;
+  /** A short message shown above the status line until it expires; never put in scrollback. */
+  notice?: { text: string; until: number } | undefined;
+  /** Prompts submitted while a turn was running; they run in order afterwards. */
   queuedPrompts: string[];
   shouldQuit: boolean;
   committedLines: Line[];
   activeToolCards: Map<string, ActiveToolCard>;
+  /** Streamed assistant text not yet committed to scrollback (the open paragraph). */
   currentAssistantStreaming: string;
+  /** True once part of the current streamed message is in scrollback (the rest follows it directly). */
   streamHeaderCommitted?: boolean | undefined;
   composer: ComposerState;
   approvalPrompt: PendingApproval | null;
@@ -102,21 +137,39 @@ export interface InteractiveState {
   costUsd: number;
   totalTokens: number;
   theme?: string | undefined;
-  rylowHome?: string | undefined;
   orchestrator?: Orchestrator | undefined;
-  refreshSystemPrompt?:
-    | ((overrides?: {
-        mode?: ApprovalMode | undefined;
-        model?: string | undefined;
-      }) => Promise<string>)
-    | undefined;
   setTheme?: ((themeName: string) => boolean) | undefined;
+  /** Names of custom themes from ~/.rylow/themes, offered by /theme. */
+  customThemeNames?: string[] | undefined;
   selector?: SelectorState<unknown> | null | undefined;
   autocomplete?: AutocompleteState | null | undefined;
   inputModal?: InputModalState | null | undefined;
   app?: unknown | undefined;
+  /** Summarizes older turns of the session (/compact); rejects when the summarizer fails. */
+  compact?: ((focus?: string) => Promise<string>) | undefined;
+  /** What /review needs: a reviewer that makes real model calls through the runtime client. */
+  review?:
+    | {
+        reviewerFn: NonNullable<import("@rylow/core").ReviewOptions["reviewerFn"]>;
+        catalog: import("@rylow/ai").ModelCatalog;
+      }
+    | undefined;
+  /** Live recall index shared with the recall tool (/recall); absent when node:sqlite is unavailable. */
+  sessionIndex?: import("@rylow/core").SqliteSessionIndex | undefined;
+  /** Live MCP server status/refresh (absent when a custom tool registry was injected). */
+  mcp?: import("../runtime/mcp.js").McpController | undefined;
+  /** Folds past session events into scrollback (/resume); set by the app. */
+  replay?: ((events: readonly import("@rylow/protocol").RylowEvent[]) => void) | undefined;
+  /** Checkpoint ids /undo has already restored, so repeating it walks back. */
+  restoredCheckpoints?: Set<string> | undefined;
+  /** fetch used to check API keys (/login); tests inject a fake. Default global fetch. */
+  fetchFn?: typeof fetch | undefined;
   openSelector?:
-    | (<T = string>(title: string, items: SelectorItem<T>[]) => Promise<SelectorItem<T> | null>)
+    | (<T = string>(
+        title: string,
+        items: SelectorItem<T>[],
+        options?: SelectorOptions<T>,
+      ) => Promise<SelectorItem<T> | null>)
     | undefined;
   openTextInput?:
     | ((

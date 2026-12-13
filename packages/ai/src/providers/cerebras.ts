@@ -11,7 +11,7 @@ export const cerebrasProvider: ProviderDef = {
   baseUrl: "https://api.cerebras.ai/v1",
   authType: "bearer",
   apiKeyEnv: "CEREBRAS_API_KEY",
-  defaultModel: "llama3.3-70b",
+  defaultModel: "gpt-oss-120b",
   docUrl: "https://inference-docs.cerebras.ai/",
   quirks: {
     streamUsage: true,

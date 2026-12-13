@@ -3,7 +3,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { getFilteredSuggestions } from "@rylow/tui";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { InteractiveApp } from "../src/interactive/app.js";
 import { executeSlashCommand } from "../src/interactive/commands.js";
 import { getHelpSummary, getHelpTopicItems, HELP_TOPICS } from "../src/interactive/help.js";
@@ -152,7 +152,7 @@ describe("Prompt 5 — Slash Commands, Selectors, and Help", () => {
 
         const resTrouble = await executeSlashCommand("/help troubleshooting", app.getState());
         expect(resTrouble.handled).toBe(true);
-        expect(resTrouble.message).toContain("Troubleshooting Common Issues");
+        expect(resTrouble.message).toContain("Troubleshooting");
 
         const resUnknown = await executeSlashCommand("/help foobar", app.getState());
         expect(resUnknown.handled).toBe(true);
@@ -170,6 +170,8 @@ describe("Prompt 5 — Slash Commands, Selectors, and Help", () => {
         await app.init();
 
         const modelPromise = executeSlashCommand("/model", app.getState());
+        // The picker opens after the async credential lookup that drives its ready badges.
+        await vi.waitFor(() => expect(app.getState().selector).toBeDefined());
         const selector = app.getState().selector;
         expect(selector).toBeDefined();
         expect(selector?.title).toBe("Select Model");

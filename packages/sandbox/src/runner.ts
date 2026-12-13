@@ -1,156 +1,124 @@
-import { exec, execFileSync, spawn } from "node:child_process";
+import { exec, execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import * as path from "node:path";
-import process from "node:process";
 import { StringDecoder } from "node:string_decoder";
 import { promisify } from "node:util";
 import { createSandboxProvider } from "./index.js";
 import { resolveInJail } from "./path-jail.js";
 import { redactSecrets } from "./redact.js";
-import { buildDefaultSandboxPolicy, type SandboxPolicy, type SandboxProvider } from "./types.js";
+import {
+  buildDefaultSandboxPolicy,
+  DEFAULT_ALLOW_DOMAINS,
+  type SandboxPolicy,
+  type SandboxProvider,
+} from "./types.js";
 
 const execAsync = promisify(exec);
-
-export interface ShellInfo {
-  name: string;
-  path: string;
-  supportsAndAnd: boolean;
-}
+const execFileAsync = promisify(execFile);
 
 let cachedWinShell: string | undefined;
-let cachedPosixLoginPath: string | undefined;
-let posixLoginPathResolved = false;
 
+/**
+ * Resolves the Windows shell used for string commands: PowerShell 7 (`pwsh.exe`)
+ * when it is on PATH, otherwise Windows PowerShell 5.1 (`powershell.exe`).
+ * The result is cached for the lifetime of the process.
+ */
 function resolveWindowsShell(): string {
   if (cachedWinShell) return cachedWinShell;
   const pathVar = process.env.Path ?? process.env.PATH ?? "";
-  for (const rawDir of pathVar.split(";")) {
-    const dir = rawDir.trim().replace(/^"(.*)"$/, "$1");
-    if (!dir) continue;
-    const candidate = path.join(dir, "pwsh.exe");
+  for (const dir of pathVar.split(";")) {
+    const trimmed = dir.trim();
+    if (!trimmed) continue;
+    const candidate = path.join(trimmed, "pwsh.exe");
     if (existsSync(candidate)) {
       cachedWinShell = candidate;
-      return cachedWinShell;
+      return candidate;
     }
   }
   cachedWinShell = "powershell.exe";
   return cachedWinShell;
 }
 
-function resolvePosixLoginPath(shellPath: string): string | undefined {
-  if (posixLoginPathResolved) return cachedPosixLoginPath;
-  posixLoginPathResolved = true;
-  try {
-    const captured = execFileSync(shellPath, ["-lc", 'printf %s "$PATH"'], {
-      timeout: 3000,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-    if (captured.trim().length > 0) {
-      cachedPosixLoginPath = captured;
-    }
-  } catch {
-    // Fall back to process.env.PATH
-  }
-  return cachedPosixLoginPath;
-}
-
-const UNSAFE_CMD_METACHARS = /["&|<>^%\r\n]/;
-
-/**
- * Resolves a command name on Windows across PATH directories and PATHEXT extensions.
- * Returns the original command if it already specifies an extension or no match is found.
- */
-export function resolveWindowsCommand(
-  file: string,
-  env: Record<string, string | undefined> = process.env,
-): string {
-  if (!file) return file;
-  const trimmed = file.trim();
-  const hasSep = trimmed.includes("\\") || trimmed.includes("/");
-  const ext = path.extname(trimmed);
-  const pathExtRaw = env.PATHEXT ?? process.env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD";
-  const pathExts = pathExtRaw
-    .split(";")
-    .map((e) => e.trim())
-    .filter(Boolean);
-
-  if (ext) {
-    return trimmed;
-  }
-
-  if (hasSep) {
-    for (const candidateExt of pathExts) {
-      const candidate = `${trimmed}${candidateExt}`;
-      if (existsSync(candidate)) return candidate;
-    }
-    if (existsSync(trimmed)) return trimmed;
-    return trimmed;
-  }
-
-  const pathVar = env.Path ?? env.PATH ?? process.env.Path ?? process.env.PATH ?? "";
-  const dirs = pathVar
-    .split(";")
-    .map((d) => d.trim().replace(/^"(.*)"$/, "$1"))
-    .filter(Boolean);
-
-  for (const dir of dirs) {
-    for (const candidateExt of pathExts) {
-      const candidate = path.join(dir, `${trimmed}${candidateExt}`);
-      if (existsSync(candidate)) {
-        return candidate;
-      }
-    }
-  }
-
-  return trimmed;
+export interface ShellInfo {
+  /** Short shell name, e.g. `pwsh`, `powershell`, `bash`, `zsh`, `sh`. */
+  name: string;
+  /** Executable used to run string commands. */
+  path: string;
+  /** Whether `cmd1 && cmd2` is valid syntax in this shell. */
+  supportsAndAnd: boolean;
 }
 
 /**
- * Quotes argv entries for `cmd.exe /d /s /c`, rejecting shell metacharacters.
- */
-export function quoteCmdArgs(
-  argv: string[],
-): { ok: true; commandLine: string } | { ok: false; error: string } {
-  const parts: string[] = [];
-  for (const arg of argv) {
-    if (UNSAFE_CMD_METACHARS.test(arg)) {
-      return {
-        ok: false,
-        error: `INVALID_CMD_ARGUMENT: Refusing unsafe cmd metacharacter in argument '${arg}'`,
-      };
-    }
-    if (arg.length === 0) {
-      parts.push('""');
-    } else if (/[\s\t]/.test(arg)) {
-      parts.push(`"${arg}"`);
-    } else {
-      parts.push(arg);
-    }
-  }
-  return { ok: true, commandLine: parts.join(" ") };
-}
-
-/**
- * Returns metadata about the default interactive/script shell on the current platform.
+ * Describes the shell that `runProcess` uses for string commands on this host.
  */
 export function getShellInfo(): ShellInfo {
   if (process.platform === "win32") {
     const shellPath = resolveWindowsShell();
-    const name = path.basename(shellPath, ".exe").toLowerCase() === "pwsh" ? "pwsh" : "powershell";
+    const isPwsh = path.win32.basename(shellPath).toLowerCase() === "pwsh.exe";
     return {
-      name,
+      name: isPwsh ? "pwsh" : "powershell",
       path: shellPath,
-      supportsAndAnd: name === "pwsh",
+      supportsAndAnd: isPwsh,
     };
   }
   const shellPath = process.env.SHELL || "/bin/sh";
-  const name = path.basename(shellPath) || "sh";
-  return {
-    name,
-    path: shellPath,
-    supportsAndAnd: true,
-  };
+  return { name: path.posix.basename(shellPath), path: shellPath, supportsAndAnd: true };
+}
+
+/**
+ * PowerShell preamble: force UTF-8 (no BOM) on the console streams so non-ASCII output
+ * decodes correctly, and keep going after non-terminating errors like a POSIX shell.
+ */
+const POWERSHELL_PREFIX =
+  "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);" +
+  "$OutputEncoding=[Text.UTF8Encoding]::new($false);" +
+  "$ErrorActionPreference='Continue';" +
+  "$global:LASTEXITCODE=0;";
+
+/**
+ * PowerShell epilogue: propagate the status of the last statement as the process exit code.
+ * `$?` is captured first because evaluating any expression resets it. A failed native
+ * command reports its own exit code; a failed cmdlet reports 1. On a new line so a trailing
+ * `# comment` in the user's command cannot swallow it.
+ */
+const POWERSHELL_SUFFIX =
+  "\n$__rylowOk=$?; if ($__rylowOk) { exit 0 } elseif ($LASTEXITCODE) { exit $LASTEXITCODE } else { exit 1 }";
+
+export function buildWindowsShellArgs(command: string): string[] {
+  return [
+    "-NoLogo",
+    "-NoProfile",
+    "-NonInteractive",
+    "-ExecutionPolicy",
+    "Bypass",
+    "-Command",
+    `${POWERSHELL_PREFIX}${command}${POWERSHELL_SUFFIX}`,
+  ];
+}
+
+let loginPathPromise: Promise<string | undefined> | undefined;
+
+/**
+ * Captures the PATH a POSIX login shell would set up (profile, nvm, brew, ...) once per
+ * process, so commands can run with a plain `-c` shell instead of a slow, noisy login shell.
+ * Resolves to undefined when capture fails; callers then keep the inherited PATH.
+ */
+export function getLoginShellPath(): Promise<string | undefined> {
+  if (process.platform === "win32") return Promise.resolve(undefined);
+  if (!loginPathPromise) {
+    const shellPath = process.env.SHELL || "/bin/sh";
+    loginPathPromise = execFileAsync(shellPath, ["-lc", 'printf %s "$PATH"'], {
+      timeout: 3000,
+      windowsHide: true,
+      encoding: "utf8",
+    })
+      .then(({ stdout }) => {
+        const value = stdout.trim();
+        return value && !value.includes("\n") ? value : undefined;
+      })
+      .catch(() => undefined);
+  }
+  return loginPathPromise;
 }
 
 export interface ProcessRunOptions {
@@ -164,7 +132,12 @@ export interface ProcessRunOptions {
   sandboxed?: boolean | undefined;
   sandboxProvider?: SandboxProvider | undefined;
   sandboxPolicy?: SandboxPolicy | undefined;
+  /** Network mode for the default sandbox policy (ignored when sandboxPolicy is given). */
+  sandboxNetwork?: "off" | "allowlist" | "on" | undefined;
+  /** Refuse to run (SANDBOX_UNAVAILABLE) instead of running unsandboxed when the sandbox cannot start. */
+  requireSandbox?: boolean | undefined;
   signal?: AbortSignal | undefined;
+  /** Called with each decoded (and redacted) chunk as the process produces it. */
   onOutput?: ((stream: "stdout" | "stderr", text: string) => void) | undefined;
 }
 
@@ -176,7 +149,6 @@ export interface ProcessRunResult {
   stdout: string;
   stderr: string;
   truncated: boolean;
-  fullOutput?: string | undefined;
   durationMs: number;
   sandboxed: boolean;
   hint?: string | undefined;
@@ -184,7 +156,15 @@ export interface ProcessRunResult {
   code?: string | undefined;
 }
 
-const DEFAULT_ENV_ALLOWLIST = new Set([
+/**
+ * Environment variables a child process may inherit from the parent. Stored uppercased.
+ * Windows env names are case-insensitive (the real env has `Path`, `ComSpec`,
+ * `ProgramFiles`), so on win32 keys are compared uppercased. On POSIX names are
+ * case-sensitive and compared exactly; the lowercase proxy variants are listed in
+ * POSIX_LOWERCASE_ENV_ALLOWLIST.
+ */
+const DEFAULT_ENV_ALLOWLIST: ReadonlySet<string> = new Set([
+  // Windows system
   "PATH",
   "PATHEXT",
   "SYSTEMROOT",
@@ -204,6 +184,8 @@ const DEFAULT_ENV_ALLOWLIST = new Set([
   "PROGRAMDATA",
   "ALLUSERSPROFILE",
   "COMMONPROGRAMFILES",
+  "COMMONPROGRAMFILES(X86)",
+  "COMMONPROGRAMW6432",
   "PSMODULEPATH",
   "PROCESSOR_ARCHITECTURE",
   "NUMBER_OF_PROCESSORS",
@@ -212,6 +194,7 @@ const DEFAULT_ENV_ALLOWLIST = new Set([
   "HOMEDRIVE",
   "HOMEPATH",
   "OS",
+  // POSIX session
   "USER",
   "LOGNAME",
   "SHELL",
@@ -222,16 +205,15 @@ const DEFAULT_ENV_ALLOWLIST = new Set([
   "TERM",
   "COLORTERM",
   "TZ",
+  // Network / TLS
   "SSH_AUTH_SOCK",
   "HTTP_PROXY",
   "HTTPS_PROXY",
   "NO_PROXY",
-  "http_proxy",
-  "https_proxy",
-  "no_proxy",
   "NODE_EXTRA_CA_CERTS",
   "SSL_CERT_FILE",
   "SSL_CERT_DIR",
+  // Toolchains
   "NODE_OPTIONS",
   "NODE_ENV",
   "CI",
@@ -244,13 +226,27 @@ const DEFAULT_ENV_ALLOWLIST = new Set([
   "PYENV_ROOT",
   "VIRTUAL_ENV",
   "CONDA_PREFIX",
+  // XDG
   "XDG_CONFIG_HOME",
   "XDG_CACHE_HOME",
   "XDG_DATA_HOME",
   "XDG_RUNTIME_DIR",
 ]);
 
-const PROVIDER_KEY_ENV_VARS = new Set([
+/** Conventional lowercase spellings that POSIX tools also read. */
+const POSIX_LOWERCASE_ENV_ALLOWLIST: ReadonlySet<string> = new Set([
+  "http_proxy",
+  "https_proxy",
+  "no_proxy",
+]);
+
+/**
+ * Model-provider API key variables (mirrors PROVIDER_ENV_VARS in @rylow/ai, which the
+ * sandbox layer cannot import). These are never handed to a child process, not even via
+ * envPassthrough or a caller-supplied env: the agent's shell must never see API keys.
+ * A cross-check test in @rylow/cli (provider-env-drift) fails if this list and PROVIDER_ENV_VARS diverge.
+ */
+export const PROVIDER_API_KEY_ENV_VARS: ReadonlySet<string> = new Set([
   "OPENAI_API_KEY",
   "ANTHROPIC_API_KEY",
   "GEMINI_API_KEY",
@@ -260,6 +256,7 @@ const PROVIDER_KEY_ENV_VARS = new Set([
   "MISTRAL_API_KEY",
   "DASHSCOPE_API_KEY",
   "MOONSHOT_API_KEY",
+  "KIMI_API_KEY",
   "ZAI_API_KEY",
   "COHERE_API_KEY",
   "GROQ_API_KEY",
@@ -268,9 +265,6 @@ const PROVIDER_KEY_ENV_VARS = new Set([
   "CEREBRAS_API_KEY",
   "OPENROUTER_API_KEY",
   "OLLAMA_API_KEY",
-  "LLAMACPP_API_KEY",
-  "LMSTUDIO_API_KEY",
-  "VLLM_API_KEY",
 ]);
 
 const SECRET_ENV_PATTERNS = [
@@ -278,7 +272,7 @@ const SECRET_ENV_PATTERNS = [
   /(^|_)KEY($|_)/i,
   /(^|_)TOKEN($|_)/i,
   /secret/i,
-  /password/i,
+  /passw(or)?d/i,
   /^aws_/i,
   /^github_token$/i,
   /^openai_/i,
@@ -293,11 +287,22 @@ const SECRET_ENV_PATTERNS = [
  * Checks if an environment variable key is considered a secret.
  */
 export function isSecretEnvVar(key: string): boolean {
-  if (PROVIDER_KEY_ENV_VARS.has(key.toUpperCase())) return true;
   for (const pat of SECRET_ENV_PATTERNS) {
     if (pat.test(key)) return true;
   }
   return false;
+}
+
+/** True for model-provider API key variables, which are never passed to children. */
+export function isProviderApiKeyEnvVar(key: string): boolean {
+  return PROVIDER_API_KEY_ENV_VARS.has(key.toUpperCase());
+}
+
+export interface BuildChildEnvironmentOptions {
+  /** Parent environment to filter. Defaults to process.env. */
+  baseEnv?: NodeJS.ProcessEnv | Record<string, string | undefined> | undefined;
+  /** Platform whose env-name semantics apply. Defaults to process.platform. */
+  platform?: NodeJS.Platform | undefined;
 }
 
 /**
@@ -306,40 +311,45 @@ export function isSecretEnvVar(key: string): boolean {
 export function buildChildEnvironment(
   customEnv?: Record<string, string>,
   envPassthrough?: string[],
-  baseEnv: Record<string, string | undefined> = process.env,
-  platform: NodeJS.Platform = process.platform,
+  options?: BuildChildEnvironmentOptions,
 ): Record<string, string> {
-  const result: Record<string, string> = {};
-  const isWin = platform === "win32";
-  const passthroughExact = new Set(envPassthrough ?? []);
-  const passthroughUpper = new Set((envPassthrough ?? []).map((k) => k.toUpperCase()));
+  const platform = options?.platform ?? process.platform;
+  const baseEnv = options?.baseEnv ?? process.env;
+  const caseInsensitive = platform === "win32";
+  const norm = (key: string): string => (caseInsensitive ? key.toUpperCase() : key);
 
-  const isInPassthrough = (k: string): boolean =>
-    isWin ? passthroughUpper.has(k.toUpperCase()) : passthroughExact.has(k);
+  const result: Record<string, string> = {};
+  const passthroughSet = new Set((envPassthrough ?? []).map(norm));
+
+  const isAllowlisted = (key: string): boolean =>
+    caseInsensitive
+      ? DEFAULT_ENV_ALLOWLIST.has(key.toUpperCase())
+      : DEFAULT_ENV_ALLOWLIST.has(key) || POSIX_LOWERCASE_ENV_ALLOWLIST.has(key);
 
   for (const [key, val] of Object.entries(baseEnv)) {
     if (val === undefined) continue;
+    if (isProviderApiKeyEnvVar(key)) continue;
 
-    const inAllowlist = isWin
-      ? DEFAULT_ENV_ALLOWLIST.has(key.toUpperCase())
-      : DEFAULT_ENV_ALLOWLIST.has(key);
-    const inPassthrough = isInPassthrough(key);
-    const isAllowed = inAllowlist || inPassthrough;
-    const isSecret = isSecretEnvVar(key);
-
-    if (isAllowed) {
-      if (isSecret && !inPassthrough) {
-        continue; // Never pass secret variables unless explicitly in passthrough
-      }
-      result[key] = val;
+    const isPassthrough = passthroughSet.has(norm(key));
+    if (!isAllowlisted(key) && !isPassthrough) continue;
+    if (isSecretEnvVar(key) && !isPassthrough) {
+      continue; // Never pass secret variables unless explicitly in passthrough
     }
+    result[key] = val;
   }
 
   // Merge custom caller environment (excluding secrets unless allowed)
   if (customEnv) {
     for (const [k, v] of Object.entries(customEnv)) {
-      if (isSecretEnvVar(k) && !isInPassthrough(k)) {
+      if (isProviderApiKeyEnvVar(k)) continue;
+      if (isSecretEnvVar(k) && !passthroughSet.has(norm(k))) {
         continue;
+      }
+      if (caseInsensitive) {
+        // Avoid duplicate keys differing only in case (e.g. `Path` and `PATH`).
+        for (const existing of Object.keys(result)) {
+          if (existing.toUpperCase() === k.toUpperCase()) delete result[existing];
+        }
       }
       result[k] = v;
     }
@@ -380,66 +390,72 @@ export function truncateOutput(
 }
 
 /**
- * Streaming bounded buffer keeping first 30% (head) and last 70% (tail) within maxBytes.
+ * Collects a child-process stream within a byte budget: the first 30% of the cap is kept
+ * as a head, the last 70% as a rolling tail, and everything in between is counted and
+ * dropped. Memory stays bounded no matter how much the process prints.
  */
-class BoundedOutputBuffer {
-  private readonly maxBytes: number;
+export class BoundedOutput {
   private readonly headCap: number;
   private readonly tailCap: number;
-  private readonly headChunks: Buffer[] = [];
+  private readonly head: Buffer[] = [];
   private headLen = 0;
-  private tailBuf: Buffer = Buffer.alloc(0);
-  private totalBytes = 0;
+  private tail: Buffer[] = [];
+  private tailLen = 0;
+  private total = 0;
 
   constructor(maxBytes: number) {
-    this.maxBytes = Math.max(0, maxBytes);
-    this.headCap = Math.floor(this.maxBytes * 0.3);
-    this.tailCap = Math.max(0, this.maxBytes - this.headCap);
+    this.headCap = Math.floor(maxBytes * 0.3);
+    this.tailCap = Math.max(0, maxBytes - this.headCap);
   }
 
-  push(chunk: Buffer): void {
-    if (chunk.length === 0) return;
-    this.totalBytes += chunk.length;
+  push(text: string): void {
+    if (!text) return;
+    let buf = Buffer.from(text, "utf8");
+    this.total += buf.length;
 
-    let rest = chunk;
     if (this.headLen < this.headCap) {
-      const take = Math.min(this.headCap - this.headLen, rest.length);
-      this.headChunks.push(Buffer.from(rest.subarray(0, take)));
+      const take = Math.min(this.headCap - this.headLen, buf.length);
+      this.head.push(buf.subarray(0, take));
       this.headLen += take;
-      rest = rest.subarray(take);
+      buf = buf.subarray(take);
     }
+    if (buf.length === 0) return;
 
-    if (rest.length === 0 || this.tailCap === 0) return;
-
-    if (rest.length >= this.tailCap) {
-      this.tailBuf = Buffer.from(rest.subarray(rest.length - this.tailCap));
-    } else {
-      const combinedLen = this.tailBuf.length + rest.length;
-      if (combinedLen <= this.tailCap) {
-        this.tailBuf = Buffer.concat([this.tailBuf, rest]);
+    this.tail.push(buf);
+    this.tailLen += buf.length;
+    while (this.tailLen > this.tailCap) {
+      const first = this.tail[0];
+      if (!first) break;
+      const excess = this.tailLen - this.tailCap;
+      if (first.length <= excess) {
+        this.tail.shift();
+        this.tailLen -= first.length;
       } else {
-        const dropFromOld = combinedLen - this.tailCap;
-        this.tailBuf = Buffer.concat([this.tailBuf.subarray(dropFromOld), rest]);
+        this.tail[0] = first.subarray(excess);
+        this.tailLen -= excess;
       }
     }
   }
 
-  finalize(): { text: string; truncated: boolean } {
-    const headBuf = Buffer.concat(this.headChunks, this.headLen);
-    if (this.totalBytes <= this.maxBytes) {
-      return {
-        text: Buffer.concat([headBuf, this.tailBuf]).toString("utf8"),
-        truncated: false,
-      };
-    }
+  /** Bytes received but not kept. */
+  get omittedBytes(): number {
+    return this.total - this.headLen - this.tailLen;
+  }
 
-    const droppedBytes = Math.max(0, this.totalBytes - headBuf.length - this.tailBuf.length);
-    const headText = headBuf.toString("utf8");
-    const tailText = this.tailBuf.toString("utf8");
-    return {
-      text: `${headText}\n…[${droppedBytes} bytes omitted]…\n${tailText}`,
-      truncated: true,
-    };
+  finish(): { text: string; truncated: boolean } {
+    const head = Buffer.concat(this.head);
+    const tail = Buffer.concat(this.tail);
+    const omitted = this.omittedBytes;
+    if (omitted === 0) {
+      return { text: Buffer.concat([head, tail]).toString("utf8"), truncated: false };
+    }
+    // Cut points can land inside a multi-byte character: drop the partial character at the
+    // end of the head and the orphaned continuation bytes at the start of the tail.
+    const headText = new StringDecoder("utf8").write(head);
+    let tailStart = 0;
+    while (tailStart < tail.length && ((tail[tailStart] ?? 0) & 0xc0) === 0x80) tailStart++;
+    const tailText = tail.subarray(tailStart).toString("utf8");
+    return { text: `${headText}\n…[${omitted} bytes omitted]…\n${tailText}`, truncated: true };
   }
 }
 
@@ -475,6 +491,108 @@ export async function killProcessTree(pid: number): Promise<void> {
 }
 
 /**
+ * Characters cmd.exe interprets even inside an argument (quotes, command separators,
+ * redirection, escapes, variable expansion, line breaks). Args containing them are rejected
+ * on the .cmd/.bat path instead of attempting full cmd.exe escaping.
+ */
+const UNSAFE_CMD_ARG = /["&|<>^%\r\n]/;
+
+/**
+ * Quotes an argv for `cmd.exe /d /s /c "<line>"`. Every element must already be free of
+ * cmd metacharacters (see UNSAFE_CMD_ARG). Elements with whitespace or cmd delimiters are
+ * wrapped in double quotes; the whole line is wrapped once more because `/s` strips the
+ * outermost pair.
+ */
+export function quoteCmdArgs(argv: string[]): string {
+  const parts = argv.map((arg) => {
+    if (UNSAFE_CMD_ARG.test(arg)) {
+      throw new Error(`argument contains a cmd.exe metacharacter: ${JSON.stringify(arg)}`);
+    }
+    return arg === "" || /[\s(),;=]/.test(arg) ? `"${arg}"` : arg;
+  });
+  return `"${parts.join(" ")}"`;
+}
+
+function lookupEnv(env: Record<string, string>, name: string): string | undefined {
+  const upper = name.toUpperCase();
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toUpperCase() === upper) return value;
+  }
+  return undefined;
+}
+
+/**
+ * Finds the file Windows would launch for `file`, trying each PATHEXT extension when the
+ * name has none. Bare names are searched along PATH only; names with a directory part are
+ * resolved against cwd. Returns undefined when nothing matches.
+ */
+export function findWindowsExecutable(
+  file: string,
+  env: Record<string, string>,
+  cwd: string,
+): string | undefined {
+  const hasDir = /[\\/]/.test(file);
+  const exts = path.win32.extname(file)
+    ? [""]
+    : (lookupEnv(env, "PATHEXT") ?? ".COM;.EXE;.BAT;.CMD")
+        .split(";")
+        .map((e) => e.trim())
+        .filter(Boolean);
+  const dirs = hasDir
+    ? [""]
+    : (lookupEnv(env, "PATH") ?? "")
+        .split(";")
+        .map((d) => d.trim().replace(/^"(.*)"$/, "$1"))
+        .filter(Boolean);
+  for (const dir of dirs) {
+    const base = hasDir ? path.win32.resolve(cwd, file) : path.win32.join(dir, file);
+    for (const ext of exts) {
+      const candidate = base + ext;
+      if (existsSync(candidate)) return candidate;
+    }
+  }
+  return undefined;
+}
+
+export type WindowsCommandResolution =
+  | { ok: true; file: string; args: string[]; windowsVerbatimArguments: boolean }
+  | { ok: false; code: "UNSAFE_CMD_ARGUMENT"; error: string };
+
+/**
+ * Makes an argv-form command spawnable on Windows. `npm`, `npx`, `pnpm`, ... are `.cmd`
+ * shims, which Node refuses to spawn without a shell (CVE-2024-27980). Those are run
+ * through `cmd.exe /d /v:off /s /c` with verbatim, pre-quoted arguments; any argument
+ * carrying a cmd metacharacter is rejected rather than escaped.
+ */
+export function resolveWindowsCommand(
+  file: string,
+  args: string[],
+  options: { env: Record<string, string>; cwd: string },
+): WindowsCommandResolution {
+  const resolved = findWindowsExecutable(file, options.env, options.cwd) ?? file;
+  if (!/\.(cmd|bat)$/i.test(resolved)) {
+    return { ok: true, file: resolved, args, windowsVerbatimArguments: false };
+  }
+  let line: string;
+  try {
+    line = quoteCmdArgs([resolved, ...args]);
+  } catch (err) {
+    return {
+      ok: false,
+      code: "UNSAFE_CMD_ARGUMENT",
+      error: `Refusing to run '${path.win32.basename(resolved)}' through cmd.exe: ${(err as Error).message}. Remove the character or run the command as a shell string instead.`,
+    };
+  }
+  const comSpec = lookupEnv(options.env, "ComSpec") ?? process.env.ComSpec ?? "cmd.exe";
+  return {
+    ok: true,
+    file: comSpec,
+    args: ["/d", "/v:off", "/s", "/c", line],
+    windowsVerbatimArguments: true,
+  };
+}
+
+/**
  * Executes a shell command or direct binary with output capping, timeouts, and process confinement.
  */
 export async function runProcess(options: ProcessRunOptions): Promise<ProcessRunResult> {
@@ -506,76 +624,18 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
     };
   }
 
-  if (options.signal?.aborted) {
-    return {
-      ok: false,
-      exitCode: null,
-      signal: null,
-      timedOut: false,
-      stdout: "",
-      stderr: "Command aborted before start",
-      truncated: false,
-      durationMs: Date.now() - start,
-      sandboxed: false,
-      error: "ABORTED: Command aborted before start",
-      code: "ABORTED",
-    };
-  }
-
   // Resolve spawn parameters
   let file: string;
   let args: string[];
-  let windowsVerbatimArguments = false;
 
   if (Array.isArray(options.command)) {
-    const rawFile = options.command[0] ?? "";
-    const rawArgs = options.command.slice(1);
-    if (process.platform === "win32") {
-      const resolved = resolveWindowsCommand(rawFile, options.env);
-      if (/\.(cmd|bat)$/i.test(resolved)) {
-        const quoted = quoteCmdArgs([resolved, ...rawArgs]);
-        if (!quoted.ok) {
-          return {
-            ok: false,
-            exitCode: null,
-            signal: null,
-            timedOut: false,
-            stdout: "",
-            stderr: quoted.error,
-            truncated: false,
-            durationMs: Date.now() - start,
-            sandboxed: false,
-            error: quoted.error,
-            code: "INVALID_CMD_ARGUMENT",
-          };
-        }
-        file = process.env.ComSpec ?? process.env.COMSPEC ?? "cmd.exe";
-        args = ["/d", "/s", "/c", `"${quoted.commandLine}"`];
-        windowsVerbatimArguments = true;
-      } else {
-        file = resolved;
-        args = rawArgs;
-      }
-    } else {
-      file = rawFile;
-      args = rawArgs;
-    }
+    file = options.command[0] ?? "";
+    args = options.command.slice(1);
   } else {
     const isWindows = process.platform === "win32";
     if (isWindows) {
       file = resolveWindowsShell();
-      const prefix =
-        "[Console]::OutputEncoding=[Text.Encoding]::UTF8;$OutputEncoding=[Text.Encoding]::UTF8;$ErrorActionPreference='Continue';";
-      const suffix = "\nif ($LASTEXITCODE) { exit $LASTEXITCODE } elseif (-not $?) { exit 1 }";
-      args = [
-        "-NoLogo",
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-Command",
-        `${prefix}${options.command}${suffix}`,
-      ];
+      args = buildWindowsShellArgs(options.command);
     } else {
       file = process.env.SHELL || "/bin/sh";
       args = ["-c", options.command];
@@ -583,23 +643,72 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
   }
 
   let childEnv = buildChildEnvironment(options.env, options.envPassthrough);
-  if (process.platform !== "win32" && !options.env?.PATH) {
-    const loginPath = resolvePosixLoginPath(process.env.SHELL || "/bin/sh");
-    if (loginPath) {
-      childEnv.PATH = loginPath;
-    }
+  if (process.platform !== "win32" && options.env?.PATH === undefined) {
+    const loginPath = await getLoginShellPath();
+    if (loginPath) childEnv.PATH = loginPath;
   }
+  let windowsVerbatimArguments = false;
+
+  if (Array.isArray(options.command) && process.platform === "win32") {
+    const resolved = resolveWindowsCommand(file, args, {
+      env: childEnv,
+      cwd: cwdCheck.resolvedPath,
+    });
+    if (!resolved.ok) {
+      return {
+        ok: false,
+        exitCode: null,
+        signal: null,
+        timedOut: false,
+        stdout: "",
+        stderr: "",
+        truncated: false,
+        durationMs: Date.now() - start,
+        sandboxed: false,
+        error: `${resolved.code}: ${resolved.error}`,
+        code: resolved.code,
+      };
+    }
+    file = resolved.file;
+    args = resolved.args;
+    windowsVerbatimArguments = resolved.windowsVerbatimArguments;
+  }
+
   let wrappedCleanup: (() => Promise<void>) | null = null;
   let isSandboxed = false;
 
   if (options.sandboxed) {
     const provider = options.sandboxProvider ?? createSandboxProvider("auto");
     const probe = await provider.probe();
+    if (!probe.available && options.requireSandbox) {
+      return {
+        ok: false,
+        exitCode: null,
+        signal: null,
+        timedOut: false,
+        stdout: "",
+        stderr: "",
+        truncated: false,
+        durationMs: Date.now() - start,
+        sandboxed: false,
+        error: `SANDBOX_UNAVAILABLE: sandbox.enabled is "on" but the OS sandbox cannot start (${probe.reason ?? "unknown reason"}).`,
+        code: "SANDBOX_UNAVAILABLE",
+      };
+    }
     if (probe.available) {
       const policy =
         options.sandboxPolicy ??
         buildDefaultSandboxPolicy(options.workspaceRoot, {
           env: childEnv,
+          ...(options.sandboxNetwork
+            ? {
+                network: {
+                  mode: options.sandboxNetwork,
+                  allowDomains: [...DEFAULT_ALLOW_DOMAINS],
+                  denyDomains: [],
+                },
+              }
+            : {}),
         });
       const wrapped = await provider.wrap({ file, argv: args, cwd: cwdCheck.resolvedPath }, policy);
       file = wrapped.file;
@@ -610,15 +719,63 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
     }
   }
 
+  if (options.signal?.aborted) {
+    if (wrappedCleanup) {
+      await wrappedCleanup().catch(() => {});
+    }
+    return {
+      ok: false,
+      exitCode: null,
+      signal: null,
+      timedOut: false,
+      stdout: "",
+      stderr: "",
+      truncated: false,
+      durationMs: Date.now() - start,
+      sandboxed: isSandboxed,
+      error: "CANCELLED: Command cancelled before it started",
+      code: "CANCELLED",
+    };
+  }
+
   return new Promise<ProcessRunResult>((resolve) => {
-    const stdoutBuffer = new BoundedOutputBuffer(maxOutputBytes);
-    const stderrBuffer = new BoundedOutputBuffer(maxOutputBytes);
+    const stdoutBuf = new BoundedOutput(maxOutputBytes);
+    const stderrBuf = new BoundedOutput(maxOutputBytes);
     const stdoutDecoder = new StringDecoder("utf8");
     const stderrDecoder = new StringDecoder("utf8");
     let timedOut = false;
-    let aborted = false;
+    let settled = false;
     let timer: NodeJS.Timeout | null = null;
-    let abortHandler: (() => void) | null = null;
+    let forceCloseTimer: NodeJS.Timeout | null = null;
+    let onAbort: (() => void) | null = null;
+
+    const emit = (stream: "stdout" | "stderr", text: string): void => {
+      if (!text) return;
+      (stream === "stdout" ? stdoutBuf : stderrBuf).push(text);
+      if (options.onOutput) {
+        try {
+          options.onOutput(stream, redactSecrets(text));
+        } catch {
+          // A failing UI callback must not break command execution.
+        }
+      }
+    };
+
+    const finish = async (result: ProcessRunResult): Promise<void> => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      if (forceCloseTimer) clearTimeout(forceCloseTimer);
+      if (onAbort) options.signal?.removeEventListener("abort", onAbort);
+      if (wrappedCleanup) {
+        try {
+          await wrappedCleanup();
+        } catch {
+          // ignore
+        }
+      }
+      resolve(result);
+    };
 
     let child: import("node:child_process").ChildProcess;
     try {
@@ -631,11 +788,7 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
         windowsVerbatimArguments,
       });
     } catch (err: unknown) {
-      if (wrappedCleanup) {
-        wrappedCleanup().catch(() => {});
-      }
-      const durationMs = Date.now() - start;
-      resolve({
+      void finish({
         ok: false,
         exitCode: null,
         signal: null,
@@ -643,7 +796,7 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
         stdout: "",
         stderr: (err as Error).message,
         truncated: false,
-        durationMs,
+        durationMs: Date.now() - start,
         sandboxed: isSandboxed,
         error: (err as Error).message,
         code: "SPAWN_ERROR",
@@ -651,89 +804,66 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
       return;
     }
 
+    const killTree = async (): Promise<void> => {
+      if (child.pid) {
+        await killProcessTree(child.pid);
+      }
+      // If a stray grandchild still holds the pipes open, stop waiting for it.
+      forceCloseTimer = setTimeout(() => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+      }, 2000);
+      forceCloseTimer.unref?.();
+    };
+
     if (timeoutMs > 0) {
       timer = setTimeout(() => {
         timedOut = true;
-        if (child.pid) {
-          void killProcessTree(child.pid);
-        }
+        void killTree();
       }, timeoutMs);
     }
 
     if (options.signal) {
-      abortHandler = () => {
-        aborted = true;
-        if (child.pid) {
-          void killProcessTree(child.pid);
-        }
+      onAbort = () => {
+        void killTree();
       };
-      options.signal.addEventListener("abort", abortHandler, { once: true });
+      options.signal.addEventListener("abort", onAbort, { once: true });
     }
 
     child.stdout?.on("data", (chunk: Buffer) => {
-      stdoutBuffer.push(chunk);
-      const decoded = stdoutDecoder.write(chunk);
-      if (decoded.length > 0 && options.onOutput) {
-        options.onOutput("stdout", decoded);
-      }
+      emit("stdout", stdoutDecoder.write(chunk));
     });
 
     child.stderr?.on("data", (chunk: Buffer) => {
-      stderrBuffer.push(chunk);
-      const decoded = stderrDecoder.write(chunk);
-      if (decoded.length > 0 && options.onOutput) {
-        options.onOutput("stderr", decoded);
-      }
+      emit("stderr", stderrDecoder.write(chunk));
     });
 
-    child.on("close", async (exitCode, signal) => {
-      if (timer) clearTimeout(timer);
-      if (options.signal && abortHandler) {
-        options.signal.removeEventListener("abort", abortHandler);
-      }
-      if (wrappedCleanup) {
-        try {
-          await wrappedCleanup();
-        } catch {
-          // ignore
-        }
-      }
-
-      const trailingOut = stdoutDecoder.end();
-      if (trailingOut.length > 0 && options.onOutput) {
-        options.onOutput("stdout", trailingOut);
-      }
-      const trailingErr = stderrDecoder.end();
-      if (trailingErr.length > 0 && options.onOutput) {
-        options.onOutput("stderr", trailingErr);
-      }
-
+    child.on("close", (exitCode, signal) => {
+      emit("stdout", stdoutDecoder.end());
+      emit("stderr", stderrDecoder.end());
       const durationMs = Date.now() - start;
 
-      const stdoutFinal = stdoutBuffer.finalize();
-      const stderrFinal = stderrBuffer.finalize();
+      // ANSI stripping and redaction run on the bounded text only.
+      const out = stdoutBuf.finish();
+      const err = stderrBuf.finish();
+      const cleanStdout = redactSecrets(stripAnsi(out.text));
+      const cleanStderr = redactSecrets(stripAnsi(err.text));
+      const isTruncated = out.truncated || err.truncated;
 
-      // Run ANSI stripping and secret redaction only on bounded outputs
-      const cleanStdout = redactSecrets(stripAnsi(stdoutFinal.text));
-      const cleanStderr = redactSecrets(stripAnsi(stderrFinal.text));
-      const isTruncated = stdoutFinal.truncated || stderrFinal.truncated;
-
-      const timeoutSecondsLabel = `${Number((timeoutMs / 1000).toFixed(2))}s`;
       let hint: string | undefined;
       const combined = (cleanStdout + cleanStderr).trim();
-      if (timedOut) {
-        hint = `Command timed out after ${timeoutSecondsLabel}`;
-        if (
-          /(\?|:|>|\(y\/n\))\s*$/i.test(combined) ||
+      if (
+        timedOut &&
+        (/(\?|:|>|\(y\/n\))\s*$/i.test(combined) ||
           /password/i.test(combined) ||
-          /username/i.test(combined)
-        ) {
-          hint += "; command may be waiting for interactive input; use non-interactive flags";
-        }
+          /username/i.test(combined))
+      ) {
+        hint = "Command may be waiting for interactive input; use non-interactive flags";
       }
 
-      resolve({
-        ok: !timedOut && !aborted,
+      const timeoutSecs = Math.round((timeoutMs / 1000) * 10) / 10;
+      void finish({
+        ok: !timedOut,
         exitCode: timedOut ? null : exitCode,
         signal,
         timedOut,
@@ -743,38 +873,22 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
         durationMs,
         sandboxed: isSandboxed,
         hint,
-        error: timedOut
-          ? `Command timed out after ${timeoutSecondsLabel}`
-          : aborted
-            ? "Command aborted"
-            : undefined,
-        code: timedOut ? "COMMAND_TIMEOUT" : aborted ? "ABORTED" : undefined,
+        error: timedOut ? `COMMAND_TIMEOUT: Command timed out after ${timeoutSecs}s` : undefined,
+        code: timedOut ? "COMMAND_TIMEOUT" : undefined,
       });
     });
 
-    child.on("error", async (err) => {
-      if (timer) clearTimeout(timer);
-      if (options.signal && abortHandler) {
-        options.signal.removeEventListener("abort", abortHandler);
-      }
-      if (wrappedCleanup) {
-        try {
-          await wrappedCleanup();
-        } catch {
-          // ignore
-        }
-      }
-      const durationMs = Date.now() - start;
-      const stdoutFinal = stdoutBuffer.finalize();
-      resolve({
+    child.on("error", (err) => {
+      const out = stdoutBuf.finish();
+      void finish({
         ok: false,
         exitCode: null,
         signal: null,
         timedOut: false,
-        stdout: redactSecrets(stripAnsi(stdoutFinal.text)),
+        stdout: redactSecrets(stripAnsi(out.text)),
         stderr: err.message,
-        truncated: stdoutFinal.truncated,
-        durationMs,
+        truncated: out.truncated,
+        durationMs: Date.now() - start,
         sandboxed: isSandboxed,
         error: err.message,
         code: "EXEC_ERROR",

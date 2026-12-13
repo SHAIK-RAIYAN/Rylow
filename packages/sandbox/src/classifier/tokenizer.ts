@@ -1,3 +1,34 @@
+import * as path from "node:path";
+
+/** Lowercased command basename with any Windows `.exe` suffix removed (handles / and \). */
+export function normalizeCommandName(binary: string): string {
+  return path.win32
+    .basename(binary)
+    .toLowerCase()
+    .replace(/\.exe$/, "");
+}
+
+/** Commands that execute whatever is piped into them (P08-T01). */
+export const PIPE_INTERPRETERS = new Set([
+  "sh",
+  "bash",
+  "zsh",
+  "dash",
+  "ksh",
+  "fish",
+  "pwsh",
+  "powershell",
+  "cmd",
+  "python",
+  "python3",
+  "node",
+  "perl",
+  "ruby",
+  "php",
+  "iex",
+  "invoke-expression",
+]);
+
 export interface ParsedRedirect {
   op: string;
   target: string;
@@ -34,6 +65,15 @@ export function tokenizeCommand(commandStr: string): TokenizeResult {
       ok: false,
       subcommands: [],
       unparseableReason: "PowerShell encoded command or script block creation",
+    };
+  }
+
+  // `iex(iwr url)` is one token, so a token-level check cannot see it (P08-T01).
+  if (/\b(iex|invoke-expression)\b/i.test(trimmed)) {
+    return {
+      ok: false,
+      subcommands: [],
+      unparseableReason: "PowerShell Invoke-Expression (iex)",
     };
   }
 
@@ -81,8 +121,11 @@ export function tokenizeCommand(commandStr: string): TokenizeResult {
       continue;
     }
 
-    // Inside quotes: accumulate verbatim
+    // Inside quotes: accumulate verbatim. Double quotes still expand $(...) and backticks.
     if (inSingleQuote || inDoubleQuote) {
+      if (inDoubleQuote && (char === "`" || (char === "$" && nextChar === "("))) {
+        hasSubshellOrSubstitution = true;
+      }
       currentToken += char;
       currentRaw += char;
       i++;
@@ -94,15 +137,48 @@ export function tokenizeCommand(commandStr: string): TokenizeResult {
       hasSubshellOrSubstitution = true;
     }
 
-    // Redirections: >, >>, 2>, <
-    if (char === ">" || char === "<") {
+    // Process substitution <(...) / >(...), subshell "(" and group "{ " at command start.
+    if ((char === "<" || char === ">") && nextChar === "(") {
+      hasSubshellOrSubstitution = true;
+    }
+    if (
+      !currentToken &&
+      currentTokens.length === 0 &&
+      (char === "(" || (char === "{" && (nextChar === "" || /\s/.test(nextChar))))
+    ) {
+      hasSubshellOrSubstitution = true;
+    }
+    // PowerShell script block mid-command, e.g. `ForEach-Object { Remove-Item ... }`.
+    if (!currentToken && char === "{" && /\s/.test(nextChar)) {
+      hasSubshellOrSubstitution = true;
+    }
+
+    // Redirections: >, >>, 2>, <, &>
+    if (char === ">" || char === "<" || (char === "&" && nextChar === ">")) {
+      // A bare fd number (2>) or PowerShell stream star (*>) belongs to the operator.
+      if (currentToken && /^(\d+|\*)$/.test(currentToken)) {
+        currentToken = "";
+      }
       if (currentToken) {
         currentTokens.push(currentToken);
         currentToken = "";
       }
-      const op = char === ">" && nextChar === ">" ? ">>" : char;
+      const gt = char === "&" ? i + 1 : i;
+      const append = trimmed[gt] === ">" && trimmed[gt + 1] === ">";
+      const op = char === "&" ? (append ? "&>>" : "&>") : append ? ">>" : char;
       currentRaw += op;
       i += op.length;
+
+      // fd duplication (2>&1, >&2, 2>&-) is not a file write.
+      if (trimmed[i] === "&" && /[\d-]/.test(trimmed[i + 1] ?? "")) {
+        currentRaw += "&";
+        i++;
+        while (i < trimmed.length && /[\d-]/.test(trimmed[i] ?? "")) {
+          currentRaw += trimmed[i];
+          i++;
+        }
+        continue;
+      }
 
       // Skip whitespace after redirect op
       while (i < trimmed.length && /\s/.test(trimmed[i] ?? "")) {
@@ -138,7 +214,7 @@ export function tokenizeCommand(commandStr: string): TokenizeResult {
         currentToken = "";
       }
 
-      if (currentTokens.length > 0) {
+      if (currentTokens.length > 0 || currentRedirects.length > 0) {
         subcommands.push({
           argv: currentTokens,
           raw: currentRaw.trim(),
@@ -184,7 +260,7 @@ export function tokenizeCommand(commandStr: string): TokenizeResult {
     currentTokens.push(currentToken);
   }
 
-  if (currentTokens.length > 0) {
+  if (currentTokens.length > 0 || currentRedirects.length > 0) {
     subcommands.push({
       argv: currentTokens,
       raw: currentRaw.trim(),
@@ -193,25 +269,19 @@ export function tokenizeCommand(commandStr: string): TokenizeResult {
     });
   }
 
-  // Check for pipe to interpreter (e.g. curl ... | sh, wget ... | bash, iwr ... | iex)
+  // Direct-name pipe-to-interpreter check (curl ... | sh, iwr ... | iex). The classifier
+  // re-checks after unwrapping env/xargs/etc.
   let pipedToInterpreter = false;
   for (let sIdx = 0; sIdx < subcommands.length - 1; sIdx++) {
     const cur = subcommands[sIdx];
     const next = subcommands[sIdx + 1];
-    if (cur?.pipeToNext && next?.argv[0]) {
-      const nextCmd = next.argv[0].toLowerCase();
-      if (
-        nextCmd === "sh" ||
-        nextCmd === "bash" ||
-        nextCmd === "zsh" ||
-        nextCmd === "pwsh" ||
-        nextCmd === "powershell" ||
-        nextCmd === "iex" ||
-        nextCmd === "invoke-expression"
-      ) {
-        pipedToInterpreter = true;
-        break;
-      }
+    if (
+      cur?.pipeToNext &&
+      next?.argv[0] &&
+      PIPE_INTERPRETERS.has(normalizeCommandName(next.argv[0]))
+    ) {
+      pipedToInterpreter = true;
+      break;
     }
   }
 

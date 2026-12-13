@@ -19,6 +19,27 @@ describe("git_worktree Tool & Worktree Isolation (M4-T04)", () => {
     expect(gitWorktreeContract.riskOf?.({ action: "prune" })).toBe("R1");
   });
 
+  it("reports an unknown base ref without creating a worktree (P07-GIT)", async () => {
+    const fixture = createFixture("worktree-badref", { git: true });
+    try {
+      await fs.writeFile(path.join(fixture.root, "a.txt"), "a\n", "utf8");
+      execFileSync("git", ["add", "-A"], { cwd: fixture.root, stdio: "ignore" });
+      execFileSync("git", ["commit", "-m", "init", "--no-gpg-sign"], {
+        cwd: fixture.root,
+        stdio: "ignore",
+      });
+      const res = await executeGitWorktree(
+        { action: "add", agentId: "agt_badref", baseSha: "no-such-ref" },
+        fixture.root,
+      );
+      expect(res.ok).toBe(false);
+      expect(res.error).toContain("Failed to resolve base ref 'no-such-ref'");
+      expect(res.data?.isGitRepo).not.toBe(false);
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
   it("handles non-git workspaces gracefully", async () => {
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-nongit-worktree-"));
     try {
@@ -137,5 +158,5 @@ describe("git_worktree Tool & Worktree Isolation (M4-T04)", () => {
     } finally {
       fixture.cleanup();
     }
-  }, 15000);
+  });
 });

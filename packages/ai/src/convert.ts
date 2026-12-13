@@ -227,9 +227,12 @@ export function convertHistory(
       if (assistantNotes.length > 0) {
         const notesText = assistantNotes.join("\n");
         // Prepend to first text block or add as a text block
-        const firstText = newContent.find((b) => b.type === "text");
+        // Replace the block with a copy: newContent holds the session's own block
+        // objects, and mutating one would rewrite the stored history.
+        const firstTextIdx = newContent.findIndex((b) => b.type === "text");
+        const firstText = firstTextIdx >= 0 ? newContent[firstTextIdx] : undefined;
         if (firstText && firstText.type === "text") {
-          firstText.text = `${notesText}\n\n${firstText.text}`;
+          newContent[firstTextIdx] = { ...firstText, text: `${notesText}\n\n${firstText.text}` };
         } else {
           newContent.unshift({
             type: "text",
@@ -318,10 +321,80 @@ export function convertHistory(
   }
 
   return {
-    messages: convertedMessages,
+    // Mistral only accepts 9-character alphanumeric tool-call ids.
+    messages:
+      options.targetProvider === "mistral"
+        ? remapToolCallIdsAlnum9(convertedMessages)
+        : convertedMessages,
     droppedBlocks,
     droppedReasoningCount,
     mappedNames,
     notesAdded,
   };
+}
+
+const ALNUM = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+
+/** Deterministic 9-character [a-zA-Z0-9] id for a tool-call id. */
+export function alnum9Id(id: string): string {
+  if (/^[a-zA-Z0-9]{9}$/.test(id)) return id;
+  // FNV-1a over the id, then two more rounds for 9 base-62 digits.
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < id.length; i++) {
+    const c = id.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ c, 0x5bd1e995) >>> 0;
+  }
+  let out = "";
+  let a = h1;
+  let b = h2;
+  for (let i = 0; i < 9; i++) {
+    const v = (a ^ (b >>> (i % 7))) >>> 0;
+    out += ALNUM[v % 62];
+    a = Math.imul(a ^ (a >>> 13), 0x5bd1e995) >>> 0;
+    b = Math.imul(b ^ (b >>> 15), 0x01000193) >>> 0;
+  }
+  return out;
+}
+
+/**
+ * Rewrites tool-call ids (and the matching tool-result ids) to exactly 9
+ * alphanumeric characters. Mistral rejects other ids ("must be a-z, A-Z, 0-9
+ * and 9 characters long"; mistral-finetune README: ids are "randomly
+ * generated strings of exactly 9 chars"). Valid ids are kept; the mapping is
+ * deterministic so pairs stay matched. The input messages are not mutated.
+ */
+export function remapToolCallIdsAlnum9(messages: CanonicalMessage[]): CanonicalMessage[] {
+  const used = new Map<string, string>();
+  const taken = new Set<string>();
+  const map = (id: string): string => {
+    const existing = used.get(id);
+    if (existing) return existing;
+    let next = alnum9Id(id);
+    let salt = 0;
+    while (taken.has(next)) next = alnum9Id(`${id}#${++salt}`);
+    used.set(id, next);
+    taken.add(next);
+    return next;
+  };
+  return messages.map((msg) => {
+    let changed = false;
+    const content = msg.content.map((b) => {
+      if (b.type === "tool_call") {
+        const id = map(b.id);
+        if (id === b.id) return b;
+        changed = true;
+        return { ...b, id };
+      }
+      if (b.type === "tool_result") {
+        const toolCallId = map(b.toolCallId);
+        if (toolCallId === b.toolCallId) return b;
+        changed = true;
+        return { ...b, toolCallId };
+      }
+      return b;
+    });
+    return changed ? { ...msg, content } : msg;
+  });
 }

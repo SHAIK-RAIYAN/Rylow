@@ -1,11 +1,12 @@
-import { RYLOW_VERSION } from "@rylow/protocol";
-import { parseArgs } from "./args.js";
+import { type ApprovalMode, isRylowError, RYLOW_VERSION } from "@rylow/protocol";
+import { type ParsedArgs, parseArgs } from "./args.js";
 import { runAuthCommand } from "./commands/auth.js";
 import { type DoctorIO, runDoctor } from "./commands/doctor.js";
 import { runProviderCommand } from "./commands/provider.js";
+import { installSqliteWarningFilter } from "./warnings.js";
 
 export const CLI_NAME = "rylow";
-export const CLI_VERSION = RYLOW_VERSION;
+export const CLI_VERSION: string = RYLOW_VERSION;
 export { RYLOW_VERSION };
 
 export interface CliIO extends DoctorIO {
@@ -20,50 +21,97 @@ Usage:
   rylow [command] [flags]
 
 Commands:
-  acp                             Run Agent Client Protocol server over stdio
-  auth [status|login|logout]      Manage API keys, credentials, and OS keychain storage
-  bench                           Run offline benchmark suites
-  completion [shell]              Generate shell completion scripts (bash, zsh, fish, pwsh)
-  doctor                          Probe and report terminal capabilities and system diagnostics
-  help                            Show command help
-  mcp                             Inspect and manage configured MCP servers
-  model [list|info|set|refresh]   Inspect, select, and refresh AI model catalog
-  provider [list]                 Inspect and list configured AI LLM providers and endpoints
-  resume [session-id]             Resume previous session and recover from interrupted tool calls
-  run [prompt]                    Run coding agent in headless, background, or interactive mode
-  skills                          List, inspect, trust, or block workspace/user skills
-  uninstall                       Cleanly remove Rylow configuration, sessions, and binary hints
-  update                          Check for and install CLI updates
-  version                         Show Rylow version
+  run [prompt]               Run coding agent in headless or interactive mode
+  run --background [prompt]  Start a detached background session
+  resume [session-id]        Resume a previous session, or attach to a running background one
+  auth [status|login|logout] Manage API keys, credentials, and OS keychain storage
+  provider [list]            Inspect and list configured AI LLM providers and endpoints
+  model [list|info|set|refresh] Inspect, select, and refresh AI model catalog
+  mcp [list|add|remove|test|import|presets] Manage MCP servers
+  skills [list|install|remove|update|trust|block|validate] Manage agent skills
+  completion <bash|zsh|fish|powershell> Print a shell completion script
+  acp                        Run as an Agent Client Protocol (ACP) server over stdio
+  bench [list|ci|<suite>]    Run offline benchmark suites
+  update [--check]           Check for a newer Rylow release
+  uninstall [--purge]        Show uninstall steps and optionally remove saved data
+  doctor                     Probe and report terminal capabilities and system diagnostics
 
 Flags:
-  -v, --version                   Show Rylow version
-  -h, --help                      Show command help
-  -p <prompt>                     Run single-turn headless prompt
-  --background                    Detach headless run as a background session
-  --json                          Output responses or diagnostics in JSON format
-  --plain                         Disable colors, animations, and alternate screen
+  -v, --version              Show Rylow version
+  -h, --help                 Show command help
+  --json                     Output responses or diagnostics in JSON format
+  --stdin                    (run) Read the prompt text from piped stdin
+  --stream                   (run --json) Also emit assistant.delta events
+  --plain                    Disable colors, animations, and alternate screen
+  --ascii                    Draw with plain ASCII characters only
 `;
 }
 
-const KNOWN_COMMANDS = new Set([
-  "auth",
-  "doctor",
-  "provider",
-  "run",
-  "resume",
-  "model",
-  "skills",
-  "mcp",
-  "completion",
-  "__complete",
-  "uninstall",
-  "update",
-  "acp",
-  "bench",
-  "version",
-  "help",
-]);
+type CommandRoute = (parsed: ParsedArgs, io: CliIO) => Promise<number>;
+
+/**
+ * Every subcommand the router handles. Shell completion (commands/registry.ts)
+ * is checked against this table by a test, so it can never offer a command that
+ * has no handler.
+ */
+export const COMMAND_ROUTES: Record<string, CommandRoute> = {
+  doctor: (parsed, io) => runDoctor(parsed, io),
+  auth: (parsed, io) => runAuthCommand(parsed, io),
+  provider: (parsed, io) => runProviderCommand(parsed, io),
+  model: async (parsed, io) => (await import("./commands/model.js")).runModelCommand(parsed, io),
+  resume: async (parsed, io) => (await import("./commands/resume.js")).runResumeCommand(parsed, io),
+  completion: async (parsed, io) =>
+    (await import("./commands/completion.js")).runCompletionCommand(parsed, io),
+  __complete: async (parsed, io) =>
+    (await import("./commands/completion.js")).runCompleteHiddenCommand(parsed, io),
+  skills: async (parsed, io) => (await import("./commands/skills.js")).runSkillsCommand(parsed, io),
+  mcp: async (parsed, io) => (await import("./commands/mcp.js")).runMcpCommand(parsed, io),
+  acp: async (parsed, io) => (await import("./commands/acp.js")).runAcpCommand(parsed, io),
+  bench: async (parsed, io) => (await import("./commands/bench.js")).runBenchCommand(parsed, io),
+  update: async (parsed, io) => (await import("./commands/update.js")).runUpdateCommand(parsed, io),
+  uninstall: async (parsed, io) =>
+    (await import("./commands/uninstall.js")).runUninstallCommand(parsed, io),
+};
+
+/** Words that are commands but are not routed through COMMAND_ROUTES. */
+const BUILT_IN_COMMANDS = ["run", "version", "help"];
+const KNOWN_COMMANDS = new Set([...Object.keys(COMMAND_ROUTES), ...BUILT_IN_COMMANDS]);
+
+const MODE_NAMES: readonly ApprovalMode[] = ["plan", "ask", "auto-edit", "auto", "yolo"];
+
+/** Reads all of a piped stdin as text; refuses an interactive terminal (it would wait forever). */
+async function readStdinText(stream: NodeJS.ReadableStream | undefined): Promise<string> {
+  const input = stream ?? process.stdin;
+  if ((input as unknown as { isTTY?: boolean }).isTTY) {
+    throw new Error(
+      '--stdin needs piped input, for example: cat notes.txt | rylow run --stdin "summarize"',
+    );
+  }
+  const MAX_BYTES = 8 * 1024 * 1024;
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of input) {
+    const buf = typeof chunk === "string" ? Buffer.from(chunk) : Buffer.from(chunk as Uint8Array);
+    size += buf.length;
+    if (size > MAX_BYTES) throw new Error("--stdin input is larger than 8 MB");
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/**
+ * Runs the TUI, turning startup configuration errors (e.g. an invalid --mode)
+ * into a message on stderr and exit code 2 instead of an unhandled rejection.
+ */
+async function runInteractiveSafely(run: () => Promise<number>, io: CliIO): Promise<number> {
+  try {
+    return await run();
+  } catch (err) {
+    if (!isRylowError(err)) throw err;
+    (io.stderr ?? process.stderr).write(`Error: ${err.userMessage}\n`);
+    return 2;
+  }
+}
 
 /**
  * Main CLI execution router
@@ -105,24 +153,42 @@ export async function runCli(
       const { runBackgroundSession } = await import("./commands/background.js");
       return runBackgroundSession(parsed, io);
     }
-    const prompt =
+    let prompt =
       typeof parsed.flags.p === "string"
         ? parsed.flags.p
         : [parsed.command === "run" ? "" : parsed.command, ...parsed.positionals]
             .filter(Boolean)
             .join(" ");
+    const stderr = io.stderr ?? process.stderr;
+    const modeFlag = parsed.flags.mode;
+    if (modeFlag !== undefined && !MODE_NAMES.includes(modeFlag as ApprovalMode)) {
+      stderr.write(`Error: invalid --mode '${String(modeFlag)}'. Valid modes: ${MODE_NAMES.join(", ")}
+`);
+      return 2;
+    }
+    if (parsed.flags.stdin) {
+      try {
+        const piped = await readStdinText(io.stdin);
+        prompt = prompt.trim()
+          ? `${prompt}
+
+${piped}`
+          : piped;
+      } catch (err) {
+        stderr.write(`Error: ${(err as Error).message}
+`);
+        return 2;
+      }
+    }
     const { runHeadless } = await import("./headless/runner.js");
     const res = await runHeadless({
       prompt,
       json: parsed.flags.json,
+      streamDeltas: Boolean(parsed.flags.stream),
       yes: Boolean(parsed.flags.yes),
-      mode:
-        typeof parsed.flags.mode === "string"
-          ? (parsed.flags.mode as import("@rylow/protocol").ApprovalMode)
-          : undefined,
+      mode: typeof modeFlag === "string" ? (modeFlag as ApprovalMode) : undefined,
       model: typeof parsed.flags.model === "string" ? parsed.flags.model : undefined,
       effort: typeof parsed.flags.effort === "string" ? parsed.flags.effort : undefined,
-      apiKey: typeof parsed.flags["api-key"] === "string" ? parsed.flags["api-key"] : undefined,
       io,
     });
     return res.exitCode;
@@ -132,84 +198,29 @@ export async function runCli(
   if (!parsed.command) {
     if (isTTY) {
       const { runInteractiveApp } = await import("./interactive/app.js");
-      return runInteractiveApp({
-        io: io as unknown as import("./interactive/types.js").InteractiveAppOptions["io"],
-        plain: parsed.flags.plain,
-        theme: typeof parsed.flags.theme === "string" ? parsed.flags.theme : undefined,
-        model: typeof parsed.flags.model === "string" ? parsed.flags.model : undefined,
-        effort: typeof parsed.flags.effort === "string" ? parsed.flags.effort : undefined,
-        apiKey: typeof parsed.flags["api-key"] === "string" ? parsed.flags["api-key"] : undefined,
-        mode:
-          typeof parsed.flags.mode === "string"
-            ? (parsed.flags.mode as import("@rylow/protocol").ApprovalMode)
-            : undefined,
-      });
+      return runInteractiveSafely(
+        () =>
+          runInteractiveApp({
+            io: io as unknown as import("./interactive/types.js").InteractiveAppOptions["io"],
+            plain: parsed.flags.plain,
+            ascii: Boolean(parsed.flags.ascii),
+            theme: typeof parsed.flags.theme === "string" ? parsed.flags.theme : undefined,
+            model: typeof parsed.flags.model === "string" ? parsed.flags.model : undefined,
+            effort: typeof parsed.flags.effort === "string" ? parsed.flags.effort : undefined,
+            mode:
+              typeof parsed.flags.mode === "string"
+                ? (parsed.flags.mode as import("@rylow/protocol").ApprovalMode)
+                : undefined,
+          }),
+        io,
+      );
     }
     stdout.write(formatHelp());
     return 0;
   }
 
-  if (parsed.command === "doctor") {
-    return runDoctor(parsed, io);
-  }
-
-  if (parsed.command === "auth") {
-    return runAuthCommand(parsed, io);
-  }
-
-  if (parsed.command === "provider") {
-    return runProviderCommand(parsed, io);
-  }
-
-  if (parsed.command === "model") {
-    const { runModelCommand } = await import("./commands/model.js");
-    return runModelCommand(parsed, io);
-  }
-
-  if (parsed.command === "resume") {
-    const { runResumeCommand } = await import("./commands/resume.js");
-    return runResumeCommand(parsed, io);
-  }
-
-  if (parsed.command === "completion") {
-    const { runCompletionCommand } = await import("./commands/completion.js");
-    return runCompletionCommand(parsed, io);
-  }
-
-  if (parsed.command === "__complete") {
-    const { runCompleteHiddenCommand } = await import("./commands/completion.js");
-    return runCompleteHiddenCommand(parsed, io);
-  }
-
-  if (parsed.command === "skills") {
-    const { runSkillsCommand } = await import("./commands/skills.js");
-    return runSkillsCommand(parsed, io);
-  }
-
-  if (parsed.command === "mcp") {
-    const { runMcpCommand } = await import("./commands/mcp.js");
-    return runMcpCommand(parsed, io);
-  }
-
-  if (parsed.command === "acp") {
-    const { runAcpCommand } = await import("./commands/acp.js");
-    return runAcpCommand(parsed, io);
-  }
-
-  if (parsed.command === "bench") {
-    const { runBenchCommand } = await import("./commands/bench.js");
-    return runBenchCommand(parsed, io);
-  }
-
-  if (parsed.command === "update") {
-    const { runUpdateCommand } = await import("./commands/update.js");
-    return runUpdateCommand(parsed, io);
-  }
-
-  if (parsed.command === "uninstall") {
-    const { runUninstallCommand } = await import("./commands/uninstall.js");
-    return runUninstallCommand(parsed, io);
-  }
+  const route = parsed.command ? COMMAND_ROUTES[parsed.command] : undefined;
+  if (route) return route(parsed, io);
 
   if (parsed.flags["internal-background-worker"]) {
     const sessionId =
@@ -225,11 +236,23 @@ export async function runCli(
     if (isTTY) {
       const prompt = [parsed.command, ...parsed.positionals].join(" ");
       const { runInteractiveApp } = await import("./interactive/app.js");
-      return runInteractiveApp({
-        prompt,
-        io: io as unknown as import("./interactive/types.js").InteractiveAppOptions["io"],
-        plain: parsed.flags.plain,
-      });
+      return runInteractiveSafely(
+        () =>
+          runInteractiveApp({
+            prompt,
+            io: io as unknown as import("./interactive/types.js").InteractiveAppOptions["io"],
+            plain: parsed.flags.plain,
+            ascii: Boolean(parsed.flags.ascii),
+            theme: typeof parsed.flags.theme === "string" ? parsed.flags.theme : undefined,
+            model: typeof parsed.flags.model === "string" ? parsed.flags.model : undefined,
+            effort: typeof parsed.flags.effort === "string" ? parsed.flags.effort : undefined,
+            mode:
+              typeof parsed.flags.mode === "string"
+                ? (parsed.flags.mode as ApprovalMode)
+                : undefined,
+          }),
+        io,
+      );
     }
   }
 
@@ -247,8 +270,22 @@ const isMain =
     arg1.endsWith("bin/rylow") ||
     arg1.endsWith("bin\\rylow"));
 
+/** runCli that never rejects: an escaped error becomes a concise message and exit code 1. */
+export async function runCliSafely(
+  rawArgs: string[] = process.argv.slice(2),
+  io: CliIO = {},
+): Promise<number> {
+  try {
+    return await runCli(rawArgs, io);
+  } catch (err) {
+    const { reportFatal } = await import("./fatal.js");
+    return reportFatal(err, io);
+  }
+}
+
 if (isMain) {
-  runCli().then((code) => {
+  installSqliteWarningFilter();
+  runCliSafely().then((code) => {
     process.exitCode = code;
   });
 }

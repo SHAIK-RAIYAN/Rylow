@@ -33,9 +33,13 @@ const BUILT_IN_THEMES: Record<string, Theme> = {
   contrast: highContrastTheme,
 };
 
+/** A built-in theme by name or alias, or undefined. */
+export function getBuiltInTheme(name: string): Theme | undefined {
+  return BUILT_IN_THEMES[name.toLowerCase().trim()];
+}
+
 export function getTheme(name = "rylow-dark"): Theme {
-  const norm = name.toLowerCase().trim();
-  return BUILT_IN_THEMES[norm] ?? rylowDarkTheme;
+  return getBuiltInTheme(name) ?? rylowDarkTheme;
 }
 
 export function listThemes(): Theme[] {

@@ -1,11 +1,27 @@
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import process from "node:process";
-import { defaultCredentialManager, formatFingerprint, PROVIDER_ENV_VARS } from "@rylow/ai";
-import type { SelectorItem } from "@rylow/tui";
-import { updateUserSettings } from "../runtime/settings-io.js";
+import {
+  defaultCredentialManager,
+  defaultRegistry,
+  formatFingerprint,
+  getModelEffortInfo,
+  ModelCatalog,
+  PROVIDER_ENV_VARS,
+  type ProviderRegistry,
+  verifyApiKey,
+} from "@rylow/ai";
+import { type Line, lineWidth, type SelectorItem, stringWidth, truncateLine } from "@rylow/tui";
+import { deleteUserSetting, rylowHomeDir, updateUserSettings } from "../runtime/settings-io.js";
 import type { InteractiveApp } from "./app.js";
+import {
+  bareId,
+  describeModel,
+  effortPickerItems,
+  hostedProviders,
+  localOllamaItems,
+  providerPickerItems,
+} from "./model-picker.js";
 
 export interface OnboardingResult {
   completed: boolean;
@@ -16,15 +32,30 @@ export interface OnboardingResult {
   skipped?: boolean | undefined;
 }
 
+export interface OnboardingOptions {
+  registry?: ProviderRegistry | undefined;
+  catalog?: ModelCatalog | undefined;
+  /** fetch used to probe local Ollama and to check API keys against the provider. */
+  fetchFn?: typeof fetch | undefined;
+}
+
 export interface ShouldRunOnboardingOptions {
   isPlain?: boolean | undefined;
   hasExplicitModel?: boolean | undefined;
   homeDir?: string | undefined;
+  /**
+   * Whether the runtime resolved a model (flag, env, saved model, provider with a key, local
+   * Ollama). When given it alone decides: the wizard runs only when no model resolved.
+   */
+  modelResolved?: boolean | undefined;
+  /** The person skipped the wizard before (settings onboarding.skipped). */
+  skipped?: boolean | undefined;
 }
 
 /**
- * Checks whether first-run onboarding is needed.
- * Returns true only on fresh installs without existing settings, credentials, or explicit model flags.
+ * Checks whether first-run onboarding is needed: the runtime found no model to use and the
+ * person has not skipped the wizard. Without `modelResolved` (older callers) the home directory
+ * is inspected instead: settings, credentials and key environment variables.
  */
 export function shouldRunOnboarding(
   isPlain = false,
@@ -33,16 +64,20 @@ export function shouldRunOnboarding(
   if (isPlain || options?.isPlain) return false;
   if (options?.hasExplicitModel) return false;
   if (process.env.RYLOW_SKIP_ONBOARDING === "1") return false;
+  if (options?.skipped) return false;
+  if (options?.modelResolved !== undefined) return !options.modelResolved;
 
-  const home = options?.homeDir ?? os.homedir();
+  // Same directory the settings loader and credential store use (RYLOW_HOME aware).
+  const rylowHome = options?.homeDir ? path.join(options.homeDir, ".rylow") : rylowHomeDir();
 
   // 1. Check if ~/.rylow/settings.json marks onboarding as completed
   try {
-    const settingsPath = path.join(home, ".rylow", "settings.json");
+    const settingsPath = path.join(rylowHome, "settings.json");
     if (fs.existsSync(settingsPath)) {
       const data = JSON.parse(fs.readFileSync(settingsPath, "utf-8")) as Record<string, unknown>;
       if (
         (data.onboarding as Record<string, unknown> | undefined)?.completed === true ||
+        (data.onboarding as Record<string, unknown> | undefined)?.skipped === true ||
         (data.model as Record<string, unknown> | undefined)?.main
       ) {
         return false;
@@ -69,10 +104,13 @@ export function shouldRunOnboarding(
 
   // 3. Check if ~/.rylow/credentials.json exists with stored keys
   try {
-    const credPath = path.join(home, ".rylow", "credentials.json");
+    const credPath = path.join(rylowHome, "credentials.json");
     if (fs.existsSync(credPath)) {
       const credData = JSON.parse(fs.readFileSync(credPath, "utf-8")) as Record<string, unknown>;
-      const creds = credData.credentials as Record<string, unknown> | undefined;
+      // The credentials file stores keys under "entries" (see CredentialsFileStore).
+      const creds = (credData.entries ?? credData.credentials) as
+        | Record<string, unknown>
+        | undefined;
       if (creds && Object.keys(creds).length > 0) {
         return false;
       }
@@ -127,414 +165,332 @@ export function validateKeyFormat(
   return { valid: true };
 }
 
-/**
- * Persists chosen model, effort, and onboarding completion status to ~/.rylow/settings.json.
- */
-export function persistUserSettings(
-  settings: { model: string; effort: string; completed?: boolean },
-  homeDir?: string,
-): { ok: boolean; error?: string | undefined } {
-  const result = updateUserSettings(
+/** Built-in themes offered by the wizard (custom ones from ~/.rylow/themes follow). */
+const THEME_CHOICES: Array<[string, string]> = [
+  ["dark", "Default modern dark palette"],
+  ["light", "Clean daylight theme"],
+  ["tokyo-night", "Vibrant dark with cyan/purple accents"],
+  ["nord", "Arctic, cool blue palette"],
+  ["solarized-dark", "Precision color dark palette"],
+  ["solarized-light", "Warm solarized light palette"],
+  ["high-contrast", "Maximum contrast for accessibility"],
+  ["mono", "Monochrome, zero colors"],
+  ["auto", "Follows the terminal background"],
+];
+
+/** Settings box for the final step: exactly `cols - 1` wide (never touches the right edge). */
+export function summaryBoxLines(rows: Array<[string, string]>, cols: number): Line[] {
+  const total = Math.max(30, cols - 1);
+  const inner = total - 4;
+  const title = "Rylow Configuration";
+  const top: Line = [
     {
-      model: {
-        main: settings.model,
-        effort: settings.effort,
-      },
-      effort: settings.effort,
-      onboarding: {
-        completed: settings.completed ?? true,
-        completedAt: new Date().toISOString(),
-      },
+      text: `╭─ ${title} ${"─".repeat(Math.max(0, total - 5 - stringWidth(title)))}╮`,
+      style: "border",
     },
-    homeDir ? { homeDir } : undefined,
-  );
-  return result.ok ? { ok: true } : { ok: false, error: result.error };
+  ];
+  const body = rows.map(([label, value]): Line => {
+    const labelText = `${label}:`.padEnd(12);
+    const room = Math.max(1, inner - labelText.length);
+    const shown = truncateLine([{ text: value, style: "text" }], room);
+    const pad = " ".repeat(Math.max(0, room - lineWidth(shown)));
+    return [
+      { text: "│ ", style: "border" },
+      { text: labelText, style: "prompt.symbol" },
+      ...shown,
+      { text: `${pad} │`, style: "border" },
+    ];
+  });
+  const bottom: Line = [{ text: `╰${"─".repeat(total - 2)}╯`, style: "border" }];
+  return [top, ...body, bottom];
 }
 
 /**
- * Runs the interactive first-run onboarding wizard.
+ * Runs the interactive first-run wizard: safety notice, provider, API key (checked
+ * against the provider), model, effort, theme, then a summary. Nothing is saved until
+ * "Start"; "Skip" is remembered so the wizard does not return on every launch.
  */
 export async function runOnboardingWizard(
   app: InteractiveApp,
   credentialManager = defaultCredentialManager,
+  options: OnboardingOptions = {},
 ): Promise<OnboardingResult> {
   const state = app.getState();
+  const fetchFn = options.fetchFn ?? globalThis.fetch;
 
-  // Inspect existing provider credentials
-  const hasGemini = Boolean(await credentialManager.resolve("google"));
-  const hasClaude = Boolean(await credentialManager.resolve("anthropic"));
-  const hasOpenAI = Boolean(await credentialManager.resolve("openai"));
-  const hasDeepSeek = Boolean(await credentialManager.resolve("deepseek"));
-  const hasXAI = Boolean(await credentialManager.resolve("xai"));
-  const hasMistral = Boolean(await credentialManager.resolve("mistral"));
-
-  // 1. Provider selection
-  const providers: SelectorItem<string>[] = [
-    {
-      id: "google",
-      label: "Google Gemini",
-      badge: hasGemini ? "ready · free tier" : "free tier available",
-      description: "Fast, generous free tier at aistudio.google.com, 1M context",
-    },
-    {
-      id: "anthropic",
-      label: "Anthropic Claude",
-      badge: hasClaude ? "ready · top coder" : "top coding agent",
-      description: "Claude 3.7 Sonnet / 3.5 Haiku, premier coding models",
-    },
-    {
-      id: "openai",
-      label: "OpenAI GPT",
-      badge: hasOpenAI ? "ready" : "multimodal",
-      description: "GPT-4o, GPT-4o-mini, flagship reasoning",
-    },
-    {
-      id: "deepseek",
-      label: "DeepSeek",
-      badge: hasDeepSeek ? "ready" : "cost efficient",
-      description: "DeepSeek V3 coder & DeepSeek R1 reasoning",
-    },
-    {
-      id: "xai",
-      label: "xAI Grok",
-      badge: hasXAI ? "ready" : "needs key",
-      description: "Grok-2 flagship coding",
-    },
-    {
-      id: "mistral",
-      label: "Mistral",
-      badge: hasMistral ? "ready" : "needs key",
-      description: "Codestral & Mistral Large",
-    },
-    {
-      id: "ollama",
-      label: "Ollama (local)",
-      badge: "ready (local)",
-      description: "Run local open weights models completely offline (no key required)",
-    },
-    {
-      id: "skip",
-      label: "I'll configure this later",
-      description: "Launch directly with defaults",
-    },
-  ];
-
-  const chosenProvider = await app.openSelector("Setup Step 1/4: Choose AI Provider", providers);
-
-  if (!chosenProvider || chosenProvider.id === "skip") {
-    state.committedLines.push([
-      { text: "Setup skipped. ", style: "status.segment.mode" },
-      { text: "Run /setup or /model anytime to configure.", style: "text.subtle" },
-    ]);
+  // Providers, models and effort levels all come from the model catalog.
+  const registry = options.registry ?? defaultRegistry;
+  const catalog = options.catalog ?? new ModelCatalog({ registry, loadCache: true });
+  const hosted = hostedProviders(registry);
+  const statuses = await credentialManager.getStatus(hosted.map((p) => p.id));
+  const ready = new Set(statuses.filter((s) => s.hasCredential).map((s) => s.providerId));
+  const note = (text: string, style = "text.subtle") =>
+    state.committedLines.push([{ text, style }]);
+  const cancelled = (): OnboardingResult => ({ completed: false, skipped: true });
+  const skipRemembered = async (): Promise<OnboardingResult> => {
+    const saved = await updateUserSettings({ onboarding: { skipped: true } });
+    if (!saved.ok)
+      note(`⚠ Could not save settings to ${saved.path}: ${saved.error}`, "status.segment.ctx.warn");
+    note("Setup skipped. Run /setup or /model anytime to configure.", "status.segment.mode");
     return { completed: false, skipped: true };
-  }
-
-  const provId = chosenProvider.id;
-
-  // 2. Model selection for chosen provider
-  const modelOptions: Record<string, SelectorItem<string>[]> = {
-    google: [
-      {
-        id: "google/gemini-2.5-flash",
-        label: "gemini-2.5-flash",
-        badge: "free tier · fast",
-        description: "Recommended: 1M context, free tier available",
-      },
-      {
-        id: "google/gemini-2.5-pro",
-        label: "gemini-2.5-pro",
-        badge: "complex code",
-        description: "Deep reasoning & complex architectures",
-      },
-    ],
-    anthropic: [
-      {
-        id: "anthropic/claude-3-7-sonnet",
-        label: "claude-3-7-sonnet",
-        badge: "recommended",
-        description: "Top coding agent performance",
-      },
-      {
-        id: "anthropic/claude-3-5-haiku",
-        label: "claude-3-5-haiku",
-        badge: "ultra fast",
-        description: "Fast & lightweight",
-      },
-    ],
-    openai: [
-      {
-        id: "openai/gpt-4o",
-        label: "gpt-4o",
-        badge: "multimodal",
-        description: "Flagship multimodal reasoning",
-      },
-      {
-        id: "openai/gpt-4o-mini",
-        label: "gpt-4o-mini",
-        badge: "efficient",
-        description: "Fast and lightweight",
-      },
-    ],
-    deepseek: [
-      {
-        id: "deepseek/deepseek-chat",
-        label: "deepseek-chat",
-        badge: "V3",
-        description: "DeepSeek V3 coder",
-      },
-      {
-        id: "deepseek/deepseek-reasoner",
-        label: "deepseek-reasoner",
-        badge: "R1",
-        description: "DeepSeek R1 reasoning",
-      },
-    ],
-    xai: [
-      {
-        id: "xai/grok-2",
-        label: "grok-2",
-        badge: "flagship",
-        description: "xAI Grok-2 coding model",
-      },
-    ],
-    mistral: [
-      {
-        id: "mistral/codestral-latest",
-        label: "codestral-latest",
-        badge: "code specialist",
-        description: "Mistral Codestral model",
-      },
-    ],
-    ollama: [
-      {
-        id: "ollama/qwen2.5-coder:7b",
-        label: "qwen2.5-coder:7b",
-        badge: "recommended local",
-        description: "Local coding model (requires Ollama running locally)",
-      },
-      {
-        id: "ollama/llama3.2",
-        label: "llama3.2",
-        badge: "general",
-        description: "Local lightweight model",
-      },
-    ],
+  };
+  const previousTheme = state.theme ?? "dark";
+  const restoreTheme = () => {
+    state.setTheme?.(previousTheme);
   };
 
-  const models = modelOptions[provId] ?? modelOptions.google ?? [];
-  const chosenModel = await app.openSelector("Setup Step 2/4: Choose Model", models);
-  if (!chosenModel) {
-    return { completed: false, skipped: true };
+  // 0. Safety notice
+  note("Rylow can read, edit, and run commands in this folder.", "warning");
+  note("You approve risky actions.");
+  note("Use `plan` mode to explore safely.");
+  const ack = await app.openSelector("Welcome to Rylow: press Enter to continue", [
+    { id: "ack", label: "I understand, continue", description: "Set up a provider and model" },
+    { id: "skip", label: "Skip setup", description: "Configure later with /setup or /model" },
+  ]);
+  if (!ack) return cancelled();
+  if (ack.id === "skip") return skipRemembered();
+
+  // 1. Provider: local servers (no key) and cloud providers
+  const ollamaDef = registry.get("ollama");
+  const hasFreeTier = (id: string) => {
+    const ref = catalog.defaultFor(id);
+    return Boolean(ref && catalog.getModel(ref)?.freeTier?.available);
+  };
+  const cloudItems = providerPickerItems(catalog, registry, (id) => ready.has(id))
+    .map(
+      (item): SelectorItem<string> => ({
+        ...item,
+        group: "Cloud",
+        badge: ready.has(item.id)
+          ? `● key found${hasFreeTier(item.id) ? " · free tier" : ""}`
+          : hasFreeTier(item.id)
+            ? "free tier"
+            : undefined,
+      }),
+    )
+    .sort((a, b) => Number(hasFreeTier(b.id)) - Number(hasFreeTier(a.id)));
+
+  let provId = "";
+  let chosenLabel = "";
+  let ollamaModels: SelectorItem<string>[] = [];
+  while (!provId) {
+    ollamaModels = ollamaDef ? await localOllamaItems(registry, fetchFn) : [];
+    const ollamaUp = ollamaModels.length > 0;
+    const providers: SelectorItem<string>[] = [];
+    if (ollamaDef) {
+      providers.push({
+        id: "ollama",
+        label: "Ollama",
+        group: "Local (no key)",
+        badge: ollamaUp ? "● running" : "not running",
+        description: ollamaUp
+          ? `${ollamaModels.length} model${ollamaModels.length === 1 ? "" : "s"} installed`
+          : "Ollama not running — install from ollama.com or choose another provider",
+      });
+    }
+    providers.push(...cloudItems, {
+      id: "skip",
+      label: "I'll configure this later",
+      description: "Launch without a model",
+    });
+    const chosen = await app.openSelector("Setup: Choose AI Provider", providers);
+    if (!chosen) return cancelled();
+    if (chosen.id === "skip") return skipRemembered();
+    if (chosen.id === "ollama" && !ollamaUp) {
+      note(
+        "Ollama is not running. Install it from ollama.com and start it, or choose another provider.",
+      );
+      continue;
+    }
+    provId = chosen.id;
+    chosenLabel = chosen.label;
   }
-  const modelId = chosenModel.id;
 
-  // 3. Effort selection
-  const effortLevels: SelectorItem<string>[] = [
-    {
-      id: "medium",
-      label: "medium",
-      badge: "recommended",
-      description: "Balanced quality and latency",
-    },
-    { id: "low", label: "low", description: "Quick answers, brief deliberation" },
-    { id: "high", label: "high", description: "Deep reasoning for complex codebases" },
-    { id: "minimal", label: "minimal", description: "Fastest response time without thinking" },
-  ];
-  const chosenEffort = await app.openSelector("Setup Step 3/4: Reasoning Effort", effortLevels);
-  if (!chosenEffort) {
-    return { completed: false, skipped: true };
-  }
-  const effort = chosenEffort.id;
-
-  // 4. Authentication / API Key Setup
-  let authStatus = "Not configured";
-
-  if (provId === "ollama") {
-    authStatus = "Local execution (no key needed)";
-    state.committedLines.push([
-      { text: "ℹ Ollama: ", style: "prompt.symbol" },
-      {
-        text: "Runs locally at http://127.0.0.1:11434. No API key required.",
-        style: "text.subtle",
-      },
-    ]);
-  } else {
-    // Check if key already exists
+  // 2. API key (cloud): checked against the provider; a rejected key is asked for again
+  let authStatus = "Local execution (no key needed)";
+  if (provId !== "ollama") {
+    const def = registry.get(provId);
     const existingCred = await credentialManager.resolve(provId);
-    const envVars = PROVIDER_ENV_VARS[provId] ?? [];
-    const envVarName = envVars[0] ?? `${provId.toUpperCase()}_API_KEY`;
-
+    const envVarName = (PROVIDER_ENV_VARS[provId] ?? [])[0] ?? `${provId.toUpperCase()}_API_KEY`;
     const authChoices: SelectorItem<string>[] = [];
-
     if (existingCred) {
       authChoices.push({
         id: "keep",
         label: `Use existing credential (${existingCred.source})`,
-        badge: "ready",
+        badge: "● key found",
         description: `Masked key: ${existingCred.fingerprint || formatFingerprint(existingCred.value)}`,
       });
     }
-
-    authChoices.push({
-      id: "enter",
-      label: "Enter API key now",
-      badge: "securely stored",
-      description: "Stored in OS Keychain or encrypted credentials file",
-    });
-
-    authChoices.push({
-      id: "env",
-      label: `I'll set ${envVarName} in environment / .env`,
-      description: "Configure key manually via environment variables",
-    });
-
-    authChoices.push({
-      id: "skip_auth",
-      label: "Skip authentication for now",
-      description: "Proceed to terminal without configuring key",
-    });
-
-    const chosenAuth = await app.openSelector(
-      `Setup Step 4/4: Configure ${chosenProvider.label} Authentication`,
-      authChoices,
+    authChoices.push(
+      {
+        id: "enter",
+        label: existingCred ? "Enter a different API key" : "Enter API key now",
+        badge: "securely stored",
+        description: "Stored in the OS keychain or the credentials file",
+      },
+      {
+        id: "env",
+        label: `I'll set ${envVarName} in my environment`,
+        description: "Configure the key yourself",
+      },
+      {
+        id: "skip_auth",
+        label: "Skip authentication for now",
+        description: "Continue without a key",
+      },
     );
+    const chosenAuth = await app.openSelector(`Setup: ${chosenLabel} API key`, authChoices);
+    if (!chosenAuth) return cancelled();
 
-    if (chosenAuth?.id === "keep") {
+    if (chosenAuth.id === "keep") {
       authStatus = `Ready (${existingCred?.source ?? "env"})`;
-    } else if (chosenAuth?.id === "enter") {
-      let keyEntered = false;
-
-      while (!keyEntered) {
-        const rawKey = await app.openTextInput(`Enter API Key for ${chosenProvider.label}`, {
-          masked: true,
-          placeholder: "Paste or type API key...",
-        });
-
-        if (!rawKey) {
-          authStatus = "Skipped key entry";
-          break;
+    } else if (chosenAuth.id === "enter") {
+      authStatus = "Skipped key entry";
+      let problem = "";
+      for (;;) {
+        const rawKey = await app.openTextInput(
+          `API key for ${chosenLabel}${problem ? ` (${problem})` : ""}`,
+          { masked: true, placeholder: "Paste or type API key (Esc to skip)" },
+        );
+        if (!rawKey) break;
+        const key = rawKey.trim();
+        const format = validateKeyFormat(provId, key);
+        const check = def ? await verifyApiKey(def, key, fetchFn) : undefined;
+        if (check && !check.ok && check.rejected) {
+          problem = check.message;
+          note(`⚠ ${check.message}`, "status.segment.ctx.warn");
+          continue;
         }
-
-        const trimmed = rawKey.trim();
-        const validation = validateKeyFormat(provId, trimmed);
-
-        if (!validation.valid) {
-          state.committedLines.push([
-            { text: "⚠ Format warning: ", style: "status.segment.ctx.warn" },
-            { text: validation.hint || "Suspicious key format.", style: "text.subtle" },
-          ]);
-
-          const retryChoices: SelectorItem<string>[] = [
-            { id: "reenter", label: "Re-enter API key", description: "Try entering the key again" },
-            {
-              id: "save_anyway",
-              label: "Save anyway",
-              description: "Use this key despite the warning",
-            },
-            { id: "cancel", label: "Cancel key entry", description: "Skip authentication for now" },
-          ];
-
-          const retryChoice = await app.openSelector("Key Format Validation", retryChoices);
-          if (retryChoice?.id === "save_anyway") {
-            try {
-              const res = await credentialManager.store(provId, trimmed);
-              authStatus = `Stored in ${res.source} (${res.fingerprint})`;
-              keyEntered = true;
-            } catch (err) {
-              state.committedLines.push([
-                { text: `Error saving key: ${(err as Error).message}`, style: "error" },
-              ]);
-            }
-          } else if (retryChoice?.id === "cancel") {
-            authStatus = "Skipped key entry";
-            break;
-          }
-          // If "reenter", loop continues
-        } else {
-          try {
-            const res = await credentialManager.store(provId, trimmed);
-            authStatus = `Stored in ${res.source} (${res.fingerprint})`;
-            keyEntered = true;
-          } catch (err) {
-            state.committedLines.push([
-              { text: `Error saving key: ${(err as Error).message}`, style: "error" },
-            ]);
-            break;
-          }
+        if (check && !check.ok && !format.valid) {
+          // Could not reach the provider and the key does not look right: ask again.
+          problem = format.hint ?? "suspicious key";
+          note(
+            `⚠ ${check.message}; ${format.hint ?? "the key looks wrong"}`,
+            "status.segment.ctx.warn",
+          );
+          continue;
+        }
+        if (check && !check.ok)
+          note(`⚠ ${check.message}. Saving it anyway.`, "status.segment.ctx.warn");
+        try {
+          const res = await credentialManager.store(provId, key);
+          authStatus = `Stored in ${res.source} (${res.fingerprint})`;
+          break;
+        } catch (err) {
+          problem = `could not save: ${(err as Error).message}`;
+          note(`Error saving key: ${(err as Error).message}`, "error");
         }
       }
-    } else if (chosenAuth?.id === "env") {
+    } else if (chosenAuth.id === "env") {
       authStatus = `Awaiting ${envVarName} in environment`;
-      state.committedLines.push([
-        { text: "Tip: ", style: "prompt.symbol" },
-        {
-          text: `Set ${envVarName}=<your_key> in your .env or shell environment.`,
-          style: "text.subtle",
-        },
-      ]);
+      note(`Tip: set ${envVarName}=<your_key> in your shell or .env.`);
     } else {
       authStatus = "Skipped";
     }
   }
 
-  // Apply chosen settings to interactive state
+  // 3. Model: from the catalog (or the installed Ollama models); the recommended one first
+  let models: SelectorItem<string>[];
+  if (provId === "ollama") {
+    models = ollamaModels;
+  } else {
+    const recommended = catalog.defaultFor(provId);
+    models = catalog.pickerModels(provId).flatMap((m) =>
+      m.ref
+        ? [
+            {
+              id: m.ref,
+              label: bareId(m.ref),
+              badge: m.ref === recommended ? "recommended" : undefined,
+              description: describeModel(m),
+            },
+          ]
+        : [],
+    );
+    models.sort((a, b) => Number(b.badge === "recommended") - Number(a.badge === "recommended"));
+  }
+  if (models.length === 0) {
+    note(`No models are listed for ${chosenLabel}. Run /model once a provider is configured.`);
+    return cancelled();
+  }
+  const chosenModel = await app.openSelector("Setup: Choose Model", models);
+  if (!chosenModel) return cancelled();
+  const modelId = chosenModel.id;
+
+  // 4. Effort: only for models that support it
+  let effort: string | undefined;
+  if (getModelEffortInfo(catalog.getModel(modelId)).supported) {
+    const chosenEffort = await app.openSelector(
+      "Setup: Reasoning Effort",
+      effortPickerItems(catalog.getModel(modelId)),
+    );
+    if (!chosenEffort) return cancelled();
+    effort = chosenEffort.id === "default" ? undefined : chosenEffort.id;
+  }
+
+  // 5. Theme, previewed live while moving through the list
+  const themeItems: SelectorItem<string>[] = [
+    ...THEME_CHOICES.map(([id, description]) => ({
+      id,
+      label: id,
+      badge: id === previousTheme ? "current" : undefined,
+      description,
+    })),
+    ...(state.customThemeNames ?? []).map((name) => ({
+      id: name,
+      label: name,
+      badge: name === previousTheme ? "current" : undefined,
+      description: "Custom theme from ~/.rylow/themes",
+    })),
+  ];
+  const chosenTheme = await app.openSelector("Setup: Choose Theme", themeItems, {
+    onHighlight: (item) => {
+      state.setTheme?.(item.id);
+    },
+  });
+  if (!chosenTheme) {
+    restoreTheme();
+    return cancelled();
+  }
+  const theme = chosenTheme.id;
+  state.setTheme?.(theme);
+
+  // 6. Summary, then Start (nothing is saved before this)
+  const width = state.columns?.() ?? 80;
+  const summary: Array<[string, string]> = [
+    ["Provider", chosenLabel],
+    ["Model", modelId],
+    ["Effort", effort ?? "provider default"],
+    ["Theme", theme],
+    ["Auth", authStatus],
+  ];
+  state.committedLines.push(...summaryBoxLines(summary, width));
+  const go = await app.openSelector("Setup: Ready", [
+    { id: "start", label: "Start", description: "Save these settings and begin" },
+    { id: "cancel", label: "Cancel", description: "Discard these choices" },
+  ]);
+  if (go?.id !== "start") {
+    restoreTheme();
+    return cancelled();
+  }
+
   state.model = modelId;
   state.status.model = modelId;
   state.status.effort = effort;
-
-  // Persist to user settings (~/.rylow/settings.json)
-  persistUserSettings({
-    model: modelId,
-    effort,
-    completed: true,
+  state.theme = theme;
+  const saved = await updateUserSettings({
+    model: { main: modelId, ...(effort ? { effort } : {}) },
+    ui: { theme },
+    onboarding: { completed: true, completedAt: new Date().toISOString() },
   });
+  if (saved.ok) {
+    // A model without effort levels must not keep the previous model's saved level.
+    if (!effort) await deleteUserSetting(["model", "effort"]);
+    await deleteUserSetting(["onboarding", "skipped"]);
+  } else {
+    note(`⚠ Could not save settings to ${saved.path}: ${saved.error}`, "status.segment.ctx.warn");
+  }
+  note("✓ Configuration saved! Ready for your prompts.", "status.segment.mode");
 
-  // Final confirmation card
-  state.committedLines.push([
-    {
-      text: "╭─ [Rylow Configuration Summary] ──────────────────────────────────────────╮",
-      style: "border",
-    },
-  ]);
-  state.committedLines.push([
-    { text: "│ ", style: "border" },
-    { text: "Provider:   ", style: "prompt.symbol" },
-    { text: chosenProvider.label.padEnd(61), style: "text" },
-    { text: " │", style: "border" },
-  ]);
-  state.committedLines.push([
-    { text: "│ ", style: "border" },
-    { text: "Model:      ", style: "prompt.symbol" },
-    { text: modelId.padEnd(61), style: "text" },
-    { text: " │", style: "border" },
-  ]);
-  state.committedLines.push([
-    { text: "│ ", style: "border" },
-    { text: "Effort:     ", style: "prompt.symbol" },
-    { text: effort.padEnd(61), style: "text" },
-    { text: " │", style: "border" },
-  ]);
-  state.committedLines.push([
-    { text: "│ ", style: "border" },
-    { text: "Auth:       ", style: "prompt.symbol" },
-    { text: authStatus.slice(0, 61).padEnd(61), style: "text" },
-    { text: " │", style: "border" },
-  ]);
-  state.committedLines.push([
-    {
-      text: "╰──────────────────────────────────────────────────────────────────────────╯",
-      style: "border",
-    },
-  ]);
-
-  state.committedLines.push([
-    { text: "✓ Configuration saved! Ready for your prompts.", style: "status.segment.mode" },
-  ]);
-
-  return {
-    completed: true,
-    provider: provId,
-    model: modelId,
-    effort,
-  };
+  return { completed: true, provider: provId, model: modelId, effort };
 }

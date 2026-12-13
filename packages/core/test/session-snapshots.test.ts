@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { generateEventId, type RylowEvent } from "@rylow/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { fold } from "../src/session/fold.js";
-import { readLatestSnapshot } from "../src/session/snapshot.js";
+import { readLatestSnapshot, writeSnapshot } from "../src/session/snapshot.js";
 import { SessionStore } from "../src/session/store.js";
 
 function makeSyntheticEvent<T extends RylowEvent["type"]>(
@@ -298,43 +298,37 @@ describe("Session Snapshots & Fast Resume (M2-T15 / P10)", () => {
     await resumedStore.close();
   });
 
-  it("P04-T11: prunes snapshots to keep only latest 2 files and writes compact JSON", async () => {
+  it("P04-T11: keeps only the latest 2 point-in-time snapshots, written compactly", async () => {
     const store = await SessionStore.create({
       baseDir: tempDir,
       projectRoot: "/fake/repo",
-      snapshotInterval: 2,
+      snapshotInterval: 5,
     });
-
     const sessionId = store.getState().meta.id;
-
-    // session.started is event 1.
-    // Append 7 more events -> total 8 events.
-    // With interval 2, snapshots are triggered at: 2, 4, 6, 8.
-    for (let i = 2; i <= 8; i++) {
+    for (let i = 2; i <= 20; i++) {
       await store.append(
-        makeSyntheticEvent(sessionId, "usage.recorded", {
-          inputTokens: 10,
-          outputTokens: 5,
-          costUsd: 0.001,
-        }),
+        makeSyntheticEvent(sessionId, "usage.recorded", { inputTokens: 1, outputTokens: 1 }),
       );
     }
+    const files = (await fs.readdir(path.join(store.sessionDir, "snapshots"))).sort();
+    expect(files).toEqual(["snapshot-15.json", "snapshot-20.json"]);
+    const raw = await fs.readFile(store.snapshotPath, "utf8");
+    expect(raw).not.toContain("\n");
+    await store.close();
+  });
 
-    const snapshotsDir = path.join(store.sessionDir, "snapshots");
-    const files = await fs.readdir(snapshotsDir);
-    const snapshotFiles = files.filter((f) => f.startsWith("snapshot-") && f.endsWith(".json"));
-
-    // Only the latest 2 files (snapshot-6.json and snapshot-8.json) should remain!
-    expect(snapshotFiles).toHaveLength(2);
-    expect(snapshotFiles).toContain("snapshot-6.json");
-    expect(snapshotFiles).toContain("snapshot-8.json");
-    expect(snapshotFiles).not.toContain("snapshot-2.json");
-    expect(snapshotFiles).not.toContain("snapshot-4.json");
-
-    // Verify compact JSON (no newlines in snapshot file)
-    const content = await fs.readFile(path.join(snapshotsDir, "snapshot-8.json"), "utf8");
-    expect(content.includes("\n")).toBe(false);
-
+  it("P04-T11: snapshots the state as it was when writeSnapshot was called", async () => {
+    const store = await SessionStore.create({ baseDir: tempDir, projectRoot: "/fake/repo" });
+    const state = store.getState();
+    const lastEventId = state.lastEventId ?? "";
+    const pending = writeSnapshot(store.sessionDir, state, lastEventId, 1);
+    // Mutate the live state while the snapshot is being written.
+    state.messages.push({ id: "late", role: "user", content: [{ type: "text", text: "late" }] });
+    const snapshot = await pending;
+    expect(snapshot.state.messages.some((m) => m.id === "late")).toBe(false);
+    const onDisk = await readLatestSnapshot(store.sessionDir);
+    expect(onDisk?.state.messages.some((m) => m.id === "late")).toBe(false);
+    state.messages.pop();
     await store.close();
   });
 });

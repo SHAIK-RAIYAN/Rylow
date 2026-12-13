@@ -2,7 +2,12 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { checkCatalogFreshness, ModelCatalog, SEED_CATALOG } from "../src/catalog/index.js";
+import {
+  checkCatalogFreshness,
+  ModelCatalog,
+  SEED_CATALOG,
+  SEED_CATALOG_DATE,
+} from "../src/catalog/index.js";
 import type { ModelInfo, SeedCatalog } from "../src/types.js";
 
 describe("Model Catalog & Precedence (M3-T11 / MC-1, MC-2, MC-3)", () => {
@@ -10,20 +15,25 @@ describe("Model Catalog & Precedence (M3-T11 / MC-1, MC-2, MC-3)", () => {
     expect(SEED_CATALOG.schemaVersion).toBe(1);
     expect(SEED_CATALOG.models.length).toBeGreaterThan(10);
 
-    // VerifiedAt should be 2026-11-15
+    // Every entry records the day it was checked (the seed date).
     for (const m of SEED_CATALOG.models) {
       expect(m.ref).toMatch(/^[a-z0-9_-]+\/.+$/);
-      expect(m.verifiedAt).toBe("2026-11-15");
+      expect(m.verifiedAt).toBe(SEED_CATALOG_DATE);
       expect(m.source).toBe("seed");
     }
 
-    // Freshness check on 2026-11-20 (within 120 days)
-    const freshCheck = checkCatalogFreshness(SEED_CATALOG, 120, new Date("2026-11-20T00:00:00Z"));
+    // Freshness check 5 days after the seed date (within 120 days)
+    const seedTime = new Date(`${SEED_CATALOG_DATE}T00:00:00Z`).getTime();
+    const freshCheck = checkCatalogFreshness(SEED_CATALOG, 120, new Date(seedTime + 5 * 86400000));
     expect(freshCheck.ok).toBe(true);
     expect(freshCheck.staleModels).toEqual([]);
 
-    // Stale check after 150 days (e.g. 2027-05-01)
-    const staleCheck = checkCatalogFreshness(SEED_CATALOG, 120, new Date("2027-05-01T00:00:00Z"));
+    // Stale check after 150 days
+    const staleCheck = checkCatalogFreshness(
+      SEED_CATALOG,
+      120,
+      new Date(seedTime + 150 * 86400000),
+    );
     expect(staleCheck.ok).toBe(false);
     expect(staleCheck.staleModels.length).toBe(SEED_CATALOG.models.length);
   });
@@ -200,10 +210,10 @@ describe("Model Catalog & Precedence (M3-T11 / MC-1, MC-2, MC-3)", () => {
     const raisedWindow = catalog.getEffectiveWindow("anthropic/claude-opus-5-5", 500000);
     expect(raisedWindow.effectiveWindow).toBe(500000);
 
-    // Model with unknown window (e.g. xai/grok-4.7) defaults to 32,768
-    const grokWindow = catalog.getEffectiveWindow("xai/grok-4.7");
-    expect(grokWindow.effectiveWindow).toBe(32768);
-    expect(grokWindow.isUnknown).toBe(true);
+    // Model with unknown window (unverified zai/glm-5.3-flash) defaults to 32,768
+    const unknownWindow = catalog.getEffectiveWindow("zai/glm-5.3-flash");
+    expect(unknownWindow.effectiveWindow).toBe(32768);
+    expect(unknownWindow.isUnknown).toBe(true);
   });
 
   it("Role model resolution (ROUTING_AND_BUDGETS §2)", () => {

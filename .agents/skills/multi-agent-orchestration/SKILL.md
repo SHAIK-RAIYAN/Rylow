@@ -13,10 +13,9 @@ metadata:
 - `packages/core/src/orchestrator/**`, the `delegate`, `agent_wait`, `agent_cancel` and `git_worktree` tools, and the `/agents` UI wiring.
 
 ## Read first
-1. `docs/blueprint/ARCHITECTURE.md` §7
-2. `docs/blueprint/agent/MULTI_AGENT.md`
-3. `docs/blueprint/agent/ROUTING_AND_BUDGETS.md`
-4. `docs/blueprint/quality/BENCHMARKS.md` §6
+1. `packages/core/src/orchestrator/` (`orchestrator.ts`, `loop-runner.ts`, `tools.ts`, `scope-lock.ts`, `merge.ts`, `verifier.ts`)
+2. `packages/core/src/review/` (the `/review` engine) and `packages/ai/src/routing/`
+3. `packages/bench/src/` (the `multiagent` suite) and `DECISIONS.md`
 
 ## Evidence that shapes the design (checked 2026-11-15)
 - Multi-agent runs cost far more tokens: Anthropic reports about 15× the tokens of chat for its research system (https://www.anthropic.com/engineering/multi-agent-research-system). Coding has fewer truly parallel subtasks than research.

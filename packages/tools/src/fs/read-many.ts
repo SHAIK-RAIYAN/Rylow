@@ -1,6 +1,11 @@
 import { defineToolContract, type ToolContract, type ToolExecutionResult } from "@rylow/protocol";
 import { z } from "zod";
-import { executeReadFile, type ReadFileOutput, readFileOutputSchema } from "./read-file.js";
+import {
+  type ExecuteReadFileOptions,
+  executeReadFile,
+  type ReadFileOutput,
+  readFileOutputSchema,
+} from "./read-file.js";
 
 export const readManyInputSchema = z.object({
   items: z
@@ -25,13 +30,13 @@ export const readManyInputSchema = z.object({
     )
     .min(1)
     .max(20)
-    .describe("List of 1 to 20 file read specifications."),
+    .describe("Files to read (1-20), each with an optional line range."),
   maxTotalLines: z
     .number()
     .int()
     .max(6000)
     .default(3000)
-    .describe("Shared total line budget across all files in the batch (default 3000, max 6000)."),
+    .describe("Line budget shared by all files (default 3000, max 6000)."),
 });
 export type ReadManyInput = z.infer<typeof readManyInputSchema>;
 
@@ -51,7 +56,7 @@ export type ReadManyOutput = z.infer<typeof readManyOutputSchema>;
 export const readManyContract: ToolContract<ReadManyInput, ReadManyOutput> = defineToolContract({
   name: "read_many",
   description:
-    "Reads multiple files concurrently up to 20 files with a shared line budget. Individual errors do not fail the batch.",
+    "Reads up to 20 files in one call with a shared line budget (default 3000 lines). Output per file matches read_file; a failing file reports its error without failing the others.",
   inputSchema: readManyInputSchema,
   outputSchema: readManyOutputSchema,
   risk: "R0",
@@ -61,6 +66,7 @@ export const readManyContract: ToolContract<ReadManyInput, ReadManyOutput> = def
 export async function executeReadMany(
   input: ReadManyInput,
   workspaceRoot: string,
+  options?: ExecuteReadFileOptions,
 ): Promise<ToolExecutionResult<ReadManyOutput>> {
   let linesRemaining = input.maxTotalLines;
   const results: Array<ReadFileOutput | { path: string; error: string }> = [];
@@ -82,6 +88,7 @@ export async function executeReadMany(
         limit: itemLimit,
       },
       workspaceRoot,
+      options,
     );
 
     if (fileRes.ok && fileRes.data) {

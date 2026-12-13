@@ -3,41 +3,83 @@ export interface KeyringAdapter {
   getPassword(service: string, account: string): Promise<string | null>;
   setPassword(service: string, account: string, password: string): Promise<void>;
   deletePassword(service: string, account: string): Promise<boolean>;
+  /** Accounts stored for a service (used by `logout --all`); optional. */
+  listAccounts?(service: string): Promise<string[]>;
 }
 
-interface KeyringModule {
-  getPassword(service: string, account: string): Promise<string | null | undefined>;
-  setPassword(service: string, account: string, password: string): Promise<void>;
-  deletePassword(service: string, account: string): Promise<boolean>;
+/**
+ * The part of @napi-rs/keyring (2.x) Rylow uses: the package root exports
+ * `AsyncEntry` (Promise-based getPassword / setPassword / deletePassword) and
+ * `findCredentialsAsync` (unpkg.com/@napi-rs/keyring@2.1.2/index.d.ts).
+ */
+export interface NapiKeyringModule {
+  AsyncEntry: new (
+    service: string,
+    username: string,
+  ) => {
+    getPassword(): Promise<string | null | undefined>;
+    setPassword(password: string): Promise<void>;
+    deletePassword(): Promise<boolean>;
+  };
+  findCredentialsAsync?:
+    | ((service: string) => Promise<Array<{ account: string; password: string }>>)
+    | undefined;
 }
 
+/** Shown once when the OS keychain cannot be used. */
+export const KEYCHAIN_UNAVAILABLE_MESSAGE =
+  "keychain unavailable — using ~/.rylow/credentials.json";
+
+/**
+ * OS keychain via the optional dependency @napi-rs/keyring (Windows Credential
+ * Manager, macOS Keychain, Linux Secret Service). When the native module is
+ * missing or fails to load, the adapter reports unavailable and callers fall
+ * back to the credentials file.
+ */
 export class DefaultKeyringAdapter implements KeyringAdapter {
-  private mod: KeyringModule | null = null;
+  private mod: NapiKeyringModule | null = null;
   private attempted = false;
   private available = false;
   private warned = false;
-  private onWarning?: ((msg: string) => void) | undefined;
+  private readonly onWarning?: ((msg: string) => void) | undefined;
+  private readonly loadModule: () => Promise<unknown>;
+  /** Why the keychain is unavailable (load error), for `rylow auth status`. */
+  unavailableReason: string | undefined;
 
-  constructor(options?: { onWarning?: ((msg: string) => void) | undefined }) {
+  constructor(options?: {
+    onWarning?: ((msg: string) => void) | undefined;
+    /** Loads the keyring module (tests inject a fake). */
+    loadModule?: (() => Promise<unknown>) | undefined;
+  }) {
     this.onWarning = options?.onWarning;
+    this.loadModule = options?.loadModule ?? (() => import("@napi-rs/keyring"));
   }
 
-  private async load(): Promise<KeyringModule | null> {
+  private async load(): Promise<NapiKeyringModule | null> {
     if (this.attempted) return this.mod;
     this.attempted = true;
     try {
-      // dynamic import of optional dependency @napi-rs/keyring
-      // @ts-expect-error dynamic optional dependency
-      this.mod = (await import("@napi-rs/keyring")) as KeyringModule;
+      // RYLOW_KEYCHAIN=off opts out (headless boxes without a secret service;
+      // the test runner sets it so tests never touch the real keychain).
+      if (process.env.RYLOW_KEYCHAIN === "off") {
+        throw new Error("disabled by RYLOW_KEYCHAIN=off");
+      }
+      const loaded = (await this.loadModule()) as Partial<NapiKeyringModule> & {
+        default?: Partial<NapiKeyringModule>;
+      };
+      const mod = typeof loaded.AsyncEntry === "function" ? loaded : loaded.default;
+      if (!mod || typeof mod.AsyncEntry !== "function") {
+        throw new Error("@napi-rs/keyring does not export AsyncEntry");
+      }
+      this.mod = mod as NapiKeyringModule;
       this.available = true;
-    } catch {
+    } catch (err) {
       this.mod = null;
       this.available = false;
+      this.unavailableReason = err instanceof Error ? err.message : String(err);
       if (!this.warned) {
         this.warned = true;
-        this.onWarning?.(
-          "OS Keychain (@napi-rs/keyring) is unavailable. Falling back to credentials file (~/.rylow/credentials.json).",
-        );
+        this.onWarning?.(KEYCHAIN_UNAVAILABLE_MESSAGE);
       }
     }
     return this.mod;
@@ -52,7 +94,7 @@ export class DefaultKeyringAdapter implements KeyringAdapter {
     const mod = await this.load();
     if (!mod) return null;
     try {
-      return (await mod.getPassword(service, account)) ?? null;
+      return (await new mod.AsyncEntry(service, account).getPassword()) ?? null;
     } catch {
       return null;
     }
@@ -63,16 +105,26 @@ export class DefaultKeyringAdapter implements KeyringAdapter {
     if (!mod) {
       throw new Error("Keyring is not available");
     }
-    await mod.setPassword(service, account, password);
+    await new mod.AsyncEntry(service, account).setPassword(password);
   }
 
   async deletePassword(service: string, account: string): Promise<boolean> {
     const mod = await this.load();
     if (!mod) return false;
     try {
-      return await mod.deletePassword(service, account);
+      return await new mod.AsyncEntry(service, account).deletePassword();
     } catch {
       return false;
+    }
+  }
+
+  async listAccounts(service: string): Promise<string[]> {
+    const mod = await this.load();
+    if (!mod?.findCredentialsAsync) return [];
+    try {
+      return (await mod.findCredentialsAsync(service)).map((c) => c.account);
+    } catch {
+      return [];
     }
   }
 }
@@ -100,6 +152,14 @@ export class MockKeyringAdapter implements KeyringAdapter {
   async deletePassword(service: string, account: string): Promise<boolean> {
     if (this.shouldThrow) throw new Error("Keyring system failure");
     return this.storage.delete(`${service}:${account}`);
+  }
+
+  async listAccounts(service: string): Promise<string[]> {
+    if (this.shouldThrow) throw new Error("Keyring system failure");
+    const prefix = `${service}:`;
+    return [...this.storage.keys()]
+      .filter((k) => k.startsWith(prefix))
+      .map((k) => k.slice(prefix.length));
   }
 
   dump(): Record<string, string> {

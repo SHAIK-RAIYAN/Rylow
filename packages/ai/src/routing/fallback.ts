@@ -1,48 +1,72 @@
+import type { ModelCatalog } from "../catalog/catalog.js";
+import { providerOfRef } from "../model-info.js";
 import type { FallbackResult } from "./types.js";
 
 export interface FallbackChainConfig {
   [model: string]: string[];
 }
 
-export const DEFAULT_FALLBACK_CHAINS: FallbackChainConfig = {
-  "anthropic/claude-3-5-sonnet": [
-    "openai/gpt-4o",
-    "google/gemini-2.0-flash",
-    "deepseek/deepseek-chat",
-    "ollama/qwen2.5-coder",
-  ],
-  "openai/gpt-4o": [
-    "anthropic/claude-3-5-sonnet",
-    "google/gemini-2.0-flash",
-    "deepseek/deepseek-chat",
-    "ollama/qwen2.5-coder",
-  ],
-  "google/gemini-2.0-flash": [
-    "openai/gpt-4o-mini",
-    "anthropic/claude-3-5-haiku",
-    "deepseek/deepseek-chat",
-    "ollama/qwen2.5-coder",
-  ],
-  "openai/gpt-4o-mini": [
-    "google/gemini-2.0-flash",
-    "anthropic/claude-3-5-haiku",
-    "ollama/qwen2.5-coder",
-  ],
-};
+/** Providers never offered as a fallback target. */
+const NON_FALLBACK_PROVIDERS = new Set(["mock"]);
 
 function parseProvider(modelId: string): string {
   const parts = modelId.split("/");
   return parts.length > 1 ? (parts[0] ?? "unknown") : "unknown";
 }
 
+/**
+ * Providers present in the catalog, in catalog order (the seed orders them by
+ * recommendation), without test-only providers.
+ */
+export function catalogProviders(catalog: ModelCatalog): string[] {
+  const providers: string[] = [];
+  for (const m of catalog.listModels()) {
+    if (m.provider && !NON_FALLBACK_PROVIDERS.has(m.provider) && !providers.includes(m.provider)) {
+      providers.push(m.provider);
+    }
+  }
+  return providers;
+}
+
+/**
+ * The model to start with when nothing is configured: the default of the first
+ * catalog provider that has one. Undefined for an empty catalog.
+ */
+export function defaultCatalogModel(catalog: ModelCatalog): string | undefined {
+  for (const provider of catalogProviders(catalog)) {
+    const ref = catalog.defaultFor(provider);
+    if (ref) return ref;
+  }
+  return undefined;
+}
+
+/**
+ * Fallback candidates when `failedModel` is rate limited or down: the catalog's
+ * recommended model of every other provider, in catalog order. Ids come from the
+ * catalog, never from a hard-coded list.
+ */
+export function buildFallbackChain(catalog: ModelCatalog, failedModel: string): string[] {
+  const failedProvider = providerOfRef(failedModel) ?? parseProvider(failedModel);
+  const chain: string[] = [];
+  for (const provider of catalogProviders(catalog)) {
+    if (provider === failedProvider) continue;
+    const ref = catalog.defaultFor(provider);
+    if (ref && ref !== failedModel) chain.push(ref);
+  }
+  return chain;
+}
+
 export class FallbackManager {
   private readonly chains: FallbackChainConfig;
+  private readonly catalog: ModelCatalog | undefined;
 
-  constructor(customChains: FallbackChainConfig = {}) {
-    this.chains = {
-      ...DEFAULT_FALLBACK_CHAINS,
-      ...customChains,
-    };
+  /**
+   * @param customChains explicit chains per model (user settings)
+   * @param catalog source of the default chains; without it only custom chains apply
+   */
+  constructor(customChains: FallbackChainConfig = {}, catalog?: ModelCatalog | undefined) {
+    this.chains = { ...customChains };
+    this.catalog = catalog;
   }
 
   isFallbackTrigger(error: unknown): boolean {
@@ -73,11 +97,9 @@ export class FallbackManager {
       return null;
     }
 
-    const chain = this.chains[failedModel] ?? [
-      "openai/gpt-4o",
-      "google/gemini-2.0-flash",
-      "ollama/qwen2.5-coder",
-    ];
+    const chain =
+      this.chains[failedModel] ??
+      (this.catalog ? buildFallbackChain(this.catalog, failedModel) : []);
 
     const errMessage = error instanceof Error ? error.message : String(error);
 

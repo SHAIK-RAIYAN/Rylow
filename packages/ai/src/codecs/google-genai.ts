@@ -7,7 +7,9 @@ import {
   type Message,
   type RylowError,
 } from "@rylow/protocol";
-import { classifyProviderError } from "../error-taxonomy.js";
+import { catalogEffortValue } from "../effort.js";
+import { streamTruncatedError } from "../error-taxonomy.js";
+import { sameModelId } from "../model-id.js";
 import type { Quirks } from "../quirks.js";
 import { parseSSEStream } from "../sse.js";
 import type {
@@ -36,6 +38,7 @@ export interface GeminiPart {
     | undefined;
   functionCall?:
     | {
+        id?: string | undefined;
         name: string;
         args: Record<string, unknown>;
       }
@@ -75,6 +78,7 @@ export interface GeminiToolConfig {
 
 export interface GeminiThinkingConfig {
   thinkingBudget?: number | undefined;
+  thinkingLevel?: string | undefined;
 }
 
 export interface GeminiGenerationConfig {
@@ -116,13 +120,8 @@ export interface GeminiChunk {
     thoughtsTokenCount?: number;
   };
   modelVersion?: string;
-  error?:
-    | {
-        code?: number;
-        message?: string;
-        status?: string;
-      }
-    | undefined;
+  promptFeedback?: { blockReason?: string; blockReasonMessage?: string };
+  error?: { code?: number; message?: string; status?: string };
 }
 
 // ============================================================================
@@ -241,7 +240,7 @@ export function encodeGeminiHistory(
           parts.push({ text: b.text });
         } else if (b.type === "reasoning") {
           // Replay thought signature only if same model (Invariant 2)
-          if ((!b.model || b.model === currentModel) && b.opaque) {
+          if ((!b.model || sameModelId(b.model, currentModel)) && b.opaque) {
             pendingThoughtSig = b.opaque;
           }
           if (b.text) {
@@ -324,6 +323,134 @@ export function encodeGeminiHistory(
   return { contents: coalesced, systemParts };
 }
 
+/** JSON Schema keywords Gemini's OpenAPI-subset `parameters` rejects. */
+const GEMINI_FORBIDDEN_KEYS = new Set([
+  "$schema",
+  "additionalProperties",
+  "propertyNames",
+  "default",
+  "exclusiveMinimum",
+  "exclusiveMaximum",
+  "$ref",
+  "$defs",
+  "examples",
+]);
+
+/**
+ * Rewrites a zod-generated JSON Schema into the subset Gemini accepts for
+ * function `parameters` (otherwise every request with tools returns 400):
+ * drops unsupported keywords, drops min/max bounds at or beyond MAX_SAFE_INTEGER (2^53 - 1), turns
+ * `const` into a one-value `enum`, and collapses a string-or-array `anyOf`
+ * (e.g. "one path or many") to the string form.
+ */
+export function sanitizeSchemaForGemini(schema: unknown): unknown {
+  if (Array.isArray(schema)) return schema.map(sanitizeSchemaForGemini);
+  if (!schema || typeof schema !== "object") return schema;
+
+  const src = schema as Record<string, unknown>;
+  const anyOf = src.anyOf;
+  if (Array.isArray(anyOf) && anyOf.length === 2) {
+    const types = anyOf.map((s) => (s as { type?: unknown } | null)?.type);
+    const stringIdx = types.indexOf("string");
+    if (stringIdx >= 0 && types.includes("array")) {
+      const { anyOf: _drop, ...rest } = src;
+      return sanitizeSchemaForGemini({ ...rest, ...(anyOf[stringIdx] as object) });
+    }
+  }
+
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(src)) {
+    if (GEMINI_FORBIDDEN_KEYS.has(key)) continue;
+    if ((key === "minimum" || key === "maximum") && typeof value === "number") {
+      // zod emits +-(2^53 - 1) (MAX_SAFE_INTEGER) as the bound of .int().
+      if (Math.abs(value) >= Number.MAX_SAFE_INTEGER) continue;
+    }
+    if (key === "const") {
+      out.enum = [value];
+      continue;
+    }
+    if (key === "properties" && value && typeof value === "object" && !Array.isArray(value)) {
+      const props: Record<string, unknown> = {};
+      for (const [name, propSchema] of Object.entries(value as Record<string, unknown>)) {
+        props[name] = sanitizeSchemaForGemini(propSchema);
+      }
+      out.properties = props;
+      continue;
+    }
+    out[key] = sanitizeSchemaForGemini(value);
+  }
+  return out;
+}
+
+/**
+ * Gemini needs `properties` on every OBJECT schema, so it cannot express a
+ * free-form map (zod `record`, MCP `type: "object"` with no fields). Returns
+ * the pruned schema, or undefined when the node cannot be represented.
+ * Optional unrepresentable properties are dropped; a required one makes the
+ * enclosing object unrepresentable.
+ */
+function pruneForGemini(node: unknown): unknown {
+  if (!node || typeof node !== "object" || Array.isArray(node)) return node;
+  const src = node as Record<string, unknown>;
+  if (src.type === "object") {
+    const props = src.properties;
+    if (!props || typeof props !== "object") return undefined;
+    const required = Array.isArray(src.required) ? (src.required as string[]) : [];
+    const kept: Record<string, unknown> = {};
+    for (const [name, sub] of Object.entries(props as Record<string, unknown>)) {
+      const pruned = pruneForGemini(sub);
+      if (pruned === undefined) {
+        if (required.includes(name)) return undefined;
+        continue;
+      }
+      kept[name] = pruned;
+    }
+    if (Object.keys(kept).length === 0) return undefined;
+    const out: Record<string, unknown> = { ...src, properties: kept };
+    if (required.length > 0) {
+      const live = required.filter((name) => name in kept);
+      if (live.length > 0) out.required = live;
+      else delete out.required;
+    }
+    return out;
+  }
+  if (src.type === "array" && src.items !== undefined) {
+    const items = pruneForGemini(src.items);
+    return items === undefined ? undefined : { ...src, items };
+  }
+  if (Array.isArray(src.anyOf)) {
+    const variants = src.anyOf.map(pruneForGemini);
+    return variants.includes(undefined) ? undefined : { ...src, anyOf: variants };
+  }
+  return src;
+}
+
+/**
+ * Gemini `parameters` for one tool. `usable: false` means the tool needs a
+ * free-form object Gemini cannot express, so it is left out of the request
+ * rather than failing every call with a 400. A tool with no (expressible)
+ * parameters is sent without `parameters`.
+ */
+export function geminiFunctionParameters(inputSchema: unknown): {
+  usable: boolean;
+  parameters?: Record<string, unknown>;
+} {
+  const sanitized = sanitizeSchemaForGemini(inputSchema) as Record<string, unknown> | undefined;
+  if (sanitized?.type !== "object") return { usable: true };
+  const props = sanitized.properties;
+  if (!props || typeof props !== "object" || Object.keys(props).length === 0) {
+    return { usable: true };
+  }
+  const pruned = pruneForGemini(sanitized);
+  if (pruned !== undefined) return { usable: true, parameters: pruned as Record<string, unknown> };
+  // Every property was unrepresentable. Optional ones are simply dropped.
+  const required = Array.isArray(sanitized.required) ? (sanitized.required as string[]) : [];
+  const blocked = Object.entries(props as Record<string, unknown>).some(
+    ([name, sub]) => pruneForGemini(sub) === undefined && required.includes(name),
+  );
+  return blocked ? { usable: false } : { usable: true };
+}
+
 /**
  * Builds request path and Gemini wire payload for streamGenerateContent.
  */
@@ -352,19 +479,24 @@ export function buildGeminiRequest(
     };
   }
 
-  if (req.tools.length > 0) {
-    payload.tools = [
-      {
-        functionDeclarations: req.tools.map((t: ToolSpec) => ({
-          name: t.name,
-          description: t.description,
-          parameters: t.inputSchema,
-        })),
-      },
-    ];
+  const declarations: GeminiFunctionDeclaration[] = [];
+  for (const t of req.tools as ToolSpec[]) {
+    const { usable, parameters } = geminiFunctionParameters(t.inputSchema);
+    if (!usable) continue;
+    declarations.push({
+      name: t.name,
+      description: t.description,
+      ...(parameters ? { parameters } : {}),
+    });
+  }
+
+  if (declarations.length > 0) {
+    payload.tools = [{ functionDeclarations: declarations }];
 
     const toolConfig = encodeGeminiToolConfig(req.toolChoice);
-    if (toolConfig) {
+    const named = toolConfig?.functionCallingConfig?.allowedFunctionNames;
+    // A forced tool that was left out of the request would be a 400.
+    if (toolConfig && !named?.some((n) => !declarations.some((d) => d.name === n))) {
       payload.toolConfig = toolConfig;
     }
   }
@@ -387,8 +519,18 @@ export function buildGeminiRequest(
     generationConfig.responseSchema = req.responseFormat.schema;
   }
 
-  // Thinking config
-  if (!req.model.caps.thinkingDisable) {
+  // Thinking config. Models whose catalog entry maps effort to
+  // thinkingConfig.thinkingLevel (Gemini 3.x / 4) get that level, and nothing
+  // when no level is set or mapped (the model default applies).
+  const reasoning = req.model.caps.reasoning;
+  const usesThinkingLevel =
+    typeof reasoning === "object" &&
+    reasoning !== null &&
+    (reasoning as { param?: unknown }).param === "thinkingConfig.thinkingLevel";
+  if (usesThinkingLevel) {
+    const level = catalogEffortValue(reasoning, req.effort);
+    if (level) generationConfig.thinkingConfig = { thinkingLevel: level };
+  } else if (!req.model.caps.thinkingDisable) {
     const thinkingBudget = mapEffortToThinkingBudget(req.effort, req.maxOutputTokens);
     if (thinkingBudget !== undefined || req.model.caps.reasoning) {
       generationConfig.thinkingConfig = {
@@ -437,7 +579,6 @@ export async function* parseGeminiStream(
   let cacheReadTokens: number | undefined;
   let reasoningTokens: number | undefined;
   let finishReason: string | undefined;
-  let seenTerminal = false;
 
   for await (const sse of parseSSEStream(stream)) {
     if (!sse.data) continue;
@@ -450,15 +591,9 @@ export async function* parseGeminiStream(
       continue;
     }
 
+    // An error object inside the stream ends the turn like an HTTP error would.
     if (chunk.error) {
-      const err = chunk.error as { code?: number; message?: string; status?: string };
-      throw classifyProviderError(
-        {
-          status: err.code ?? 500,
-          message: err.message ?? "Gemini stream error",
-        },
-        { provider: "google" },
-      );
+      throw parseGeminiError(Number(chunk.error.code) || 500, sse.data);
     }
 
     if (!emittedStart) {
@@ -467,6 +602,14 @@ export async function* parseGeminiStream(
         type: "start",
         model: chunk.modelVersion ?? options.model,
       };
+    }
+
+    // The prompt itself was blocked: no candidates will follow.
+    if (chunk.promptFeedback?.blockReason) {
+      throw geminiBlockedError(
+        chunk.promptFeedback.blockReason,
+        chunk.promptFeedback.blockReasonMessage,
+      );
     }
 
     // Process usageMetadata
@@ -489,7 +632,6 @@ export async function* parseGeminiStream(
     if (candidate) {
       if (candidate.finishReason) {
         finishReason = candidate.finishReason;
-        seenTerminal = true;
       }
 
       const parts = candidate.content?.parts;
@@ -522,7 +664,9 @@ export async function* parseGeminiStream(
           // Function call (arrives whole in Gemini)
           if (part.functionCall) {
             const idx = toolCallIndex++;
-            const synthesizedId = `call_${idx}_${part.functionCall.name}`;
+            // Gemini 3+ sends an id; otherwise mint a unique one (an index-based
+            // id would repeat every turn and collide in the session history).
+            const synthesizedId = part.functionCall.id ?? `call_${crypto.randomUUID()}`;
             const argsObj = part.functionCall.args ?? {};
             const argsJson = JSON.stringify(argsObj);
 
@@ -558,22 +702,21 @@ export async function* parseGeminiStream(
     }
   }
 
-  if (!seenTerminal) {
+  // A candidate with finishReason is Gemini's terminal marker.
+  if (finishReason === undefined) throw streamTruncatedError("google");
+
+  if (finishReason === "MALFORMED_FUNCTION_CALL") {
     throw createRylowError({
-      code: ErrorCode.PROVIDER_STREAM_TRUNCATED,
+      code: ErrorCode.PROVIDER_STREAM_PARSE,
       class: "provider",
       retryable: true,
-      userMessage:
-        "Gemini stream ended unexpectedly without finishReason marker (PROVIDER_STREAM_TRUNCATED).",
+      userMessage: "Gemini produced a malformed function call. Try again or rephrase the request.",
       audience: "user",
+      cause: { provider: "google", message: "finishReason MALFORMED_FUNCTION_CALL" },
     });
   }
-
-  if (!emittedStart) {
-    yield {
-      type: "start",
-      model: options.model,
-    };
+  if (finishReason === "SAFETY" || finishReason === "PROHIBITED_CONTENT") {
+    throw geminiBlockedError(finishReason);
   }
 
   // Emit reasoning.done if thinking occurred
@@ -589,9 +732,10 @@ export async function* parseGeminiStream(
   }
 
   // Emit usage
+  // candidatesTokenCount excludes thinking; thoughts are billed as output.
   const usage: Usage = {
     inputTokens,
-    outputTokens,
+    outputTokens: outputTokens + (reasoningTokens ?? 0),
     ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
     ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
   };
@@ -606,11 +750,7 @@ export async function* parseGeminiStream(
     stopReason = "tool_use";
   } else if (finishReason === "MAX_TOKENS") {
     stopReason = "max_tokens";
-  } else if (
-    finishReason === "SAFETY" ||
-    finishReason === "RECITATION" ||
-    finishReason === "BLOCKLIST"
-  ) {
+  } else if (finishReason === "RECITATION" || finishReason === "BLOCKLIST") {
     stopReason = "content_filter";
   } else if (finishReason === "STOP") {
     stopReason = "end_turn";
@@ -660,6 +800,39 @@ export async function* parseGeminiStream(
 /**
  * Maps Google GenAI HTTP errors onto Rylow's taxonomy.
  */
+/** Gemini refused the prompt or response (SAFETY, PROHIBITED_CONTENT, blockReason). */
+function geminiBlockedError(reason: string, detail?: string | undefined): RylowError {
+  return createRylowError({
+    code: ErrorCode.PROVIDER_REFUSAL,
+    class: "provider",
+    retryable: false,
+    userMessage: `Gemini blocked this request (${reason}).${detail ? ` ${detail}` : ""}`,
+    hint: "Rephrase the request or switch models with /model.",
+    audience: "both",
+    cause: { provider: "google", message: `blocked: ${reason}` },
+  });
+}
+
+/**
+ * True when a google.rpc.QuotaFailure detail names a per-day quota
+ * (e.g. quotaId "GenerateRequestsPerDayPerProjectPerModel-FreeTier").
+ */
+function hasPerDayQuotaViolation(details: unknown[] | undefined): boolean {
+  if (!Array.isArray(details)) return false;
+  for (const d of details) {
+    if (!d || typeof d !== "object") continue;
+    const type = (d as { "@type"?: unknown })["@type"];
+    if (typeof type !== "string" || !type.endsWith("google.rpc.QuotaFailure")) continue;
+    const violations = (d as { violations?: unknown }).violations;
+    if (!Array.isArray(violations)) continue;
+    for (const v of violations) {
+      const quotaId = (v as { quotaId?: unknown } | null)?.quotaId;
+      if (typeof quotaId === "string" && quotaId.includes("PerDay")) return true;
+    }
+  }
+  return false;
+}
+
 export function parseGeminiError(status: number, bodyText: string): RylowError {
   let parsed: {
     error?: {
@@ -681,47 +854,27 @@ export function parseGeminiError(status: number, bodyText: string): RylowError {
   const gStatus = errObj?.status?.toUpperCase();
 
   // 1. Quota / Rate limit (RESOURCE_EXHAUSTED)
+  // A per-minute limit clears on its own, so it is retried (honoring
+  // RetryInfo.retryDelay). A per-day quota does not clear until the next day.
   if (gStatus === "RESOURCE_EXHAUSTED" || status === 429) {
-    let isDailyExhausted = false;
-    if (Array.isArray(errObj?.details)) {
-      for (const d of errObj.details) {
-        if (typeof d === "object" && d !== null) {
-          const detail = d as Record<string, unknown>;
-          const violations = detail.violations;
-          if (Array.isArray(violations)) {
-            for (const v of violations) {
-              if (typeof v === "object" && v !== null) {
-                const violation = v as Record<string, unknown>;
-                if (typeof violation.quotaId === "string" && violation.quotaId.includes("PerDay")) {
-                  isDailyExhausted = true;
-                  break;
-                }
-              }
-            }
-          }
-          if (typeof detail.quotaId === "string" && detail.quotaId.includes("PerDay")) {
-            isDailyExhausted = true;
-            break;
-          }
-        }
-      }
-    }
-
-    if (isDailyExhausted) {
+    if (hasPerDayQuotaViolation(errObj?.details)) {
       return createRylowError({
         code: ErrorCode.PROVIDER_QUOTA,
-        class: "provider",
+        class: "budget",
         userMessage: "Daily free-tier quota exhausted for this model.",
+        hint: "Wait for the daily reset, enable billing, or switch models with /model.",
+        detail: message,
         retryable: false,
+        cause: { status, message },
         eventId: generateEventId(),
       });
     }
-
     return createRylowError({
       code: ErrorCode.PROVIDER_QUOTA,
       class: "provider",
       userMessage: `Google Gemini quota/rate limit: ${message}`,
       retryable: true,
+      cause: { status, message },
       eventId: generateEventId(),
     });
   }

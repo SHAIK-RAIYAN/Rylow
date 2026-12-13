@@ -25,7 +25,7 @@ jobs:
           cache: npm
 
       - name: Ensure npm floor for trusted publishing
-        run: npm install -g npm@11.6.2
+        run: npm install -g npm@11.19.0
 
       - name: Install dependencies
         run: npm ci
@@ -42,13 +42,13 @@ jobs:
       - name: Run offline tests
         run: npm test
 
-      - name: Golden frame TUI tests
+      - name: Run golden tests
         run: npm run test:golden
 
       - name: Build @rylow-ai/cli
         run: npm run build
 
-      - name: Run pack & install smoke test
+      - name: Pack smoke test
         run: node scripts/pack-smoke.mjs
 
       - name: Verify package tarball and size (P19 budget <= 10MB)
@@ -69,16 +69,16 @@ jobs:
       - name: Verify tag matches package version
         shell: bash
         run: |
-          PKG=$(node -p "require('./packages/cli/package.json').version")
-          TAG="${GITHUB_REF_NAME#v}"
+          PKG=$(node -p "require('./packages/cli/package.json').version"); TAG="${GITHUB_REF_NAME#v}"
           [ "$PKG" = "$TAG" ] || { echo "Tag $TAG != package $PKG"; exit 1; }
 
       - name: Determine dist-tag
         id: dist_tag
         shell: bash
         run: |
-          TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" == *"-"* ]]; then
+          VER="${GITHUB_REF_NAME#v}"
+          # Any prerelease (version containing "-") goes to "next"; stable goes to "latest".
+          if [[ "$VER" == *-* ]]; then
             echo "tag=next" >> $GITHUB_OUTPUT
           else
             echo "tag=latest" >> $GITHUB_OUTPUT
@@ -89,13 +89,8 @@ jobs:
         shell: bash
         run: |
           DIST_TAG="${{ steps.dist_tag.outputs.tag }}"
-          VER="${GITHUB_REF_NAME#v}"
-          echo "Publishing @rylow-ai/cli@${VER} with dist-tag: ${DIST_TAG}"
+          echo "Publishing @rylow-ai/cli with dist-tag: ${DIST_TAG}"
           npm publish --workspace @rylow-ai/cli --access public --tag "${DIST_TAG}" --provenance
-          if [[ "${DIST_TAG}" == "next" && "${VER}" == 0.* ]]; then
-            # Temporary until stable 0.1.0 / 1.0 exists — remove this line at 1.0
-            npm dist-tag add "@rylow-ai/cli@${VER}" latest
-          fi
 
       - name: Create GitHub Release
         if: steps.publish.outcome == 'success'
@@ -113,3 +108,16 @@ jobs:
             --title "Rylow ${GITHUB_REF_NAME}" \
             --generate-notes \
             ${PRERELEASE_FLAG} || echo "Release creation skipped or already exists."
+
+      - name: Point latest at prerelease until a stable release exists
+        if: steps.publish.outcome == 'success' && steps.dist_tag.outputs.tag == 'next'
+        shell: bash
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          # TODO(1.0): remove this step once a stable release ships; until then plain
+          # `npx @rylow-ai/cli` (which resolves "latest") must get the newest prerelease.
+          # npm trusted publishing (OIDC) only authorizes `npm publish`, so this needs an
+          # NPM_TOKEN repo secret with write access to @rylow-ai/cli.
+          VER="${GITHUB_REF_NAME#v}"
+          npm dist-tag add "@rylow-ai/cli@${VER}" latest

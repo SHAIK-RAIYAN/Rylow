@@ -182,7 +182,9 @@ describe("Edit Tools (write_file, edit_file, apply_patch, move_path, delete_path
       expect(await fs.readFile(path.join(tmpDir, "calc.ts"), "utf8")).toContain("return a + b;");
     });
 
-    it("reports EDIT_NO_MATCH with fuzzy line-range hint on whitespace mismatch", async () => {
+    // P07-T03: a unique whitespace-only mismatch is now applied (with a note) instead of
+    // being rejected with a "Did you mean lines" hint.
+    it("applies a unique whitespace-only mismatch and reports it", async () => {
       const initial = [
         "// line 1",
         "// line 2",
@@ -210,9 +212,11 @@ describe("Edit Tools (write_file, edit_file, apply_patch, move_path, delete_path
         { readTracker: tracker },
       );
 
-      expect(res.ok).toBe(false);
-      expect(res.code).toBe("EDIT_NO_MATCH");
-      expect(res.error).toContain("Did you mean lines");
+      expect(res.ok).toBe(true);
+      if (res.ok) expect(res.data.note).toContain("lines 3-3 ignoring whitespace");
+      expect(await fs.readFile(path.join(tmpDir, "greet.ts"), "utf8")).toContain(
+        "function greetNew() {\n",
+      );
     });
 
     it("reports EDIT_AMBIGUOUS when pattern matches multiple times without replaceAll", async () => {

@@ -15,6 +15,8 @@ export interface OrchestratorSettings {
   defaultTimeoutSec: number;
   defaultMaxTurns: number;
   allowWritersWithoutWorktree: boolean;
+  /** Merge a writer's worktree into the workspace as soon as it completes (default true). */
+  autoMerge: boolean;
   worktreeDir?: string | undefined;
   keepWorktrees?: boolean | undefined;
 }
@@ -51,6 +53,19 @@ export interface SubagentNode {
   baseSha?: string | undefined;
   diff?: string | undefined;
   currentTool?: string | undefined;
+  merge?: SubagentMergeInfo | undefined;
+}
+
+/** What happened to a writer's changes after it finished. */
+export interface SubagentMergeInfo {
+  status: "merged" | "conflict" | "nothing_to_merge" | "not_merged";
+  filesChanged: string[];
+  /** Why changes were not merged, or what the conflict was. */
+  detail?: string | undefined;
+  /** Post-merge checks: `ran` is false when they could not or must not run (for example needs approval). */
+  checks?: { ran: boolean; ok: boolean; summary: string } | undefined;
+  /** Patch file (relative to the session directory) holding the writer's changes. */
+  patchRef?: string | undefined;
 }
 
 export interface SubagentExecutionContext {
@@ -76,6 +91,18 @@ export interface OrchestratorOptions {
   remainingSessionCostUsd?: number | undefined;
   workspaceRoot?: string | undefined;
   checkpointManager?: CheckpointManager | undefined;
+  /**
+   * Runs typecheck and tests in the main tree after a writer's changes were merged.
+   * Must go through the normal policy path (it may decline to run: ran=false).
+   */
+  postMergeCheck?:
+    | ((info: {
+        subagentId: string;
+        filesChanged: string[];
+        signal: AbortSignal;
+      }) => Promise<{ ran: boolean; ok: boolean; summary: string }>)
+    | undefined;
+  /** Receives non-fatal problems such as a failed session append. Defaults to process.emitWarning. */
   onWarning?: ((message: string) => void) | undefined;
 }
 

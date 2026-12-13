@@ -30,6 +30,8 @@ export interface CapsDetectOptions {
   isTTY?: boolean | undefined;
   platform?: string | undefined;
   overrideColorDepth?: ColorDepth | undefined;
+  /** Draw with ASCII only (--ascii, ui.ascii), whatever the locale says. */
+  forceAscii?: boolean | undefined;
 }
 
 export interface ProbeOptions extends CapsDetectOptions {

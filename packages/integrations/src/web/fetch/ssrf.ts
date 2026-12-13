@@ -2,19 +2,93 @@ import * as dns from "node:dns/promises";
 import * as net from "node:net";
 
 /**
+ * Parses an IPv6 address (with `::` compression, an optional dotted IPv4 tail and an
+ * optional zone id) into 8 hextets. Returns null when malformed.
+ */
+export function parseIPv6(input: string): number[] | null {
+  let ip = input.toLowerCase();
+  const zone = ip.indexOf("%");
+  if (zone >= 0) ip = ip.slice(0, zone);
+  if (ip.startsWith("[") && ip.endsWith("]")) ip = ip.slice(1, -1);
+
+  // Dotted IPv4 tail (::ffff:1.2.3.4) -> two hextets
+  const lastColon = ip.lastIndexOf(":");
+  const tail = ip.slice(lastColon + 1);
+  if (tail.includes(".")) {
+    if (!net.isIPv4(tail)) return null;
+    const o = tail.split(".").map((p) => Number.parseInt(p, 10));
+    ip = `${ip.slice(0, lastColon + 1)}${(((o[0] ?? 0) << 8) | (o[1] ?? 0)).toString(16)}:${(((o[2] ?? 0) << 8) | (o[3] ?? 0)).toString(16)}`;
+  }
+
+  const halves = ip.split("::");
+  if (halves.length > 2) return null;
+  const parse = (part: string): number[] | null => {
+    if (part === "") return [];
+    const out: number[] = [];
+    for (const h of part.split(":")) {
+      if (!/^[0-9a-f]{1,4}$/.test(h)) return null;
+      out.push(Number.parseInt(h, 16));
+    }
+    return out;
+  };
+  const head = parse(halves[0] ?? "");
+  if (!head) return null;
+  if (halves.length === 1) return head.length === 8 ? head : null;
+  const rest = parse(halves[1] ?? "");
+  if (!rest) return null;
+  const missing = 8 - head.length - rest.length;
+  if (missing < 1) return null; // "::" must stand for at least one group
+  return [...head, ...new Array<number>(missing).fill(0), ...rest];
+}
+
+function v4From(hi: number, lo: number): string {
+  return `${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}`;
+}
+
+function isPrivateIPv6(ip: string): boolean {
+  const h = parseIPv6(ip);
+  if (h === null || h.length !== 8) return true; // malformed -> unsafe
+  const [h0, h1, h2, h3, h4, h5, h6, h7] = h as [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+  ];
+
+  // IPv4-compatible (::a.b.c.d, covers :: and ::1) and IPv4-mapped (::ffff:a.b.c.d):
+  // convert the last 32 bits and re-check as IPv4.
+  const firstFiveZero = h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0;
+  if (firstFiveZero && (h5 === 0 || h5 === 0xffff)) {
+    return isPrivateOrReservedIP(v4From(h6, h7));
+  }
+  // NAT64 64:ff9b::/96 embeds an IPv4 address; 64:ff9b:1::/48 is local-use (blocked).
+  if (h0 === 0x64 && h1 === 0xff9b) {
+    if (h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0) return isPrivateOrReservedIP(v4From(h6, h7));
+    return true;
+  }
+  // 6to4 2002::/16 embeds an IPv4 address in hextets 1-2.
+  if (h0 === 0x2002) return isPrivateOrReservedIP(v4From(h1, h2));
+  // Teredo 2001::/32 and documentation 2001:db8::/32
+  if (h0 === 0x2001 && (h1 === 0 || h1 === 0x0db8)) return true;
+  // 100::/64 discard-only
+  if (h0 === 0x100 && h1 === 0 && h2 === 0 && h3 === 0) return true;
+  // fc00::/7 unique local, fe80::/10 link-local, fec0::/10 site-local, ff00::/8 multicast
+  if ((h0 & 0xfe00) === 0xfc00) return true;
+  if ((h0 & 0xffc0) === 0xfe80 || (h0 & 0xffc0) === 0xfec0) return true;
+  if ((h0 & 0xff00) === 0xff00) return true;
+  return false;
+}
+
+/**
  * Checks whether an IPv4 or IPv6 address belongs to private, loopback,
  * link-local, or reserved ranges (SSRF guard).
  * Normative reference: docs/blueprint/integrations/GITHUB_VERCEL_WEB.md §4
  */
 export function isPrivateOrReservedIP(ip: string): boolean {
-  // Check IPv4-mapped IPv6 (e.g., ::ffff:127.0.0.1 or ::ffff:169.254.169.254)
-  if (ip.toLowerCase().startsWith("::ffff:")) {
-    const v4part = ip.slice(7);
-    if (net.isIPv4(v4part)) {
-      return isPrivateOrReservedIP(v4part);
-    }
-  }
-
   const family = net.isIP(ip);
   if (family === 4) {
     const parts = ip.split(".").map((p) => Number.parseInt(p, 10));
@@ -62,34 +136,11 @@ export function isPrivateOrReservedIP(ip: string): boolean {
   }
 
   if (family === 6) {
-    const lower = ip.toLowerCase();
-
-    // :: (Unspecified)
-    if (lower === "::") return true;
-
-    // ::1 (Loopback)
-    if (lower === "::1" || lower === "0:0:0:0:0:0:0:1") return true;
-
-    // fc00::/7 (Unique local address / private)
-    if (lower.startsWith("fc") || lower.startsWith("fd")) return true;
-
-    // fe80::/10 (Link-local)
-    if (
-      lower.startsWith("fe8") ||
-      lower.startsWith("fe9") ||
-      lower.startsWith("fea") ||
-      lower.startsWith("feb")
-    ) {
-      return true;
-    }
-
-    // ff00::/8 (Multicast)
-    if (lower.startsWith("ff")) return true;
-
-    return false;
+    return isPrivateIPv6(ip);
   }
 
-  return false;
+  // Not an IP literal at all: fail closed.
+  return true;
 }
 
 export interface SsrfCheckResult {

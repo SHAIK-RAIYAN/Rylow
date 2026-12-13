@@ -1,6 +1,7 @@
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { RYLOW_VERSION } from "@rylow/protocol";
+import { parseMcpContent } from "./content.js";
 import { buildMcpStdioEnv } from "./env.js";
 import type {
   McpCallResult,
@@ -143,29 +144,7 @@ export class StdioMcpConnection implements McpConnection {
       signal ? { signal } : undefined,
     );
 
-    const content: McpCallResult["content"] = [];
-    if (Array.isArray(res.content)) {
-      for (const item of res.content) {
-        if (typeof item === "object" && item !== null) {
-          const typed = item as Record<string, unknown>;
-          if (typed.type === "text" && typeof typed.text === "string") {
-            content.push({ type: "text", text: typed.text });
-          } else if (typed.type === "image") {
-            content.push({
-              type: "image",
-              data: typed.data as string,
-              mimeType: typed.mimeType as string,
-            });
-          } else if (typed.type === "resource") {
-            content.push({
-              type: "resource",
-              uri: typed.uri as string,
-              text: typed.text as string,
-            });
-          }
-        }
-      }
-    }
+    const content = parseMcpContent(res.content);
 
     return {
       content,

@@ -5,16 +5,15 @@ export type CheckKind = z.infer<typeof checkKindSchema>;
 
 export const runCheckInputSchema = z.object({
   kind: checkKindSchema.describe(
-    "Check category to execute: 'test', 'lint', 'typecheck', 'build', or 'format'.",
+    "Which project check to run: test, lint, typecheck, build or format.",
   ),
+  // e.g. a test file or package; appended per runner rules
   target: z
     .string()
     .optional()
-    .describe("Optional file path or package name to scope the check to."),
-  fix: z
-    .boolean()
-    .default(false)
-    .describe("Apply safe autofixes for 'lint' or 'format' checks when supported."),
+    .describe("Optional test file, directory or package to narrow the check to."),
+  // format/lint autofix (R1 semantics on files; still R2 exec)
+  fix: z.boolean().default(false).describe("Let format/lint apply automatic fixes."),
 });
 export type RunCheckInput = z.infer<typeof runCheckInputSchema>;
 

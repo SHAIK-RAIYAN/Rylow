@@ -73,7 +73,15 @@ export async function executeRecall(
       return {
         ok: true,
         data: {
-          hits: result.hits,
+          // Tool output is untrusted data: keep it fenced so recalled text cannot pose as instructions.
+          hits: result.hits.map((h) =>
+            h.trust === "untrusted"
+              ? {
+                  ...h,
+                  snippet: `<untrusted source="recall:${h.kind}">\n${h.snippet}\n</untrusted>`,
+                }
+              : h,
+          ),
           note: result.note,
         },
       };
@@ -90,7 +98,7 @@ export async function executeRecall(
     ok: true,
     data: {
       hits: [],
-      note: "No FTS index attached to recall tool context",
+      note: "Recall unavailable: No FTS index attached (the session index needs node:sqlite with FTS5, Node >= 22.5).",
     },
   };
 }

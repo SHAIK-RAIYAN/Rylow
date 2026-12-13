@@ -18,7 +18,7 @@ export const PROVIDER_ENV_VARS: Record<string, string[]> = {
   deepseek: ["DEEPSEEK_API_KEY"],
   mistral: ["MISTRAL_API_KEY"],
   qwen: ["DASHSCOPE_API_KEY"],
-  moonshot: ["MOONSHOT_API_KEY"],
+  moonshot: ["MOONSHOT_API_KEY", "KIMI_API_KEY"],
   zai: ["ZAI_API_KEY"],
   cohere: ["COHERE_API_KEY"],
   groq: ["GROQ_API_KEY"],
@@ -30,6 +30,36 @@ export const PROVIDER_ENV_VARS: Record<string, string[]> = {
   github: ["GITHUB_TOKEN"],
   vercel: ["VERCEL_TOKEN"],
 };
+
+type CredentialListener = (providerId: string, value: string) => void;
+const credentialListeners = new Set<CredentialListener>();
+
+/**
+ * Registers a callback run whenever any CredentialManager resolves a key
+ * (flag, env, keychain or file). The CLI uses it to register every resolved
+ * key with the secret redactor, so keys loaded from the store are redacted
+ * too, not only env keys. Returns an unsubscribe function.
+ */
+export function onCredentialResolved(listener: CredentialListener): () => void {
+  credentialListeners.add(listener);
+  return () => credentialListeners.delete(listener);
+}
+
+function notifyResolved(
+  providerId: string,
+  cred: ResolvedCredential | null,
+): ResolvedCredential | null {
+  if (cred?.value) {
+    for (const l of credentialListeners) {
+      try {
+        l(providerId, cred.value);
+      } catch {
+        // A listener failure must not break credential resolution.
+      }
+    }
+  }
+  return cred;
+}
 
 /**
  * Computes a masked fingerprint showing only the last 4 characters, never leaking full keys.
@@ -66,7 +96,9 @@ export class CredentialManager {
   constructor(options?: CredentialManagerOptions) {
     this.onWarning = options?.onWarning;
     this.keyring = options?.keyring ?? new DefaultKeyringAdapter({ onWarning: this.onWarning });
-    this.fileStore = new CredentialsFileStore(options?.credentialsPath);
+    this.fileStore = new CredentialsFileStore(options?.credentialsPath, {
+      onWarning: this.onWarning,
+    });
   }
 
   getKeyring(): KeyringAdapter {
@@ -89,6 +121,13 @@ export class CredentialManager {
    * Flag -> Environment Variable -> OS Keychain -> Fallback File
    */
   async resolve(
+    providerId: string,
+    options?: ResolveCredentialOptions,
+  ): Promise<ResolvedCredential | null> {
+    return notifyResolved(providerId, await this.resolveInner(providerId, options));
+  }
+
+  private async resolveInner(
     providerId: string,
     options?: ResolveCredentialOptions,
   ): Promise<ResolvedCredential | null> {
@@ -166,6 +205,13 @@ export class CredentialManager {
    * Fast synchronous resolution for flag and environment variables.
    */
   resolveSync(providerId: string, options?: ResolveCredentialOptions): ResolvedCredential | null {
+    return notifyResolved(providerId, this.resolveSyncInner(providerId, options));
+  }
+
+  private resolveSyncInner(
+    providerId: string,
+    options?: ResolveCredentialOptions,
+  ): ResolvedCredential | null {
     const profile = options?.profile ?? "default";
     const normProvider = providerId.toLowerCase();
 
@@ -297,13 +343,39 @@ export class CredentialManager {
   }
 
   /**
-   * Deletes all stored credentials in the fallback file.
+   * Deletes every stored credential: all Rylow keychain entries and the
+   * fallback file. Environment variables are never touched.
    */
-  async deleteAll(): Promise<{ count: number }> {
+  async deleteAll(): Promise<{ count: number; keychain: number; file: number }> {
     const file = await this.fileStore.read();
-    const count = Object.keys(file.entries).length;
+    const fileAccounts = Object.keys(file.entries);
     await this.fileStore.clear();
-    return { count };
+
+    let keychain = 0;
+    try {
+      if (await this.keyring.isAvailable()) {
+        // Accounts the keychain lists for "rylow", plus every known provider's
+        // default account and the file's accounts (keychains that cannot list).
+        const accounts = new Set<string>([
+          ...((await this.keyring.listAccounts?.("rylow")) ?? []),
+          ...Object.keys(PROVIDER_ENV_VARS).map((p) => this.accountFor(p)),
+          ...fileAccounts,
+        ]);
+        for (const account of accounts) {
+          if (await this.keyring.deletePassword("rylow", account)) keychain++;
+        }
+      }
+    } catch (err) {
+      this.onWarning?.(`Could not clear keychain entries: ${(err as Error).message}`);
+    }
+    return { count: fileAccounts.length + keychain, keychain, file: fileAccounts.length };
+  }
+
+  /** Whether the OS keychain is usable; when not, credentials go to the file. */
+  async keychainStatus(): Promise<{ available: boolean; reason?: string | undefined }> {
+    const available = await this.keyring.isAvailable().catch(() => false);
+    const reason = (this.keyring as { unavailableReason?: string }).unavailableReason;
+    return available ? { available } : { available, reason };
   }
 
   /**

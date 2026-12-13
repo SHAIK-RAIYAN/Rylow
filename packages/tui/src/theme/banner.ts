@@ -1,13 +1,22 @@
 import { RYLOW_VERSION } from "@rylow/protocol";
 import type { RenderCtx } from "../components/types.js";
+import { truncateLine, truncateMiddle } from "../components/utils.js";
 import type { Line } from "../renderer/interface.js";
 
 export interface BannerOptions {
   model?: string | undefined;
   mode?: string | undefined;
   version?: string | undefined;
+  /** The small boxed banner (plain output). */
   compact?: boolean | undefined;
+  /** Force the narrow (60-column) layout on or off; by default it is used below 100 columns. */
+  narrow?: boolean | undefined;
 }
+
+/** Below this many columns the banner uses its narrow layout. */
+export const BANNER_NARROW_BELOW = 100;
+/** The narrow layout never exceeds this many columns. */
+export const BANNER_NARROW_COLUMNS = 60;
 
 const RYLOW_WORDMARK = [
   " ██████╗ ██╗   ██╗██╗      ██████╗ ██╗    ██╗",
@@ -24,12 +33,17 @@ const RYLOW_WORDMARK = [
  */
 export function renderBanner(options: BannerOptions = {}, ctx?: RenderCtx): Line[] {
   const version = options.version ?? RYLOW_VERSION;
-  const model = options.model ?? "openai/gpt-4o";
+  // No model configured yet: say so instead of naming one that may not exist.
+  const model = options.model || "none (run /setup)";
   const mode = options.mode ?? "ask";
   const isAscii = ctx?.caps?.unicode === "ascii";
 
+  const width = ctx?.width;
+  const clip = (lines: Line[]): Line[] =>
+    width === undefined ? lines : lines.map((l) => truncateLine(l, Math.max(10, width - 1)));
+
   if (options.compact) {
-    return [
+    return clip([
       [
         { text: isAscii ? "+- Rylow Coding Agent " : "╭─ Rylow Coding Agent ", style: "border" },
         { text: `v${version}`, style: "text.subtle" },
@@ -55,7 +69,28 @@ export function renderBanner(options: BannerOptions = {}, ctx?: RenderCtx): Line
           style: "border",
         },
       ],
-    ];
+    ]);
+  }
+
+  // Narrow terminals get the wordmark and three short lines, none past 60 columns.
+  const narrow = options.narrow ?? (width !== undefined && width < BANNER_NARROW_BELOW);
+  if (narrow) {
+    const cap = Math.min(BANNER_NARROW_COLUMNS, Math.max(20, (width ?? BANNER_NARROW_COLUMNS) - 1));
+    const rows: Line[] = RYLOW_WORDMARK.map((row): Line => [{ text: row, style: "accent" }]);
+    rows.push([
+      { text: "  Terminal AI Coding Agent", style: "text" },
+      { text: ` v${version}`, style: "text.subtle" },
+    ]);
+    rows.push([{ text: "  ⚠ Rylow can read, write and run files.", style: "warning" }]);
+    rows.push([
+      { text: "  model ", style: "text.subtle" },
+      { text: truncateMiddle(model, Math.max(8, cap - 28)), style: "accent" },
+      { text: "  mode ", style: "text.subtle" },
+      { text: mode, style: "status.segment.mode" },
+      { text: "  /help", style: "prompt.symbol" },
+    ]);
+    rows.push([]);
+    return rows.map((r) => truncateLine(r, cap));
   }
 
   const lines: Line[] = [];
@@ -94,5 +129,6 @@ export function renderBanner(options: BannerOptions = {}, ctx?: RenderCtx): Line
 
   lines.push([]);
 
-  return lines;
+  // No row runs past the edge (the hint row is the longest, about 110 columns).
+  return clip(lines);
 }

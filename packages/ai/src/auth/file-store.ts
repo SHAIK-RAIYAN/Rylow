@@ -7,6 +7,11 @@ import type { CredentialEntry, CredentialsFile } from "./types.js";
 
 const execFileAsync = promisify(execFile);
 
+/** Runs a program and resolves its stdout (injectable for tests). */
+export type ExecFileFn = (file: string, args: string[]) => Promise<string>;
+const defaultExec: ExecFileFn = async (file, args) =>
+  String((await execFileAsync(file, args, { windowsHide: true })).stdout);
+
 export class InsecureCredentialsFileError extends Error {
   constructor(
     public readonly filePath: string,
@@ -29,8 +34,18 @@ export function getRylowHome(): string {
 export class CredentialsFileStore {
   private readonly filePath: string;
   private readonly dirPath: string;
+  private readonly onWarning: ((msg: string) => void) | undefined;
+  private readonly exec: ExecFileFn;
 
-  constructor(customPath?: string) {
+  constructor(
+    customPath?: string,
+    options?: {
+      onWarning?: ((msg: string) => void) | undefined;
+      execFile?: ExecFileFn | undefined;
+    },
+  ) {
+    this.onWarning = options?.onWarning;
+    this.exec = options?.execFile ?? defaultExec;
     if (customPath) {
       this.filePath = path.resolve(customPath);
       this.dirPath = path.dirname(this.filePath);
@@ -111,24 +126,33 @@ export class CredentialsFileStore {
     }
   }
 
+  /**
+   * Restricts the file to the current user: icacls /inheritance:r /grant:r
+   * "<account>:(F)". The account comes from `whoami` (USERDOMAIN\USERNAME is
+   * wrong for Microsoft and Azure AD accounts). Failures are reported as a
+   * warning, never ignored: the key would otherwise sit in a file other local
+   * users may be able to read.
+   */
   private async restrictWindowsAcl(targetPath: string): Promise<void> {
-    const username = process.env.USERNAME || process.env.USER;
-    if (!username) return;
-
-    const userAccount = process.env.USERDOMAIN
-      ? `${process.env.USERDOMAIN}\\${username}`
-      : username;
-
+    let account: string | undefined;
     try {
-      // icacls "<file>" /inheritance:r /grant:r "<account>:(F)"
-      await execFileAsync("icacls.exe", [
-        targetPath,
-        "/inheritance:r",
-        "/grant:r",
-        `${userAccount}:(F)`,
-      ]);
+      account = (await this.exec("whoami", [])).trim() || undefined;
     } catch {
-      // Non-fatal if icacls is unavailable in restricted or mock environments
+      account = undefined;
+    }
+    account ??= process.env.USERNAME;
+    if (!account) {
+      this.onWarning?.(
+        `Could not determine the current Windows user; permissions on ${targetPath} were not restricted.`,
+      );
+      return;
+    }
+    try {
+      await this.exec("icacls.exe", [targetPath, "/inheritance:r", "/grant:r", `${account}:(F)`]);
+    } catch (err) {
+      this.onWarning?.(
+        `Could not restrict permissions on ${targetPath} (icacls failed: ${(err as Error).message}). Other users on this machine may be able to read it.`,
+      );
     }
   }
 

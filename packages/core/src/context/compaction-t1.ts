@@ -7,6 +7,7 @@ import {
   type TaskLedger,
 } from "@rylow/protocol";
 import { estimateTokens } from "./estimator.js";
+import { SummarizerTransportError } from "./summarizer.js";
 
 export interface CompactionSpan {
   from: string;
@@ -38,6 +39,22 @@ export type SummarizerFn = (input: {
   previousSummaries?: CompactionSummary[] | undefined;
   validationError?: string | undefined;
 }) => Promise<string>;
+
+/** A summarizer that throws did not produce an answer to validate: fail, never fall back. */
+async function callSummarizer(
+  fn: SummarizerFn,
+  input: Parameters<SummarizerFn>[0],
+): Promise<string> {
+  try {
+    return await fn(input);
+  } catch (err) {
+    if (err instanceof SummarizerTransportError) throw err;
+    throw new SummarizerTransportError(
+      `The summarizer failed: ${err instanceof Error ? err.message : String(err)}`,
+      err,
+    );
+  }
+}
 
 export interface ExecuteCompactionT1Options {
   events: readonly RylowEvent[] | RylowEvent[];
@@ -79,23 +96,30 @@ export function selectT1Span(
     eventIds: string[];
     startEventId: string;
     endEventId: string;
+    /** False while the group only holds events seen before its turn.started. */
+    started?: boolean;
   }
 
   const turns: TurnGroup[] = [];
-  let currentTurn: TurnGroup | null = null;
+  let currentTurn = null as TurnGroup | null;
   let turnCounter = 0;
 
   for (const evt of events) {
     if (evt.type === "turn.started") {
-      if (currentTurn && currentTurn.eventIds.length > 0) {
+      // The prompt that opens a turn arrives just before its turn.started:
+      // it belongs to this turn, not to a turn of its own.
+      const leading: TurnGroup | null =
+        currentTurn && currentTurn.started !== true ? currentTurn : null;
+      if (currentTurn && currentTurn.eventIds.length > 0 && !leading) {
         turns.push(currentTurn);
       }
-      turnCounter++;
+      if (!leading) turnCounter++;
       currentTurn = {
         turnIndex: turnCounter,
-        eventIds: [evt.id],
-        startEventId: evt.id,
+        eventIds: [...(leading?.eventIds ?? []), evt.id],
+        startEventId: leading?.startEventId ?? evt.id,
         endEventId: evt.id,
+        started: true,
       };
     } else if (evt.type === "user.message") {
       if (!currentTurn) {
@@ -627,7 +651,7 @@ export async function executeCompactionT1(
   });
 
   try {
-    const rawResponse = await options.summarizer({
+    const rawResponse = await callSummarizer(options.summarizer, {
       prompt: prompt1,
       span,
       ledger: options.ledger,
@@ -646,6 +670,8 @@ export async function executeCompactionT1(
     summary = validated.summary;
     allWarnings.push(...validated.warnings);
   } catch (err: unknown) {
+    // A failing model call is not a bad summary: fail loudly, keep the history.
+    if (err instanceof SummarizerTransportError) throw err;
     retried = true;
     const errorMsg = err instanceof Error ? err.message : String(err);
 
@@ -659,7 +685,7 @@ export async function executeCompactionT1(
     });
 
     try {
-      const rawResponse2 = await options.summarizer({
+      const rawResponse2 = await callSummarizer(options.summarizer, {
         prompt: prompt2,
         span,
         ledger: options.ledger,
@@ -678,7 +704,8 @@ export async function executeCompactionT1(
       });
       summary = validated2.summary;
       allWarnings.push(...validated2.warnings);
-    } catch {
+    } catch (err2: unknown) {
+      if (err2 instanceof SummarizerTransportError) throw err2;
       // Both attempts failed: resort to deterministic fallback
       fallbackUsed = true;
       summary = buildDeterministicFallbackSummary({

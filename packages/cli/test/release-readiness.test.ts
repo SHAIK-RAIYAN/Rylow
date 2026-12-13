@@ -20,7 +20,11 @@ describe("1.0 Release Readiness & Verification Checklist (M6-T08)", () => {
     expect(pkg.bin).toBeDefined();
     expect(pkg.bin.rylow).toBeDefined();
     expect(pkg.engines?.node).toContain(">=22.19");
-    expect(pkg.files).toContain("dist/**/*.mjs");
+    // Only tsdown output, README and LICENSE ship (P01-T04); no tsc .d.ts/.js leftovers.
+    expect(pkg.files).toEqual(["dist/**/*.mjs", "dist/**/*.wasm", "README.md", "LICENSE"]);
+    expect(pkg.types).toBeUndefined();
+    expect(pkg.main).toBeUndefined();
+    expect(pkg.repository?.url).toBe("git+https://github.com/SHAIK-RAIYAN/Rylow.git");
     expect(pkg.license).toBe("Apache-2.0");
   });
 

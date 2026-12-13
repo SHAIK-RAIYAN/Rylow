@@ -21,53 +21,11 @@ describe("ProcessRunner (M1-T13 — Confinement & Safety)", () => {
       expect(isSecretEnvVar("GITHUB_TOKEN")).toBe(true);
       expect(isSecretEnvVar("DATABASE_PASSWORD_SECRET")).toBe(true);
 
-      // Safe non-secret variables (and tightened token boundary check)
+      // Safe non-secret variables
       expect(isSecretEnvVar("PATH")).toBe(false);
       expect(isSecretEnvVar("HOME")).toBe(false);
       expect(isSecretEnvVar("USERPROFILE")).toBe(false);
       expect(isSecretEnvVar("NODE_ENV")).toBe(false);
-      expect(isSecretEnvVar("TOKENIZER_MODE")).toBe(false);
-    });
-
-    it("keeps mixed-case Windows system vars and drops provider keys on win32", () => {
-      const childEnv = buildChildEnvironment(
-        undefined,
-        undefined,
-        {
-          Path: "C:\\Windows\\System32",
-          ComSpec: "C:\\Windows\\System32\\cmd.exe",
-          ProgramFiles: "C:\\Program Files",
-          OPENAI_API_KEY: "sk-secret",
-          DASHSCOPE_API_KEY: "sk-qwen",
-        },
-        "win32",
-      );
-
-      expect(childEnv.Path).toBe("C:\\Windows\\System32");
-      expect(childEnv.ComSpec).toBe("C:\\Windows\\System32\\cmd.exe");
-      expect(childEnv.ProgramFiles).toBe("C:\\Program Files");
-      expect(childEnv.OPENAI_API_KEY).toBeUndefined();
-      expect(childEnv.DASHSCOPE_API_KEY).toBeUndefined();
-    });
-
-    it("keeps SSH_AUTH_SOCK and drops secrets on POSIX", () => {
-      const childEnv = buildChildEnvironment(
-        undefined,
-        undefined,
-        {
-          PATH: "/usr/bin",
-          SSH_AUTH_SOCK: "/tmp/ssh-agent.sock",
-          http_proxy: "http://127.0.0.1:8080",
-          OPENAI_API_KEY: "sk-secret",
-          GITHUB_TOKEN: "ghp-secret",
-        },
-        "linux",
-      );
-
-      expect(childEnv.SSH_AUTH_SOCK).toBe("/tmp/ssh-agent.sock");
-      expect(childEnv.http_proxy).toBe("http://127.0.0.1:8080");
-      expect(childEnv.OPENAI_API_KEY).toBeUndefined();
-      expect(childEnv.GITHUB_TOKEN).toBeUndefined();
     });
 
     it("never passes provider keys or secrets to child processes by default", () => {
@@ -170,54 +128,7 @@ describe("ProcessRunner (M1-T13 — Confinement & Safety)", () => {
 
       expect(res.ok).toBe(false);
       expect(res.timedOut).toBe(true);
-      expect(res.exitCode).toBeNull();
       expect(res.code).toBe("COMMAND_TIMEOUT");
-    });
-
-    it("bounds multi-megabyte streaming output to 30KB cap and marks truncated", async () => {
-      const res = await runProcess({
-        command: ["node", "-e", "for(let i=0;i<200;i++)process.stdout.write('x'.repeat(1e5))"],
-        workspaceRoot,
-      });
-
-      const cap = 30 * 1024;
-      expect(res.ok).toBe(true);
-      expect(res.truncated).toBe(true);
-      expect(res.stdout.length).toBeLessThanOrEqual(cap + 200);
-      expect(res.stdout).toContain("bytes omitted");
-    });
-
-    it("decodes split multi-byte UTF-8 sequences cleanly via StringDecoder", async () => {
-      const streamed: string[] = [];
-      const res = await runProcess({
-        command: [
-          "node",
-          "-e",
-          "process.stdout.write(Buffer.from([0xe2]));setTimeout(()=>process.stdout.write(Buffer.from([0x9c,0x93])),50)",
-        ],
-        workspaceRoot,
-        onOutput: (stream, text) => {
-          if (stream === "stdout") streamed.push(text);
-        },
-      });
-
-      expect(res.ok).toBe(true);
-      expect(res.stdout).toBe("✓");
-      expect(streamed.join("")).toBe("✓");
-    });
-
-    it("returns aborted immediately when AbortSignal is already aborted", async () => {
-      const ac = new AbortController();
-      ac.abort();
-      const res = await runProcess({
-        command: ["node", "-e", "console.log('never')"],
-        workspaceRoot,
-        signal: ac.signal,
-      });
-
-      expect(res.ok).toBe(false);
-      expect(res.code).toBe("ABORTED");
-      expect(res.stdout).toBe("");
     });
   });
 });

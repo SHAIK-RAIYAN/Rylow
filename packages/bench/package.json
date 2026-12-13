@@ -9,6 +9,7 @@
     "@rylow/protocol": "*",
     "@rylow/tui": "*",
     "@rylow/testkit": "*",
-    "@rylow/core": "*"
+    "@rylow/core": "*",
+    "zod": "4.6.7"
   }
 }

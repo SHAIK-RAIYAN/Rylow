@@ -337,7 +337,20 @@ describe("Multi-Model Parallel Code Review (M5-T09 / RB-9)", () => {
 
       expect(result.mergedFindings).toHaveLength(0);
       const report = formatReviewReport(result);
-      expect(report).toContain("No issues, bugs, or security vulnerabilities");
+      expect(report).toContain("No changes to review");
+    });
+
+    it("reports NO_REVIEWER instead of a clean result when no reviewer is injected (P11-T01)", async () => {
+      const result = await runMultiModelReview({
+        workspaceRoot: process.cwd(),
+        models: ["test/model"],
+        diff: ["diff --git a/x.ts b/x.ts", "+++ b/x.ts", "+const a = 1;", ""].join("\n"),
+      });
+
+      expect(result.error).toBe("NO_REVIEWER");
+      expect(result.mergedFindings).toHaveLength(0);
+      expect(formatReviewReport(result)).toContain("NO_REVIEWER");
+      expect(formatReviewReport(result)).not.toContain("No issues");
     });
   });
 });

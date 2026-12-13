@@ -1,70 +1,76 @@
+import { parseInlineMarkdown, renderMarkdown } from "@rylow/tui";
 import { describe, expect, it } from "vitest";
-import { parseInlineMarkdown, renderMarkdown } from "../src/components/markdown.js";
 
-describe("Markdown Parser Hang Regression (P00-T01)", () => {
-  it("terminates and preserves all characters on unmatched inline markers", () => {
-    const unmatchedInputs = ["a * b", "use `foo", "**bold", "x*", "`", "*", "__"];
-    for (const input of unmatchedInputs) {
+describe("markdown parser termination (P00-T01)", () => {
+  const unmatched = ["a * b", "use `foo", "**bold", "x*", "`", "*", "__", "5 * 3", "a ** b"];
+
+  for (const input of unmatched) {
+    it(`parseInlineMarkdown terminates and keeps all characters for ${JSON.stringify(input)}`, () => {
       const spans = parseInlineMarkdown(input);
-      const joined = spans.map((s) => s.text).join("");
-      expect(joined).toBe(input);
-    }
+      expect(spans.map((s) => s.text).join("")).toBe(input);
+    });
+  }
 
-    // Also ensure tricky overlapping markers terminate cleanly
-    expect(parseInlineMarkdown("***").length).toBeGreaterThanOrEqual(0);
-    expect(parseInlineMarkdown("**a * b").length).toBeGreaterThan(0);
+  it("still parses matched markers", () => {
+    expect(parseInlineMarkdown("a *b* `c` **d**")).toEqual([
+      { text: "a " },
+      { text: "b", style: "md.italic" },
+      { text: " " },
+      { text: "c", style: "md.code" },
+      { text: " " },
+      { text: "d", style: "md.bold" },
+    ]);
   });
 
-  it("renders every streaming prefix of a 40-line markdown document without hanging", () => {
-    const lines = [
-      "# Heading One",
-      "Here is `inline code` and **bold text** plus *italic* and math 5 * 3.",
+  it("renderMarkdown completes on every prefix of a streamed answer", () => {
+    const sample = [
+      "# Summary",
       "",
-      "## Section Two",
-      "- Bullet with `unclosed backtick",
-      "* Bullet with *lone asterisk* and extra *",
+      "Here is the **fix** for the `parseInlineMarkdown` loop.",
+      "Multiplying `5 * 3` gives 15, and 2 * 4 gives 8.",
+      "",
+      "## Steps",
+      "",
+      "- Read the *whole* function",
+      "- Find the `nextSpecial` branch",
+      "* Add a **guard** before the push",
+      "",
       "```ts",
-      "const x = 5 * 3;",
-      "const s = `template string`;",
-      "console.log(x, s);",
+      "function canonicalize(p: string): string {",
+      "  const abs = path.resolve(p);",
+      "  try { return realpathSync.native(abs); } catch { return abs; }",
+      "}",
       "```",
       "",
-      "> Blockquote with **unmatched bold and `code",
+      "> Note: unmatched markers are rendered *literally.",
+      "",
       "---",
+      "",
       "### Details",
-      "Line 16: `a` + `b` * c",
-      "Line 17: **strong** and *em*",
-      "Line 18: plain arithmetic 10 * 20 * 30",
-      "Line 19: nested `backtick * star` here",
-      "Line 20: trailing star *",
-      "Line 21: trailing double star **",
-      "Line 22: trailing backtick `",
-      "Line 23: **bold across words** then *",
-      "Line 24: `code` followed by `open",
-      "Line 25: *italic* followed by *open",
-      "```bash",
-      "echo 'hello * world'",
-      "npm test -- --run",
+      "",
+      "The loop pushes an empty span when `nextSpecial === i`.",
+      "That means **i never advances and the CPU spins.",
+      "Each iteration must advance by at least one character.",
+      "",
       "```",
-      "Line 30: ***triple*** and __double__",
-      "Line 31: a * b + c * d",
-      "Line 32: `k1` = `v1`, `k2",
-      "- List item 33 with **bold",
-      "- List item 34 with *italic",
-      "- List item 35 with `code",
-      "Line 36: almost done * here",
-      "Line 37: checking `prefix` rendering",
-      "Line 38: **final** summary",
-      "Line 39: no issues",
-      "Line 40: end of sample.",
-    ];
-    expect(lines.length).toBe(40);
-    const fullDoc = lines.join("\n");
+      "a * b",
+      "`unterminated",
+      "```",
+      "",
+      "Edge cases: `*`, `` ` ``, `**`, and __underscores__.",
+      "A trailing star*",
+      "A trailing backtick`",
+      "Mixed **bold *and italic** text*.",
+      "",
+      "***",
+      "",
+      "Done.",
+    ].join("\n");
+    expect(sample.split("\n").length).toBeGreaterThanOrEqual(40);
 
-    for (let len = 0; len <= fullDoc.length; len++) {
-      const prefix = fullDoc.slice(0, len);
-      const rendered = renderMarkdown(prefix);
-      expect(Array.isArray(rendered)).toBe(true);
+    for (let end = 0; end <= sample.length; end++) {
+      const lines = renderMarkdown(sample.slice(0, end));
+      expect(Array.isArray(lines)).toBe(true);
     }
   });
 });

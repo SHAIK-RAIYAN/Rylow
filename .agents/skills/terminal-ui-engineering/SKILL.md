@@ -14,11 +14,10 @@ metadata:
 - Theme, color, keybinding, accessibility or terminal-compatibility work.
 
 ## Read first
-1. `docs/blueprint/tui/TUI_ARCHITECTURE.md` (renderer interface, render loop)
-2. `docs/blueprint/tui/DESIGN_SYSTEM_AND_THEMES.md` (tokens, built-in themes, user overrides)
-3. `docs/blueprint/tui/TERMINAL_COMPATIBILITY_AND_ACCESSIBILITY.md` (fallbacks, ASCII mode, reduced motion)
-4. `docs/blueprint/TECH_STACK_DECISION.md` §3 (spike S1 and its outcome in `DECISIONS.md`)
-5. `docs/blueprint/quality/TEST_STRATEGY.md` §7 (golden frames)
+1. `packages/tui/src/` (`renderer/`, `components/`, `theme/`, `caps/`) and its golden-frame tests
+2. `packages/cli/src/interactive/` (the app that drives the renderer)
+3. `guide/CONFIG.md` (themes) and `guide/TROUBLESHOOTING.md`
+4. `KNOWN_ISSUES.md` (KI-022: visuals were verified on a headless xterm only) and `DECISIONS.md` (spike S1)
 
 ## Workflow
 1. Components consume **events and view-models** only. `@rylow/tui` must never import `@rylow/core`.
@@ -42,5 +41,5 @@ metadata:
 
 ## Definition of done
 - Golden tests pass and the diffs were reviewed. The `render` bench is within budget, unless the change is purely visual.
-- Manual check in at least Windows Terminal plus one POSIX terminal. Record it in `docs/qa/terminal-matrix.md` if the change is relevant.
+- Manual check in at least Windows Terminal plus one POSIX terminal. Until that has been done, say so in the commit and keep `KNOWN_ISSUES.md` (KI-022) accurate: headless xterm golden frames are not a real terminal.
 - The terminal is restored correctly after normal exit, Ctrl+C and a thrown error (a test exists).

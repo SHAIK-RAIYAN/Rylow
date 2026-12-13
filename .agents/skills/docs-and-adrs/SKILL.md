@@ -1,6 +1,6 @@
 ---
 name: docs-and-adrs
-description: Maintain Rylow's living documentation — IMPLEMENTATION_STATUS.md, DECISIONS.md, KNOWN_ISSUES.md, ADR updates in docs/blueprint/ADR when a decision changes, user docs (install, commands, settings, themes, troubleshooting), and end-of-session reports. Use at the start and end of every session and whenever a decision or deviation occurs.
+description: Maintain Rylow's living documentation — IMPLEMENTATION_STATUS.md, DECISIONS.md, KNOWN_ISSUES.md, decision-log updates when a decision changes, user guides in `guide/` (install, commands, settings, themes, troubleshooting), and end-of-session reports. Use at the start and end of every session and whenever a decision or deviation occurs.
 license: Apache-2.0
 metadata:
   project: rylow
@@ -11,25 +11,25 @@ metadata:
 
 ## When to activate
 - At the start and end of every session.
-- Whenever you make a decision the blueprint doesn't cover, deviate from the blueprint, or finish a spike.
+- Whenever you make a decision the code and docs do not already cover, change an earlier decision, or finish a spike.
 - When behavior that users see changes.
 
 ## Read first
-1. `docs/blueprint/README.md` (document map)
-2. `docs/blueprint/ADR/` (existing decisions)
-3. `docs/blueprint/handoff/GEMINI_IMPLEMENTATION_PROMPT.md` §B3 and §B11
+1. `IMPLEMENTATION_STATUS.md`, `KNOWN_ISSUES.md` and `DECISIONS.md` (the existing decision log, append only)
+2. `guide/` (the user guides) and `README.md`
+3. `AGENTS.md` (the rules this repo follows)
 
 ## Workflow
 1. **Session start:** read `IMPLEMENTATION_STATUS.md` and `KNOWN_ISSUES.md`. Confirm the next task.
 2. **During work:** append a `DECISIONS.md` entry for each non-trivial choice.
    ```markdown
-   ## 2026-12-03 — Use pi-tui adapter (spike S1)
-   Context: … Decision: … Alternatives: … Evidence: bench-results/… Consequences: … Blueprint impact: ADR-0002 updated
+   ## DEC-0106: 2026-12-03 — Use pi-tui adapter (spike S1)
+   - **Context:** … **Decision:** … **Alternatives:** … **Evidence:** … **Consequences:** …
    ```
-3. **Deviation from the blueprint:** don't silently diverge. Add the entry, then update the affected blueprint doc or ADR in the **same PR** (mark the change with the date), and note it in `KNOWN_ISSUES.md` if it is temporary.
-4. **ADR changes:** never rewrite history. Set the old ADR's status to `Superseded by ADR-00xx` and add a new ADR.
-5. **User docs** (`docs/user/`) must stay true. Every command and setting in CANONICAL_SPEC that is implemented has a user doc entry, and examples are runnable.
-6. **Session end:** update `IMPLEMENTATION_STATUS.md` (task statuses, last verified test run with date and summary, next task) and produce the session report in the required format.
+3. **Changing an earlier decision:** don't silently diverge. Add a new entry that says it supersedes the old one, update the affected guide in the **same commit**, and note it in `KNOWN_ISSUES.md` if it is temporary.
+4. **History:** never rewrite `DECISIONS.md`. Append a superseding entry instead.
+5. **User docs** (`guide/`) must stay true. The slash-command, CLI-command and settings tables are generated (`npm run gen:guide`); a test fails when they drift. Hand-written text must say whether a behavior was tested with fakes, verified on Windows only, or not verified.
+6. **Session end:** update `IMPLEMENTATION_STATUS.md` (area statuses, last verified test run with date and summary) and produce the session report.
 
 ## Constraints
 - Report facts only: exact commands, real outputs. Mark anything unverified as **UNVERIFIED**.

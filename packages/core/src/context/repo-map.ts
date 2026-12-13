@@ -1,6 +1,7 @@
+import type { Dirent } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { isSecretPath } from "@rylow/sandbox";
+import { GitIgnore, isSecretPath } from "@rylow/sandbox";
 import picomatch from "picomatch";
 
 export interface ExtractedSymbol {
@@ -34,12 +35,15 @@ export interface RepoMapBuildOptions {
 export interface RepoMapResult {
   map: string;
   files: number;
+  /** Symbol extraction is regex-based (see DECISIONS.md DEC on tree-sitter removal). */
   engine: "regex";
   stale: boolean;
   durationMs: number;
 }
 
 export interface WalkOptions {
+  /** Workspace root whose .gitignore files apply when walking a subdirectory (default: the walked dir). */
+  root?: string | undefined;
   exclude?: string[] | undefined;
   maxFiles?: number | undefined;
 }
@@ -646,20 +650,8 @@ export async function walkWorkspaceFiles(
     picomatch(pattern, { dot: true }),
   );
 
-  // Load root .gitignore and .rylowignore if present
+  // .gitignore applies per directory (nested files, negation); .rylowignore is a root-level extra.
   const ignorePatterns: string[] = [];
-  try {
-    const gitignoreContent = await fs.readFile(path.join(workspaceRoot, ".gitignore"), "utf-8");
-    for (const rawLine of gitignoreContent.split(/\r?\n/)) {
-      const line = rawLine.trim();
-      if (line && !line.startsWith("#")) {
-        ignorePatterns.push(line);
-      }
-    }
-  } catch {
-    // No .gitignore
-  }
-
   try {
     const rylowignoreContent = await fs.readFile(path.join(workspaceRoot, ".rylowignore"), "utf-8");
     for (const rawLine of rylowignoreContent.split(/\r?\n/)) {
@@ -674,18 +666,22 @@ export async function walkWorkspaceFiles(
 
   const ignoreMatchers = ignorePatterns.map((pat) => picomatch(pat, { dot: true }));
 
-  async function walk(currentDir: string): Promise<void> {
+  async function walk(currentDir: string, gitignore: GitIgnore): Promise<void> {
     if (result.length >= maxFiles) return;
 
-    let entries: string[];
+    let dirents: Dirent[];
     try {
-      entries = await fs.readdir(currentDir);
+      dirents = await fs.readdir(currentDir, { withFileTypes: true });
     } catch {
       return;
     }
+    dirents.sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0));
 
-    for (const entry of entries) {
+    for (const dirent of dirents) {
+      const entry = dirent.name;
       if (DEFAULT_IGNORE_DIRS.has(entry)) continue;
+      // Links are never followed: loops end and nothing outside the workspace is read.
+      if (dirent.isSymbolicLink()) continue;
 
       const fullPath = path.join(currentDir, entry);
       const relPath = path.relative(workspaceRoot, fullPath).replace(/\\/g, "/");
@@ -695,6 +691,7 @@ export async function walkWorkspaceFiles(
 
       // Check ignore matchers
       const isIgnored =
+        gitignore.ignores(fullPath, dirent.isDirectory()) ||
         ignoreMatchers.some((m) => m(relPath) || m(entry)) ||
         customExcludeMatchers.some((m) => m(relPath) || m(entry));
       if (isIgnored) continue;
@@ -707,7 +704,7 @@ export async function walkWorkspaceFiles(
       }
 
       if (stat.isDirectory()) {
-        await walk(fullPath);
+        await walk(fullPath, await gitignore.descend(fullPath));
       } else {
         // Skip files > 1 MB
         if (stat.size > 1024 * 1024) continue;
@@ -736,7 +733,7 @@ export async function walkWorkspaceFiles(
     }
   }
 
-  await walk(workspaceRoot);
+  await walk(workspaceRoot, await GitIgnore.forDir(options?.root ?? workspaceRoot, workspaceRoot));
   return result;
 }
 
@@ -752,13 +749,12 @@ interface CachedFileInfo {
  */
 export class RepoMapIndex {
   private readonly fileCache = new Map<string, CachedFileInfo>();
-
   clear(): void {
     this.fileCache.clear();
   }
 
   /**
-   * Builds repo map slice with personalized PageRank using regex-based symbol extraction.
+   * Builds repo map slice with personalized PageRank.
    */
   async buildRepoMap(workspaceRoot: string, options?: RepoMapBuildOptions): Promise<RepoMapResult> {
     const startTime = performance.now();
@@ -770,6 +766,7 @@ export class RepoMapIndex {
     // 1. Walk workspace files
     const targetDir = options?.path ? path.resolve(workspaceRoot, options.path) : workspaceRoot;
     const allFiles = await walkWorkspaceFiles(targetDir, {
+      root: workspaceRoot,
       exclude: options?.exclude,
     });
 

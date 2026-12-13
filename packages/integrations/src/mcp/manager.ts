@@ -1,4 +1,4 @@
-import type { ToolContract, ToolExecutionResult } from "@rylow/protocol";
+import type { RiskLevel, ToolContract, ToolExecutionResult } from "@rylow/protocol";
 import {
   createBridgedMcpToolContract,
   executeBridgedMcpTool,
@@ -18,6 +18,8 @@ import type {
   McpServerType,
   McpToolDef,
 } from "./types.js";
+
+const RISK_ORDER: Record<RiskLevel, number> = { R0: 0, R1: 1, R2: 2, R3: 3 };
 
 export interface McpManagerOptions {
   servers?: Record<string, McpServerConfig> | undefined;
@@ -192,6 +194,7 @@ export class McpManager {
           }
 
           const contract = createBridgedMcpToolContract({
+            risk: this.resolveToolRisk(name, tool.name, config),
             serverName: name,
             toolDef: tool,
             connection: conn,
@@ -300,6 +303,23 @@ export class McpManager {
       input,
       signal,
     );
+  }
+
+  /**
+   * R2 by default. A toolRisk override from the user or managed layer may lower
+   * or raise it; a project-scope server can only raise it, never go below R2.
+   */
+  private resolveToolRisk(
+    server: string,
+    tool: string,
+    config: McpServerConfig | undefined,
+  ): RiskLevel {
+    const override = config?.toolRisk?.[tool];
+    if (!override) return "R2";
+    if (this._serverScopes.get(server) === "project" && RISK_ORDER[override] < RISK_ORDER.R2) {
+      return "R2";
+    }
+    return override;
   }
 
   async stopAll(): Promise<void> {

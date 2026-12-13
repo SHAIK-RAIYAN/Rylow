@@ -12,7 +12,6 @@ export const lmstudioProvider: ProviderDef = {
   baseUrl: "http://localhost:1234/v1",
   authType: "none",
   apiKeyEnv: "LMSTUDIO_API_KEY",
-  defaultModel: "default",
   docUrl: "https://lmstudio.ai/docs",
   quirks: {
     streamUsage: false,

@@ -41,10 +41,16 @@ export const ModelCapsSchema = z.object({
 });
 export type ModelCaps = z.infer<typeof ModelCapsSchema>;
 
+/**
+ * Long-context price tier. When a request's input exceeds `aboveInputTokens`,
+ * the whole request (all input, output and cached tokens) is billed at the tier
+ * rates, as Anthropic, OpenAI, xAI and Alibaba document for their tiers.
+ */
 export const ModelPricingTierSchema = z.object({
   aboveInputTokens: z.number(),
   inputPerM: z.number(),
   outputPerM: z.number(),
+  cachedInputPerM: z.number().optional(),
 });
 export type ModelPricingTier = z.infer<typeof ModelPricingTierSchema>;
 
@@ -85,7 +91,18 @@ export const ModelLifecycleSchema = z.object({
 });
 export type ModelLifecycle = z.infer<typeof ModelLifecycleSchema>;
 
-export const ModelEvidenceSchema = z.enum(["verified", "primary-unverified", "background", "user"]);
+/**
+ * verified: checked on the provider's official page (see sourceUrl, verifiedAt).
+ * primary-unverified: not confirmed; kept out of model pickers.
+ * discovered: listed by the provider's live models endpoint (`rylow model refresh`).
+ */
+export const ModelEvidenceSchema = z.enum([
+  "verified",
+  "primary-unverified",
+  "background",
+  "user",
+  "discovered",
+]);
 export type ModelEvidence = z.infer<typeof ModelEvidenceSchema>;
 
 export const ModelSourceSchema = z.enum(["seed", "remote", "live", "user"]);
@@ -113,6 +130,8 @@ export const ModelInfoSchema = z.object({
   evidence: ModelEvidenceSchema.optional(),
   verifiedAt: z.string().optional(),
   source: ModelSourceSchema.optional(),
+  /** Official page the entry was checked against (evidence "verified"). */
+  sourceUrl: z.string().optional(),
   // Convenience fields for backwards compatibility with existing codebase
   id: z.string().optional(),
   name: z.string().optional(),
@@ -140,8 +159,8 @@ export function normalizeModelInfo(raw: Record<string, unknown>): ModelInfo {
   const ref =
     rawRef ?? (rawProvider && rawId ? `${rawProvider}/${rawId}` : (rawId ?? "unknown/model"));
   const parts = ref.split("/");
-  const provider = rawProvider ?? (parts.length > 1 ? parts[0] : "") ?? "";
-  const id = rawId ?? (parts.slice(1).join("/") || ref);
+  const provider = rawProvider ?? parts[0] ?? "";
+  const id = rawId ?? parts.slice(1).join("/") ?? ref;
   const displayName = typeof raw.displayName === "string" ? raw.displayName : undefined;
   const rawName = typeof raw.name === "string" ? raw.name : undefined;
   const name = displayName ?? rawName ?? id;
@@ -176,6 +195,7 @@ export function normalizeModelInfo(raw: Record<string, unknown>): ModelInfo {
     evidence: (raw.evidence as ModelEvidence | undefined) ?? "user",
     verifiedAt: (raw.verifiedAt as string | undefined) ?? new Date().toISOString().slice(0, 10),
     source: (raw.source as ModelSource | undefined) ?? "user",
+    ...(typeof raw.sourceUrl === "string" ? { sourceUrl: raw.sourceUrl } : {}),
     tier: raw.tier as "free" | "paid" | undefined,
     cost: raw.cost,
   };

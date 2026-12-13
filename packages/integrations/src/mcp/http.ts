@@ -1,5 +1,6 @@
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { RYLOW_VERSION } from "@rylow/protocol";
+import { parseMcpContent } from "./content.js";
 import {
   discoverAuthorizationServerMetadata,
   discoverProtectedResourceMetadata,
@@ -146,6 +147,7 @@ export class HttpMcpConnection implements McpConnection {
       const authHeaders = await this._getAuthHeaders();
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
         "MCP-Protocol-Version": "2026-07-28",
         ...authHeaders,
       };
@@ -314,29 +316,7 @@ export class HttpMcpConnection implements McpConnection {
         signal ? { signal } : undefined,
       );
 
-      const content: McpCallResult["content"] = [];
-      if (Array.isArray(res.content)) {
-        for (const item of res.content) {
-          if (typeof item === "object" && item !== null) {
-            const typed = item as Record<string, unknown>;
-            if (typed.type === "text" && typeof typed.text === "string") {
-              content.push({ type: "text", text: typed.text });
-            } else if (typed.type === "image") {
-              content.push({
-                type: "image",
-                data: typed.data as string,
-                mimeType: typed.mimeType as string,
-              });
-            } else if (typed.type === "resource") {
-              content.push({
-                type: "resource",
-                uri: typed.uri as string,
-                text: typed.text as string,
-              });
-            }
-          }
-        }
-      }
+      const content = parseMcpContent(res.content);
 
       // Backward compatibility rule per MCP.md §1:
       // "Clients MUST treat a missing resultType from older servers as complete"
@@ -473,14 +453,7 @@ export class HttpMcpConnection implements McpConnection {
       }
 
       // Complete
-      const content: McpCallResult["content"] = [];
-      if (Array.isArray(result?.content)) {
-        for (const item of result.content) {
-          if (item.type === "text" && typeof item.text === "string") {
-            content.push({ type: "text", text: item.text });
-          }
-        }
-      }
+      const content = parseMcpContent(result?.content);
 
       return {
         content,

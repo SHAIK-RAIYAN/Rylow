@@ -1,6 +1,7 @@
 import process from "node:process";
 import type { TerminalCaps } from "../caps/types.js";
 import { ThemeResolver } from "../theme/resolver.js";
+import type { Theme } from "../theme/tokens.js";
 import { InputDecoder } from "./input.js";
 import type {
   Frame,
@@ -23,6 +24,7 @@ export class PlainRenderer implements Renderer {
   private stdout: NodeJS.WritableStream;
   private stdin?: NodeJS.ReadableStream | undefined;
   private inputHandler?: ((chunk: Buffer | string) => void) | undefined;
+  /** One decoder for the whole session: pastes and escape sequences span chunks. */
   private decoder?: InputDecoder | undefined;
   private resolver: ThemeResolver;
   private committedRenderedCount = 0;
@@ -41,7 +43,6 @@ export class PlainRenderer implements Renderer {
       hyperlinks: false,
       colorDepth: 0,
       unicode: caps.unicode,
-      isTTY: false,
     };
     this.stdout = options.stdout ?? process.stdout;
     this.stdin = options.stdin;
@@ -60,7 +61,7 @@ export class PlainRenderer implements Renderer {
     return this.resolver;
   }
 
-  setTheme(theme: string): void {
+  setTheme(theme: string | Theme): void {
     this.resolver.setTheme(theme);
   }
 
@@ -80,17 +81,14 @@ export class PlainRenderer implements Renderer {
     this.lastLiveLines = [];
 
     if (this.stdin) {
-      this.decoder = new InputDecoder({
-        onEvents: (events) => {
-          for (const ev of events) {
-            this.dispatchInput(ev);
-          }
+      const decoder = new InputDecoder({
+        onTimeout: (events) => {
+          for (const ev of events) this.dispatchInput(ev);
         },
       });
+      this.decoder = decoder;
       this.inputHandler = (chunk: Buffer | string) => {
-        if (!this.decoder) return;
-        const events = this.decoder.feed(chunk);
-        for (const ev of events) {
+        for (const ev of decoder.feed(chunk)) {
           this.dispatchInput(ev);
         }
       };
@@ -101,9 +99,8 @@ export class PlainRenderer implements Renderer {
   render(frame: Frame): void {
     if (!this.isStarted) return;
 
-    if (frame.committed.length < this.committedRenderedCount) {
-      this.committedRenderedCount = 0;
-    }
+    // The committed array was replaced by a shorter one (e.g. a reset): start over.
+    if (frame.committed.length < this.committedRenderedCount) this.committedRenderedCount = 0;
     const newCommitted = frame.committed.slice(this.committedRenderedCount);
     for (const line of newCommitted) {
       this.stdout.write(`${this.resolver.formatLine(line)}\n`);
@@ -136,26 +133,20 @@ export class PlainRenderer implements Renderer {
     return () => this.inputListeners.delete(cb);
   }
 
-  restoreTerminalSync(): void {
+  async stop(): Promise<void> {
     if (!this.isStarted) return;
     this.isStarted = false;
 
     if (this.stdin && this.inputHandler) {
       this.stdin.off("data", this.inputHandler);
-      this.inputHandler = undefined;
-    }
-    if (this.decoder) {
-      this.decoder.dispose();
+      this.decoder?.dispose();
       this.decoder = undefined;
+      this.inputHandler = undefined;
     }
 
     // Flush final live lines if any
     for (const line of this.lastLiveLines) {
       this.stdout.write(`${this.resolver.formatLine(line)}\n`);
     }
-  }
-
-  async stop(): Promise<void> {
-    this.restoreTerminalSync();
   }
 }

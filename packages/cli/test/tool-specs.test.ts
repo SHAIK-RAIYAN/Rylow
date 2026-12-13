@@ -1,60 +1,69 @@
+import { getShellInfo } from "@rylow/sandbox";
 import { describe, expect, it } from "vitest";
 import { createDefaultToolRegistry } from "../src/interactive/tools.js";
 
-function collectPropertiesWithoutDescription(
-  schema: unknown,
-  pathPrefix: string,
-  missing: string[],
-): void {
-  if (!schema || typeof schema !== "object") return;
-  const obj = schema as Record<string, unknown>;
+type JsonSchema = {
+  description?: string;
+  properties?: Record<string, JsonSchema>;
+  items?: JsonSchema;
+  anyOf?: JsonSchema[];
+  oneOf?: JsonSchema[];
+  allOf?: JsonSchema[];
+};
 
-  if (obj.properties && typeof obj.properties === "object") {
-    for (const [propName, propSchema] of Object.entries(
-      obj.properties as Record<string, unknown>,
-    )) {
-      const fullPath = `${pathPrefix}.${propName}`;
-      const ps = propSchema as Record<string, unknown> | undefined;
-      if (!ps || typeof ps.description !== "string" || ps.description.trim().length === 0) {
-        missing.push(fullPath);
-      }
-      collectPropertiesWithoutDescription(ps, fullPath, missing);
-    }
+/** Paths ("tool.field.[].sub") of every schema property without a description. */
+function undescribed(tool: string, schema: JsonSchema, prefix = ""): string[] {
+  const missing: string[] = [];
+  for (const [key, prop] of Object.entries(schema.properties ?? {})) {
+    if (!prop.description?.trim()) missing.push(`${tool}.${prefix}${key}`);
+    missing.push(...undescribed(tool, prop, `${prefix}${key}.`));
   }
-
-  if (obj.items) {
-    collectPropertiesWithoutDescription(obj.items, `${pathPrefix}[]`, missing);
+  if (schema.items) missing.push(...undescribed(tool, schema.items, `${prefix}[].`));
+  for (const variant of [
+    ...(schema.anyOf ?? []),
+    ...(schema.oneOf ?? []),
+    ...(schema.allOf ?? []),
+  ]) {
+    missing.push(...undescribed(tool, variant, prefix));
   }
+  return missing;
 }
 
-describe("Tool Descriptions & Schema Clarity (P03-T05)", () => {
-  it("gives every property of every registered tool a non-empty description", () => {
-    const registry = createDefaultToolRegistry();
-    const specs = registry.toToolSpecs();
-    expect(specs.length).toBeGreaterThanOrEqual(20);
+describe("tool specs sent to the model (P03-T05)", () => {
+  const specs = createDefaultToolRegistry().toToolSpecs();
 
-    const missing: string[] = [];
+  it("every tool and every input property has a description", () => {
+    expect(specs.length).toBeGreaterThan(0);
     for (const spec of specs) {
-      expect(spec.description.trim().length).toBeGreaterThan(0);
-      collectPropertiesWithoutDescription(spec.inputSchema, spec.name, missing);
+      expect(spec.description.trim(), spec.name).not.toBe("");
     }
-
+    const missing = specs.flatMap((s) => undescribed(s.name, s.inputSchema as JsonSchema));
     expect(missing).toEqual([]);
   });
 
-  it("builds dynamic shell description mentioning the resolved shell", () => {
-    const registry = createDefaultToolRegistry();
-    const shellSpec = registry.toToolSpecs().find((s) => s.name === "shell");
-    expect(shellSpec).toBeDefined();
-    expect(shellSpec?.description).toContain("Runs a command in");
-    expect(shellSpec?.description).toContain("Output capped at 30 KB");
-    if (process.platform === "win32") {
-      expect(shellSpec?.description).toMatch(/PowerShell/);
-    }
-    const props = (shellSpec?.inputSchema.properties ?? {}) as Record<
-      string,
-      { description?: string }
-    >;
-    expect(props.description?.description).toContain("REQUIRED");
+  it("the shell tool names the real shell and marks description as required", () => {
+    const shell = specs.find((s) => s.name === "shell");
+    const { name } = getShellInfo();
+    const label =
+      name === "pwsh"
+        ? "PowerShell 7 (pwsh)"
+        : name === "powershell"
+          ? "Windows PowerShell 5.1"
+          : name;
+    expect(shell?.description).toContain(`Runs a command in ${label}`);
+    const props = ((shell?.inputSchema ?? {}) as JsonSchema).properties ?? {};
+    expect(props.command?.description).toContain(label);
+    expect(props.description?.description).toMatch(/^REQUIRED\./);
+    expect(((shell?.inputSchema ?? {}) as { required?: string[] }).required).toContain(
+      "description",
+    );
+  });
+
+  it("edit_file explains how to copy old text", () => {
+    const edit = specs.find((s) => s.name === "edit_file");
+    const edits = ((edit?.inputSchema ?? {}) as JsonSchema).properties?.edits;
+    expect(edits?.items?.properties?.old?.description).toContain(
+      "WITHOUT read_file line-number prefixes",
+    );
   });
 });

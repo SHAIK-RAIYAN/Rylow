@@ -10,5 +10,5 @@ export const openrouterProvider: ProviderDef = {
   quirks: {
     rateLimitHeaders: false,
   },
-  defaultModel: "anthropic/claude-3.5-sonnet",
+  defaultModel: "anthropic/claude-sonnet-5.5",
 };

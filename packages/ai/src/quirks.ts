@@ -19,6 +19,8 @@ export interface Quirks {
   requiresUserAgent?: boolean | undefined;
   rateLimitHeaders?: boolean | undefined;
   imageUrlUnsupported?: boolean | undefined;
+  /** Tool-call ids must be exactly 9 [a-zA-Z0-9] characters (Mistral). */
+  toolCallIdsAlnum9?: boolean | undefined;
 }
 
 /**

@@ -1,5 +1,6 @@
 import type { ToolSpec } from "@rylow/ai";
 import type { ToolContract, ToolExecutionResult } from "@rylow/protocol";
+import { z } from "zod";
 import type { SessionStore } from "../session/store.js";
 
 export interface ToolExecutionContext {
@@ -8,6 +9,9 @@ export interface ToolExecutionContext {
   callId: string;
   projectRoot: string;
   sessionIndex?: import("../session/index-sqlite.js").SqliteSessionIndex | undefined;
+  /** Subagent orchestrator (delegate, agent_wait, agent_cancel); undefined when agents are off. */
+  orchestrator?: import("../orchestrator/orchestrator.js").Orchestrator | undefined;
+  /** Optional live-output sink for tools that stream (e.g. shell). */
   onOutput?: ((stream: "stdout" | "stderr", text: string) => void) | undefined;
 }
 
@@ -50,9 +54,36 @@ function levenshtein(a: string, b: string): number {
 
 export class ToolRegistry {
   private readonly tools = new Map<string, RegisteredTool>();
+  /** Registered and callable, but not advertised to the model (lazy MCP tools). */
+  private readonly hidden = new Set<string>();
 
   register<TInput, TOutput>(tool: RegisteredTool<TInput, TOutput>): void {
     this.tools.set(tool.contract.name, tool as unknown as RegisteredTool);
+  }
+
+  /** Removes a tool (e.g. when an MCP server is refreshed). */
+  unregister(name: string): boolean {
+    this.hidden.delete(name);
+    return this.tools.delete(name);
+  }
+
+  /** Keeps a registered tool callable but out of the specs sent to the model. */
+  hide(name: string): void {
+    if (this.tools.has(name)) this.hidden.add(name);
+  }
+
+  /** Advertises a previously hidden tool again. */
+  reveal(name: string): void {
+    this.hidden.delete(name);
+  }
+
+  isHidden(name: string): boolean {
+    return this.hidden.has(name);
+  }
+
+  /** Tools advertised to the model (everything not hidden). */
+  listVisible(): RegisteredTool[] {
+    return this.list().filter((t) => !this.hidden.has(t.contract.name));
   }
 
   get(name: string): RegisteredTool | undefined {
@@ -83,18 +114,26 @@ export class ToolRegistry {
    * Converts registered tools to ToolSpecs for ModelClient request payloads.
    */
   toToolSpecs(): ToolSpec[] {
-    return this.list().map((tool) => {
+    return this.listVisible().map((tool) => {
       let jsonSchema: Record<string, unknown> = {
         type: "object",
         properties: {},
       };
 
-      // Zod 4 supports toJSONSchema on schemas
-      const schemaAny = tool.contract.inputSchema as unknown as {
-        toJSONSchema?: () => Record<string, unknown>;
-      };
-      if (typeof schemaAny.toJSONSchema === "function") {
-        jsonSchema = schemaAny.toJSONSchema();
+      // io: "input" describes what the model must send, so .default() fields
+      // are optional rather than required; unrepresentable types become {}.
+      // The top-level $schema is dropped: providers (Gemini) reject it.
+      const schema = tool.contract.inputSchema as unknown;
+      if (tool.contract.jsonSchema) {
+        // Remote-owned schema (MCP): sent verbatim, the server validates the details.
+        jsonSchema = { ...tool.contract.jsonSchema };
+      } else if (schema && typeof schema === "object" && "_zod" in schema) {
+        // Duck-typed (Zod 4 schemas carry _zod) so a second zod copy still works.
+        const { $schema: _drop, ...rest } = z.toJSONSchema(schema as z.ZodType, {
+          io: "input",
+          unrepresentable: "any",
+        }) as Record<string, unknown>;
+        jsonSchema = rest;
       }
 
       return {

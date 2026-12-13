@@ -103,3 +103,23 @@ export function validateEffortLevel(
     error: `Effort level '${level}' is not supported by '${model?.ref ?? "model"}'. Available: ${allSupported}`,
   };
 }
+
+/**
+ * Wire value to send for an effort level, taken from the catalog mapping
+ * (`caps.reasoning.levels`). Undefined when the model has no mapping, the
+ * level has no documented native equivalent, or the level is unset: callers
+ * then send nothing and the provider's default applies. `forbidden` lists
+ * native values a given wire format never accepts (e.g. "minimal").
+ */
+export function catalogEffortValue(
+  reasoning: unknown,
+  level: string | undefined,
+  forbidden: readonly string[] = [],
+): string | undefined {
+  if (!level || !reasoning || typeof reasoning !== "object") return undefined;
+  const levels = (reasoning as { levels?: unknown }).levels;
+  if (!levels || typeof levels !== "object") return undefined;
+  const native = (levels as Record<string, unknown>)[level];
+  if (typeof native !== "string" || native.length === 0) return undefined;
+  return forbidden.includes(native) ? undefined : native;
+}

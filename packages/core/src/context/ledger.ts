@@ -50,7 +50,7 @@ export function createOutputDigest(output: string): string {
 export function computeFilesVersion(filesChanged: TaskLedger["filesChanged"]): string {
   if (filesChanged.length === 0) return "v0";
   const sorted = [...filesChanged]
-    .map((f) => `${f.path}:${f.ops.join(",")}`)
+    .map((f) => `${f.path}:${f.ops.join(",")}:${f.lastEvent}`)
     .sort()
     .join(";");
   return createHash("sha256").update(sorted).digest("hex").slice(0, 12);
@@ -100,18 +100,37 @@ export function applyEventToLedger(
   ledger: TaskLedger,
   event: RylowEvent,
   workspaceRoot?: string,
+  /** Arguments of tool calls awaiting their result (callId -> args), owned by the caller. */
+  callArgs: Record<string, unknown> = {},
 ): void {
   switch (event.type) {
     case "user.message": {
-      if (!ledger.objective) {
-        const text =
-          typeof event.data.text === "string"
-            ? event.data.text
-            : typeof (event.data as Record<string, unknown>).message === "string"
-              ? ((event.data as Record<string, unknown>).message as string)
-              : "";
-        ledger.objective = text.slice(0, 2000);
+      // Prompts the loop writes itself (verification feedback, continuations,
+      // doom-loop notices) are not what the user asked for.
+      if (event.data.origin === "loop") break;
+      const text =
+        typeof event.data.text === "string"
+          ? event.data.text
+          : typeof (event.data as Record<string, unknown>).message === "string"
+            ? ((event.data as Record<string, unknown>).message as string)
+            : "";
+      const objective = text.slice(0, 2000);
+      if (!objective.trim() || objective === ledger.objective) break;
+      if (ledger.objective) {
+        ledger.objectiveHistory = [...(ledger.objectiveHistory ?? []), ledger.objective].slice(-3);
       }
+      ledger.objective = objective;
+      break;
+    }
+
+    case "tool.proposed": {
+      callArgs[event.data.callId] = event.data.args;
+      break;
+    }
+
+    case "tool.failed":
+    case "tool.cancelled": {
+      delete callArgs[event.data.callId];
       break;
     }
 
@@ -148,6 +167,8 @@ export function applyEventToLedger(
     }
 
     case "tool.completed": {
+      const proposedArgs = callArgs[event.data.callId];
+      delete callArgs[event.data.callId];
       const toolName = event.data.name;
       const content = event.data.content;
       const lastCheckpoint = ledger.checkpoints.at(-1)?.id ?? "cp_0";
@@ -210,10 +231,13 @@ export function applyEventToLedger(
           const target = normalizeLedgerPath(String(parsed.path ?? ""), workspaceRoot);
           recordFileOp(ledger, target, "delete", event.id, lastCheckpoint);
         } else {
-          let targetPath = typeof parsed?.path === "string" ? parsed.path : undefined;
-          if (!targetPath && typeof content === "string") {
-            targetPath = content.slice(0, 80);
-          }
+          const argPath = (proposedArgs as { path?: unknown } | undefined)?.path;
+          const targetPath =
+            typeof parsed?.path === "string"
+              ? parsed.path
+              : typeof argPath === "string"
+                ? argPath
+                : undefined;
           if (targetPath) {
             const normPath = normalizeLedgerPath(targetPath, workspaceRoot);
             const op =
@@ -339,7 +363,7 @@ export function applyEventToLedger(
       if (event.data.tier === "T0" || event.data.tier === "T1") {
         ledger.compactions.push({
           id: event.id,
-          span: [event.id, event.id],
+          span: [event.data.spanFromEventId ?? event.id, event.data.spanToEventId ?? event.id],
           tier: event.data.tier,
         });
       }
@@ -361,9 +385,10 @@ export function foldLedger(events: Iterable<RylowEvent>, options?: FoldLedgerOpt
     : createEmptyTaskLedger();
 
   const workspaceRoot = options?.workspaceRoot;
+  const callArgs: Record<string, unknown> = {};
 
   for (const event of events) {
-    applyEventToLedger(ledger, event, workspaceRoot);
+    applyEventToLedger(ledger, event, workspaceRoot, callArgs);
   }
 
   return ledger;
@@ -388,6 +413,14 @@ export function renderLedgerMarkdown(ledger: TaskLedger): string {
   lines.push("# Task Ledger");
   if (ledger.objective) {
     lines.push(`\n**Objective:** ${ledger.objective}`);
+  }
+  if (ledger.objectiveHistory && ledger.objectiveHistory.length > 0) {
+    lines.push("\n**Earlier requests (oldest first):**");
+    for (const o of ledger.objectiveHistory) lines.push(`- ${o.slice(0, 200)}`);
+  }
+  if (ledger.constraints.length > 0) {
+    lines.push("\n## Constraints");
+    for (const c of ledger.constraints) lines.push(`- ${c.text}`);
   }
 
   if (ledger.plan.length > 0) {

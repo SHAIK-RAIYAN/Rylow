@@ -134,7 +134,7 @@ export function detectCaps(
   const colorDepth = resolveColorDepth(env, isTTY, platform, options.overrideColorDepth);
 
   // Unicode support
-  const unicode = resolveUnicode(env, platform, windowsConsole);
+  const unicode = options.forceAscii ? "ascii" : resolveUnicode(env, platform, windowsConsole);
 
   // Terminal identity
   let terminalName = env.TERM_PROGRAM;
@@ -162,6 +162,7 @@ export function detectCaps(
     colorDepth,
     kittyKeyboard: isKitty,
     synchronizedOutput,
+    // Paste protection does not depend on color: NO_COLOR must not turn it off.
     bracketedPaste: isTTY,
     hyperlinks:
       colorDepth > 0 &&

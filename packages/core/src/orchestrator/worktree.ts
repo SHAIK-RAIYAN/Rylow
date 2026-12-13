@@ -5,6 +5,9 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 
+/** Marker file Rylow writes at the root of every subagent worktree. */
+const WORKTREE_MARKER = ".rylow-agent";
+
 export interface WorktreeScope {
   write: boolean;
   files: string[];
@@ -54,7 +57,8 @@ async function runGit(args: string[], cwd: string): Promise<{ stdout: string; st
     ...process.env,
     GIT_TERMINAL_PROMPT: "0",
   };
-  return execFileAsync("git", ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=", ...args], {
+  const flags = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath="];
+  return execFileAsync("git", [...flags, ...args], {
     cwd,
     env,
     windowsHide: true,
@@ -186,13 +190,23 @@ export class WorktreeManager {
       }
     }
 
-    const { stdout: diff } = await runGit(["diff", resolvedBase, "--binary"], worktreePath);
-    const { stdout: numstat } = await runGit(["diff", resolvedBase, "--numstat"], worktreePath);
+    // Stage everything first: plain `git diff <base>` leaves out files the subagent created.
+    // The marker file is Rylow's own bookkeeping, never part of the subagent's work.
+    const pathspec = ["--", ".", `:(exclude)${WORKTREE_MARKER}`];
+    await runGit(["add", "-A", ...pathspec], worktreePath);
+    const [{ stdout: diff }, { stdout: numstat }] = await Promise.all([
+      runGit(["diff", "--cached", resolvedBase, "--binary", ...pathspec], worktreePath),
+      runGit(
+        ["-c", "core.quotepath=false", "diff", "--cached", resolvedBase, "--numstat", ...pathspec],
+        worktreePath,
+      ),
+    ]);
 
     const files: Array<{ path: string; added: number; removed: number }> = [];
     for (const line of numstat.split(/\r?\n/)) {
       if (!line.trim()) continue;
-      const [addedStr, removedStr, filePath] = line.split(/\s+/);
+      const [addedStr, removedStr, ...rest] = line.split("\t");
+      const filePath = rest.join("\t");
       if (filePath) {
         files.push({
           path: filePath,

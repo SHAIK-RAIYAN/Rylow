@@ -11,7 +11,7 @@ export const groqProvider: ProviderDef = {
   baseUrl: "https://api.groq.com/openai/v1",
   authType: "bearer",
   apiKeyEnv: "GROQ_API_KEY",
-  defaultModel: "llama-3.3-70b-versatile",
+  defaultModel: "openai/gpt-oss-120b",
   docUrl: "https://console.groq.com/docs",
   quirks: {
     streamUsage: true,

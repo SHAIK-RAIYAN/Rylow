@@ -1,14 +1,17 @@
 import {
   type ContentBlock,
-  createRylowError,
-  ErrorCode,
   generateEventId,
   generateId,
   type Message,
   type RylowError,
 } from "@rylow/protocol";
-import { classifyProviderError } from "../error-taxonomy.js";
-import { cleanModelId } from "../model-id.js";
+import { catalogEffortValue } from "../effort.js";
+import {
+  classifyProviderError,
+  streamErrorStatus,
+  streamTruncatedError,
+} from "../error-taxonomy.js";
+import { sameModelId } from "../model-id.js";
 import type { Quirks } from "../quirks.js";
 import { parseSSEStream } from "../sse.js";
 import type {
@@ -19,7 +22,7 @@ import type {
   ToolChoice,
   Usage,
 } from "../types.js";
-import { repairJson } from "./openai-chat.js";
+import { parseToolArgs } from "./openai-chat.js";
 
 export type ResponsesInputItem =
   | {
@@ -40,13 +43,43 @@ export type ResponsesInputItem =
     }
   | {
       type: "reasoning";
+      id?: string | undefined;
       encrypted_content?: string | undefined;
-      summary?: string | undefined;
+      summary: Array<{ type: "summary_text"; text: string }>;
     }
   | {
-      type: "compaction_item";
-      opaque: string;
+      type: "compaction";
+      encrypted_content: string;
     };
+
+/**
+ * A replayable Responses reasoning item needs its original item id next to
+ * the encrypted content. Both travel in the canonical block's `opaque` field
+ * as JSON; a bare string is legacy (encrypted content only, no id).
+ */
+export function packReasoningOpaque(id: string | undefined, encrypted: string): string {
+  return id ? JSON.stringify({ id, encrypted_content: encrypted }) : encrypted;
+}
+
+export function unpackReasoningOpaque(opaque: string): {
+  id?: string | undefined;
+  encrypted: string;
+} {
+  if (opaque.startsWith("{")) {
+    try {
+      const o = JSON.parse(opaque) as { id?: unknown; encrypted_content?: unknown };
+      if (typeof o.encrypted_content === "string") {
+        return {
+          id: typeof o.id === "string" ? o.id : undefined,
+          encrypted: o.encrypted_content,
+        };
+      }
+    } catch {
+      // Not packed: fall through to the legacy form.
+    }
+  }
+  return { encrypted: opaque };
+}
 
 export interface ResponsesToolDefinition {
   type: "function";
@@ -65,9 +98,6 @@ export interface OpenAIResponsesRequestPayload {
   tool_choice?: "auto" | "none" | "required" | { type: "function"; name: string } | undefined;
   temperature?: number | undefined;
   top_p?: number | undefined;
-  presence_penalty?: number | undefined;
-  frequency_penalty?: number | undefined;
-  stop?: string[] | undefined;
   max_output_tokens?: number | undefined;
   reasoning?:
     | {
@@ -77,9 +107,7 @@ export interface OpenAIResponsesRequestPayload {
     | undefined;
   include?: string[] | undefined;
   context_management?:
-    | {
-        compact_threshold?: number | undefined;
-      }
+    | Array<{ type: "compaction"; compact_threshold?: number | undefined }>
     | undefined;
 }
 
@@ -142,16 +170,18 @@ export function encodeResponsesHistory(
         if (block.type === "reasoning") {
           // Replay encrypted reasoning ONLY to the exact same model
           const isSameModel =
-            !block.model || cleanModelId(block.model) === cleanModelId(currentModel.id);
+            block.model !== undefined && sameModelId(block.model, currentModel.id);
           const kind = (block as { kind?: string }).kind;
           const isCompatibleKind =
             kind === undefined || kind === "openai-encrypted" || kind === "xai-encrypted";
 
           if (isSameModel && isCompatibleKind && block.opaque) {
+            const { id, encrypted } = unpackReasoningOpaque(block.opaque);
             items.push({
               type: "reasoning",
-              encrypted_content: block.opaque,
-              summary: block.text,
+              ...(id ? { id } : {}),
+              encrypted_content: encrypted,
+              summary: block.text ? [{ type: "summary_text", text: block.text }] : [],
             });
           }
           // Note: If from another model/provider, foreign reasoning is dropped per Invariant 2.
@@ -173,12 +203,10 @@ export function encodeResponsesHistory(
         } else if ((block as { type: string }).type === "compaction_item") {
           const cBlock = block as { model?: string; opaque?: string };
           // Compaction item pass-through only for same model
-          const isSameModel =
-            !cBlock.model || cleanModelId(cBlock.model) === cleanModelId(currentModel.id);
-          if (isSameModel && cBlock.opaque) {
+          if (cBlock.model && sameModelId(cBlock.model, currentModel.id) && cBlock.opaque) {
             items.push({
-              type: "compaction_item",
-              opaque: cBlock.opaque,
+              type: "compaction",
+              encrypted_content: cBlock.opaque,
             });
           }
         }
@@ -289,8 +317,10 @@ export function decodeResponsesHistory(
         content: [
           {
             type: "reasoning",
-            text: item.summary,
-            opaque: item.encrypted_content,
+            text: item.summary.map((p) => p.text).join("\n\n") || undefined,
+            opaque: item.encrypted_content
+              ? packReasoningOpaque(item.id, item.encrypted_content)
+              : undefined,
             provider,
             model,
           },
@@ -299,15 +329,15 @@ export function decodeResponsesHistory(
       continue;
     }
 
-    if (item.type === "compaction_item") {
+    if (item.type === "compaction") {
       canonical.push({
         id: generateEventId(),
         role: "assistant",
         content: [
           {
             type: "reasoning",
-            text: "[compaction_item]",
-            opaque: item.opaque,
+            text: "[compaction]",
+            opaque: item.encrypted_content,
             provider,
             model,
           },
@@ -317,6 +347,22 @@ export function decodeResponsesHistory(
   }
 
   return canonical;
+}
+
+/**
+ * Effort to send: the catalog mapping (caps.reasoning.levels) decides; a model
+ * without one falls back to the provider quirk map. A level with no mapping is
+ * never passed through raw (no "max"/"minimal" guessing): nothing is sent and
+ * the model default applies.
+ */
+function responsesEffort(req: NormalizedRequest, quirks: Quirks): string | undefined {
+  if (!req.effort) return undefined;
+  const reasoning = req.model.caps.reasoning;
+  if (reasoning && typeof reasoning === "object") {
+    return catalogEffortValue(reasoning, req.effort);
+  }
+  const quirkValue = quirks.effortParam?.values?.[req.effort];
+  return typeof quirkValue === "string" && quirkValue ? quirkValue : undefined;
 }
 
 /**
@@ -377,34 +423,22 @@ export function buildOpenAIResponsesRequest(
     payload.top_p = req.topP;
   }
 
-  if (req.presencePenalty !== undefined && !stripped.has("presence_penalty")) {
-    payload.presence_penalty = req.presencePenalty;
-  }
-
-  if (req.frequencyPenalty !== undefined && !stripped.has("frequency_penalty")) {
-    payload.frequency_penalty = req.frequencyPenalty;
-  }
-
-  if (req.stop && req.stop.length > 0 && !stripped.has("stop")) {
-    payload.stop = req.stop;
-  }
+  // stop, presence_penalty and frequency_penalty are not Responses API
+  // parameters (Chat Completions only); they are never sent.
 
   // Reasoning configuration and include parameter
   if (req.model.caps.reasoning) {
     payload.include = ["reasoning.encrypted_content"];
-    const rawEffort = req.effort ?? "medium";
-    const mappedEffort = quirks.effortParam?.values?.[rawEffort] ?? rawEffort;
-    payload.reasoning = {
-      effort: mappedEffort,
-      summary: "auto",
-    };
+    payload.reasoning = { summary: "auto" };
+    const effort = responsesEffort(req, quirks);
+    if (effort) payload.reasoning.effort = effort;
   }
 
   // Provider compaction threshold (F4)
   if (req.providerOptions?.compactThreshold !== undefined) {
-    payload.context_management = {
-      compact_threshold: req.providerOptions.compactThreshold as number,
-    };
+    payload.context_management = [
+      { type: "compaction", compact_threshold: req.providerOptions.compactThreshold as number },
+    ];
   }
 
   return payload;
@@ -418,12 +452,6 @@ interface ItemAccumulator {
   argumentsRaw: string;
   summaryText: string;
   encryptedContent?: string | undefined;
-  ended?: boolean | undefined;
-  emittedEnd?: boolean | undefined;
-  neededRepair?: boolean | undefined;
-  valid?: boolean | undefined;
-  args?: Record<string, unknown> | undefined;
-  error?: string | undefined;
 }
 
 /**
@@ -439,10 +467,15 @@ export async function* parseOpenAIResponsesStream(
   let accumulatedText = "";
   let stopReason: StopReason = "end_turn";
   let finalUsage: Usage | undefined;
-  let seenTerminal = false;
+  let sawTerminal = false;
 
   const outputItems = new Map<number, ItemAccumulator>();
   const emittedBlocks: ContentBlock[] = [];
+  // function_call items that reached response.output_item.done.
+  const doneCalls = new Set<number>();
+  // tool_call.end events for args that only parsed after repair (or items
+  // marked incomplete): held until the final status is known (P06-T03).
+  const deferredToolEnds: Extract<StreamEvent, { type: "tool_call.end" }>[] = [];
 
   for await (const sse of parseSSEStream(byteStream)) {
     if (sse.data === "[DONE]") {
@@ -517,7 +550,7 @@ export async function* parseOpenAIResponsesStream(
           callId,
           name,
           argumentsRaw: typeof item.arguments === "string" ? item.arguments : "",
-          summaryText: typeof item.summary === "string" ? item.summary : "",
+          summaryText: summaryToText(item.summary) ?? "",
           encryptedContent:
             typeof item.encrypted_content === "string" ? item.encrypted_content : undefined,
         });
@@ -565,75 +598,41 @@ export async function* parseOpenAIResponsesStream(
         const rawArgs =
           (typeof item.arguments === "string" ? item.arguments : acc?.argumentsRaw) || "{}";
 
-        if (acc) {
-          acc.ended = true;
-          acc.callId = callId;
-          acc.name = name;
-          acc.argumentsRaw = rawArgs;
-        }
+        doneCalls.add(outputIndex);
+        const parsedArgs = parseToolArgs(rawArgs);
+        const incomplete = item.status === "incomplete";
 
-        let parsedArgs: Record<string, unknown> = {};
-        let valid = true;
-        let neededRepair = false;
+        emittedBlocks.push({
+          type: "tool_call",
+          id: callId,
+          name,
+          args: parsedArgs.args,
+        });
 
-        try {
-          const parsed = JSON.parse(rawArgs);
-          if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-            parsedArgs = parsed as Record<string, unknown>;
-          } else {
-            parsedArgs = { value: parsed };
-          }
-        } catch {
-          try {
-            const repaired = repairJson(rawArgs);
-            const parsed = JSON.parse(repaired);
-            if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-              parsedArgs = parsed as Record<string, unknown>;
-            } else {
-              parsedArgs = { value: parsed };
-            }
-            neededRepair = true;
-          } catch {
-            parsedArgs = {};
-            valid = false;
-          }
-        }
-
-        if (acc) {
-          acc.args = parsedArgs;
-          acc.neededRepair = neededRepair;
-          acc.valid = valid;
-        }
-
-        if (!neededRepair && valid) {
-          if (acc) acc.emittedEnd = true;
-          emittedBlocks.push({
-            type: "tool_call",
-            id: callId,
-            name,
-            args: parsedArgs,
-          });
-
-          yield {
-            type: "tool_call.end",
-            index: outputIndex,
-            args: parsedArgs,
-            argsRaw: rawArgs,
-            valid: true,
-          };
+        const endEvent = {
+          type: "tool_call.end" as const,
+          index: outputIndex,
+          args: parsedArgs.args,
+          argsRaw: rawArgs,
+          valid: parsedArgs.valid && !incomplete,
+        };
+        if (parsedArgs.repaired) {
+          deferredToolEnds.push(endEvent);
+        } else {
+          yield endEvent;
         }
       } else if (itemType === "reasoning" || acc?.type === "reasoning") {
         const encryptedContent =
           (typeof item.encrypted_content === "string"
             ? item.encrypted_content
             : acc?.encryptedContent) || undefined;
-        const summaryText =
-          (typeof item.summary === "string" ? item.summary : acc?.summaryText) || undefined;
+        const summaryText = (summaryToText(item.summary) ?? acc?.summaryText) || undefined;
 
+        const itemId = typeof item.id === "string" ? item.id : acc?.id;
         const reasoningBlock: Extract<ContentBlock, { type: "reasoning" }> = {
           type: "reasoning",
           text: summaryText,
-          opaque: encryptedContent,
+          opaque: encryptedContent ? packReasoningOpaque(itemId, encryptedContent) : undefined,
           provider,
           model,
         };
@@ -643,8 +642,8 @@ export async function* parseOpenAIResponsesStream(
           type: "reasoning.done",
           block: reasoningBlock,
         };
-      } else if (itemType === "compaction_item" || acc?.type === "compaction_item") {
-        const opaque = typeof item.opaque === "string" ? item.opaque : "";
+      } else if (itemType === "compaction" || acc?.type === "compaction") {
+        const opaque = typeof item.encrypted_content === "string" ? item.encrypted_content : "";
         yield {
           type: "compaction",
           block: {
@@ -658,9 +657,9 @@ export async function* parseOpenAIResponsesStream(
       continue;
     }
 
-    // 6. Response completed: response.completed or response.incomplete
+    // 6. Response finished: response.completed / response.incomplete
     if (eventType === "response.completed" || eventType === "response.incomplete") {
-      seenTerminal = true;
+      sawTerminal = true;
       const resp = parsed.response as Record<string, unknown> | undefined;
       if (resp) {
         const usageObj = resp.usage as Record<string, unknown> | undefined;
@@ -668,8 +667,8 @@ export async function* parseOpenAIResponsesStream(
           const inputTokens = typeof usageObj.input_tokens === "number" ? usageObj.input_tokens : 0;
           const outputTokens =
             typeof usageObj.output_tokens === "number" ? usageObj.output_tokens : 0;
-          const inDetails = usageObj.input_token_details as Record<string, unknown> | undefined;
-          const outDetails = usageObj.output_token_details as Record<string, unknown> | undefined;
+          const inDetails = usageObj.input_tokens_details as Record<string, unknown> | undefined;
+          const outDetails = usageObj.output_tokens_details as Record<string, unknown> | undefined;
 
           const cacheReadTokens =
             typeof inDetails?.cached_tokens === "number" ? inDetails.cached_tokens : undefined;
@@ -689,80 +688,12 @@ export async function* parseOpenAIResponsesStream(
         }
 
         const status = typeof resp.status === "string" ? resp.status : "completed";
-        const incompleteDetails = resp.incomplete_details as Record<string, unknown> | undefined;
-        if (incompleteDetails?.reason === "max_output_tokens") {
-          stopReason = "max_tokens";
-        } else if (status === "completed") {
+        if (status === "completed") {
           stopReason = emittedBlocks.some((b) => b.type === "tool_call") ? "tool_use" : "end_turn";
-        } else if (status === "max_tokens") {
-          stopReason = "max_tokens";
-        } else if (status === "content_filter") {
-          stopReason = "content_filter";
-        }
-
-        // Finalize any tool calls that were waiting on stopReason or unclosed
-        for (const [outputIndex, itemAcc] of outputItems.entries()) {
-          if (itemAcc.type === "function_call" && !itemAcc.emittedEnd) {
-            const rawArgs = itemAcc.argumentsRaw || "{}";
-            let parsedArgs: Record<string, unknown> = itemAcc.args ?? {};
-            let valid = itemAcc.valid ?? true;
-            let neededRepair = itemAcc.neededRepair ?? false;
-
-            if (itemAcc.args === undefined) {
-              try {
-                const p = JSON.parse(rawArgs);
-                if (typeof p === "object" && p !== null && !Array.isArray(p)) {
-                  parsedArgs = p as Record<string, unknown>;
-                } else {
-                  parsedArgs = { value: p };
-                }
-              } catch {
-                try {
-                  const repaired = repairJson(rawArgs);
-                  const p = JSON.parse(repaired);
-                  if (typeof p === "object" && p !== null && !Array.isArray(p)) {
-                    parsedArgs = p as Record<string, unknown>;
-                  } else {
-                    parsedArgs = { value: p };
-                  }
-                  neededRepair = true;
-                } catch {
-                  parsedArgs = {};
-                  valid = false;
-                }
-              }
-            }
-
-            let error: string | undefined;
-            const isTruncated =
-              stopReason === "max_tokens" || (stopReason as string) === "length" || !itemAcc.ended;
-
-            if (isTruncated && neededRepair) {
-              valid = false;
-              error = "TOOL_ARGS_TRUNCATED";
-            }
-
-            itemAcc.emittedEnd = true;
-            itemAcc.valid = valid;
-            itemAcc.args = parsedArgs;
-            itemAcc.error = error;
-
-            emittedBlocks.push({
-              type: "tool_call",
-              id: itemAcc.callId ?? "",
-              name: itemAcc.name ?? "",
-              args: parsedArgs,
-            });
-
-            yield {
-              type: "tool_call.end",
-              index: outputIndex,
-              args: parsedArgs,
-              argsRaw: rawArgs,
-              valid,
-              ...(error ? { error } : {}),
-            };
-          }
+        } else if (status === "incomplete" || eventType === "response.incomplete") {
+          const details = resp.incomplete_details as Record<string, unknown> | undefined;
+          const reason = typeof details?.reason === "string" ? details.reason : undefined;
+          stopReason = reason === "content_filter" ? "content_filter" : "max_tokens";
         }
       }
       break;
@@ -784,93 +715,38 @@ export async function* parseOpenAIResponsesStream(
       const code = typeof errObj.code === "string" ? errObj.code : undefined;
 
       throw classifyProviderError(
-        {
-          status: code === "rate_limit_exceeded" ? 429 : 500,
-          message,
-          code,
-        },
-        { provider: "openai" },
+        { status: streamErrorStatus(code), message, code },
+        { provider, model },
       );
     }
   }
 
-  // Finalize any tool calls that were never closed before stream end
-  for (const [outputIndex, itemAcc] of outputItems.entries()) {
-    if (itemAcc.type === "function_call" && !itemAcc.emittedEnd) {
-      const rawArgs = itemAcc.argumentsRaw || "{}";
-      let parsedArgs: Record<string, unknown> = itemAcc.args ?? {};
-      let valid = itemAcc.valid ?? true;
-      let neededRepair = itemAcc.neededRepair ?? false;
+  if (!sawTerminal) throw streamTruncatedError(provider);
 
-      if (itemAcc.args === undefined) {
-        try {
-          const p = JSON.parse(rawArgs);
-          if (typeof p === "object" && p !== null && !Array.isArray(p)) {
-            parsedArgs = p as Record<string, unknown>;
-          } else {
-            parsedArgs = { value: p };
-          }
-        } catch {
-          try {
-            const repaired = repairJson(rawArgs);
-            const p = JSON.parse(repaired);
-            if (typeof p === "object" && p !== null && !Array.isArray(p)) {
-              parsedArgs = p as Record<string, unknown>;
-            } else {
-              parsedArgs = { value: p };
-            }
-            neededRepair = true;
-          } catch {
-            parsedArgs = {};
-            valid = false;
-          }
-        }
-      }
-
-      let error: string | undefined;
-      const isTruncated =
-        stopReason === "max_tokens" ||
-        (stopReason as string) === "length" ||
-        !itemAcc.ended ||
-        !seenTerminal;
-
-      if (isTruncated && neededRepair) {
-        valid = false;
-        error = "TOOL_ARGS_TRUNCATED";
-      }
-
-      itemAcc.emittedEnd = true;
-      itemAcc.valid = valid;
-      itemAcc.args = parsedArgs;
-      itemAcc.error = error;
-
+  // Repaired args are valid only when the response did not hit the output limit.
+  for (const evt of deferredToolEnds) {
+    yield { ...evt, valid: evt.valid && stopReason !== "max_tokens" };
+  }
+  // A function_call cut off before output_item.done: on max_tokens surface it
+  // (the loop answers it with TOOL_ARGS_TRUNCATED), never as a valid call.
+  if (stopReason === "max_tokens") {
+    for (const [index, acc] of outputItems.entries()) {
+      if (acc.type !== "function_call" || doneCalls.has(index) || !acc.name) continue;
+      const parsedArgs = parseToolArgs(acc.argumentsRaw || "{}");
       emittedBlocks.push({
         type: "tool_call",
-        id: itemAcc.callId ?? "",
-        name: itemAcc.name ?? "",
-        args: parsedArgs,
+        id: acc.callId || acc.id,
+        name: acc.name,
+        args: parsedArgs.args,
       });
-
       yield {
         type: "tool_call.end",
-        index: outputIndex,
-        args: parsedArgs,
-        argsRaw: rawArgs,
-        valid,
-        ...(error ? { error } : {}),
+        index,
+        args: parsedArgs.args,
+        argsRaw: acc.argumentsRaw,
+        valid: false,
       };
     }
-  }
-
-  if (!seenTerminal) {
-    throw createRylowError({
-      code: ErrorCode.PROVIDER_STREAM_TRUNCATED,
-      class: "provider",
-      retryable: true,
-      userMessage:
-        "OpenAI Responses stream ended unexpectedly without completion marker (PROVIDER_STREAM_TRUNCATED).",
-      audience: "user",
-    });
   }
 
   // Construct final canonical assistant message
@@ -934,4 +810,14 @@ export function parseOpenAIResponsesError(
     message,
     code: codeStr,
   });
+}
+
+/** Reasoning summary text from a wire item: an array of summary_text parts (or a legacy string). */
+function summaryToText(summary: unknown): string | undefined {
+  if (typeof summary === "string") return summary;
+  if (!Array.isArray(summary)) return undefined;
+  const parts = summary
+    .map((p) => (p && typeof p === "object" ? (p as { text?: unknown }).text : undefined))
+    .filter((t): t is string => typeof t === "string" && t.length > 0);
+  return parts.length > 0 ? parts.join("\n\n") : undefined;
 }

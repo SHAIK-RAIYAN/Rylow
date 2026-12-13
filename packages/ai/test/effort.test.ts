@@ -50,7 +50,8 @@ describe("Effort Mapping & Level Hiding (M3-T13 / MC-4)", () => {
   });
 
   it("Returns not supported for models without reasoning capabilities", () => {
-    const flash = SEED_CATALOG.models.find((m) => m.ref === "google/gemini-3.8-flash");
+    // gpt-6.2-sol: its docs list no effort values, so the catalog maps none.
+    const flash = SEED_CATALOG.models.find((m) => m.ref === "openai/gpt-6.2-sol");
     expect(flash).toBeDefined();
 
     const info = getModelEffortInfo(flash);

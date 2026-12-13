@@ -1,4 +1,5 @@
 export * from "./dag.js";
+export * from "./loop-runner.js";
 export * from "./merge.js";
 export * from "./orchestrator.js";
 export * from "./scope-lock.js";

@@ -83,7 +83,9 @@ export const DEFAULT_PATTERNS: SecretPattern[] = [
   // 7. Passwords in Connection Strings (postgres://user:pass@host)
   {
     name: "URI_PASSWORD",
-    regex: /(\w+:\/\/[^:\s]+:)([^@\s]+)(@[^\s]+)/g,
+    // userinfo is scheme://user:password@ . A port followed by a later "@" (for example
+    // https://registry.npmjs.org:443/@types/node) has a "/" before the "@", so it is not userinfo.
+    regex: /([a-z][a-z0-9+.-]*:\/\/[^:/\s@]*:)([^\s/]+)(@)/gi,
     replace: (_match, p1, _pass, p3) => `${p1}[REDACTED:PASSWORD]${p3}`,
   },
 ];

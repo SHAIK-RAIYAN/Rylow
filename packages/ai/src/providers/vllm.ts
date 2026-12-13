@@ -12,7 +12,6 @@ export const vllmProvider: ProviderDef = {
   baseUrl: "http://localhost:8000/v1",
   authType: "none",
   apiKeyEnv: "VLLM_API_KEY",
-  defaultModel: "default",
   docUrl: "https://docs.vllm.ai/",
   quirks: {
     streamUsage: true,

@@ -4,8 +4,10 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 export interface TrustRecord {
-  trustedAt: string;
+  trustedAt?: string | undefined;
   settingsHash?: string | undefined;
+  /** Set when the user answered "do not trust"; the folder is not asked about again. */
+  declinedAt?: string | undefined;
 }
 
 export interface WorkspaceTrustStoreOptions {
@@ -70,8 +72,20 @@ export class WorkspaceTrustStore {
   }
 
   isTrusted(projectRoot: string): boolean {
-    const resolved = path.resolve(projectRoot);
-    return Boolean(this.records[resolved]);
+    const record = this.records[path.resolve(projectRoot)];
+    return Boolean(record?.trustedAt) && !record?.declinedAt;
+  }
+
+  /** True once the user has answered the trust question for this folder (yes or no). */
+  hasDecision(projectRoot: string): boolean {
+    return this.records[path.resolve(projectRoot)] !== undefined;
+  }
+
+  /** Records that the user chose not to trust this folder. */
+  async decline(projectRoot: string): Promise<void> {
+    await this.load();
+    this.records[path.resolve(projectRoot)] = { declinedAt: new Date().toISOString() };
+    await this.save();
   }
 
   async trust(projectRoot: string, settingsHash?: string): Promise<void> {

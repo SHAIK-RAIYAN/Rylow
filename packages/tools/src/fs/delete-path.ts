@@ -2,18 +2,15 @@ import { existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { defineToolContract, type ToolContract, type ToolExecutionResult } from "@rylow/protocol";
-import { canonicalWorkspaceRoot, resolveInJail } from "@rylow/sandbox";
+import { canonicalWorkspaceRoot, moveToTrash, resolveInJail } from "@rylow/sandbox";
 import { z } from "zod";
 import { defaultReadTracker, type ReadTracker } from "./read-tracker.js";
 
 export const deletePathInputSchema = z.object({
   path: z
     .string()
-    .describe("Workspace-relative file or directory path to move into .rylow/trash/."),
-  recursive: z
-    .boolean()
-    .default(false)
-    .describe("Required to delete non-empty directories (max 200 files)."),
+    .describe("Workspace-relative path to delete (moved to .rylow/trash/, not destroyed)."),
+  recursive: z.boolean().default(false).describe("Required to delete a non-empty directory."),
 });
 export type DeletePathInput = z.infer<typeof deletePathInputSchema>;
 
@@ -74,9 +71,10 @@ export async function executeDeletePath(
     };
   }
 
-  const canonicalRoot = canonicalWorkspaceRoot(workspaceRoot);
   const targetPath = check.resolvedPath;
-  const relPath = path.relative(canonicalRoot, targetPath).replace(/\\/g, "/");
+  const relPath = path
+    .relative(canonicalWorkspaceRoot(workspaceRoot), targetPath)
+    .replace(/\\/g, "/");
 
   // Refuse deleting workspace root
   if (relPath === "." || relPath === "") {
@@ -116,23 +114,14 @@ export async function executeDeletePath(
   }
 
   // Move to .rylow/trash/
-  const trashDir = path.join(canonicalRoot, ".rylow", "trash");
-  await fs.mkdir(trashDir, { recursive: true });
-  const ts = Date.now();
-  const destName = `${ts}_${path.basename(targetPath)}`;
-  const trashDest = path.join(trashDir, destName);
-
-  try {
-    await fs.rename(targetPath, trashDest);
-  } catch {
-    await fs.cp(targetPath, trashDest, { recursive: true });
-    await fs.rm(targetPath, { recursive: true, force: true });
-  }
+  const trashDest = await moveToTrash(workspaceRoot, targetPath);
 
   const tracker = options?.readTracker ?? defaultReadTracker;
   tracker.remove(relPath);
 
-  const relTrashed = path.relative(canonicalRoot, trashDest).replace(/\\/g, "/");
+  const relTrashed = path
+    .relative(canonicalWorkspaceRoot(workspaceRoot), trashDest)
+    .replace(/\\/g, "/");
 
   return {
     ok: true,

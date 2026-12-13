@@ -135,6 +135,7 @@ describe("CLI provider command (M1-T03 & M3-T14)", () => {
       const output = getOutput();
       expect(output).toContain("[✗] Authentication: FAILED");
       expect(output).toContain("Missing API key for 'openai'");
+      expect(output).toContain("rylow auth login openai");
     } finally {
       if (origKey !== undefined) process.env.OPENAI_API_KEY = origKey;
     }
@@ -154,31 +155,17 @@ describe("CLI provider command (M1-T03 & M3-T14)", () => {
         );
       }
 
-      // Chat stream endpoint
+      // Chat stream endpoint (Ollama native /api/chat streams NDJSON)
       const body = init?.body ? JSON.parse(String(init.body)) : {};
       const hasTools = Boolean(body.tools && body.tools.length > 0);
-
-      if (hasTools) {
-        // Return SSE tool call
-        const chunks = [
-          'data: {"id":"1","choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"ping","arguments":"{\\"query\\":\\"ok\\"}"}}]}}]}\n\n',
-          "data: [DONE]\n\n",
-        ];
-        return new Response(createSseStream(chunks), {
-          status: 200,
-          headers: { "Content-Type": "text/event-stream" },
-        });
+      if (url.endsWith("/api/chat")) {
+        expect(body.options?.num_ctx).toBe(32768);
+        const line = hasTools
+          ? '{"message":{"role":"assistant","content":"","tool_calls":[{"function":{"name":"ping","arguments":{"query":"ok"}}}]},"done":false}'
+          : '{"message":{"role":"assistant","content":"pong"},"done":false}';
+        return new Response(`${line}\n{"done":true,"done_reason":"stop"}\n`, { status: 200 });
       }
-
-      // Return SSE text delta
-      const chunks = [
-        'data: {"id":"1","choices":[{"delta":{"content":"pong"}}]}\n\n',
-        "data: [DONE]\n\n",
-      ];
-      return new Response(createSseStream(chunks), {
-        status: 200,
-        headers: { "Content-Type": "text/event-stream" },
-      });
+      return new Response("not found", { status: 404 });
     };
 
     const { io, getOutput } = createMockIo(mockFetch);
@@ -203,6 +190,12 @@ describe("CLI provider command (M1-T03 & M3-T14)", () => {
         return new Response(JSON.stringify({ models: [{ name: "llama3:latest" }] }), {
           status: 200,
         });
+      }
+      if (url.endsWith("/api/chat")) {
+        return new Response(
+          '{"message":{"content":"pong"},"done":false}\n{"done":true,"done_reason":"stop"}\n',
+          { status: 200 },
+        );
       }
       const chunks = [
         'data: {"id":"1","choices":[{"delta":{"content":"pong"}}]}\n\n',
@@ -238,7 +231,8 @@ describe("CLI provider command (M1-T03 & M3-T14)", () => {
     const mockFetch: typeof fetch = async (input, _init) => {
       const url = String(input);
       if (url.includes("/models")) {
-        return new Response(JSON.stringify({ data: [] }), { status: 200 });
+        // llama.cpp has no default model id: the first served model is tested.
+        return new Response(JSON.stringify({ data: [{ id: "local-gguf" }] }), { status: 200 });
       }
 
       // Stream text without tool call
@@ -281,7 +275,7 @@ describe("CLI provider command (M1-T03 & M3-T14)", () => {
       ioAddFail,
     );
     expect(failCode).toBe(1);
-    expect(getAddFailErr()).toContain("Security Error: Non-TLS remote hosts are refused");
+    expect(getAddFailErr()).toContain("Security Error: Non-TLS remote host refused");
 
     // Allows localhost HTTP URL
     const { io: ioAddSuccess, getOutput: getAddSuccessOut } = createMockIo();
@@ -298,7 +292,7 @@ describe("CLI provider command (M1-T03 & M3-T14)", () => {
       ioAddSuccess,
     );
     expect(successCode).toBe(0);
-    expect(getAddSuccessOut()).toContain("Provider 'custom-local' added successfully");
+    expect(getAddSuccessOut()).toContain("Provider 'custom-local' added and saved");
 
     // Show custom provider
     const { io: ioShow, getOutput: getShowOut } = createMockIo();

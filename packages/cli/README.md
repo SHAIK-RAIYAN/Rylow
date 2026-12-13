@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/SHAIK-RAIYAN/Rylow/main/assets/rylow-banner.webp" alt="RYLOW — Terminal AI Coding Agent" width="760" />
+<img src="https://raw.githubusercontent.com/shaik-raiyan/rylow/main/assets/rylow-banner.webp" alt="RYLOW — Terminal AI Coding Agent" width="760" />
 
 <br />
 
@@ -8,7 +8,7 @@
 
 [![npm package](https://img.shields.io/npm/v/%40rylow-ai%2Fcli?color=9D7CFF&label=%40rylow-ai%2Fcli)](https://www.npmjs.com/package/@rylow-ai/cli)
 [![Node.js >= 22.19](https://img.shields.io/badge/Node.js-%3E%3D22.19.0-339933.svg)](https://nodejs.org/)
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](https://github.com/SHAIK-RAIYAN/Rylow/blob/main/LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](https://github.com/shaik-raiyan/rylow/blob/main/LICENSE)
 
 </div>
 
@@ -36,13 +36,15 @@ bunx @rylow-ai/cli
 
 Rylow gives you an interactive AI coding agent directly inside your terminal without vendor lock-in, fragile terminal rendering, or uncontrolled file edits:
 
-- **Switch Models Anytime**: Move between OpenAI, Anthropic, Google Gemini, DeepSeek, xAI, Mistral, Groq, OpenRouter, Ollama, and 10 other providers mid-conversation without losing context.
+- **Switch Models Anytime**: Move between OpenAI, Anthropic, Google Gemini, DeepSeek, xAI, Mistral, Groq, OpenRouter, Ollama and other providers (none tested against a live service) mid-conversation without losing context.
 - **Work Safely with `/undo`**: Every file modification is captured automatically in a hidden shadow-git checkpoint. Revert unintended edits instantly without touching your repository's real git history.
 - **Built-In Path Jail & Risk Controls**: Tools are classified by risk (`R0`–`R3`), confined to your workspace directory, and gated by your chosen approval mode (`ask`, `plan`, `auto-edit`, `auto`, or `yolo`).
 - **Clean Terminal UX**: Enclosed multiline prompt box, arrow-key menus (`/model`, `/effort`, `/theme`), `/` slash-command autocomplete, and 8 adaptive color themes.
-- **Zero Native Addons**: Uses Node's built-in `node:sqlite` FTS5 engine for fast full-text session recall and context compaction.
+- **No Required Native Addons**: Uses Node's built-in `node:sqlite` FTS5 engine for fast full-text session recall and context compaction.
 
 ---
+
+> **Status: alpha.** Checked only on Windows 11 / Node 24 with scripted models. Real providers, MCP servers and non-Windows terminals were never run. See the repository's `KNOWN_ISSUES.md`.
 
 ## Quick Start
 
@@ -62,7 +64,7 @@ Rylow gives you an interactive AI coding agent directly inside your terminal wit
 | `/mode [mode]` | Switch approval mode (`ask`, `plan`, `auto-edit`, `auto`, `yolo`) |
 | `/login` / `/logout` | Manage provider API keys |
 | `/undo` | Revert recent file changes via shadow-git checkpoints |
-| `/review` | Run parallel code review on your current git diff |
+| `/review` | Run a model code review on your current git diff |
 | `/mcp` | Manage Model Context Protocol (MCP) servers |
 | `/skills` | Manage Agent Skills (`.agents/skills/`) |
 | `/compact` | Compress conversation history to save context tokens |
@@ -83,5 +85,5 @@ rylow acp                                            # Start Agent Client Protoc
 
 ## Source & Documentation
 
-- **GitHub Repository**: [https://github.com/SHAIK-RAIYAN/Rylow](https://github.com/SHAIK-RAIYAN/Rylow)
+- **GitHub Repository**: [https://github.com/shaik-raiyan/rylow](https://github.com/shaik-raiyan/rylow)
 - **License**: Apache-2.0

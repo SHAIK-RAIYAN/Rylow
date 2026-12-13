@@ -3,14 +3,18 @@ import { existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { defineToolContract, type ToolContract, type ToolExecutionResult } from "@rylow/protocol";
-import { canonicalWorkspaceRoot, resolveInJail } from "@rylow/sandbox";
+import { canonicalWorkspaceRoot, isSecretPath, resolveInJail } from "@rylow/sandbox";
 import { z } from "zod";
 import { atomicWriteFile } from "./atomic-write.js";
-import { detectEol, generateUnifiedDiff, hasUtf8Bom } from "./diff-util.js";
+import { detectEol, findClosestLine, generateUnifiedDiff, stripUtf8Bom } from "./diff-util.js";
 import { defaultReadTracker, type ReadTracker } from "./read-tracker.js";
 
 export const editFileInputSchema = z.object({
-  path: z.string().describe("Workspace-relative file path. Must be read with read_file first."),
+  path: z
+    .string()
+    .describe(
+      "Workspace-relative file path. Forward slashes are fine on all platforms. The file must be read with read_file first.",
+    ),
   edits: z
     .array(
       z.object({
@@ -20,16 +24,16 @@ export const editFileInputSchema = z.object({
           .describe(
             "Exact text to replace, copied from the file WITHOUT read_file line-number prefixes. Must match exactly once unless replaceAll is true.",
           ),
-        new: z.string().describe("Replacement text to insert in place of 'old'."),
+        new: z.string().describe("Replacement text."),
         replaceAll: z
           .boolean()
           .default(false)
-          .describe("Replace every occurrence of 'old' when true instead of requiring uniqueness."),
+          .describe("Replace every occurrence of old instead of requiring a unique match."),
       }),
     )
     .min(1)
     .max(50)
-    .describe("Ordered list of 1 to 50 exact text replacements applied atomically."),
+    .describe("Replacements applied in order (1-50). If any edit fails, none are applied."),
 });
 export type EditFileInput = z.infer<typeof editFileInputSchema>;
 
@@ -38,63 +42,73 @@ export const editFileOutputSchema = z.object({
   applied: z.number(),
   sha256: z.string(),
   diff: z.string(),
+  note: z.string().optional(),
 });
 export type EditFileOutput = z.infer<typeof editFileOutputSchema>;
 
 export const editFileContract: ToolContract<EditFileInput, EditFileOutput> = defineToolContract({
   name: "edit_file",
   description:
-    "Performs exact unique string replacements in a file with all-or-nothing atomicity, read-before-write check, and EOL preservation.",
+    "Replaces exact text in a file that was read with read_file. Each `old` must match exactly once (or set replaceAll) and must not include read_file line-number prefixes. All edits apply or none do; line endings and BOM are preserved. Errors show the closest matching lines to retry with.",
   inputSchema: editFileInputSchema,
   outputSchema: editFileOutputSchema,
   risk: "R1",
+  // Editing a secret file (.env, keys) always asks, whatever the mode.
+  riskOf: (input) => (isSecretPath(input.path) ? "R3" : "R1"),
   concurrencySafe: false,
 });
 
 export interface ExecuteEditFileOptions {
   readTracker?: ReadTracker | undefined;
   bypassReadCheck?: boolean | undefined;
+  /**
+   * Match and apply the edits in memory only: nothing is written and the read
+   * tracker is not touched. Used for the approval preview.
+   */
+  dryRun?: boolean | undefined;
 }
 
+const LINE_NUMBER_PREFIX = /^\s*\d+(\t|→)/m;
+
+/** Normalizes a line for loose matching: no whitespace, one quote style. */
+const loose = (s: string) => s.replace(/\s+/g, "").replace(/[“”„‟"'`‘’]/g, '"');
+
 /**
- * Searches for a whitespace-insensitive fuzzy match candidate to assist the model on NO_MATCH.
+ * Finds whole-line blocks equal to `pattern` when whitespace and quote style are ignored.
+ * Returns 0-based start lines and the number of lines each block spans.
  */
-function findFuzzyMatchHint(
-  bufferText: string,
-  oldPattern: string,
-): { lineStart: number; lineEnd: number } | null {
-  const bufLines = bufferText.split("\n");
-  const oldLines = oldPattern
-    .replace(/\r?\n/g, "\n")
-    .split("\n")
-    .map((l) => l.replace(/\s+/g, "").trim())
-    .filter(Boolean);
-
-  if (oldLines.length === 0) return null;
-
-  const matches: Array<{ start: number; end: number }> = [];
-
-  for (let i = 0; i <= bufLines.length - oldLines.length; i++) {
-    let matched = true;
-    for (let j = 0; j < oldLines.length; j++) {
-      const curBufLine = bufLines[i + j]?.replace(/\s+/g, "").trim();
-      const curOldLine = oldLines[j];
-      if (curBufLine !== curOldLine) {
-        matched = false;
-        break;
-      }
-    }
-    if (matched) {
-      matches.push({ start: i + 1, end: i + oldLines.length });
-    }
+function findLooseMatches(bufLines: string[], pattern: string): { starts: number[]; span: number } {
+  const lines = pattern.split("\n");
+  while (lines.length > 0 && lines[0]?.trim() === "") lines.shift();
+  while (lines.length > 0 && lines[lines.length - 1]?.trim() === "") lines.pop();
+  const target = lines.map(loose);
+  const starts: number[] = [];
+  if (target.length === 0) return { starts, span: 0 };
+  for (let i = 0; i + target.length <= bufLines.length; i++) {
+    if (target.every((t, j) => loose(bufLines[i + j] ?? "") === t)) starts.push(i);
   }
+  return { starts, span: target.length };
+}
 
-  // Only return hint if there is a unique fuzzy candidate
-  if (matches.length === 1 && matches[0]) {
-    return { lineStart: matches[0].start, lineEnd: matches[0].end };
+/** Builds the EDIT_NO_MATCH message with the best recovery hint for the model. */
+function noMatchHint(bufLines: string[], pattern: string, looseStarts: number[]): string {
+  if (LINE_NUMBER_PREFIX.test(pattern)) {
+    return ' "old" contains read_file line-number prefixes — remove them and copy only the text after the tab.';
   }
-
-  return null;
+  if (looseStarts.length > 1) {
+    return ` It matches ignoring whitespace/quotes at lines ${looseStarts
+      .slice(0, 5)
+      .map((s) => s + 1)
+      .join(", ")}; copy the exact text of one of them, with more surrounding lines.`;
+  }
+  const first = pattern.split("\n").find((l) => l.trim() !== "") ?? "";
+  const closest = findClosestLine(bufLines, first);
+  if (closest < 0) return " Re-read the file with read_file and copy the exact text.";
+  const snippet = bufLines
+    .slice(closest, closest + 5)
+    .map((l, i) => `${closest + i + 1}\t${l}`)
+    .join("\n");
+  return ` Closest candidate:\n${snippet}\nCopy the exact text (without line numbers) from read_file output.`;
 }
 
 export async function executeEditFile(
@@ -135,7 +149,7 @@ export async function executeEditFile(
   const tracker = options?.readTracker ?? defaultReadTracker;
 
   // Read-before-write check
-  if (!options?.bypassReadCheck) {
+  if (!options?.bypassReadCheck && !options?.dryRun) {
     const recorded = tracker.get(relPath);
     if (!recorded) {
       return {
@@ -157,12 +171,12 @@ export async function executeEditFile(
   }
 
   const rawBuf = await fs.readFile(targetPath);
-  const existingBom = hasUtf8Bom(rawBuf);
-  const originalContent = rawBuf.toString("utf8");
+  const { hasBom: existingBom, content: originalContent } = stripUtf8Bom(rawBuf);
   const existingEol = detectEol(originalContent);
 
   // Normalize buffer and edits to LF for exact matching
   let workingBuffer = originalContent.replace(/\r\n/g, "\n");
+  const notes: string[] = [];
 
   for (let idx = 0; idx < input.edits.length; idx++) {
     const edit = input.edits[idx];
@@ -182,24 +196,34 @@ export async function executeEditFile(
     }
 
     if (occurrences.length === 0) {
-      const hint = findFuzzyMatchHint(workingBuffer, normOld);
-      const hintMsg = hint ? ` Did you mean lines ${hint.lineStart}–${hint.lineEnd}?` : "";
+      const bufLines = workingBuffer.split("\n");
+      const { starts, span } = LINE_NUMBER_PREFIX.test(normOld)
+        ? { starts: [], span: 0 }
+        : findLooseMatches(bufLines, normOld);
+      const start = starts[0];
+      if (starts.length === 1 && start !== undefined) {
+        // Only whitespace or quote style differs, and the candidate is unique: apply it there.
+        const replacement =
+          normOld.endsWith("\n") && normNew.endsWith("\n") ? normNew.slice(0, -1) : normNew;
+        bufLines.splice(start, span, ...replacement.split("\n"));
+        workingBuffer = bufLines.join("\n");
+        notes.push(
+          `edit ${idx + 1} applied at lines ${start + 1}-${start + span} ignoring whitespace/quote differences`,
+        );
+        continue;
+      }
       return {
         ok: false,
-        error: `EDIT_NO_MATCH: Edit ${idx + 1} pattern not found in '${relPath}'.${hintMsg}`,
+        error: `EDIT_NO_MATCH: Edit ${idx + 1} pattern not found in '${relPath}'.${noMatchHint(bufLines, normOld, starts)}`,
         code: "EDIT_NO_MATCH",
       };
     }
 
     if (occurrences.length > 1 && !edit.replaceAll) {
-      // Calculate line numbers of occurrences
-      const lineNumbers: number[] = occurrences.map((pos) => {
-        return workingBuffer.slice(0, pos).split("\n").length;
-      });
-
+      const lineNumbers = occurrences.map((pos) => workingBuffer.slice(0, pos).split("\n").length);
       return {
         ok: false,
-        error: `EDIT_AMBIGUOUS: Edit ${idx + 1} pattern occurs ${occurrences.length} times in '${relPath}' (lines ${lineNumbers.slice(0, 3).join(", ")}). Use replaceAll: true or provide more context.`,
+        error: `EDIT_AMBIGUOUS: Edit ${idx + 1} pattern occurs ${occurrences.length} times in '${relPath}' (lines ${lineNumbers.slice(0, 10).join(", ")}) — include more surrounding lines or set replaceAll: true.`,
         code: "EDIT_AMBIGUOUS",
       };
     }
@@ -216,6 +240,19 @@ export async function executeEditFile(
           workingBuffer.slice(firstPos + normOld.length);
       }
     }
+  }
+
+  if (options?.dryRun) {
+    return {
+      ok: true,
+      data: {
+        path: relPath,
+        applied: input.edits.length,
+        sha256: "",
+        diff: generateUnifiedDiff(relPath, originalContent, workingBuffer),
+        ...(notes.length > 0 ? { note: notes.join("; ") } : {}),
+      },
+    };
   }
 
   // All edits succeeded in memory! Write atomically.
@@ -240,6 +277,7 @@ export async function executeEditFile(
       applied: input.edits.length,
       sha256: finalSha,
       diff,
+      ...(notes.length > 0 ? { note: notes.join("; ") } : {}),
     },
   };
 }

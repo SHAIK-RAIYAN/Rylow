@@ -23,17 +23,34 @@ const IS_DARWIN = process.platform === "darwin";
 const CASE_INSENSITIVE = IS_WINDOWS || IS_DARWIN;
 
 /**
- * Canonicalizes a workspace root path using native realpath (resolves symlinks,
- * junctions, subst drives, and Windows 8.3 short names).
+ * Resolves a path to its canonical on-disk form (symlinks, junctions, subst
+ * drives and 8.3 short names expanded). When the path does not exist yet, the
+ * nearest existing ancestor is canonicalized and the missing tail re-appended,
+ * matching how `resolveInJail` canonicalizes targets. Falls back to the
+ * absolute path when nothing can be resolved.
  */
-export function canonicalWorkspaceRoot(p: string): string {
+function canonicalize(p: string): string {
   const abs = path.resolve(p);
-  try {
-    return realpathSync.native(abs);
-  } catch {
-    return abs;
+  let cur = abs;
+  const tail: string[] = [];
+  for (;;) {
+    try {
+      return path.resolve(realpathSync.native(cur), ...tail);
+    } catch {
+      const parent = path.dirname(cur);
+      if (parent === cur) return abs;
+      tail.unshift(path.basename(cur));
+      cur = parent;
+    }
   }
 }
+
+/**
+ * Canonical form of a workspace root. Tools that compute paths relative to the
+ * workspace must use this so they agree with the realpath'd targets returned
+ * by `resolveInJail`.
+ */
+export const canonicalWorkspaceRoot = canonicalize;
 
 /**
  * Checks if a target path is safely contained within an allowed root.
@@ -53,7 +70,8 @@ export function isWithin(root: string, target: string): boolean {
   }
 
   const rel = path.relative(cmpRoot, cmpTarget);
-  // Outside if rel is "..", starts with "../" (or "..\\"), or is absolute (different Windows drive)
+  // Outside if rel is "..", starts with a "../" segment, or is absolute (different
+  // drive on Windows). A child named like "..foo" is inside.
   return rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 }
 
@@ -102,7 +120,8 @@ export function isSecretPath(resolvedPath: string): boolean {
   const home = os.homedir().toLowerCase();
   const relHome = path.relative(home, norm);
 
-  if (!relHome.startsWith("..") && !path.isAbsolute(relHome)) {
+  // Inside home unless the relative path is ".." / "../x" / absolute (a "..foo" child is inside).
+  if (relHome !== ".." && !relHome.startsWith(`..${path.sep}`) && !path.isAbsolute(relHome)) {
     const parts = relHome.split(path.sep);
     const firstPart = parts[0];
     if (
@@ -160,7 +179,7 @@ export function isProtectedPath(resolvedPath: string, workspaceRoot: string): bo
  * - Directory traversal (`../`)
  */
 export function resolveInJail(targetPath: string, options: PathJailOptions): JailResolutionResult {
-  const root = canonicalWorkspaceRoot(options.workspaceRoot);
+  const root = canonicalize(options.workspaceRoot);
 
   // 1. Null byte check
   if (targetPath.includes("\0")) {
@@ -243,10 +262,7 @@ export function resolveInJail(targetPath: string, options: PathJailOptions): Jai
   }
 
   // 6. Check jail containment
-  const allowedRoots = [
-    root,
-    ...(options.additionalDirectories ?? []).map((d) => canonicalWorkspaceRoot(d)),
-  ];
+  const allowedRoots = [root, ...(options.additionalDirectories ?? []).map(canonicalize)];
   const inJail = allowedRoots.some((allowed) => isWithin(allowed, canonicalPath));
 
   if (!inJail && !options.allowOutside) {
@@ -293,13 +309,13 @@ export async function openInJail(
     if (existsSync(check.resolvedPath)) {
       const postOpenReal = realpathSync.native(check.resolvedPath);
       const allowedRoots = [
-        canonicalWorkspaceRoot(options.workspaceRoot),
-        ...(options.additionalDirectories ?? []).map((d) => canonicalWorkspaceRoot(d)),
+        canonicalize(options.workspaceRoot),
+        ...(options.additionalDirectories ?? []).map(canonicalize),
       ];
       const stillInJail = allowedRoots.some((allowed) => isWithin(allowed, postOpenReal));
 
       if (!stillInJail) {
-        await handle.close();
+        // The catch below closes the handle exactly once.
         throw new Error(
           `TOCTOU violation detected: path '${postOpenReal}' swapped outside workspace jail`,
         );
@@ -307,7 +323,7 @@ export async function openInJail(
     }
     return handle;
   } catch (err) {
-    await handle.close();
+    await handle.close().catch(() => {});
     throw err;
   }
 }

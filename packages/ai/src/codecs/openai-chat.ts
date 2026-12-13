@@ -1,14 +1,14 @@
 import {
   type ContentBlock,
   createRylowError,
-  ErrorCode,
   generateEventId,
   generateId,
   type Message,
   type RylowError,
 } from "@rylow/protocol";
-import { classifyProviderError } from "../error-taxonomy.js";
-import { cleanModelId } from "../model-id.js";
+import { catalogEffortValue } from "../effort.js";
+import { classifyProviderError, streamTruncatedError } from "../error-taxonomy.js";
+import { sameModelId } from "../model-id.js";
 import type { Quirks } from "../quirks.js";
 import { parseSSEStream } from "../sse.js";
 import type {
@@ -118,6 +118,36 @@ export function repairJson(raw: string): string {
   return trimmed;
 }
 
+export interface ParsedToolArgs {
+  args: Record<string, unknown>;
+  /** False when the arguments could not be parsed even after repair. */
+  valid: boolean;
+  /** True when the raw JSON only parsed after {@link repairJson} closed it. */
+  repaired: boolean;
+}
+
+/**
+ * Parses streamed tool-call arguments, falling back to {@link repairJson}.
+ * Callers must treat `repaired` args as truncated (not valid) when the turn
+ * hit the output limit: closing the braces of cut-off JSON yields partial
+ * content (P06-T03).
+ */
+export function parseToolArgs(raw: string): ParsedToolArgs {
+  const toArgs = (p: unknown): Record<string, unknown> =>
+    typeof p === "object" && p !== null && !Array.isArray(p)
+      ? (p as Record<string, unknown>)
+      : { value: p };
+  try {
+    return { args: toArgs(JSON.parse(raw)), valid: true, repaired: false };
+  } catch {
+    try {
+      return { args: toArgs(JSON.parse(repairJson(raw))), valid: true, repaired: true };
+    } catch {
+      return { args: {}, valid: false, repaired: false };
+    }
+  }
+}
+
 /**
  * Encode tool choice into OpenAI Chat completions format.
  */
@@ -199,9 +229,7 @@ export function encodeHistory(
         } else if (block.type === "reasoning") {
           // Invariant 2: Only consider reasoning from the same model
           const isSameModel =
-            !currentModel ||
-            !block.model ||
-            cleanModelId(block.model) === cleanModelId(currentModel);
+            !currentModel || !block.model || sameModelId(block.model, currentModel);
           if (isSameModel) {
             if (block.opaque) {
               reasoningContent = block.opaque;
@@ -355,7 +383,7 @@ export function decodeHistory(wireMessages: OpenAIChatWireMessage[]): Message[] 
 /**
  * Map reasoning effort string using provider quirks when available.
  */
-export function mapOpenAIEffort(effort: Effort, quirks?: Quirks): string {
+export function mapOpenAIEffort(effort: Effort, quirks?: Quirks): string | undefined {
   if (quirks?.effortParam?.values) {
     const custom = quirks.effortParam.values[effort];
     if (custom) return custom;
@@ -363,15 +391,25 @@ export function mapOpenAIEffort(effort: Effort, quirks?: Quirks): string {
   switch (effort) {
     case "minimal":
     case "low":
-      return "low";
     case "medium":
     case "high":
-      return "high";
-    case "max":
-      return "max";
-    default:
       return effort;
+    default:
+      // "max" has no Chat Completions equivalent unless a provider quirk maps it.
+      return undefined;
   }
+}
+
+/**
+ * reasoning_effort to send: the catalog mapping (caps.reasoning.levels) when
+ * the model has one, else the provider quirk / default map for a model that
+ * is marked reasoning-capable. Nothing is sent otherwise (model default).
+ */
+function chatEffort(req: NormalizedRequest, quirks: Quirks): string | undefined {
+  const reasoning = req.model.caps.reasoning;
+  if (req.effort === undefined || !reasoning) return undefined;
+  if (typeof reasoning === "object") return catalogEffortValue(reasoning, req.effort);
+  return mapOpenAIEffort(req.effort, quirks);
 }
 
 /**
@@ -418,7 +456,13 @@ export function buildOpenAIChatRequest(
   }
 
   if (req.maxOutputTokens > 0) {
-    payload.max_tokens = req.maxOutputTokens;
+    // Newer OpenAI models reject max_tokens; the 400 repair path switches to
+    // max_completion_tokens via providerOptions.maxTokensField.
+    if (req.providerOptions?.maxTokensField === "max_completion_tokens") {
+      payload.max_completion_tokens = req.maxOutputTokens;
+    } else {
+      payload.max_tokens = req.maxOutputTokens;
+    }
   }
 
   const strip = quirks.stripParams ?? [];
@@ -447,8 +491,9 @@ export function buildOpenAIChatRequest(
     payload.stop = req.stop;
   }
 
-  if (req.effort !== undefined && req.model.caps.reasoning) {
-    payload.reasoning_effort = mapOpenAIEffort(req.effort, quirks);
+  const effort = chatEffort(req, quirks);
+  if (effort) {
+    payload.reasoning_effort = effort;
   }
 
   if (quirks.noParallelTools) {
@@ -469,21 +514,23 @@ interface ToolAccumulator {
  */
 export async function* parseOpenAIChatStream(
   byteStream: AsyncIterable<Uint8Array | string>,
-  options: { model: string; quirks?: Quirks },
+  options: { model: string; provider?: string | undefined; quirks?: Quirks },
 ): AsyncGenerator<StreamEvent, void, unknown> {
   const model = options.model;
   let started = false;
+  let sawTerminal = false;
   let accumulatedText = "";
   let accumulatedReasoning = "";
   let stopReason: StopReason = "end_turn";
   let finalUsage: Usage | undefined;
-  let seenTerminal = false;
 
   const toolCalls = new Map<number, ToolAccumulator>();
+  // Tool call id -> accumulator index, for providers that omit `index`.
+  const callIndexById = new Map<string, number>();
 
   for await (const sse of parseSSEStream(byteStream)) {
     if (sse.data === "[DONE]") {
-      seenTerminal = true;
+      sawTerminal = true;
       break;
     }
 
@@ -494,18 +541,13 @@ export async function* parseOpenAIChatStream(
       continue;
     }
 
+    // OpenRouter and other gateways report upstream failures as an error chunk.
     if (parsed.error && typeof parsed.error === "object") {
-      const errObj = parsed.error as Record<string, unknown>;
-      const status = typeof errObj.code === "number" ? errObj.code : Number(errObj.code) || 500;
-      const message =
-        typeof errObj.message === "string" ? errObj.message : "OpenAI chat stream error";
+      const err = parsed.error as Record<string, unknown>;
+      const message = typeof err.message === "string" ? err.message : "Provider stream error";
       throw classifyProviderError(
-        {
-          status,
-          message,
-          code: typeof errObj.code === "string" ? errObj.code : undefined,
-        },
-        { provider: "openai" },
+        { status: Number(err.code) || 500, message },
+        { provider: options.provider, model },
       );
     }
 
@@ -526,8 +568,13 @@ export async function* parseOpenAIChatStream(
       const promptDetails = u.prompt_tokens_details as Record<string, unknown> | undefined;
       const completionDetails = u.completion_tokens_details as Record<string, unknown> | undefined;
 
+      // OpenAI: prompt_tokens_details.cached_tokens; DeepSeek: prompt_cache_hit_tokens.
       const cacheReadTokens =
-        typeof promptDetails?.cached_tokens === "number" ? promptDetails.cached_tokens : undefined;
+        typeof promptDetails?.cached_tokens === "number"
+          ? promptDetails.cached_tokens
+          : typeof u.prompt_cache_hit_tokens === "number"
+            ? u.prompt_cache_hit_tokens
+            : undefined;
       const reasoningTokens =
         typeof completionDetails?.reasoning_tokens === "number"
           ? completionDetails.reasoning_tokens
@@ -570,7 +617,19 @@ export async function* parseOpenAIChatStream(
       const toolDeltas = delta.tool_calls as Array<Record<string, unknown>> | undefined;
       if (Array.isArray(toolDeltas)) {
         for (const tc of toolDeltas) {
-          const index = typeof tc.index === "number" ? tc.index : toolCalls.size;
+          // Some providers omit `index`: a new id starts a new call, anything
+          // else continues the most recent one.
+          let index: number;
+          if (typeof tc.index === "number") {
+            index = tc.index;
+          } else if (typeof tc.id === "string" && tc.id && !callIndexById.has(tc.id)) {
+            index = toolCalls.size === 0 ? 0 : Math.max(...toolCalls.keys()) + 1;
+          } else if (typeof tc.id === "string" && callIndexById.has(tc.id)) {
+            index = callIndexById.get(tc.id) ?? 0;
+          } else {
+            index = toolCalls.size === 0 ? 0 : Math.max(...toolCalls.keys());
+          }
+          if (typeof tc.id === "string" && tc.id) callIndexById.set(tc.id, index);
           let acc = toolCalls.get(index);
 
           if (!acc) {
@@ -608,8 +667,8 @@ export async function* parseOpenAIChatStream(
       }
     }
 
-    if (choice.finish_reason !== null && choice.finish_reason !== undefined) {
-      seenTerminal = true;
+    if (choice.finish_reason) {
+      sawTerminal = true;
       const reason = String(choice.finish_reason);
       if (reason === "tool_calls") {
         stopReason = "tool_use";
@@ -623,62 +682,20 @@ export async function* parseOpenAIChatStream(
     }
   }
 
-  if (!seenTerminal) {
-    throw createRylowError({
-      code: ErrorCode.PROVIDER_STREAM_TRUNCATED,
-      class: "provider",
-      retryable: true,
-      userMessage:
-        "OpenAI Chat stream ended unexpectedly without [DONE] or finish_reason marker (PROVIDER_STREAM_TRUNCATED).",
-      audience: "user",
-    });
-  }
+  if (!sawTerminal) throw streamTruncatedError(options.provider ?? model);
 
-  // Finalize all accumulated tool calls
+  // Finalize all accumulated tool calls. Args that only parsed after repair
+  // were cut off when the turn hit the output limit: never report them valid.
+  const finalized = new Map<number, ReturnType<typeof parseToolArgs>>();
   for (const [index, acc] of toolCalls.entries()) {
-    let parsedArgs: Record<string, unknown> = {};
-    let valid = true;
-    let neededRepair = false;
-
-    try {
-      const p = JSON.parse(acc.argsRaw);
-      if (typeof p === "object" && p !== null && !Array.isArray(p)) {
-        parsedArgs = p as Record<string, unknown>;
-      } else {
-        parsedArgs = { value: p };
-      }
-    } catch {
-      try {
-        const repaired = repairJson(acc.argsRaw);
-        const p = JSON.parse(repaired);
-        if (typeof p === "object" && p !== null && !Array.isArray(p)) {
-          parsedArgs = p as Record<string, unknown>;
-        } else {
-          parsedArgs = { value: p };
-        }
-        neededRepair = true;
-      } catch {
-        parsedArgs = {};
-        valid = false;
-      }
-    }
-
-    let error: string | undefined;
-    const isTruncated =
-      stopReason === "max_tokens" || (stopReason as string) === "length" || !seenTerminal;
-
-    if (isTruncated && neededRepair) {
-      valid = false;
-      error = "TOOL_ARGS_TRUNCATED";
-    }
-
+    const parsed = parseToolArgs(acc.argsRaw);
+    finalized.set(index, parsed);
     yield {
       type: "tool_call.end",
       index,
-      args: parsedArgs,
+      args: parsed.args,
       argsRaw: acc.argsRaw,
-      valid,
-      ...(error ? { error } : {}),
+      valid: parsed.valid && !(parsed.repaired && stopReason === "max_tokens"),
     };
   }
 
@@ -710,28 +727,12 @@ export async function* parseOpenAIChatStream(
   if (accumulatedText.length > 0) {
     contentBlocks.push({ type: "text", text: accumulatedText });
   }
-  for (const acc of toolCalls.values()) {
-    let parsedArgs: Record<string, unknown> = {};
-    try {
-      const p = JSON.parse(acc.argsRaw);
-      if (typeof p === "object" && p !== null && !Array.isArray(p)) {
-        parsedArgs = p as Record<string, unknown>;
-      }
-    } catch {
-      try {
-        const p = JSON.parse(repairJson(acc.argsRaw));
-        if (typeof p === "object" && p !== null && !Array.isArray(p)) {
-          parsedArgs = p as Record<string, unknown>;
-        }
-      } catch {
-        parsedArgs = {};
-      }
-    }
+  for (const [index, acc] of toolCalls.entries()) {
     contentBlocks.push({
       type: "tool_call",
       id: acc.id,
       name: acc.name,
-      args: parsedArgs,
+      args: finalized.get(index)?.args ?? {},
     });
   }
 
@@ -749,6 +750,19 @@ export async function* parseOpenAIChatStream(
     stopReason: effectiveStopReason,
     message: finalMessage,
   };
+}
+
+/**
+ * Only real context overflows: a message such as "Unsupported parameter:
+ * 'max_tokens'" also mentions tokens but must reach the 400 repair path.
+ */
+function isContextOverflowMessage(message: string, bodyText: string): boolean {
+  const lower = message.toLowerCase();
+  return (
+    bodyText.includes("context_length_exceeded") ||
+    lower.includes("maximum context length") ||
+    lower.includes("too many tokens in the prompt")
+  );
 }
 
 /**
@@ -787,12 +801,7 @@ export function parseOpenAIChatError(status: number, bodyText: string): RylowErr
     code = "PROVIDER_RETRYABLE";
     errClass = "provider";
     retryable = true;
-  } else if (
-    status === 400 &&
-    (message.toLowerCase().includes("context length") ||
-      message.toLowerCase().includes("maximum context") ||
-      message.toLowerCase().includes("tokens"))
-  ) {
+  } else if (status === 400 && isContextOverflowMessage(message, bodyText)) {
     code = "CONTEXT_OVERFLOW";
     errClass = "context";
     retryable = false;

@@ -1,48 +1,74 @@
-import { existsSync } from "node:fs";
-import * as fs from "node:fs/promises";
+import * as os from "node:os";
 import * as path from "node:path";
 import process from "node:process";
 import type { ModelClient } from "@rylow/ai";
 import {
   ApprovalRuleManager,
   type CheckpointManager,
-  type PolicyRule,
+  createModelReviewer,
+  currentGitBranch,
+  type Orchestrator,
   redactSecrets,
   runAgent,
   type ToolApprovalPrompt,
   type ToolApprovalResponse,
   type ToolRegistry,
 } from "@rylow/core";
-import type { ApprovalMode, RylowEvent } from "@rylow/protocol";
-import { canonicalWorkspaceRoot } from "@rylow/sandbox";
+import { type ApprovalMode, RYLOW_VERSION, type RylowEvent } from "@rylow/protocol";
+import { DIFF_PREVIEW_TOOLS, previewChange, previewWriteDiff } from "@rylow/tools";
 import {
+  APPROVAL_DIFF_ROWS,
   type AutocompleteItem,
   approvalCardComponent,
   autocompleteComponent,
+  type BackgroundColor,
+  backgroundFromEnv,
+  buildTheme,
   composerComponent,
   createComposerState,
   createInputModalState,
   createRenderer,
   createSelectorState,
-  DEFAULT_SLASH_COMMANDS,
   detectCaps,
+  diffRowCount,
+  getFilteredItems,
   getFilteredSuggestions,
   type InputEvent,
   inputModalComponent,
+  isKnownCommand,
+  probeTerminal,
   type RenderCtx,
   type Renderer,
   renderBanner,
+  renderHeader,
   rylowDarkTheme,
   type SelectorItem,
   type SelectorState,
+  SPINNER_INTERVAL_MS,
   selectorComponent,
+  shortenHome,
+  themeNeedsBackground,
 } from "@rylow/tui";
-import { createRuntime, type Runtime, synthesizeFallbackModelInfo } from "../runtime/bootstrap.js";
-import { executeSlashCommand } from "./commands.js";
+import { createRuntime, NO_MODEL_MESSAGE, type Runtime } from "../runtime/bootstrap.js";
+import { confirmSkillViaSelector } from "./commands/skills.js";
+import { executeSlashCommand, isBlockedWhileRunning } from "./commands.js";
 import { formatActionableError } from "./errors.js";
+import { appendHistory, type HistoryFile, historyFile, loadHistory } from "./history.js";
 import { runOnboardingWizard, shouldRunOnboarding } from "./onboarding.js";
-import { buildFrame, reduceEvent } from "./reducer.js";
-import type { InteractiveAppOptions, InteractiveState } from "./types.js";
+import { buildFrame, reduceEvent, replayTranscript } from "./reducer.js";
+import type { InteractiveAppOptions, InteractiveState, SelectorOptions } from "./types.js";
+
+/** Slash commands after which the system prompt must be rebuilt. */
+const PROMPT_AFFECTING_COMMANDS = new Set([
+  "/mode",
+  "/model",
+  "/init",
+  "/memory",
+  "/setup",
+  "/skills",
+]);
+
+const BLOCKED_WHILE_RUNNING_MESSAGE = "Finish or interrupt (Esc) the current turn first.";
 
 /**
  * InteractiveApp coordinates the terminal TUI, session store, agent runner,
@@ -50,89 +76,125 @@ import type { InteractiveAppOptions, InteractiveState } from "./types.js";
  */
 export class InteractiveApp {
   readonly options: InteractiveAppOptions;
-  readonly workspaceRoot: string;
+  workspaceRoot: string;
+  private runtime!: Runtime;
   private renderer!: Renderer;
   private state!: InteractiveState;
   private ruleManager: ApprovalRuleManager;
-  private runtime!: Runtime;
   private checkpointManager!: CheckpointManager;
   private toolRegistry!: ToolRegistry;
   private modelClient!: ModelClient;
   private renderCtx!: RenderCtx;
-  private loadedProjectLocalRules: PolicyRule[] = [];
   private activeAbortController: AbortController | null = null;
-  private lastSigintTime = 0;
+  private lastSigintTime = Number.NEGATIVE_INFINITY;
   private isExiting = false;
+  private renderScheduled = false;
   private exitPromiseResolve?: (code: number) => void;
   private selectorResolve?: ((item: SelectorItem<unknown> | null) => void) | undefined;
+  /** Called with the highlighted item as the person moves through the open selector. */
+  private selectorHighlight?: ((item: SelectorItem<unknown>) => void) | undefined;
+  /** True while the first-run wizard is open: Ctrl+C then ends the program (exit 130). */
+  private setupActive = false;
   private inputModalResolve?: ((val: string | null) => void) | undefined;
-  private exitHandlers: Array<{
-    event: string;
-    // biome-ignore lint/suspicious/noExplicitAny: standard process event listener signature
-    listener: (...args: any[]) => void;
-  }> = [];
+  private removeProcessHandlers?: (() => void) | undefined;
+  private agentsTimer?: ReturnType<typeof setInterval> | undefined;
+  /** Animation ticker: runs only while a turn is in progress and the UI animates. */
+  private ticker?: ReturnType<typeof setInterval> | undefined;
+  private noticeTimer?: ReturnType<typeof setTimeout> | undefined;
+  /** Prompt history on disk (~/.rylow/history.jsonl, per workspace). */
+  private history?: HistoryFile | undefined;
+  private historyErrorShown = false;
+  /** Set when a shell command ran this turn, so the git branch is re-read when it ends. */
+  private branchMayHaveChanged = false;
+  /** True on a live TUI (not plain, not a screen reader), where spinners and timers redraw. */
+  private animate = false;
+  /** Terminal background, probed once at startup when the theme depends on it. */
+  private terminalBackground: BackgroundColor | undefined;
 
   constructor(options: InteractiveAppOptions = {}) {
     this.options = options;
-    this.workspaceRoot = canonicalWorkspaceRoot(options.workspaceRoot ?? process.cwd());
+    this.workspaceRoot = path.resolve(options.workspaceRoot ?? process.cwd());
     this.ruleManager = new ApprovalRuleManager();
   }
 
   async init(): Promise<void> {
-    const env = this.options.io?.env ?? process.env;
-    const stdout = (this.options.io?.stdout ?? process.stdout) as NodeJS.WritableStream;
-    const stdin = (this.options.io?.stdin ?? process.stdin) as NodeJS.ReadableStream;
-    const isTTY = Boolean(
-      env.RYLOW_TEST_TTY === "1" ||
-        process.env.RYLOW_TEST_TTY === "1" ||
-        (stdout as unknown as { isTTY?: boolean }).isTTY,
-    );
-
+    // Settings, model, mode, effort, theme, model client, tools, session and
+    // checkpoints all come from the shared runtime bootstrap.
     this.runtime = await createRuntime({
       cwd: this.workspaceRoot,
-      env,
       flags: {
         model: this.options.model,
         mode: this.options.mode,
         theme: this.options.theme,
         effort: this.options.effort,
-        apiKey: this.options.apiKey,
       },
-      session: this.options.session,
       modelClient: this.options.modelClient,
       toolRegistry: this.options.toolRegistry,
+      session: this.options.session,
       checkpoints: this.options.checkpointManager,
-      isTrusted: this.options.isTrusted,
+      trusted: this.options.trusted,
+      confirmSkill: (skill) => confirmSkillViaSelector(this.state, skill),
     });
-
+    this.workspaceRoot = this.runtime.workspaceRoot;
     this.checkpointManager = this.runtime.checkpoints;
     this.toolRegistry = this.runtime.toolRegistry;
     this.modelClient = this.runtime.modelClient;
-    await this.loadProjectLocalRules();
 
+    // The branch for the header and status line (git has a 1 s limit; none outside a
+    // repo). Awaited before the renderer exists, so nothing async sits between creating
+    // the renderer and starting it.
+    const gitBranch = await currentGitBranch(this.workspaceRoot);
+
+    const env = this.options.io?.env ?? process.env;
+    const stdout = (this.options.io?.stdout ?? process.stdout) as NodeJS.WritableStream;
+    const stdin = (this.options.io?.stdin ?? process.stdin) as NodeJS.ReadableStream;
+    const isTTY = Boolean(
+      process.env.RYLOW_TEST_TTY === "1" || (stdout as unknown as { isTTY?: boolean }).isTTY,
+    );
+
+    const ui = this.runtime.settings.ui;
     const caps = detectCaps(env, {
       isTTY,
       overrideColorDepth: this.options.noColor ? 0 : undefined,
+      forceAscii: Boolean(this.options.ascii) || ui.ascii,
     });
 
     const rendererKind = this.options.plain ? "plain" : isTTY ? "pi-tui" : "plain";
-    const initialTheme = this.options.theme ?? this.runtime.theme ?? "dark";
 
+    // A theme that follows the terminal ("auto") needs its background: ask the
+    // terminal once, quickly, and only on a real TTY; fall back to COLORFGBG, then dark.
+    if (themeNeedsBackground(this.runtime.theme, this.runtime.customThemes)) {
+      this.terminalBackground = backgroundFromEnv(env);
+      if (isTTY && rendererKind === "pi-tui" && caps.colorDepth > 0) {
+        this.terminalBackground =
+          (await this.probeBackground(stdin, stdout, env)) ?? this.terminalBackground;
+      }
+    }
+    const built = buildTheme(this.runtime.theme, {
+      custom: this.runtime.customThemes,
+      colors: ui.colors,
+      background: this.terminalBackground,
+    });
+    if (built.warning) this.runtime.settingsWarnings.push(built.warning);
+
+    // Screen readers get linear output with no animation (RYLOW_SCREEN_READER=1 is
+    // also honored by createRenderer).
+    const screenReader = ui.screenReader === "on" || env.RYLOW_SCREEN_READER === "1";
     this.renderer = createRenderer(caps, {
       kind: rendererKind,
       stdout,
       stdin,
-      theme: initialTheme,
+      theme: built.theme,
+      cols: (stdout as { columns?: number }).columns,
+      rows: (stdout as { rows?: number }).rows,
+      screenReader,
+      reducedMotion: ui.reducedMotion,
     });
+    this.animate = rendererKind === "pi-tui" && !screenReader;
 
     const session = this.runtime.session;
-    const sessionState = session.getState();
-    const explicitSessionModel =
-      sessionState.model.main && sessionState.model.main !== "unconfigured"
-        ? sessionState.model.main
-        : undefined;
-    const initialModel = this.options.model ?? explicitSessionModel ?? this.runtime.model;
-    const initialMode: ApprovalMode = this.options.mode ?? this.runtime.mode ?? "ask";
+    const initialModel = this.runtime.model;
+    const initialMode: ApprovalMode = this.runtime.mode;
 
     this.state = {
       workspaceRoot: this.workspaceRoot,
@@ -140,51 +202,55 @@ export class InteractiveApp {
       session,
       model: initialModel,
       mode: initialMode,
+      allowYolo: this.runtime.settings.permissions.allowYolo,
       isRunning: false,
+      now: this.options.clock,
+      columns: () => this.renderCtx.width,
+      replay: (events) => replayTranscript(this.state, events, this.renderCtx),
+      showReasoning: ui.showReasoning,
       queuedPrompts: [],
       shouldQuit: false,
       committedLines: [],
       activeToolCards: new Map(),
       currentAssistantStreaming: "",
-      composer: createComposerState("Ask Rylow or type /help..."),
+      composer: createComposerState(),
       approvalPrompt: null,
       status: {
-        model: initialModel || "unconfigured",
+        model: initialModel,
         mode: initialMode,
         contextPercent: undefined,
         costUsd: undefined,
         isFree: initialModel.startsWith("ollama/"),
         effort: this.runtime.effort,
-        gitBranch: undefined,
+        gitBranch,
       },
+      contextWindowOf: (model) => this.runtime.modelInfoFor(model)?.contextWindow ?? undefined,
       costUsd: 0,
       totalTokens: 0,
-      theme: initialTheme,
-      rylowHome: env.RYLOW_HOME?.trim() ? env.RYLOW_HOME.trim() : undefined,
-      orchestrator: this.options.orchestrator,
-      refreshSystemPrompt: (overrides) => this.runtime.refreshSystemPrompt(overrides),
+      theme: this.runtime.theme,
+      orchestrator: this.orchestrator(),
+      customThemeNames: this.runtime.customThemes.map((t) => t.name),
       setTheme: (themeName: string) => {
+        const next = buildTheme(themeName, {
+          custom: this.runtime.customThemes,
+          colors: this.runtime.settings.ui.colors,
+          background: this.terminalBackground,
+        });
         this.state.theme = themeName;
-        if (this.renderer.setTheme) {
-          this.renderer.setTheme(themeName);
-        }
-        const resolverObj = (
-          this.renderer as unknown as { getResolver?: () => { getTheme: () => unknown } }
-        ).getResolver?.();
-        if (resolverObj) {
-          this.renderCtx.theme = resolverObj.getTheme() as RenderCtx["theme"];
-          this.render();
-          return true;
-        }
-        return false;
+        if (!this.renderer.setTheme) return false;
+        this.renderer.setTheme(next.theme);
+        this.renderCtx.theme = next.theme as RenderCtx["theme"];
+        this.render();
+        return true;
       },
       openSelector: this.options.plain
         ? undefined
         : async <T = string>(
             title: string,
             items: SelectorItem<T>[],
+            options?: SelectorOptions<T>,
           ): Promise<SelectorItem<T> | null> => {
-            return this.openSelector(title, items);
+            return this.openSelector(title, items, options);
           },
       openTextInput: this.options.plain
         ? undefined
@@ -196,18 +262,45 @@ export class InteractiveApp {
           },
       inputModal: null,
       app: this,
+      mcp: this.runtime.mcp,
+      compact: (focus) => this.runtime.compactNow({ model: this.state.model, focus }),
+      review: {
+        reviewerFn: createModelReviewer({
+          modelClient: this.runtime.modelClient,
+          modelInfoFor: (ref) => this.runtime.modelInfoFor(ref),
+          sessionId: session.getState().meta.id,
+        }),
+        catalog: this.runtime.catalog,
+      },
+      sessionIndex: this.runtime.sessionIndex,
     };
+    // Subagents follow the model, mode and approvals the person has set right now.
+    this.runtime.setAgentSource({
+      model: () => this.state.model,
+      mode: () => this.state.mode,
+      rules: () => [
+        ...this.ruleManager.getSessionRules(),
+        ...(this.runtime.settings.permissions.rules ?? []),
+      ],
+    });
 
     const resolverObj = (
       this.renderer as unknown as { getResolver?: () => { getTheme: () => unknown } }
     ).getResolver?.();
     const resolvedTheme = (resolverObj?.getTheme() ?? rylowDarkTheme) as RenderCtx["theme"];
 
+    // Prompt history: the last 500 prompts typed in this workspace.
+    this.history = historyFile(this.runtime.rylowHome, this.workspaceRoot);
+    this.state.composer.history = loadHistory(this.history);
+
     this.renderCtx = {
       width: this.renderer.size.cols,
       rows: this.renderer.size.rows,
       caps: this.renderer.caps,
       theme: resolvedTheme,
+      // Spinners hold still when motion is off, and wherever nothing redraws live.
+      reducedMotion: ui.reducedMotion || !this.animate,
+      tick: 0,
     };
 
     // Listen to resize
@@ -222,22 +315,105 @@ export class InteractiveApp {
       this.handleInput(ev);
     });
 
-    // Welcome banner with RYLOW ASCII logo, version, tagline, and safety disclaimer
-    const bannerLines = renderBanner(
-      {
-        model: this.state.model || "unconfigured",
-        mode: this.state.mode,
-        compact: Boolean(this.options.plain),
-      },
-      this.renderCtx,
+    // One header line per session. The big banner is for first-run onboarding only
+    // (see start()).
+    this.state.committedLines.push(
+      renderHeader(
+        {
+          version: RYLOW_VERSION,
+          cwd: shortenHome(this.workspaceRoot, os.homedir()),
+          branch: gitBranch,
+        },
+        this.renderCtx,
+      ),
     );
-    this.state.committedLines.push(...bannerLines);
-
+    // Settings problems are shown once, right under the banner.
     for (const warning of this.runtime.settingsWarnings) {
       this.state.committedLines.push([{ text: `⚠ ${warning}`, style: "status.segment.ctx.warn" }]);
     }
 
     await this.renderer.start();
+
+    // Subagent progress does not pass through the main loop's events: poll the orchestrator
+    // so the status line follows the number of running agents.
+    const orchestrator = this.orchestrator();
+    if (orchestrator) {
+      this.agentsTimer = setInterval(() => {
+        if (orchestrator.getRunningCount() !== (this.state.status.subagents ?? 0)) {
+          this.scheduleRender();
+        }
+      }, 500);
+      this.agentsTimer.unref();
+    }
+  }
+
+  /**
+   * Asks the terminal for its background color (OSC 11) once, with a 100 ms
+   * limit. Raw mode is on only while asking, so the reply is not line-buffered.
+   */
+  private async probeBackground(
+    stdin: NodeJS.ReadableStream,
+    stdout: NodeJS.WritableStream,
+    env: NodeJS.ProcessEnv,
+  ): Promise<BackgroundColor | undefined> {
+    const tty = stdin as unknown as { setRawMode?: (mode: boolean) => void };
+    try {
+      tty.setRawMode?.(true);
+      const caps = await probeTerminal(stdin, stdout, env, { isTTY: true, timeoutMs: 100 });
+      return caps.background;
+    } catch {
+      return undefined;
+    } finally {
+      try {
+        tty.setRawMode?.(false);
+      } catch {
+        // not a TTY
+      }
+    }
+  }
+
+  private now(): number {
+    return this.options.clock ? this.options.clock() : Date.now();
+  }
+
+  /**
+   * Starts the animation ticker: it bumps the spinner frame and redraws, and
+   * runs only while a turn is in progress. With reduced motion the spinner is
+   * still, so it ticks once a second, just enough to keep the timers moving.
+   * No ticker at all where nothing redraws live (plain output, screen readers).
+   */
+  private startTicker(): void {
+    if (this.ticker || this.isExiting || !this.animate) return;
+    const ms = this.renderCtx.reducedMotion ? 1000 : SPINNER_INTERVAL_MS;
+    this.ticker = setInterval(() => {
+      this.state.tick = (this.state.tick ?? 0) + 1;
+      this.renderCtx.tick = this.state.tick;
+      this.scheduleRender();
+    }, ms);
+    this.ticker.unref();
+  }
+
+  private stopTicker(): void {
+    if (this.ticker) clearInterval(this.ticker);
+    this.ticker = undefined;
+  }
+
+  /** Shows a short message above the status line for `ms`; it never enters scrollback. */
+  private showNotice(text: string, ms: number): void {
+    this.state.notice = { text, until: this.now() + ms };
+    if (this.noticeTimer) clearTimeout(this.noticeTimer);
+    this.noticeTimer = setTimeout(() => {
+      this.noticeTimer = undefined;
+      this.state.notice = undefined;
+      this.scheduleRender();
+    }, ms);
+    this.noticeTimer.unref();
+    this.scheduleRender();
+  }
+
+  /** The orchestrator in use: one injected through options, else the runtime's own. */
+  private orchestrator(): Orchestrator | undefined {
+    return this.options.orchestrator ?? this.runtime.orchestrator;
   }
 
   getRenderer(): Renderer {
@@ -248,36 +424,43 @@ export class InteractiveApp {
     return this.state;
   }
 
-  private renderScheduled = false;
-
-  scheduleRender(): void {
-    if (this.isExiting) return;
-    if (!this.renderScheduled) {
-      this.renderScheduled = true;
-      setImmediate(() => {
-        this.renderScheduled = false;
-        this.render();
-      });
-    }
-  }
-
   render(): void {
     if (this.isExiting) return;
+    // Live count for the status line ("agents: 2 running").
+    this.state.status.subagents = this.orchestrator()?.getRunningCount() ?? 0;
     const frame = buildFrame(this.state, this.renderCtx);
     this.renderer.render(frame);
+  }
+
+  /**
+   * Coalesces renders: keypresses and streaming deltas mark the frame dirty
+   * and one render runs on the next turn of the event loop. Direct render()
+   * is kept for start, exit and resize.
+   */
+  scheduleRender(): void {
+    if (this.renderScheduled) return;
+    this.renderScheduled = true;
+    setImmediate(() => {
+      this.renderScheduled = false;
+      this.render();
+    });
   }
 
   async openSelector<T = string>(
     title: string,
     items: SelectorItem<T>[],
+    options?: SelectorOptions<T>,
   ): Promise<SelectorItem<T> | null> {
     return new Promise<SelectorItem<T> | null>((resolve) => {
       this.state.selector = createSelectorState(
         title,
         items as SelectorItem<unknown>[],
       ) as SelectorState<unknown>;
+      this.selectorHighlight = options?.onHighlight as
+        | ((item: SelectorItem<unknown>) => void)
+        | undefined;
       this.selectorResolve = resolve as (item: SelectorItem<unknown> | null) => void;
-      this.render();
+      this.scheduleRender();
     });
   }
 
@@ -288,7 +471,7 @@ export class InteractiveApp {
     return new Promise<string | null>((resolve) => {
       this.state.inputModal = createInputModalState(title, options);
       this.inputModalResolve = resolve;
-      this.render();
+      this.scheduleRender();
     });
   }
 
@@ -304,9 +487,20 @@ export class InteractiveApp {
       return;
     }
 
-    // Handle Esc
-    if (ev.type === "key" && ev.key === "escape") {
-      this.handleEscape();
+    // Any other key dismisses a transient notice.
+    if (this.state.notice && ev.type === "key") this.state.notice = undefined;
+
+    // Esc answers an open approval with "deny" and interrupts a running turn;
+    // it never exits. (Selectors and input modals handle Esc themselves.)
+    if (
+      ev.type === "key" &&
+      ev.key === "escape" &&
+      !this.state.selector &&
+      !this.state.inputModal &&
+      (this.state.approvalPrompt || this.state.isRunning)
+    ) {
+      this.interrupt();
+      this.scheduleRender();
       return;
     }
 
@@ -318,7 +512,7 @@ export class InteractiveApp {
         this.inputModalResolve = undefined;
         this.state.inputModal = null;
         resolve?.(null);
-        this.render();
+        this.scheduleRender();
         return;
       }
       if (typeof choice === "string") {
@@ -326,23 +520,36 @@ export class InteractiveApp {
         this.inputModalResolve = undefined;
         this.state.inputModal = null;
         resolve?.(choice);
-        this.render();
+        this.scheduleRender();
         return;
       }
-      this.render();
+      this.scheduleRender();
       return;
     }
 
     // 1. Approval mode
     if (this.state.approvalPrompt) {
+      const prompt = this.state.approvalPrompt;
+      // Up/Down scroll a long diff preview.
+      if (prompt.diff && ev.type === "key" && ev.kind !== "release") {
+        const total = diffRowCount(prompt.diff);
+        const step = ev.key === "pagedown" ? APPROVAL_DIFF_ROWS : ev.key === "down" ? 1 : 0;
+        const back = ev.key === "pageup" ? APPROVAL_DIFF_ROWS : ev.key === "up" ? 1 : 0;
+        if (step || back) {
+          const max = Math.max(0, total - APPROVAL_DIFF_ROWS);
+          prompt.diffOffset = Math.min(max, Math.max(0, (prompt.diffOffset ?? 0) + step - back));
+          this.scheduleRender();
+          return;
+        }
+      }
       const decisionChoice = approvalCardComponent.handleInput?.(ev, {
-        tool: this.state.approvalPrompt.name,
-        args: this.state.approvalPrompt.args,
-        risk: this.state.approvalPrompt.risk,
+        tool: prompt.name,
+        args: prompt.args,
+        risk: prompt.risk,
       }) as "once" | "session" | "always" | "deny" | "edit" | null | undefined;
 
       if (decisionChoice) {
-        this.resolveApproval(decisionChoice);
+        void this.resolveApproval(decisionChoice).catch((err) => this.showError(err));
       }
       return;
     }
@@ -353,20 +560,27 @@ export class InteractiveApp {
       if (choice === "cancel") {
         const resolve = this.selectorResolve;
         this.selectorResolve = undefined;
+        this.selectorHighlight = undefined;
         this.state.selector = null;
         resolve?.(null);
-        this.render();
+        this.scheduleRender();
         return;
       }
       if (choice && typeof choice === "object") {
+        this.selectorHighlight = undefined;
         const resolve = this.selectorResolve;
         this.selectorResolve = undefined;
         this.state.selector = null;
         resolve?.(choice as SelectorItem<unknown>);
-        this.render();
+        this.scheduleRender();
         return;
       }
-      this.render();
+      if (this.selectorHighlight) {
+        const shown = getFilteredItems(this.state.selector);
+        const current = shown[Math.min(this.state.selector.selectedIndex, shown.length - 1)];
+        if (current) this.selectorHighlight(current);
+      }
+      this.scheduleRender();
       return;
     }
 
@@ -374,37 +588,20 @@ export class InteractiveApp {
     if (this.state.autocomplete && this.state.autocomplete.items.length > 0) {
       if (ev.type === "key" && (ev.key === "up" || ev.key === "down")) {
         autocompleteComponent.handleInput?.(ev, this.state.autocomplete);
-        this.render();
+        this.scheduleRender();
         return;
       }
       if (ev.type === "key" && ev.key === "escape") {
         this.state.autocomplete = null;
-        this.render();
+        this.scheduleRender();
         return;
       }
-      if (ev.type === "key" && (ev.key === "tab" || ev.key === "enter")) {
-        if (ev.key === "enter") {
-          const trimmedBuf = this.state.composer.buffer.trim();
-          const cmdPart = trimmedBuf.split(/\s+/)[0] ?? "";
-          const isKnown =
-            this.state.autocomplete.items.some(
-              (item) => item.command.toLowerCase() === cmdPart.toLowerCase(),
-            ) ||
-            DEFAULT_SLASH_COMMANDS.some(
-              (item) => item.command.toLowerCase() === cmdPart.toLowerCase(),
-            );
-
-          if (isKnown) {
-            // If trimmed buffer exactly equals a known command (or a command plus arguments),
-            // submit the buffer as typed and ignore the highlighted suggestion.
-            this.state.autocomplete = null;
-            this.state.composer.buffer = "";
-            this.state.composer.cursor = 0;
-            void this.handleSubmission(trimmedBuf).catch((err) => this.showError(err));
-            return;
-          }
-        }
-
+      const plainEnter = ev.type === "key" && ev.key === "enter" && !ev.shift && !ev.alt;
+      if (plainEnter && isKnownCommand(this.state.composer.buffer)) {
+        // A complete command (with or without arguments) runs as typed: the
+        // composer below submits it, whatever suggestion is highlighted.
+        this.state.autocomplete = null;
+      } else if (ev.type === "key" && (ev.key === "tab" || plainEnter)) {
         const chosen = autocompleteComponent.handleInput?.(ev, this.state.autocomplete) as
           | AutocompleteItem
           | "dismiss"
@@ -417,7 +614,7 @@ export class InteractiveApp {
             const cmd = chosen.command;
             this.state.composer.buffer = "";
             this.state.composer.cursor = 0;
-            void this.handleSubmission(cmd).catch((err) => this.showError(err));
+            this.submit(cmd);
             return;
           }
           // Tab or command needing args: complete into buffer
@@ -442,13 +639,13 @@ export class InteractiveApp {
     }
 
     // 4. Normal composer mode
-    const submitted = composerComponent.handleInput?.(ev, this.state.composer) as
+    const submitted = composerComponent.handleInput?.(ev, this.state.composer, this.renderCtx) as
       | string
       | null
       | undefined;
     if (typeof submitted === "string") {
       this.state.autocomplete = null;
-      void this.handleSubmission(submitted).catch((err) => this.showError(err));
+      this.submit(submitted);
       return;
     }
 
@@ -469,143 +666,103 @@ export class InteractiveApp {
     this.scheduleRender();
   }
 
-  private showError(err: unknown): void {
-    const msg = err instanceof Error ? err.message : String(err);
-    this.state.committedLines.push([{ text: `Error: ${msg}`, style: "status.segment.ctx.warn" }]);
-    this.render();
-  }
-
+  /**
+   * Ctrl+C: first undo whatever is in progress (approval, selector or modal,
+   * running turn); otherwise clear the composer; otherwise a second press
+   * within 2 s exits with code 130.
+   */
   private handleCtrlC(): void {
-    let handledModalOrPrompt = false;
+    const now = this.now();
+    const pressedRecently = now - this.lastSigintTime < 2000;
+    this.lastSigintTime = now;
 
-    // 1. If an approval prompt is open, resolve it with {decision:"deny", reason:"Interrupted"} and clear it
-    if (this.state.approvalPrompt) {
-      const prompt = this.state.approvalPrompt;
-      this.state.approvalPrompt = null;
-      prompt.resolve({ decision: "deny", reason: "Interrupted" });
-      handledModalOrPrompt = true;
-    }
-
-    // 2. If a selector or input modal is open, resolve it with null and close it
-    if (this.state.selector) {
-      const resolve = this.selectorResolve;
-      this.selectorResolve = undefined;
-      this.state.selector = null;
-      resolve?.(null);
-      handledModalOrPrompt = true;
-    }
-    if (this.state.inputModal) {
-      const resolve = this.inputModalResolve;
-      this.inputModalResolve = undefined;
-      this.state.inputModal = null;
-      resolve?.(null);
-      handledModalOrPrompt = true;
-    }
-
-    // 3. If a turn is running and not yet aborted, abort it, show Interrupting…, and record timestamp
-    if (
-      this.state.isRunning &&
-      this.activeAbortController &&
-      !this.activeAbortController.signal.aborted
-    ) {
-      this.activeAbortController.abort();
-      this.state.lifecycleStatus = undefined;
-      this.state.committedLines.push([{ text: "Interrupting…", style: "status.segment.ctx.warn" }]);
-      this.lastSigintTime = Date.now();
-      this.render();
-      return;
-    }
-
-    if (handledModalOrPrompt) {
-      this.render();
-      return;
-    }
-
-    // 4. If the composer has text, clear it
-    if (this.state.composer.buffer.length > 0) {
-      this.state.composer.buffer = "";
-      this.state.composer.cursor = 0;
-      this.state.autocomplete = null;
-      this.render();
-      return;
-    }
-
-    // 5. Else if Ctrl+C was pressed within the last 2 s, exit with code 130
-    const now = Date.now();
-    if (now - this.lastSigintTime < 2000) {
+    // Ctrl+C in the setup wizard: close the open modal, then leave (130).
+    if (this.setupActive) {
+      this.interrupt();
       this.exit(130);
       return;
     }
 
-    // 6. Else show a dim hint Press Ctrl+C again to exit
-    this.lastSigintTime = now;
-    this.state.committedLines.push([{ text: "Press Ctrl+C again to exit", style: "text.subtle" }]);
-    this.render();
+    if (this.interrupt()) {
+      this.scheduleRender();
+      return;
+    }
+    if (this.state.composer.buffer.length > 0) {
+      this.state.composer.buffer = "";
+      this.state.composer.cursor = 0;
+      this.state.autocomplete = null;
+      this.scheduleRender();
+      return;
+    }
+    if (pressedRecently) {
+      this.exit(130);
+      return;
+    }
+    this.showNotice("Press Ctrl+C again to exit", 2000);
   }
 
-  private handleEscape(): void {
-    let changed = false;
-
-    // 1. If an approval prompt is open, resolve it with {decision:"deny", reason:"Interrupted"} and clear it
-    if (this.state.approvalPrompt) {
-      const prompt = this.state.approvalPrompt;
+  /**
+   * Shared by Ctrl+C and Esc: denies an open approval, cancels an open
+   * selector or input modal, and aborts a running turn that is not already
+   * aborting. Returns true when it did any of these.
+   */
+  private interrupt(): boolean {
+    let handled = false;
+    const approval = this.state.approvalPrompt;
+    if (approval) {
       this.state.approvalPrompt = null;
-      prompt.resolve({ decision: "deny", reason: "Interrupted" });
-      changed = true;
+      approval.resolve({ decision: "deny", reason: "Interrupted" });
+      handled = true;
     }
-
-    // 2. If a selector or input modal is open, resolve it with null and close it
     if (this.state.selector) {
       const resolve = this.selectorResolve;
       this.selectorResolve = undefined;
+      this.selectorHighlight = undefined;
       this.state.selector = null;
       resolve?.(null);
-      changed = true;
+      handled = true;
     }
     if (this.state.inputModal) {
       const resolve = this.inputModalResolve;
       this.inputModalResolve = undefined;
       this.state.inputModal = null;
       resolve?.(null);
-      changed = true;
+      handled = true;
     }
-    if (this.state.autocomplete) {
-      this.state.autocomplete = null;
-      changed = true;
+    const controller = this.activeAbortController;
+    if (this.state.isRunning && controller && !controller.signal.aborted) {
+      controller.abort();
+      this.state.interrupting = true;
+      handled = true;
     }
+    return handled;
+  }
 
-    // 3. If a turn is running and not yet aborted, abort it, show Interrupting…
-    if (
-      this.state.isRunning &&
-      this.activeAbortController &&
-      !this.activeAbortController.signal.aborted
-    ) {
-      this.activeAbortController.abort();
-      this.state.lifecycleStatus = undefined;
-      this.state.committedLines.push([{ text: "Interrupting…", style: "status.segment.ctx.warn" }]);
-      changed = true;
-    }
+  /** Runs a submission without letting a failure become an unhandled rejection. */
+  private submit(text: string): void {
+    this.recordHistory(text);
+    void this.handleSubmission(text).catch((err) => this.showError(err));
+  }
 
-    if (changed) {
-      this.render();
+  /** Saves a submitted prompt to the history file; a save problem is shown once as a notice. */
+  private recordHistory(text: string): void {
+    if (!this.history) return;
+    const problem = appendHistory(this.history, text, this.now());
+    if (problem && !this.historyErrorShown) {
+      this.historyErrorShown = true;
+      this.showNotice(problem, 5000);
     }
   }
 
-  private async loadProjectLocalRules(): Promise<void> {
-    const localSettingsPath = path.join(this.workspaceRoot, ".rylow", "settings.local.json");
-    if (existsSync(localSettingsPath)) {
-      try {
-        const raw = await fs.readFile(localSettingsPath, "utf8");
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed?.permissions?.rules)) {
-          this.loadedProjectLocalRules = parsed.permissions.rules;
-          return;
-        }
-      } catch {
-        // ignore
-      }
-    }
-    this.loadedProjectLocalRules = [];
+  private showError(err: unknown): void {
+    this.state.committedLines.push(
+      ...formatActionableError(err, {
+        model: this.state.model,
+        workspaceRoot: this.workspaceRoot,
+        mode: this.state.mode,
+      }),
+    );
+    this.scheduleRender();
   }
 
   private async resolveApproval(
@@ -640,57 +797,55 @@ export class InteractiveApp {
         break;
     }
 
-    // Apply rule resolution
+    // Record session/always rules before answering, so the loop's next
+    // policy check already sees them.
     if (choice === "once" || choice === "session" || choice === "always" || choice === "deny") {
-      await this.ruleManager.resolveDecision({
-        decision: choice,
-        tool: prompt.name,
-        args: prompt.args,
-        risk: prompt.risk,
-        workspaceRoot: this.workspaceRoot,
-      });
-      if (choice === "always") {
-        await this.loadProjectLocalRules();
+      try {
+        await this.ruleManager.resolveDecision({
+          decision: choice,
+          tool: prompt.name,
+          args: prompt.args,
+          risk: prompt.risk,
+          workspaceRoot: this.workspaceRoot,
+        });
+      } catch (err) {
+        // e.g. "always" is refused for R3 actions: the user still approved
+        // this one call, but no rule is stored.
+        decision = "approve_once";
+        this.state.committedLines.push([
+          {
+            text: `⚠ ${err instanceof Error ? err.message : String(err)}. Approved once instead.`,
+            style: "status.segment.ctx.warn",
+          },
+        ]);
       }
     }
 
     prompt.resolve({ decision, reason });
-    this.render();
+    this.scheduleRender();
   }
 
   private async handleSubmission(rawText: string): Promise<void> {
     const text = rawText.trim();
     if (!text) {
-      this.render();
+      this.scheduleRender();
       return;
     }
 
     // Slash command branch
     if (text.startsWith("/")) {
-      if (this.state.isRunning) {
-        const cmdName = text.slice(1).split(/\s+/)[0]?.toLowerCase();
-        const blockedCommands = new Set([
-          "new",
-          "resume",
-          "model",
-          "platform",
-          "setup",
-          "compact",
-          "undo",
+      const name = text.split(/\s+/)[0]?.toLowerCase() ?? "";
+      if (this.state.isRunning && isBlockedWhileRunning(text)) {
+        this.state.committedLines.push([
+          { text: BLOCKED_WHILE_RUNNING_MESSAGE, style: "status.segment.ctx.warn" },
         ]);
-        if (cmdName && blockedCommands.has(cmdName)) {
-          this.state.committedLines.push([
-            {
-              text: "Finish or interrupt (Esc) the current turn first.",
-              style: "status.segment.ctx.warn",
-            },
-          ]);
-          this.render();
-          return;
-        }
+        this.scheduleRender();
+        return;
       }
-
       const res = await executeSlashCommand(text, this.state, this.checkpointManager);
+      if (PROMPT_AFFECTING_COMMANDS.has(name)) {
+        await this.runtime.refreshSystemPrompt({ mode: this.state.mode, model: this.state.model });
+      }
       if (res.message) {
         for (const line of res.message.split("\n")) {
           this.state.committedLines.push([{ text: line, style: "text" }]);
@@ -700,15 +855,7 @@ export class InteractiveApp {
         this.exit(0);
         return;
       }
-      this.render();
-      return;
-    }
-
-    if (this.state.isRunning) {
-      this.state.queuedPrompts.push(text);
-      const preview = text.length > 60 ? `${text.slice(0, 60)}...` : text;
-      this.state.committedLines.push([{ text: `queued: ${preview}`, style: "text.subtle" }]);
-      this.render();
+      this.scheduleRender();
       return;
     }
 
@@ -717,66 +864,112 @@ export class InteractiveApp {
   }
 
   async runTurn(prompt: string): Promise<void> {
+    if (!this.state.model) {
+      this.state.committedLines.push([
+        { text: NO_MODEL_MESSAGE, style: "status.segment.ctx.warn" },
+      ]);
+      this.scheduleRender();
+      return;
+    }
+    // One runAgent per session at a time: a prompt sent mid-turn waits its turn.
+    if (this.state.isRunning) {
+      this.state.queuedPrompts.push(prompt);
+      this.state.committedLines.push([
+        { text: `queued: ${prompt.slice(0, 60)}`, style: "text.subtle" },
+      ]);
+      this.scheduleRender();
+      return;
+    }
     this.state.isRunning = true;
-    this.state.lifecycleStatus = "Thinking...";
+    this.state.lifecycleStatus = undefined;
+    this.state.interrupting = false;
+    this.state.reasoning = undefined;
+    this.state.turnStartedAt = this.now();
     this.activeAbortController = new AbortController();
-    this.render();
+    this.startTicker();
+    this.scheduleRender();
 
     try {
-      const currentModelInfo =
-        this.state.model && this.state.model === this.runtime.model
-          ? this.runtime.modelInfo
-          : this.state.model
-            ? (this.runtime.catalog.getModel(this.state.model) ??
-              synthesizeFallbackModelInfo(this.state.model, this.runtime.registry))
-            : this.runtime.modelInfo;
-
       const outcome = await runAgent(
         {
           prompt,
           projectRoot: this.workspaceRoot,
           session: this.state.session,
           model: this.state.model,
-          modelInfo: currentModelInfo,
-          effort: this.state.status.effort ?? this.runtime.effort,
-          systemPrompt: this.runtime.systemPrompt,
+          modelInfo: this.runtime.modelInfoFor(this.state.model),
+          effort: this.state.status.effort,
           mode: this.state.mode,
+          // Read per tool call: /mode and approvals given mid-turn apply at once.
           getMode: () => this.state.mode,
-          isTrusted: this.runtime.isTrusted,
           getRules: () => [
             ...this.ruleManager.getSessionRules(),
             ...(this.runtime.settings.permissions.rules ?? []),
-            ...this.loadedProjectLocalRules,
           ],
-          checks: this.options.checks,
+          isTrusted: this.runtime.trusted,
+          sandbox: this.runtime.sandboxContext,
+          allowYolo: this.runtime.settings.permissions.allowYolo,
+          maxTurns: this.runtime.settings.budget.maxTurns,
+          maxCostUsd: this.runtime.settings.budget.maxCostUsd,
+          checks: {
+            verifyOnFinish: this.runtime.settings.checks.verifyAfterEdit,
+            kinds: this.runtime.settings.checks.verifyKinds,
+            maxFixAttempts: this.runtime.settings.checks.maxFixAttempts,
+          },
+          systemPrompt: this.runtime.systemPrompt,
           signal: this.activeAbortController.signal,
           onEvent: (event: RylowEvent) => {
             reduceEvent(this.state, event, this.renderCtx);
+            if (event.type === "tool.started" && event.data.name === "shell") {
+              this.branchMayHaveChanged = true;
+            }
+            // A write's diff is computed from the file before the tool writes it
+            // (synchronously, so it cannot race the write).
+            if (event.type === "tool.proposed" && event.data.name === "write_file") {
+              const card = this.state.activeToolCards.get(event.data.callId);
+              const diff = previewWriteDiff(event.data.args, this.workspaceRoot);
+              if (card && diff) card.diff = redactSecrets(diff);
+            }
             this.scheduleRender();
           },
-          onApprovalRequest:
-            this.options.onApprovalRequest ??
-            ((promptData: ToolApprovalPrompt): Promise<ToolApprovalResponse> => {
-              return new Promise((resolve) => {
-                this.state.approvalPrompt = {
-                  ...promptData,
-                  resolve,
-                };
-                this.render();
-              });
-            }),
+          onApprovalRequest: async (
+            promptData: ToolApprovalPrompt,
+          ): Promise<ToolApprovalResponse> => {
+            const card = this.state.activeToolCards.get(promptData.callId);
+            if (card) card.status = "awaiting-approval";
+            // Edit tools show what will change before the user answers.
+            let diff: string | undefined;
+            if (DIFF_PREVIEW_TOOLS.has(promptData.name)) {
+              const preview = await previewChange(
+                promptData.name,
+                promptData.args,
+                this.workspaceRoot,
+              );
+              if (preview) diff = redactSecrets(preview);
+            }
+            return new Promise((resolve) => {
+              this.state.approvalPrompt = {
+                ...promptData,
+                diff,
+                diffOffset: 0,
+                resolve,
+              };
+              this.scheduleRender();
+            });
+          },
         },
         {
           modelClient: this.modelClient,
           toolRegistry: this.toolRegistry,
           sessionStore: this.state.session,
           checkpointManager: this.checkpointManager,
+          orchestrator: this.orchestrator(),
+          ...this.runtime.contextDeps(),
         },
       );
 
       if (outcome?.status === "cancelled") {
         this.state.committedLines.push([
-          { text: "⊘ Interrupted by user (turn cancelled)", style: "tool.cancelled" },
+          { text: "⊘ Interrupted by user", style: "tool.cancelled" },
         ]);
       } else if (outcome?.status === "blocked_checks") {
         const errorLines = formatActionableError(
@@ -792,7 +985,7 @@ export class InteractiveApp {
     } catch (err) {
       if (this.activeAbortController?.signal.aborted) {
         this.state.committedLines.push([
-          { text: "⊘ Interrupted by user (turn cancelled)", style: "tool.cancelled" },
+          { text: "⊘ Interrupted by user", style: "tool.cancelled" },
         ]);
       } else {
         const errorLines = formatActionableError(err, {
@@ -807,16 +1000,24 @@ export class InteractiveApp {
       }
     } finally {
       this.state.isRunning = false;
+      this.state.interrupting = false;
       this.state.lifecycleStatus = undefined;
-      this.activeAbortController = null;
-      this.render();
-
-      if (this.state.queuedPrompts.length > 0) {
-        const nextPrompt = this.state.queuedPrompts.shift();
-        if (nextPrompt) {
-          await this.runTurn(nextPrompt);
-        }
+      this.stopTicker();
+      // A shell command may have switched branches: look again (git runs inside the
+      // turn's lifetime, bounded to 1 s, so nothing outlives it).
+      if (this.branchMayHaveChanged) {
+        this.branchMayHaveChanged = false;
+        this.state.status.gitBranch = await currentGitBranch(this.workspaceRoot);
       }
+      // An interrupted run may leave its approval card open; it no longer applies.
+      this.state.approvalPrompt = null;
+      this.activeAbortController = null;
+      this.scheduleRender();
+    }
+
+    const next = this.state.queuedPrompts.shift();
+    if (next !== undefined && !this.isExiting) {
+      await this.runTurn(next);
     }
   }
 
@@ -824,116 +1025,185 @@ export class InteractiveApp {
    * Starts the interactive application session.
    */
   async start(): Promise<number> {
-    if (!this.state) {
-      await this.init();
-    }
-
-    const restore = () => {
-      (this.renderer as unknown as { restoreTerminalSync?: () => void }).restoreTerminalSync?.();
-    };
-
-    const onExit = () => {
-      restore();
-    };
-
-    const onSigint = () => {
-      restore();
-      process.exit(130);
-    };
-
-    const onSigterm = () => {
-      restore();
-      process.exit(143);
-    };
-
-    const onSighup = () => {
-      restore();
-      process.exit(129);
-    };
-
-    const onUncaughtException = (err: Error) => {
-      restore();
-      const msg = err?.stack || err?.message || String(err);
-      process.stderr.write(`\nUncaught error: ${redactSecrets(msg)}\n`);
-      process.exitCode = 1;
-    };
-
-    const onUnhandledRejection = (reason: unknown) => {
-      restore();
-      const msg = reason instanceof Error ? reason.stack || reason.message : String(reason);
-      process.stderr.write(`\nUnhandled rejection: ${redactSecrets(msg)}\n`);
-      process.exitCode = 1;
-    };
-
-    this.exitHandlers = [
-      { event: "exit", listener: onExit },
-      { event: "SIGINT", listener: onSigint },
-      { event: "SIGTERM", listener: onSigterm },
-      { event: "SIGHUP", listener: onSighup },
-      { event: "uncaughtException", listener: onUncaughtException },
-      { event: "unhandledRejection", listener: onUnhandledRejection },
-    ];
-
-    for (const { event, listener } of this.exitHandlers) {
-      process.once(event, listener);
-    }
-
+    // Created first, so an exit requested at any point (even during the trust
+    // prompt or the initial prompt) resolves start().
+    const exited = new Promise<number>((resolve) => {
+      this.exitPromiseResolve = resolve;
+    });
+    await this.init();
+    this.installProcessHandlers();
     this.render();
+    await this.confirmWorkspaceTrust();
 
-    // Check if first-run onboarding wizard should run
+    // First-run wizard: only when the runtime found no model to use (no flag, no
+    // RYLOW_MODEL, no saved model, no provider with a key, no local Ollama model)
+    // and the person has not skipped it before.
     if (
+      !this.isExiting &&
       shouldRunOnboarding(Boolean(this.options.plain), {
         hasExplicitModel: Boolean(this.options.model),
+        modelResolved: Boolean(this.state.model),
+        skipped: this.runtime.settings.onboarding?.skipped === true,
       })
     ) {
-      await runOnboardingWizard(this);
+      this.state.committedLines.push(
+        ...renderBanner(
+          { model: this.state.model, mode: this.state.mode, compact: Boolean(this.options.plain) },
+          this.renderCtx,
+        ),
+      );
+      this.render();
+      this.setupActive = true;
+      try {
+        await runOnboardingWizard(this);
+      } finally {
+        this.setupActive = false;
+      }
+      if (!this.isExiting) {
+        await this.runtime.refreshSystemPrompt({ mode: this.state.mode, model: this.state.model });
+        this.render();
+      }
+    }
+
+    if (!this.state.model) {
+      this.state.committedLines.push([
+        { text: NO_MODEL_MESSAGE, style: "status.segment.ctx.warn" },
+      ]);
       this.render();
     }
 
+    this.showUpdateNotice();
+
     // If initial prompt provided, execute it immediately
-    if (this.options.prompt) {
+    if (this.options.prompt && !this.isExiting) {
       await this.runTurn(this.options.prompt);
     }
 
-    return new Promise<number>((resolve) => {
-      this.exitPromiseResolve = resolve;
-    });
+    return exited;
+  }
+
+  /**
+   * Looks for a newer release without blocking start-up (settings.update.checkOnStartup,
+   * 24 h cache) and shows one dim line above the status line when there is one.
+   * Never runs under tests or CI unless a check function is injected.
+   */
+  private showUpdateNotice(): void {
+    if (!this.runtime.settings.update.checkOnStartup || this.isExiting) return;
+    const quiet = process.env.VITEST || process.env.CI || process.env.RYLOW_NO_UPDATE_CHECK;
+    const check =
+      this.options.updateCheck ??
+      (quiet ? undefined : () => import("../update/checker.js").then((m) => m.checkForUpdate()));
+    if (!check) return;
+    void check()
+      .then((r) => {
+        if (!r.updateAvailable || this.isExiting) return;
+        const now = this.options.clock ? this.options.clock() : Date.now();
+        this.state.notice = {
+          text: `Update available ${r.currentVersion} → ${r.latestVersion} · run "rylow update"`,
+          until: now + 20_000,
+        };
+        this.scheduleRender();
+      })
+      .catch(() => undefined);
+  }
+
+  /**
+   * Restores the terminal on every way out of the process: normal exit,
+   * signals, and crashes. Without this a crash leaves the shell in raw mode
+   * with the cursor hidden. Removed again in exit().
+   */
+  private installProcessHandlers(): void {
+    const proc = this.options.processEvents ?? process;
+    const stderr = (this.options.io?.stderr ?? process.stderr) as { write: (s: string) => unknown };
+    const restore = () => this.renderer.restoreTerminalSync?.();
+    const onSignal = (code: number) => () => {
+      restore();
+      this.exit(code);
+    };
+    const onCrash = (kind: string) => (err: unknown) => {
+      restore();
+      const detail = err instanceof Error ? (err.stack ?? err.message) : String(err);
+      stderr.write(`\nRylow crashed (${kind}): ${redactSecrets(detail)}\n`);
+      process.exitCode = 1;
+      this.exit(1);
+    };
+    const handlers: Array<[string, (...args: unknown[]) => void]> = [
+      ["exit", restore],
+      // SIGINT only arrives when the terminal is not in raw mode (raw mode
+      // delivers Ctrl+C as a key) or when sent by another process.
+      ["SIGINT", onSignal(130)],
+      ["SIGTERM", onSignal(143)],
+      ["SIGHUP", onSignal(129)],
+      ["uncaughtException", onCrash("uncaught exception")],
+      ["unhandledRejection", onCrash("unhandled rejection")],
+    ];
+    for (const [event, handler] of handlers) proc.once(event, handler);
+    this.removeProcessHandlers = () => {
+      for (const [event, handler] of handlers) proc.off(event, handler);
+    };
+  }
+
+  /**
+   * Asks once per folder whether the user trusts it, and persists the answer.
+   * Untrusted folders run every edit and command through an approval prompt.
+   */
+  private async confirmWorkspaceTrust(): Promise<void> {
+    if (!this.runtime.trustDecided && this.state.openSelector) {
+      const choice = await this.state.openSelector(`Trust this folder? ${this.workspaceRoot}`, [
+        { id: "no", label: "No", description: "Ask before every edit and command" },
+        { id: "yes", label: "Yes", description: "Allow your approval mode and project settings" },
+      ]);
+      try {
+        await this.runtime.setTrusted(choice?.id === "yes");
+      } catch (err) {
+        this.state.committedLines.push([
+          {
+            text: `⚠ ${err instanceof Error ? err.message : String(err)}`,
+            style: "status.segment.ctx.warn",
+          },
+        ]);
+      }
+    }
+    if (!this.runtime.trusted) {
+      this.state.committedLines.push([
+        {
+          text: "This folder is not trusted: edits and commands ask for approval first.",
+          style: "text.subtle",
+        },
+      ]);
+    }
+    this.render();
+  }
+
+  /** Releases runtime resources (session store, recall index) without running the UI loop. */
+  async dispose(): Promise<void> {
+    await this.runtime?.dispose();
   }
 
   exit(code = 0): void {
     if (this.isExiting) return;
     this.isExiting = true;
-
-    for (const { event, listener } of this.exitHandlers) {
-      process.removeListener(event, listener);
-    }
-    this.exitHandlers = [];
-
-    if (this.activeAbortController && !this.activeAbortController.signal.aborted) {
-      this.activeAbortController.abort();
-    }
-
-    if (this.state.approvalPrompt) {
-      const prompt = this.state.approvalPrompt;
-      this.state.approvalPrompt = null;
-      prompt.resolve({ decision: "deny", reason: "Exiting" });
-    }
-    if (this.selectorResolve) {
-      const resolve = this.selectorResolve;
-      this.selectorResolve = undefined;
-      this.state.selector = null;
-      resolve(null);
-    }
-    if (this.inputModalResolve) {
-      const resolve = this.inputModalResolve;
-      this.inputModalResolve = undefined;
-      this.state.inputModal = null;
-      resolve(null);
-    }
-
-    Promise.allSettled([this.renderer.stop(), this.runtime?.dispose()]).finally(() => {
-      this.exitPromiseResolve?.(code);
-    });
+    this.removeProcessHandlers?.();
+    this.removeProcessHandlers = undefined;
+    if (this.agentsTimer) clearInterval(this.agentsTimer);
+    this.agentsTimer = undefined;
+    this.stopTicker();
+    if (this.noticeTimer) clearTimeout(this.noticeTimer);
+    this.noticeTimer = undefined;
+    // Abort a running turn and answer anything still waiting on the user.
+    this.interrupt();
+    this.renderer
+      .stop()
+      .then(() => this.runtime?.dispose())
+      .catch((err) => {
+        const stderr = (this.options.io?.stderr ?? process.stderr) as {
+          write: (s: string) => unknown;
+        };
+        stderr.write(`Rylow shutdown error: ${err instanceof Error ? err.message : String(err)}\n`);
+      })
+      .finally(() => {
+        this.exitPromiseResolve?.(code);
+      });
   }
 }
 

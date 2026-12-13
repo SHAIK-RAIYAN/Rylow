@@ -7,19 +7,20 @@ export const gitDiffInputSchema = z.object({
   base: z
     .union([z.enum(["HEAD", "staged", "session", "checkpoint"]), z.string()])
     .default("HEAD")
-    .describe(
-      "Diff base: 'HEAD', 'staged', 'session', 'checkpoint', or a commit/branch ref (default 'HEAD').",
-    ),
+    .describe("What to diff against: 'HEAD' (default), 'staged' for the index, or any commit/ref."),
   paths: z
     .array(z.string())
     .optional()
-    .describe("Optional list of workspace-relative file paths to restrict the diff to."),
-  stat: z.boolean().default(false).describe("Include per-file summary line statistics when true."),
+    .describe("Limit the diff to these workspace-relative paths."),
+  stat: z
+    .boolean()
+    .default(false)
+    .describe("Return only per-file change counts instead of the full diff."),
   maxBytes: z
     .number()
     .int()
     .default(60000)
-    .describe("Maximum byte size of returned unified diff before truncation (default 60000)."),
+    .describe("Truncate the diff after this many bytes (default 60000)."),
 });
 export type GitDiffInput = z.infer<typeof gitDiffInputSchema>;
 
@@ -89,8 +90,12 @@ export async function executeGitDiff(
     numstatArgs.push("--", ...safePaths);
   }
 
-  // 1. Fetch file stats via --numstat
-  const statRes = await execGit(numstatArgs, workspaceRoot);
+  // File stats (--numstat) and the full unified diff.
+  // Both are read-only, so run them in parallel (no optional index locks).
+  const [statRes, diffRes] = await Promise.all([
+    execGit(numstatArgs, workspaceRoot),
+    execGit(diffArgs, workspaceRoot),
+  ]);
   const files: DiffFileSummary[] = [];
 
   if (statRes.exitCode === 0) {
@@ -121,8 +126,7 @@ export async function executeGitDiff(
     };
   }
 
-  // 2. Fetch full unified diff
-  const diffRes = await execGit(diffArgs, workspaceRoot);
+  // Unified diff result.
   if (diffRes.exitCode !== 0) {
     if (diffRes.stderr.toLowerCase().includes("not a git repository")) {
       return {

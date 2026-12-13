@@ -13,10 +13,10 @@ metadata:
 - Git tools, checkpoints, `/undo`, `/rewind`, `/diff`, `/git`, `git_worktree`, and subagent merges.
 
 ## Read first
-1. `docs/blueprint/ARCHITECTURE.md` §9 (checkpoints)
-2. `docs/blueprint/agent/TOOLS.md` (git tool schemas)
-3. `docs/blueprint/agent/MULTI_AGENT.md` (worktree writers)
-4. `docs/blueprint/agent/VERIFICATION_AND_RECOVERY.md`
+1. `packages/core/src/session/checkpoints.ts` (shadow-git checkpoints)
+2. `packages/tools/src/git/` (git tool schemas)
+3. `packages/core/src/orchestrator/worktree.ts` and `merge.ts` (writer subagent worktrees)
+4. `DECISIONS.md`
 
 ## Workflow
 1. Run the `git` binary with argument arrays (`spawn("git", ["-C", root, "status", "--porcelain=v2", "-z"])`). Use machine-readable formats (`--porcelain=v2 -z`, `--numstat`, `--format=%H%x00…`). Never parse human-readable output.

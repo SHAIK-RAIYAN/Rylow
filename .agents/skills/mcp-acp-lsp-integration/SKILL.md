@@ -13,10 +13,10 @@ metadata:
 - `packages/integrations/src/{mcp,acp,lsp}/**`, the `/mcp` UI, the `rylow mcp …` and `rylow acp` commands.
 
 ## Read first
-1. `docs/blueprint/integrations/MCP.md`
-2. `docs/blueprint/integrations/ACP_AND_LSP.md`
-3. `docs/blueprint/security/THREAT_MODEL.md` (MCP section)
-4. `docs/blueprint/TECH_STACK_DECISION.md` §5 (pinned SDK versions)
+1. `packages/integrations/src/mcp/`, `acp/` and `lsp/` and their tests
+2. `packages/cli/src/runtime/mcp.ts` and `lsp-tools.ts` (how they are wired into the tool registry)
+3. `guide/MCP.md` and `guide/SECURITY.md`
+4. `KNOWN_ISSUES.md` (KI-012: only fakes were run) and `DECISIONS.md` (pinned SDK versions)
 
 ## Roles (do not mix them up)
 - **MCP:** connects Rylow to external tools and data (Rylow is the *client*).

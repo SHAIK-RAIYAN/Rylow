@@ -70,7 +70,9 @@ describe("PolicyEngine (M1-T06)", () => {
   });
 
   describe("Workspace trust boundary", () => {
-    it("forces plan mode when workspace is untrusted, denying R1/R2/R3 actions", () => {
+    // P04-T04: an untrusted workspace caps the mode at "ask" (every R1+ action
+    // needs approval) instead of forcing "plan", and ignores project allow rules.
+    it("caps the mode at ask when workspace is untrusted, so R1+ actions need approval", () => {
       const input: PolicyInput = {
         tool: "write_file",
         risk: "R1",
@@ -82,8 +84,40 @@ describe("PolicyEngine (M1-T06)", () => {
       };
 
       const decision = engine.evaluate(input);
+      expect(decision.effect).toBe("ask");
+      expect(decision.reason).toContain("not trusted");
+    });
+
+    it("keeps plan mode denying edits in an untrusted workspace", () => {
+      const decision = engine.evaluate({
+        tool: "write_file",
+        risk: "R1",
+        mode: "plan",
+        workspace: { root: "/untrusted/repo", trusted: false },
+      });
       expect(decision.effect).toBe("deny");
-      expect(decision.reason).toContain("untrusted");
+    });
+
+    it("ignores project-scope allow rules in an untrusted workspace", () => {
+      const rules = [{ effect: "allow" as const, tool: "shell", scope: "project" as const }];
+      const untrusted = engine.evaluate({
+        tool: "shell",
+        args: { command: "npm test" },
+        risk: "R2",
+        mode: "ask",
+        workspace: { root: "/repo", trusted: false },
+        rules,
+      });
+      expect(untrusted.effect).toBe("ask");
+      const trusted = engine.evaluate({
+        tool: "shell",
+        args: { command: "npm test" },
+        risk: "R2",
+        mode: "ask",
+        workspace: { root: "/repo", trusted: true },
+        rules,
+      });
+      expect(trusted.effect).toBe("allow");
     });
 
     it("allows R0 read operations in untrusted workspace", () => {

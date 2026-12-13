@@ -1,9 +1,11 @@
 import type { Theme } from "../tokens.js";
+import { ANSI16_BASE } from "./ansi16.js";
 
 export const rylowLightTheme: Theme = {
   name: "rylow-light",
   displayName: "Rylow Light",
   version: 1,
+  ansi16: ANSI16_BASE,
   appearance: "light",
   palette: {
     ink: "#1A1D24",
@@ -84,11 +86,29 @@ export const rylowLightTheme: Theme = {
     "md.listMarker": { fg: "$violet" },
     "md.hr": { fg: "$dim" },
     "md.tableBorder": { fg: "$dim" },
+    "md.heading": { fg: "$violet", bold: true },
+    "md.link": { fg: "$sky", underline: true },
+    "md.strike": { fg: "$dim", strikethrough: true },
+    "syntax.keyword": { fg: "$violet" },
+    "syntax.string": { fg: "$teal" },
+    "syntax.number": { fg: "$amber" },
+    "syntax.comment": { fg: "$subtle", italic: true },
+    "syntax.function": { fg: "$sky" },
+    "syntax.type": { fg: "$amber" },
+    "syntax.variable": { fg: "$ink" },
+    "syntax.punctuation": { fg: "$dim" },
+    spinner: { fg: "$violet" },
+    "border.default": { fg: "$subtle" },
 
     "status.bg": { bg: "$panel" },
     "status.text": { fg: "$dim" },
     "status.segment.model": { fg: "$violet", bold: true },
     "status.segment.mode": { fg: "$sky" },
+    "status.mode.plan": { fg: "$sky", bold: true },
+    "status.mode.ask": { fg: "$dim" },
+    "status.mode.auto-edit": { fg: "$amber", bold: true },
+    "status.mode.auto": { fg: "#C25E00", bold: true },
+    "status.mode.yolo": { fg: "$rose", bold: true },
     "status.segment.ctx.ok": { fg: "$teal" },
     "status.segment.ctx.warn": { fg: "$amber" },
     "status.segment.ctx.crit": { fg: "$rose", bold: true },

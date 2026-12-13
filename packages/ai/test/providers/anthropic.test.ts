@@ -57,7 +57,7 @@ describe("Anthropic Provider (M3-T04)", () => {
     expect(anthropicProvider.authType).toBe("header");
     expect(anthropicProvider.authHeader).toBe("x-api-key");
     expect(anthropicProvider.apiKeyEnv).toBe("ANTHROPIC_API_KEY");
-    expect(anthropicProvider.defaultModel).toBe("claude-3-5-sonnet");
+    expect(anthropicProvider.defaultModel).toBe("claude-sonnet-5-5");
 
     // Security invariant: No OAuth configuration for Anthropic (AUTH_AND_CREDENTIALS)
     const providerAny = anthropicProvider as unknown as Record<string, unknown>;
@@ -65,7 +65,7 @@ describe("Anthropic Provider (M3-T04)", () => {
     expect(providerAny.subscriptionLogin).toBeUndefined();
   });
 
-  it("streams requests to /messages with x-api-key, anthropic-version, and beta prompt caching header", async () => {
+  it("streams requests to /messages with x-api-key, anthropic-version, and no obsolete prompt-caching beta header", async () => {
     const requestedUrls: string[] = [];
     const requestHeaders: Record<string, string>[] = [];
 
@@ -103,7 +103,8 @@ describe("Anthropic Provider (M3-T04)", () => {
     expect(requestedUrls).toEqual(["https://api.anthropic.com/v1/messages"]);
     expect(requestHeaders[0]?.["x-api-key"]).toBe("sk-ant-api-key-test");
     expect(requestHeaders[0]?.["anthropic-version"]).toBe("2023-06-01");
-    expect(requestHeaders[0]?.["anthropic-beta"]).toBe("prompt-caching-2024-07-31");
+    // P06-T05: prompt caching is GA; the obsolete beta header is not sent.
+    expect(requestHeaders[0]?.["anthropic-beta"]).toBeUndefined();
     expect(requestHeaders[0]?.["User-Agent"]).toMatch(/^rylow\//);
 
     const textDeltas = events.filter(

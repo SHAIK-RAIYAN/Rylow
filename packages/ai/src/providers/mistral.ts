@@ -20,5 +20,8 @@ export const mistralProvider: ProviderDef = {
   docUrl: "https://docs.mistral.ai/",
   quirks: {
     streamUsage: true,
+    // Mistral rejects other tool-call ids (code 3280: "must be a-z, A-Z,
+    // 0-9 and 9 characters long"); history from other models is remapped.
+    toolCallIdsAlnum9: true,
   },
 };

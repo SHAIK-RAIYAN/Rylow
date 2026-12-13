@@ -1,4 +1,5 @@
 import * as fs from "node:fs/promises";
+import * as os from "node:os";
 import * as path from "node:path";
 import {
   getMcpPreset,
@@ -17,10 +18,16 @@ interface McpSettingsFile {
   };
 }
 
+/** Rylow's per-user directory from the given env: RYLOW_HOME, else <HOME>/.rylow. */
+function rylowHomeFromEnv(env: NodeJS.ProcessEnv): string {
+  if (env.RYLOW_HOME) return path.resolve(env.RYLOW_HOME);
+  return path.join(env.HOME ?? env.USERPROFILE ?? os.homedir(), ".rylow");
+}
+
 async function loadUserSettings(
-  homeDir: string,
+  rylowHome: string,
 ): Promise<{ filePath: string; settings: McpSettingsFile }> {
-  const filePath = path.join(homeDir, ".rylow", "settings.json");
+  const filePath = path.join(rylowHome, "settings.json");
   try {
     const raw = await fs.readFile(filePath, "utf8");
     return { filePath, settings: JSON.parse(raw) as McpSettingsFile };
@@ -58,7 +65,7 @@ export async function runMcpCommand(args: ParsedArgs, io: CliIO = {}): Promise<n
   const stdout = io.stdout ?? process.stdout;
   const stderr = io.stderr ?? process.stderr;
   const env = io.env ?? process.env;
-  const userHome = env.HOME ?? env.USERPROFILE ?? process.cwd();
+  const rylowHome = rylowHomeFromEnv(env);
 
   const isMcpCmd = args.command === "mcp";
   const subcmd = (
@@ -72,7 +79,7 @@ export async function runMcpCommand(args: ParsedArgs, io: CliIO = {}): Promise<n
     return 0;
   }
 
-  const { filePath, settings } = await loadUserSettings(userHome);
+  const { filePath, settings } = await loadUserSettings(rylowHome);
   const mcpSection = settings.mcp ?? {};
   const servers = mcpSection.servers ?? {};
 

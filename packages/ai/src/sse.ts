@@ -43,6 +43,9 @@ export class SSEParser {
       }
     }
 
+    // `lineStart` indexes the start of the current line; the buffer is sliced
+    // once per chunk (not once per line) to keep large chunks linear.
+    let lineStart = 0;
     while (idx < combined.length) {
       const char = combined[idx];
 
@@ -61,21 +64,19 @@ export class SSEParser {
           }
         }
 
-        const line = combined.slice(0, lineEnd);
-        combined = combined.slice(nextStart);
-        idx = 0;
-
-        const msg = this.processLine(line);
+        const msg = this.processLine(combined.slice(lineStart, lineEnd));
         if (msg) {
           messages.push(msg);
         }
+        lineStart = nextStart;
+        idx = nextStart;
         continue;
       }
 
       idx++;
     }
 
-    this.buffer = combined;
+    this.buffer = lineStart === 0 ? combined : combined.slice(lineStart);
     return messages;
   }
 

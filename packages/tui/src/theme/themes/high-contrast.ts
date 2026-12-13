@@ -1,9 +1,11 @@
 import type { Theme } from "../tokens.js";
+import { ANSI16_BASE } from "./ansi16.js";
 
 export const highContrastTheme: Theme = {
   name: "high-contrast",
   displayName: "High Contrast",
   version: 1,
+  ansi16: ANSI16_BASE,
   appearance: "dark",
   palette: {
     ink: "#ffffff",
@@ -84,11 +86,29 @@ export const highContrastTheme: Theme = {
     "md.listMarker": { fg: "$amber" },
     "md.hr": { fg: "$dim" },
     "md.tableBorder": { fg: "$dim" },
+    "md.heading": { fg: "$sky", bold: true },
+    "md.link": { fg: "$sky", underline: true },
+    "md.strike": { fg: "$dim", strikethrough: true },
+    "syntax.keyword": { fg: "$violet" },
+    "syntax.string": { fg: "$teal" },
+    "syntax.number": { fg: "$amber" },
+    "syntax.comment": { fg: "$subtle", italic: true },
+    "syntax.function": { fg: "$sky" },
+    "syntax.type": { fg: "$amber" },
+    "syntax.variable": { fg: "$ink" },
+    "syntax.punctuation": { fg: "$dim" },
+    spinner: { fg: "$sky" },
+    "border.default": { fg: "$subtle" },
 
     "status.bg": { bg: "$panel" },
     "status.text": { fg: "$dim" },
     "status.segment.model": { fg: "$sky", bold: true },
     "status.segment.mode": { fg: "$violet" },
+    "status.mode.plan": { fg: "$sky", bold: true },
+    "status.mode.ask": { fg: "$dim" },
+    "status.mode.auto-edit": { fg: "$amber", bold: true },
+    "status.mode.auto": { fg: "#ffb86c", bold: true },
+    "status.mode.yolo": { fg: "$rose", bold: true },
     "status.segment.ctx.ok": { fg: "$teal" },
     "status.segment.ctx.warn": { fg: "$amber" },
     "status.segment.ctx.crit": { fg: "$rose", bold: true },

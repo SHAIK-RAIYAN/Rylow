@@ -10,10 +10,6 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { InteractiveApp } from "../src/interactive/app.js";
 import { classifyInteractiveError, formatActionableError } from "../src/interactive/errors.js";
-import {
-  getToolActionDescription,
-  getToolResultSummary,
-} from "../src/interactive/tool-feedback.js";
 
 function createMockIo() {
   let stdoutData = "";
@@ -182,35 +178,7 @@ describe("Prompt 6 — Agent Execution Feedback & Error Handling", () => {
     });
   });
 
-  describe("2. Tool Execution Action Descriptions & Summaries", () => {
-    it("generates human-readable action descriptions instead of raw JSON arguments", () => {
-      expect(getToolActionDescription("read_file", { path: "src/auth.ts" })).toBe(
-        "Reading src/auth.ts",
-      );
-      expect(getToolActionDescription("edit_file", { path: "packages/cli/src/main.ts" })).toBe(
-        "Editing packages/cli/src/main.ts",
-      );
-      expect(getToolActionDescription("write_file", { path: "README.md" })).toBe(
-        "Writing README.md",
-      );
-      expect(getToolActionDescription("shell", { command: "npm test" })).toBe("Running 'npm test'");
-      expect(getToolActionDescription("run_check", { kind: "typecheck" })).toBe(
-        "Running verification: typecheck",
-      );
-      expect(getToolActionDescription("git_diff", {})).toBe("Checking git diff");
-      expect(getToolActionDescription("list_dir", { path: "src" })).toBe("Listing directory src");
-    });
-
-    it("generates human-readable tool result summaries", () => {
-      expect(getToolResultSummary("read_file", { content: "line 1\nline 2\nline 3" })).toContain(
-        "3 lines",
-      );
-      expect(getToolResultSummary("write_file", { lines: 42 })).toBe("(42 lines written)");
-      expect(getToolResultSummary("edit_file", { replacements: 2 })).toBe("(2 replacements)");
-      expect(getToolResultSummary("shell", { exitCode: 0 })).toBe("(exit code 0)");
-      expect(getToolResultSummary("run_check", { status: "passed" })).toBe("(passed)");
-    });
-
+  describe("2. Tool Execution Cards", () => {
     it("renders tool card with action description and duration", () => {
       const renderCtx = {
         width: 80,
@@ -238,18 +206,19 @@ describe("Prompt 6 — Agent Execution Feedback & Error Handling", () => {
       const lines = toolCardComponent.render(
         {
           name: "read_file",
-          actionDescription: "Reading src/interactive/app.ts",
+          args: { path: "src/interactive/app.ts" },
           state: "succeeded",
-          durationMs: 140,
-          summary: "(592 lines, 18.2 KB)",
+          elapsedMs: 140,
+          summary: "592 lines",
         },
         renderCtx,
       );
 
       const text = lines.map((l) => l.map((s) => s.text).join("")).join("");
-      expect(text).toContain("Reading src/interactive/app.ts");
-      expect(text).toContain("(592 lines, 18.2 KB)");
-      expect(text).toContain("0.14s");
+      // P12-T03 card: "{glyph} {name}  {path}  · {summary}   {elapsed}".
+      expect(text).toContain("read_file  src/interactive/app.ts");
+      expect(text).toContain("592 lines");
+      expect(text).toContain("0.1s");
     });
   });
 
@@ -327,7 +296,8 @@ describe("Prompt 6 — Agent Execution Feedback & Error Handling", () => {
         renderCtx,
       );
       const text = lines.map((l) => l.map((s) => s.text).join("")).join("");
-      expect(text).toContain("effort: high");
+      // P12-T06: "{model} · {effort}", no "effort:" label.
+      expect(text).toContain("deepseek-reasoner · high");
     });
   });
 
@@ -372,6 +342,7 @@ describe("Prompt 6 — Agent Execution Feedback & Error Handling", () => {
         const app = new InteractiveApp({
           workspaceRoot: tmpDir,
           modelClient: mockClient,
+          model: "mock/echo",
           toolRegistry: registry,
           mode: "auto",
           io,
@@ -455,6 +426,7 @@ describe("Prompt 6 — Agent Execution Feedback & Error Handling", () => {
         const app = new InteractiveApp({
           workspaceRoot: tmpDir,
           modelClient: slowClient,
+          model: "mock/echo",
           mode: "ask",
           io,
           plain: true,

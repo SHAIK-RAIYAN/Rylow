@@ -1,4 +1,5 @@
-import { createRylowError, ErrorCode, RylowError, rylowUserAgent } from "@rylow/protocol";
+import { createRylowError, ErrorCode, normalizeModelInfo, rylowUserAgent } from "@rylow/protocol";
+import { PROVIDER_ENV_VARS } from "./auth/credentials.js";
 import { ModelCatalog } from "./catalog/catalog.js";
 import {
   buildAnthropicRequest,
@@ -6,6 +7,11 @@ import {
   parseAnthropicStream,
 } from "./codecs/anthropic-messages.js";
 import { buildGeminiRequest, parseGeminiError, parseGeminiStream } from "./codecs/google-genai.js";
+import {
+  buildOllamaChatRequest,
+  DEFAULT_OLLAMA_NUM_CTX,
+  parseOllamaChatStream,
+} from "./codecs/ollama-native.js";
 import {
   buildOpenAIChatRequest,
   parseOpenAIChatError,
@@ -16,6 +22,10 @@ import {
   parseOpenAIResponsesError,
   parseOpenAIResponsesStream,
 } from "./codecs/openai-responses.js";
+import { remapToolCallIdsAlnum9 } from "./convert.js";
+import { firstServedModel, ollamaHost } from "./discovery.js";
+import { RequestGuard, withRetryAfter } from "./http-guard.js";
+import { priceUsage } from "./meter.js";
 import { cleanModelId } from "./model-id.js";
 import { defaultRegistry, type ProviderRegistry, type ResolvedProvider } from "./registry.js";
 import type { ModelClient, NormalizedRequest, StreamEvent } from "./types.js";
@@ -27,194 +37,32 @@ export function getRylowUserAgent(): string {
   return rylowUserAgent();
 }
 
-export { cleanModelId };
+export { cleanModelId } from "./model-id.js";
 
-/**
- * Computes retry-after seconds from response headers or Gemini body details.
- * Order of precedence:
- * 1. header retry-after-ms ÷ 1000
- * 2. header retry-after (seconds or HTTP date)
- * 3. Gemini JSON error.details[].retryDelay (e.g. "36s")
- */
-export function computeRetryAfterSec(
-  headers: Headers | Record<string, string> | undefined,
-  bodyText?: string,
-): number | undefined {
-  if (headers) {
-    const getHeader = (name: string): string | null => {
-      if (typeof (headers as Headers).get === "function") {
-        return (headers as Headers).get(name);
-      }
-      const record = headers as Record<string, string>;
-      for (const k of Object.keys(record)) {
-        if (k.toLowerCase() === name.toLowerCase()) {
-          return record[k] ?? null;
-        }
-      }
-      return null;
-    };
-
-    // 1. retry-after-ms ÷ 1000
-    const msHeader = getHeader("retry-after-ms");
-    if (msHeader !== null && msHeader !== undefined && msHeader.trim() !== "") {
-      const ms = parseFloat(msHeader);
-      if (!Number.isNaN(ms) && ms >= 0) {
-        return ms / 1000;
-      }
-    }
-
-    // 2. retry-after (seconds or HTTP date)
-    const afterHeader = getHeader("retry-after");
-    if (afterHeader !== null && afterHeader !== undefined && afterHeader.trim() !== "") {
-      const str = afterHeader.trim();
-      if (/^\d+(\.\d+)?s?$/i.test(str)) {
-        const sec = parseFloat(str.replace(/s$/i, ""));
-        if (!Number.isNaN(sec) && sec >= 0) {
-          return sec;
-        }
-      }
-      const parsedDate = Date.parse(str);
-      if (!Number.isNaN(parsedDate)) {
-        const diffMs = parsedDate - Date.now();
-        return Math.max(0, diffMs / 1000);
-      }
-    }
-  }
-
-  // 3. Gemini JSON error.details[].retryDelay (for example "36s")
-  if (bodyText) {
-    try {
-      const parsed = JSON.parse(bodyText) as Record<string, unknown>;
-      const err = parsed.error as Record<string, unknown> | undefined;
-      const details = err?.details;
-      if (Array.isArray(details)) {
-        for (const d of details) {
-          if (typeof d === "object" && d !== null) {
-            const detail = d as Record<string, unknown>;
-            if (typeof detail.retryDelay === "string") {
-              const str = detail.retryDelay.trim();
-              if (/^\d+(\.\d+)?s?$/i.test(str)) {
-                const sec = parseFloat(str.replace(/s$/i, ""));
-                if (!Number.isNaN(sec) && sec >= 0) {
-                  return sec;
-                }
-              }
-            }
-          }
-        }
-      }
-    } catch {
-      // not JSON
-    }
-  }
-
-  return undefined;
-}
-
-/**
- * Wraps an async iterable with an idle watchdog timer that resets on every received chunk.
- * If no chunk arrives within idleTimeoutMs, aborts and throws a retryable PROVIDER_STREAM_IDLE error.
- */
-export async function* withIdleTimeout<T>(
-  source: AsyncIterable<T> | Iterable<T>,
-  idleTimeoutMs: number,
-  signal?: AbortSignal,
-): AsyncIterable<T> {
-  const iterator =
-    Symbol.asyncIterator in source
-      ? (source as AsyncIterable<T>)[Symbol.asyncIterator]()
-      : (source as Iterable<T>)[Symbol.iterator]();
-
-  let timer: ReturnType<typeof setTimeout> | undefined;
-
+/** True when an error body says the model (not the endpoint) does not exist. */
+export function isModelNotFound(bodyText: string): boolean {
   try {
-    while (true) {
-      if (signal?.aborted) {
-        throw createRylowError({
-          code: ErrorCode.CANCELLED,
-          class: "internal",
-          userMessage: "Operation cancelled by user",
-          retryable: false,
-        });
-      }
-
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-          reject(
-            createRylowError({
-              code: ErrorCode.PROVIDER_STREAM_IDLE,
-              class: "provider",
-              retryable: true,
-              userMessage: `Provider stream idle for ${Math.round(idleTimeoutMs / 1000)}s without data (PROVIDER_STREAM_IDLE).`,
-              audience: "user",
-            }),
-          );
-        }, idleTimeoutMs);
-      });
-
-      const nextPromise = Promise.resolve(iterator.next());
-
-      let abortListener: (() => void) | undefined;
-      const abortPromise = signal
-        ? new Promise<never>((_, reject) => {
-            abortListener = () => {
-              reject(
-                createRylowError({
-                  code: ErrorCode.CANCELLED,
-                  class: "internal",
-                  userMessage: "Operation cancelled by user",
-                  retryable: false,
-                }),
-              );
-            };
-            signal.addEventListener("abort", abortListener, { once: true });
-          })
-        : null;
-
-      try {
-        const promises: Promise<IteratorResult<T>>[] = [nextPromise, timeoutPromise];
-        if (abortPromise) promises.push(abortPromise);
-
-        const result = await Promise.race(promises);
-        if (timer) {
-          clearTimeout(timer);
-          timer = undefined;
-        }
-
-        if (result.done) {
-          break;
-        }
-        yield result.value;
-      } finally {
-        if (timer) {
-          clearTimeout(timer);
-          timer = undefined;
-        }
-        if (signal && abortListener) {
-          signal.removeEventListener("abort", abortListener);
-        }
-      }
-    }
-  } finally {
-    if (timer) {
-      clearTimeout(timer);
-      timer = undefined;
-    }
-    if (typeof (iterator as AsyncIterator<T>).return === "function") {
-      try {
-        void (iterator as AsyncIterator<T>).return?.();
-      } catch {
-        // ignore return errors
-      }
-    }
+    const parsed = JSON.parse(bodyText) as { error?: { code?: unknown; type?: unknown } } | null;
+    const code = parsed?.error?.code ?? parsed?.error?.type;
+    if (code === "model_not_found") return true;
+  } catch {
+    // Not JSON: fall through to the text check.
   }
+  return /model_not_found/i.test(bodyText);
 }
 
 export interface HttpModelClientOptions {
   resolvedProvider: ResolvedProvider;
   fetchFn?: typeof fetch | undefined;
+  /**
+   * Provider-native model id to send on the wire. When omitted, the provider
+   * prefix is stripped from `req.model.id` with {@link cleanModelId}.
+   */
+  modelId?: string | undefined;
   onFallback?: ((fromFamily: string, toFamily: string, reason: string) => void) | undefined;
+  /** Max wait for response headers (default 30s; settings network.connectTimeoutMs). */
   connectTimeoutMs?: number | undefined;
+  /** Max silence between stream chunks (default 120s; settings network.idleTimeoutMs). */
   idleTimeoutMs?: number | undefined;
 }
 
@@ -227,61 +75,6 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
   const fetchFn = options.fetchFn ?? globalThis.fetch;
   const def = resolvedProvider.def;
   const quirks = def.quirks ?? {};
-  const connectTimeoutMs = options.connectTimeoutMs ?? 30000;
-  const idleTimeoutMs = options.idleTimeoutMs ?? 120000;
-
-  const doFetch = async (
-    url: string,
-    init: RequestInit,
-    userSignal?: AbortSignal,
-  ): Promise<Response> => {
-    const abortCtrl = new AbortController();
-    let connectTimer: ReturnType<typeof setTimeout> | undefined;
-    const connectTimeoutPromise = new Promise<never>((_, reject) => {
-      connectTimer = setTimeout(() => {
-        abortCtrl.abort();
-        reject(
-          createRylowError({
-            code: ErrorCode.PROVIDER_RETRYABLE,
-            class: "provider",
-            retryable: true,
-            userMessage: `Connection to ${def.name ?? def.id} timed out after ${Math.round(connectTimeoutMs / 1000)}s (PROVIDER_TIMEOUT)`,
-            audience: "user",
-          }),
-        );
-      }, connectTimeoutMs);
-    });
-
-    const signals: AbortSignal[] = [abortCtrl.signal];
-    if (userSignal) signals.push(userSignal);
-    const connectSignal = AbortSignal.any(signals);
-
-    try {
-      const res = await Promise.race([
-        fetchFn(url, { ...init, signal: connectSignal }),
-        connectTimeoutPromise,
-      ]);
-      return res;
-    } catch (err: unknown) {
-      if (userSignal?.aborted) {
-        throw err;
-      }
-      if (abortCtrl.signal.aborted) {
-        throw createRylowError({
-          code: ErrorCode.PROVIDER_RETRYABLE,
-          class: "provider",
-          retryable: true,
-          userMessage: `Connection to ${def.name ?? def.id} timed out after ${Math.round(connectTimeoutMs / 1000)}s (PROVIDER_TIMEOUT)`,
-          audience: "user",
-        });
-      }
-      throw err;
-    } finally {
-      if (connectTimer) {
-        clearTimeout(connectTimer);
-      }
-    }
-  };
 
   return {
     async *stream(req: NormalizedRequest, signal?: AbortSignal): AsyncIterable<StreamEvent> {
@@ -292,7 +85,7 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
       };
 
       if (resolvedProvider.apiKey) {
-        if (def.authType === "bearer") {
+        if (def.authType === "bearer" || def.authType === "none") {
           baseHeaders.Authorization = `Bearer ${resolvedProvider.apiKey}`;
         } else if (def.authType === "header") {
           baseHeaders[def.authHeader ?? "x-api-key"] = resolvedProvider.apiKey;
@@ -300,32 +93,45 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
       }
 
       // Prepare wire request with provider prefix stripped (e.g. google/gemini-2.5-flash -> gemini-2.5-flash)
-      const targetModelId = cleanModelId(req.model.id, def.id);
+      const targetModelId = options.modelId ?? cleanModelId(req.model.id, def.id);
       const wireReq: NormalizedRequest = {
         ...req,
+        ...(quirks.toolCallIdsAlnum9 ? { messages: remapToolCallIdsAlnum9(req.messages) } : {}),
         model: {
           ...req.model,
           id: targetModelId,
         },
       };
 
+      const guard = new RequestGuard({
+        provider: def.id,
+        signal,
+        connectTimeoutMs: options.connectTimeoutMs,
+        idleTimeoutMs: options.idleTimeoutMs,
+      });
+      const post = (url: string, headers: Record<string, string>, payload: unknown) =>
+        guard.fetch(fetchFn, url, { method: "POST", headers, body: JSON.stringify(payload) });
+      const body = (res: Response) =>
+        guard.watch(res.body as unknown as AsyncIterable<Uint8Array | string>);
+
       // Case 1: openai-responses with chat fallback
       if (def.family === "openai-responses") {
         const responsesUrl = `${def.baseUrl.replace(/\/+$/, "")}/responses`;
         const payload = buildOpenAIResponsesRequest(wireReq, quirks);
 
-        const init: RequestInit = {
-          method: "POST",
-          headers: baseHeaders,
-          body: JSON.stringify(payload),
-        };
-        const res = await doFetch(responsesUrl, init, signal);
+        const res = await post(responsesUrl, baseHeaders, payload);
 
         if (!res.ok) {
           const bodyText = await res.text();
 
-          // Check if fallback to openai-chat applies (e.g. 404 Not Found on /responses)
-          if (res.status === 404 && def.fallbackFamily === "openai-chat") {
+          // Fall back to Chat Completions only when /responses itself is missing
+          // (404 that is not a model_not_found error): a missing model would
+          // fail on Chat Completions too, and the real error must surface.
+          if (
+            res.status === 404 &&
+            def.fallbackFamily === "openai-chat" &&
+            !isModelNotFound(bodyText)
+          ) {
             onFallback?.(
               "openai-responses",
               "openai-chat",
@@ -335,69 +141,62 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
             const chatUrl = `${def.baseUrl.replace(/\/+$/, "")}/chat/completions`;
             const chatPayload = buildOpenAIChatRequest(wireReq, quirks);
 
-            const fallbackRes = await doFetch(
-              chatUrl,
-              {
-                method: "POST",
-                headers: baseHeaders,
-                body: JSON.stringify(chatPayload),
-              },
-              signal,
-            );
+            const fallbackRes = await post(chatUrl, baseHeaders, chatPayload);
 
             if (!fallbackRes.ok) {
               const fallbackBody = await fallbackRes.text();
-              const retryAfterSec = computeRetryAfterSec(fallbackRes.headers, fallbackBody);
-              const err = parseOpenAIChatError(fallbackRes.status, fallbackBody);
-              if (retryAfterSec !== undefined) {
-                (err as unknown as { retryAfter: number }).retryAfter = retryAfterSec;
-              }
-              throw err;
+              throw withRetryAfter(
+                parseOpenAIChatError(fallbackRes.status, fallbackBody),
+                fallbackRes.headers,
+                fallbackBody,
+              );
             }
 
             if (!fallbackRes.body) {
               throw new Error("Chat Completions fallback returned empty response body");
             }
 
-            yield* parseOpenAIChatStream(
-              withIdleTimeout(
-                fallbackRes.body as unknown as AsyncIterable<Uint8Array | string>,
-                idleTimeoutMs,
-                signal,
-              ),
-              {
-                model: targetModelId,
-                quirks,
-              },
-            );
+            yield* parseOpenAIChatStream(body(fallbackRes), {
+              model: targetModelId,
+              provider: def.id,
+              quirks,
+            });
             return;
           }
 
-          const retryAfterSec = computeRetryAfterSec(res.headers, bodyText);
-          const err = parseOpenAIResponsesError(res, bodyText);
-          if (retryAfterSec !== undefined) {
-            (err as unknown as { retryAfter: number }).retryAfter = retryAfterSec;
-          }
-          throw err;
+          throw withRetryAfter(parseOpenAIResponsesError(res, bodyText), res.headers, bodyText);
         }
 
         if (!res.body) {
           throw new Error("Responses API returned empty response body");
         }
 
-        yield* parseOpenAIResponsesStream(
-          withIdleTimeout(
-            res.body as unknown as AsyncIterable<Uint8Array | string>,
-            idleTimeoutMs,
-            signal,
-          ),
-          {
-            model: targetModelId,
-            provider: def.id,
-            quirks,
-          },
-        );
+        yield* parseOpenAIResponsesStream(body(res), {
+          model: targetModelId,
+          provider: def.id,
+          quirks,
+        });
         return;
+      }
+
+      // Case 2a: Ollama native /api/chat (sets num_ctx; /v1 cannot). Falls back
+      // to the OpenAI-compatible /v1 path when /api/chat itself is missing.
+      if (def.ollamaNative && def.family === "openai-chat") {
+        const chatUrl = `${ollamaHost(def.baseUrl)}/api/chat`;
+        const payload = buildOllamaChatRequest(wireReq, def.numCtx ?? DEFAULT_OLLAMA_NUM_CTX);
+        const res = await post(chatUrl, baseHeaders, payload);
+        if (res.ok) {
+          if (!res.body) throw new Error("Ollama /api/chat returned empty response body");
+          yield* parseOllamaChatStream(body(res), { model: targetModelId, provider: def.id });
+          return;
+        }
+        const bodyText = await res.text();
+        // Ollama answers a missing model with 404 {"error":"model ... not found"}:
+        // that is a real error. Any other 404 means the server has no /api/chat.
+        if (!(res.status === 404 && !/model/i.test(bodyText))) {
+          throw withRetryAfter(parseOpenAIChatError(res.status, bodyText), res.headers, bodyText);
+        }
+        onFallback?.("ollama-native", "openai-chat", "/api/chat returned 404; using /v1");
       }
 
       // Case 2: openai-chat
@@ -405,41 +204,22 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
         const chatUrl = `${def.baseUrl.replace(/\/+$/, "")}/chat/completions`;
         const payload = buildOpenAIChatRequest(wireReq, quirks);
 
-        const res = await doFetch(
-          chatUrl,
-          {
-            method: "POST",
-            headers: baseHeaders,
-            body: JSON.stringify(payload),
-          },
-          signal,
-        );
+        const res = await post(chatUrl, baseHeaders, payload);
 
         if (!res.ok) {
           const bodyText = await res.text();
-          const retryAfterSec = computeRetryAfterSec(res.headers, bodyText);
-          const err = parseOpenAIChatError(res.status, bodyText);
-          if (retryAfterSec !== undefined) {
-            (err as unknown as { retryAfter: number }).retryAfter = retryAfterSec;
-          }
-          throw err;
+          throw withRetryAfter(parseOpenAIChatError(res.status, bodyText), res.headers, bodyText);
         }
 
         if (!res.body) {
           throw new Error("Chat Completions returned empty response body");
         }
 
-        yield* parseOpenAIChatStream(
-          withIdleTimeout(
-            res.body as unknown as AsyncIterable<Uint8Array | string>,
-            idleTimeoutMs,
-            signal,
-          ),
-          {
-            model: targetModelId,
-            quirks,
-          },
-        );
+        yield* parseOpenAIChatStream(body(res), {
+          model: targetModelId,
+          provider: def.id,
+          quirks,
+        });
         return;
       }
 
@@ -453,95 +233,46 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
           "anthropic-version": "2023-06-01",
         };
 
-        const hasPromptCaching =
-          payload.system?.some((s) => s.cache_control) ||
-          payload.tools?.some((t) => t.cache_control) ||
-          payload.messages.some(
-            (m) => Array.isArray(m.content) && m.content.some((b) => "cache_control" in b),
-          );
+        // Prompt caching is GA: no anthropic-beta header is needed.
 
-        if (hasPromptCaching) {
-          anthropicHeaders["anthropic-beta"] = "prompt-caching-2024-07-31";
-        }
-
-        const res = await doFetch(
-          messagesUrl,
-          {
-            method: "POST",
-            headers: anthropicHeaders,
-            body: JSON.stringify(payload),
-          },
-          signal,
-        );
+        const res = await post(messagesUrl, anthropicHeaders, payload);
 
         if (!res.ok) {
           const bodyText = await res.text();
-          const retryAfterSec = computeRetryAfterSec(res.headers, bodyText);
-          const err = parseAnthropicError(res, bodyText);
-          if (retryAfterSec !== undefined) {
-            (err as unknown as { retryAfter: number }).retryAfter = retryAfterSec;
-          }
-          throw err;
+          throw withRetryAfter(parseAnthropicError(res, bodyText), res.headers, bodyText);
         }
 
         if (!res.body) {
           throw new Error("Anthropic Messages API returned empty response body");
         }
 
-        yield* parseAnthropicStream(
-          withIdleTimeout(
-            res.body as unknown as AsyncIterable<Uint8Array | string>,
-            idleTimeoutMs,
-            signal,
-          ),
-          {
-            model: targetModelId,
-            quirks,
-          },
-        );
+        yield* parseAnthropicStream(body(res), {
+          model: targetModelId,
+          quirks,
+        });
         return;
       }
 
       // Case 4: google-genai
       if (def.family === "google-genai") {
-        const { urlPath, body } = buildGeminiRequest(wireReq, quirks);
+        const { urlPath, body: geminiBody } = buildGeminiRequest(wireReq, quirks);
         const googleUrl = `${def.baseUrl.replace(/\/+$/, "")}${urlPath}`;
 
-        const res = await doFetch(
-          googleUrl,
-          {
-            method: "POST",
-            headers: baseHeaders,
-            body: JSON.stringify(body),
-          },
-          signal,
-        );
+        const res = await post(googleUrl, baseHeaders, geminiBody);
 
         if (!res.ok) {
           const bodyText = await res.text();
-          const retryAfterSec = computeRetryAfterSec(res.headers, bodyText);
-          const err = parseGeminiError(res.status, bodyText);
-          if (retryAfterSec !== undefined) {
-            (err as unknown as { retryAfter: number }).retryAfter = retryAfterSec;
-          }
-          throw err;
+          throw withRetryAfter(parseGeminiError(res.status, bodyText), res.headers, bodyText);
         }
 
         if (!res.body) {
           throw new Error("Google GenAI API returned empty response body");
         }
 
-        yield* parseGeminiStream(
-          withIdleTimeout(
-            res.body as unknown as AsyncIterable<Uint8Array | string>,
-            idleTimeoutMs,
-            signal,
-          ),
-          {
-            model: targetModelId,
-            quirks,
-          },
-        );
+        yield* parseGeminiStream(body(res), {
+          model: targetModelId,
+          quirks,
+        });
         return;
       }
 
@@ -554,14 +285,17 @@ export interface AutoModelClientOptions {
   registry?: ProviderRegistry | undefined;
   catalog?: ModelCatalog | undefined;
   fetchFn?: typeof fetch | undefined;
+  /** Max wait for response headers (default 30s). */
   connectTimeoutMs?: number | undefined;
+  /** Max silence between stream chunks (default 120s). */
   idleTimeoutMs?: number | undefined;
 }
 
 /**
  * Creates an intelligent auto-resolving ModelClient that dynamically resolves
- * the appropriate provider and credentials for any model request, with graceful
- * notices when API keys are unconfigured.
+ * the appropriate provider and credentials for any model request. Missing
+ * credentials throw PROVIDER_AUTH_MISSING (class "auth"); an unreachable local
+ * server throws UNAVAILABLE.
  */
 export function createAutoModelClient(options: AutoModelClientOptions = {}): ModelClient {
   const registry = options.registry ?? defaultRegistry;
@@ -572,27 +306,30 @@ export function createAutoModelClient(options: AutoModelClientOptions = {}): Mod
     async *stream(req: NormalizedRequest, signal?: AbortSignal): AsyncIterable<StreamEvent> {
       const modelRef = req.model.id;
       let providerId: string | undefined;
+      // Provider-native model id sent on the wire. Only a registered provider
+      // prefix is stripped; any other slashes belong to the model id
+      // (e.g. "hf.co/user/model:Q4", "accounts/fireworks/models/x").
+      let nativeModelId = modelRef;
 
-      if (modelRef.includes("/")) {
-        const slashIdx = modelRef.indexOf("/");
-        const candidate = modelRef.slice(0, slashIdx).toLowerCase();
-        if (registry.has(candidate)) {
-          providerId = candidate === "gemini" ? "google" : candidate;
-        }
-      }
-
-      if (!providerId) {
-        const mInfo = catalog.getModel(modelRef);
+      const slashIdx = modelRef.indexOf("/");
+      const prefix = slashIdx > 0 ? modelRef.slice(0, slashIdx).toLowerCase() : undefined;
+      if (prefix && registry.has(prefix)) {
+        providerId = prefix === "gemini" ? "google" : prefix;
+        nativeModelId = modelRef.slice(slashIdx + 1);
+      } else {
+        // A bare id ("gpt-6.2-sol", "kimi-k3.1-pro") is looked up in the
+        // catalog first; prefix heuristics are only a fallback.
+        const mInfo = catalog.getModel(modelRef) ?? catalog.findByBareId(modelRef);
         if (mInfo?.provider) {
           providerId = mInfo.provider;
         } else if (modelRef.startsWith("claude")) {
           providerId = "anthropic";
-        } else if (
-          modelRef.startsWith("gpt") ||
-          modelRef.startsWith("o1") ||
-          modelRef.startsWith("o3")
-        ) {
+        } else if (/^(gpt|o\d|codex)/.test(modelRef)) {
           providerId = "openai";
+        } else if (modelRef.startsWith("kimi") || modelRef.startsWith("moonshot")) {
+          providerId = "moonshot";
+        } else if (modelRef.startsWith("glm")) {
+          providerId = "zai";
         } else if (modelRef.startsWith("gemini")) {
           providerId = "google";
         } else if (modelRef.startsWith("deepseek")) {
@@ -608,6 +345,8 @@ export function createAutoModelClient(options: AutoModelClientOptions = {}): Mod
         }
       }
 
+      // Async resolution also reads keys saved to the OS keychain or
+      // ~/.rylow/credentials.json (via /login, onboarding, `rylow auth login`).
       const resolved = await registry.resolveProviderAsync(providerId);
       const isLocal =
         providerId === "ollama" ||
@@ -618,51 +357,82 @@ export function createAutoModelClient(options: AutoModelClientOptions = {}): Mod
       const def = registry.get(providerId ?? "");
       const provName = def?.name ?? providerId ?? "AI";
 
+      // Missing credentials are an error, never an assistant answer: the loop must
+      // stop with a failure and headless must exit non-zero.
       if (!resolved || (!resolved.apiKey && !isLocal)) {
-        const envName = def?.apiKeyEnv ?? "API_KEY";
-        const targetProvider = providerId ?? "unknown";
-
-        throw new RylowError({
+        const envName =
+          def?.apiKeyEnv ?? PROVIDER_ENV_VARS[providerId]?.[0] ?? "the provider's API key variable";
+        throw createRylowError({
           code: ErrorCode.PROVIDER_AUTH_MISSING,
           class: "auth",
           retryable: false,
-          userMessage: `No API key for ${targetProvider}. Run "rylow auth login ${targetProvider}" or set ${envName}. (PROVIDER_AUTH_MISSING)`,
-          hint: `Run /login ${targetProvider}, or run "rylow auth login ${targetProvider}", or set ${envName}.`,
-          audience: "user",
-          cause: {
-            code: ErrorCode.PROVIDER_AUTH_MISSING,
-            provider: targetProvider,
-            message: `Missing credentials for ${targetProvider} (model: ${modelRef})`,
-          },
+          userMessage: `No API key for ${providerId}. Run "rylow auth login ${providerId}" or set ${envName}.`,
+          hint: `In the TUI, run /login ${providerId} or switch models with /model.`,
+          cause: { message: `No credentials found for ${provName}`, provider: providerId },
         });
+      }
+
+      // Local servers have no fixed default model: "default" (or nothing) means
+      // the first model the server reports.
+      if (isLocal && (nativeModelId === "" || nativeModelId === "default")) {
+        const served = await firstServedModel(resolved.def, fetchFn, resolved.headers).catch(
+          () => undefined,
+        );
+        if (!served) {
+          throw createRylowError({
+            code: ErrorCode.UNAVAILABLE,
+            class: "provider",
+            retryable: false,
+            userMessage: `No model is loaded on the local ${provName} server at ${resolved.def.baseUrl}.`,
+            hint: "Load a model on the server, then pick it with /model.",
+            cause: { message: "models endpoint listed no models", provider: providerId },
+          });
+        }
+        nativeModelId = served;
       }
 
       const client = createHttpModelClient({
         resolvedProvider: resolved,
         fetchFn,
+        modelId: nativeModelId,
         connectTimeoutMs: options.connectTimeoutMs,
         idleTimeoutMs: options.idleTimeoutMs,
       });
 
+      // Prices each usage event from the catalog (undefined when unpriced).
+      const catalogEntry = catalog.getModel(`${providerId}/${nativeModelId}`);
+      const pricedModel =
+        catalogEntry ??
+        (isLocal ? normalizeModelInfo({ provider: providerId, id: nativeModelId }) : undefined);
+
       try {
-        yield* client.stream(req, signal);
+        for await (const ev of client.stream(req, signal)) {
+          if (ev.type === "usage" && ev.usage.costUsd === undefined) {
+            const { costUsd, costSource } = priceUsage(pricedModel, ev.usage, resolved.def.family);
+            yield {
+              type: "usage",
+              usage: {
+                ...ev.usage,
+                ...(costUsd !== undefined ? { costUsd } : {}),
+                costSource,
+              },
+            };
+            continue;
+          }
+          yield ev;
+        }
       } catch (err) {
         const errorMsg = (err as Error).message;
         if (isLocal && (errorMsg.includes("ECONNREFUSED") || errorMsg.includes("fetch failed"))) {
-          yield { type: "start", model: modelRef };
-          const localNotice =
-            `Cannot connect to local ${provName} server at ${resolved.def.baseUrl}.\n` +
-            `Ensure the local server is running (e.g. 'ollama serve' or 'ollama run ${cleanModelId(modelRef, providerId)}').`;
-          yield { type: "text.delta", text: localNotice };
-          yield {
-            type: "end",
-            stopReason: "error",
-            message: {
-              role: "assistant",
-              content: [{ type: "text", text: localNotice }],
-            },
-          };
-          return;
+          // Same rule as missing credentials: an unreachable server is an error.
+          throw createRylowError({
+            code: ErrorCode.UNAVAILABLE,
+            class: "provider",
+            retryable: false,
+            userMessage: `Cannot connect to local ${provName} server at ${resolved.def.baseUrl}.`,
+            hint: `Ensure the local server is running (e.g. 'ollama serve' or 'ollama run ${nativeModelId}').`,
+            cause: { message: errorMsg, provider: providerId },
+          });
         }
         throw err;
       }

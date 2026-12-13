@@ -16,6 +16,7 @@ import {
   openaiProvider,
   openrouterProvider,
   qwenProvider,
+  resolveOllamaBaseUrl,
   togetherProvider,
   vllmProvider,
   xaiProvider,
@@ -38,7 +39,7 @@ export class ProviderRegistry {
 
   constructor(options?: { credentialManager?: CredentialManager }) {
     this.credentialManager = options?.credentialManager ?? defaultCredentialManager;
-    this.register(ollamaProvider);
+    this.register({ ...ollamaProvider, baseUrl: resolveOllamaBaseUrl(process.env) });
     this.register(openaiProvider);
     this.register(anthropicProvider);
     this.register(googleProvider);
@@ -135,10 +136,13 @@ export class ProviderRegistry {
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       "User-Agent": rylowUserAgent(),
+      ...def.headers,
     };
 
     if (apiKey) {
-      if (def.authType === "bearer") {
+      // Local servers (authType "none") send a configured key as Bearer:
+      // VLLM_API_KEY for vLLM, OLLAMA_API_KEY for Ollama Cloud.
+      if (def.authType === "bearer" || def.authType === "none") {
         headers.Authorization = `Bearer ${apiKey}`;
       } else if (def.authType === "header" && def.authHeader) {
         headers[def.authHeader] = apiKey;
@@ -167,10 +171,13 @@ export class ProviderRegistry {
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       "User-Agent": rylowUserAgent(),
+      ...def.headers,
     };
 
     if (apiKey) {
-      if (def.authType === "bearer") {
+      // Local servers (authType "none") send a configured key as Bearer:
+      // VLLM_API_KEY for vLLM, OLLAMA_API_KEY for Ollama Cloud.
+      if (def.authType === "bearer" || def.authType === "none") {
         headers.Authorization = `Bearer ${apiKey}`;
       } else if (def.authType === "header" && def.authHeader) {
         headers[def.authHeader] = apiKey;

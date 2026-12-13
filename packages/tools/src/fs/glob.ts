@@ -2,24 +2,26 @@ import { existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { defineToolContract, type ToolContract, type ToolExecutionResult } from "@rylow/protocol";
-import { resolveInJail } from "@rylow/sandbox";
+import { canonicalWorkspaceRoot, resolveInJail, walkFiles } from "@rylow/sandbox";
 import picomatch from "picomatch";
 import { z } from "zod";
 
+/** Hard cap on matches collected before sorting by mtime. */
+const GLOB_COLLECT_CAP = 20_000;
+const GLOB_WALK = { skipDirs: new Set(["node_modules", ".git"]), skipSecrets: false };
+
 export const globInputSchema = z.object({
-  pattern: z
-    .string()
-    .describe("Glob pattern to match workspace file paths against (e.g. 'src/**/*.ts')."),
+  pattern: z.string().describe("Glob pattern, e.g. '**/*.ts' or 'src/**/test_*.py'."),
   path: z
     .string()
     .default(".")
-    .describe("Workspace-relative root directory to search under (default '.')."),
+    .describe("Workspace-relative directory to search under (default: workspace root)."),
   maxResults: z
     .number()
     .int()
     .max(5000)
     .default(500)
-    .describe("Maximum number of matched paths to return (default 500, max 5000)."),
+    .describe("Maximum number of paths to return (default 500)."),
 });
 export type GlobInput = z.infer<typeof globInputSchema>;
 
@@ -32,7 +34,7 @@ export type GlobOutput = z.infer<typeof globOutputSchema>;
 export const globContract: ToolContract<GlobInput, GlobOutput> = defineToolContract({
   name: "glob",
   description:
-    "Finds files matching a glob pattern (e.g. '**/*.ts') under a specified root path, sorted by modification time.",
+    "Finds files matching a glob pattern (e.g. '**/*.ts') under a directory, newest first. Returns workspace-relative paths that can be passed to read_file. Respects .gitignore.",
   inputSchema: globInputSchema,
   outputSchema: globOutputSchema,
   risk: "R0",
@@ -67,63 +69,34 @@ export async function executeGlob(
 
   const isMatch = picomatch(input.pattern, { dot: true });
   const maxResults = input.maxResults ?? 500;
+  const root = canonicalWorkspaceRoot(workspaceRoot);
   const matches: FileEntry[] = [];
-  let truncated = false;
+  let hitCap = false;
 
-  async function walk(currentDir: string): Promise<void> {
-    if (matches.length >= maxResults) {
-      truncated = true;
-      return;
+  // Collect every match (up to a hard cap) so the mtime sort covers all of them, not just
+  // the first N found.
+  await walkFiles(check.resolvedPath, root, GLOB_WALK, async (fullPath, entry) => {
+    const relPath = path.relative(root, fullPath).replace(/\\/g, "/");
+    const relToSearchRoot = path.relative(check.resolvedPath, fullPath).replace(/\\/g, "/");
+    if (!isMatch(relToSearchRoot) && !isMatch(entry.name) && !isMatch(relPath)) return true;
+    if (matches.length >= GLOB_COLLECT_CAP) {
+      hitCap = true;
+      return false;
     }
+    const stat = await fs.stat(fullPath).catch(() => undefined);
+    if (stat) matches.push({ relPath, mtimeMs: stat.mtimeMs });
+    return true;
+  });
 
-    let entries: string[];
-    try {
-      entries = await fs.readdir(currentDir);
-    } catch {
-      return;
-    }
-
-    for (const entry of entries) {
-      if (entry === "node_modules" || entry === ".git") continue;
-
-      const fullPath = path.join(currentDir, entry);
-      let stat: import("node:fs").Stats;
-      try {
-        stat = await fs.stat(fullPath);
-      } catch {
-        continue;
-      }
-
-      if (stat.isDirectory()) {
-        await walk(fullPath);
-      } else {
-        const relToSearchRoot = path.relative(check.resolvedPath, fullPath).replace(/\\/g, "/");
-
-        if (isMatch(relToSearchRoot) || isMatch(entry)) {
-          matches.push({
-            relPath: relToSearchRoot,
-            mtimeMs: stat.mtimeMs,
-          });
-
-          if (matches.length >= maxResults) {
-            truncated = true;
-            return;
-          }
-        }
-      }
-    }
-  }
-
-  await walk(check.resolvedPath);
-
-  // Sort by modification time desc
-  matches.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  // Newest first; ties by path for stable output.
+  matches.sort((a, b) => b.mtimeMs - a.mtimeMs || (a.relPath < b.relPath ? -1 : 1));
 
   return {
     ok: true,
     data: {
-      matches: matches.map((m) => m.relPath),
-      truncated,
+      // Workspace-relative, so results can be passed straight to read_file.
+      matches: matches.slice(0, maxResults).map((m) => m.relPath),
+      truncated: hitCap || matches.length > maxResults,
     },
   };
 }

@@ -321,7 +321,8 @@ describe("google-genai codec (M3-T05)", () => {
       );
       expect(usage).toBeDefined();
       expect(usage?.usage.inputTokens).toBe(45);
-      expect(usage?.usage.outputTokens).toBe(12);
+      // P06-T07: outputTokens includes thoughtsTokenCount (12 + 8).
+      expect(usage?.usage.outputTokens).toBe(20);
       expect(usage?.usage.cacheReadTokens).toBe(10);
       expect(usage?.usage.reasoningTokens).toBe(8);
 
@@ -351,7 +352,8 @@ describe("google-genai codec (M3-T05)", () => {
       );
       expect(tcStart).toBeDefined();
       expect(tcStart?.name).toBe("search_code");
-      expect(tcStart?.id).toBe("call_0_search_code");
+      // P06-T07: unique ids (index-based ids repeated every turn).
+      expect(tcStart?.id).toMatch(/^call_[0-9a-f-]{36}$/);
 
       const tcEnd = events.find(
         (e): e is Extract<StreamEvent, { type: "tool_call.end" }> => e.type === "tool_call.end",

@@ -34,6 +34,7 @@ export interface SubagentMergeResult {
   diff?: string | undefined;
   conflict: boolean;
   aborted: boolean;
+  /** The main tree is back in (or never left) its pre-merge state after a failed merge. */
   restoredFromCheckpoint: boolean;
   conflictDetails?:
     | {
@@ -177,15 +178,26 @@ export async function mergeSubagentWorktree(
 
   let applySuccess = false;
   let applyErrorText = "";
+  // True when the dry run refused the patch, so the main tree was never touched.
+  let dryRunRefused = false;
 
   try {
+    const gitOptions = { cwd: workspaceRoot, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } };
+    // Dry run first: a patch that does not apply must never touch the user's tree.
+    try {
+      await execFileAsync(
+        "git",
+        ["apply", "--3way", "--check", "--whitespace=nowarn", tempPatchFile],
+        gitOptions,
+      );
+    } catch (checkErr: unknown) {
+      dryRunRefused = true;
+      throw checkErr;
+    }
     const { stdout, stderr } = await execFileAsync(
       "git",
       ["apply", "--3way", "--whitespace=nowarn", tempPatchFile],
-      {
-        cwd: workspaceRoot,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
-      },
+      gitOptions,
     );
     // Even if git apply exit code is 0, check if git output reports conflicts
     const outputCombined = `${stdout || ""}\n${stderr || ""}`;
@@ -205,26 +217,18 @@ export async function mergeSubagentWorktree(
 
   // 5. Handle Conflict & Clean Abort
   if (!applySuccess) {
-    let restoredFromCheckpoint = false;
+    // The dry run refused the patch: the tree is exactly as it was, so there is nothing to
+    // restore (and restoring could discard edits made since the checkpoint).
+    let restoredFromCheckpoint = dryRunRefused;
 
-    // Restore pre-merge checkpoint if available
-    if (checkpointId && options.checkpointManager) {
+    // The patch failed half-way: put the tree back from the pre-merge checkpoint. Never fall
+    // back to `git checkout`/`git clean`: that would delete the user's uncommitted work.
+    if (!restoredFromCheckpoint && checkpointId && options.checkpointManager) {
       try {
         await options.checkpointManager.restoreCheckpoint(checkpointId);
         restoredFromCheckpoint = true;
       } catch {
-        // Fallback to git checkout
-      }
-    }
-
-    // Git fallback cleanup in case checkpoint was not used or failed
-    if (!restoredFromCheckpoint) {
-      try {
-        await execFileAsync("git", ["checkout", "--", "."], { cwd: workspaceRoot });
-        await execFileAsync("git", ["clean", "-fd"], { cwd: workspaceRoot });
-        restoredFromCheckpoint = true;
-      } catch {
-        // Ignored
+        // reported below through restoredFromCheckpoint=false
       }
     }
 
@@ -246,7 +250,11 @@ export async function mergeSubagentWorktree(
       },
       checksRan: false,
       checksPassed: false,
-      error: `POLICY_DENIED: Merge conflict detected applying subagent '${subagentId}' diff: ${conflictedFiles.join(", ") || "patch does not apply cleanly"}. Main tree aborted and restored cleanly.`,
+      error: `POLICY_DENIED: Merge conflict detected applying subagent '${subagentId}' diff: ${conflictedFiles.join(", ") || "patch does not apply cleanly"}. ${
+        restoredFromCheckpoint
+          ? "Main tree aborted and left clean."
+          : "The main tree could not be restored automatically; check git status."
+      }`,
     };
   }
 

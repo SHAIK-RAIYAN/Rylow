@@ -1,210 +1,162 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { ModelClient, NormalizedRequest, StreamEvent } from "@rylow/ai";
-import { type ContentBlock, defineToolContract } from "@rylow/protocol";
+import type { RylowEvent } from "@rylow/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { z } from "zod";
 import { runAgent } from "../src/loop/agent-runner.js";
+import { Orchestrator } from "../src/orchestrator/orchestrator.js";
 import { SessionStore } from "../src/session/store.js";
 import { ToolExecutor } from "../src/tools/executor.js";
 import { ToolRegistry } from "../src/tools/registry.js";
+import { registerFakeTool, ScriptedClient, toolPairErrors } from "./helpers/loop-harness.js";
 
-class ParallelReadMockClient implements ModelClient {
-  private turn = 0;
-  constructor(private readonly filePaths: string[]) {}
-
-  async *stream(_req: NormalizedRequest, _signal?: AbortSignal): AsyncIterable<StreamEvent> {
-    this.turn += 1;
-    yield { type: "start", model: "mock-model" };
-
-    if (this.turn === 1) {
-      const content: ContentBlock[] = this.filePaths.map((filePath, idx) => ({
-        type: "tool_call",
-        id: `call_read_${idx + 1}`,
-        name: "read_file",
-        args: { path: filePath },
-      }));
-      yield { type: "usage", usage: { inputTokens: 100, outputTokens: 80 } };
-      yield {
-        type: "end",
-        stopReason: "tool_use",
-        message: { role: "assistant", content },
-      };
-      return;
-    }
-
-    const answer = "All 8 files read cleanly.";
-    yield { type: "text.delta", text: answer };
-    yield { type: "usage", usage: { inputTokens: 120, outputTokens: 20 } };
-    yield {
-      type: "end",
-      stopReason: "end_turn",
-      message: { role: "assistant", content: [{ type: "text", text: answer }] },
-    };
-  }
-}
-
-describe("Session concurrency & store serialization (P04-T01)", () => {
+describe("session store under parallel tool calls (P04-T01)", () => {
   let tempDir: string;
 
   beforeEach(async () => {
-    tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-session-conc-"));
+    tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-concurrency-"));
   });
 
   afterEach(async () => {
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 
-  it("serializes 8 parallel read_file tool calls with zero duplicate or lost events", async () => {
-    const filePaths: string[] = [];
-    for (let i = 0; i < 8; i++) {
-      const p = path.join(tempDir, `file-${i}.txt`);
-      await fs.writeFile(p, `content-${i}`, "utf8");
-      filePaths.push(p);
-    }
-
-    let inFlight = 0;
-    let maxInFlight = 0;
+  it("writes every event exactly once, in emit order, for 8 parallel read_file calls", async () => {
     const registry = new ToolRegistry();
-    registry.register({
-      contract: defineToolContract({
-        name: "read_file",
-        description: "Reads a test file",
-        inputSchema: z.object({ path: z.string().describe("File path") }),
-        outputSchema: z.object({ content: z.string() }),
-        risk: "R0",
-        concurrencySafe: true,
-      }),
-      execute: async (input) => {
-        inFlight += 1;
-        maxInFlight = Math.max(maxInFlight, inFlight);
-        try {
-          // Stagger durations so fsync boundaries overlap if unserialized
-          await new Promise((r) => setTimeout(r, 15));
-          const content = await fs.readFile(input.path, "utf8");
-          return { ok: true, data: { content } };
-        } finally {
-          inFlight -= 1;
-        }
-      },
+    registerFakeTool(registry, "read_file", "R0", {
+      delayMs: () => Math.floor(Math.random() * 15),
     });
+    const calls = Array.from({ length: 8 }, (_, i) => ({
+      id: `call_${i}`,
+      name: "read_file",
+      args: { path: `f${i}.ts` },
+    }));
+    const client = new ScriptedClient([{ toolCalls: calls }, { text: "All read." }]);
 
     const session = await SessionStore.create({
-      baseDir: tempDir,
       projectRoot: tempDir,
-      model: "mock-model",
-      mode: "auto",
+      baseDir: tempDir,
+      model: "mock/model",
     });
-
+    const persisted: RylowEvent[] = [];
     const outcome = await runAgent(
       {
-        prompt: "Read all 8 files",
+        prompt: "read all files",
         projectRoot: tempDir,
         session,
+        model: "mock/model",
+        mode: "auto",
+        onEvent: (e) => {
+          if (e.type !== "assistant.delta") persisted.push(e);
+        },
       },
-      {
-        modelClient: new ParallelReadMockClient(filePaths),
-        toolRegistry: registry,
-      },
+      { modelClient: client, toolRegistry: registry },
     );
-
     expect(outcome.status).toBe("done");
-    expect(maxInFlight).toBeLessThanOrEqual(4);
-    expect(maxInFlight).toBeGreaterThan(1);
-
-    const liveIds = session.getEvents().map((e) => e.id);
-    const { id: sessionId, projectId } = session.getState().meta;
     await session.close();
 
-    const warnings: string[] = [];
+    const projectId = session.getState().meta.projectId;
     const reopened = await SessionStore.open({
-      baseDir: tempDir,
       projectId,
-      sessionId,
-      onWarning: (msg) => warnings.push(msg),
+      sessionId: session.sessionId,
+      baseDir: tempDir,
     });
-
-    const reopenedEvents = reopened.getEvents();
-    const reopenedIds = reopenedEvents.map((e) => e.id);
-    const uniqueIds = new Set(reopenedIds);
-
-    expect(warnings).toEqual([]);
-    expect(uniqueIds.size).toBe(reopenedIds.length);
-    expect(reopenedIds).toEqual(liveIds);
-
-    const completedCalls = reopenedEvents.filter((e) => e.type === "tool.completed");
-    expect(completedCalls).toHaveLength(8);
-
-    // Every append happened strictly in increasing timestamp / logical sequence without interleaving
-    for (let i = 1; i < reopenedEvents.length; i++) {
-      const prev = reopenedEvents[i - 1];
-      const curr = reopenedEvents[i];
-      if (!prev || !curr) continue;
-      expect(Date.parse(curr.ts)).toBeGreaterThanOrEqual(Date.parse(prev.ts));
-    }
-
+    const ids = reopened.getEvents().map((e) => e.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    // Disk order is the order the loop emitted them (session.started first).
+    expect(ids.slice(1)).toEqual(persisted.map((e) => e.id));
+    const completed = reopened.getEvents().filter((e) => e.type === "tool.completed");
+    expect(completed).toHaveLength(8);
+    expect(toolPairErrors(reopened)).toEqual([]);
     await reopened.close();
   });
 
-  it("awaits async callbacks and propagates callback errors instead of unhandled rejections", async () => {
+  it("serializes concurrent appends and flushes without losing or duplicating lines", async () => {
+    const session = await SessionStore.create({ projectRoot: tempDir, baseDir: tempDir });
+    const sessionId = session.sessionId;
+    const events: RylowEvent[] = Array.from({ length: 50 }, (_, i) => ({
+      v: 1,
+      id: `evt_01J00000000000000000000${String(i).padStart(3, "0")}`.slice(0, 30),
+      ts: new Date().toISOString(),
+      session: sessionId,
+      agent: "main",
+      type: i % 3 === 0 ? "turn.completed" : "user.message",
+      data: i % 3 === 0 ? { turnId: `t${i}`, status: "success" } : { text: `m${i}` },
+    })) as RylowEvent[];
+    await Promise.all(events.map((e) => session.append(e)));
+    await session.close();
+
+    const raw = await fs.readFile(session.eventsPath, "utf8");
+    const lines = raw.trim().split("\n");
+    expect(lines).toHaveLength(51);
+    expect(lines.slice(1).map((l) => JSON.parse(l).id)).toEqual(events.map((e) => e.id));
+  });
+
+  it("honors maxConcurrency and awaits async callbacks", async () => {
     const registry = new ToolRegistry();
+    let active = 0;
+    let peak = 0;
     registry.register({
-      contract: defineToolContract({
-        name: "read_file",
-        description: "Reads a test file",
-        inputSchema: z.object({ path: z.string() }),
-        outputSchema: z.object({ content: z.string() }),
+      contract: {
+        name: "slow_read",
+        description: "slow",
+        inputSchema: { safeParse: (v: unknown) => ({ success: true, data: v }) } as never,
+        outputSchema: {} as never,
         risk: "R0",
         concurrencySafe: true,
-      }),
-      execute: async () => ({ ok: true, data: { content: "ok" } }),
+      },
+      execute: async () => {
+        active += 1;
+        peak = Math.max(peak, active);
+        await new Promise((r) => setTimeout(r, 10));
+        active -= 1;
+        return { ok: true, data: "x" };
+      },
     });
-
-    const session = await SessionStore.create({
-      baseDir: tempDir,
-      projectRoot: tempDir,
-      model: "mock-model",
-    });
-
-    const executor = new ToolExecutor(registry);
-    let callbackCompleted = false;
-
-    await executor.executeAll(
-      [{ callId: "c1", name: "read_file", args: { path: "a" }, risk: "R0", concurrencySafe: true }],
+    const session = await SessionStore.create({ projectRoot: tempDir, baseDir: tempDir });
+    const executor = new ToolExecutor(registry, { maxConcurrency: 2 });
+    const completedInCallback: string[] = [];
+    const results = await executor.executeAll(
+      Array.from({ length: 6 }, (_, i) => ({
+        callId: `c${i}`,
+        name: "slow_read",
+        args: {},
+        risk: "R0" as const,
+        concurrencySafe: true,
+      })),
       session,
       tempDir,
       new AbortController().signal,
       undefined,
-      async () => {
-        await new Promise((r) => setTimeout(r, 10));
-        callbackCompleted = true;
+      async (r) => {
+        await new Promise((res) => setTimeout(res, 1));
+        completedInCallback.push(r.callId);
       },
     );
-
-    expect(callbackCompleted).toBe(true);
-
-    await expect(
-      executor.executeAll(
-        [
-          {
-            callId: "c2",
-            name: "read_file",
-            args: { path: "b" },
-            risk: "R0",
-            concurrencySafe: true,
-          },
-        ],
-        session,
-        tempDir,
-        new AbortController().signal,
-        undefined,
-        async () => {
-          throw new Error("append boom");
-        },
-      ),
-    ).rejects.toThrow("append boom");
-
+    expect(peak).toBe(2);
+    expect(results).toHaveLength(6);
+    // Every callback finished before executeAll resolved.
+    expect(completedInCallback).toHaveLength(6);
     await session.close();
+  });
+
+  it("reports a failed orchestrator append as a warning instead of dropping it", async () => {
+    const warnings: string[] = [];
+    const failingStore = {
+      append: () => Promise.reject(new Error("disk full")),
+    } as unknown as SessionStore;
+    const orchestrator = new Orchestrator({
+      sessionStore: failingStore,
+      workspaceRoot: tempDir,
+      onWarning: (m) => warnings.push(m),
+    });
+    (orchestrator as unknown as { emitEvent: (t: string, d: object) => void }).emitEvent(
+      "agent.progress",
+      { agentId: "a1" },
+    );
+    await new Promise((r) => setTimeout(r, 5));
+    expect(warnings).toEqual([
+      expect.stringContaining("Failed to record agent.progress in the session: disk full"),
+    ]);
   });
 });

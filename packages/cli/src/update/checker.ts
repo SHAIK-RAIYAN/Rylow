@@ -1,8 +1,8 @@
 import * as fs from "node:fs/promises";
-import * as os from "node:os";
 import * as path from "node:path";
 import process from "node:process";
 import { RYLOW_VERSION } from "../cli.js";
+import { rylowHomeDir } from "../runtime/settings-io.js";
 
 export interface UpdateCheckResult {
   updateAvailable: boolean;
@@ -13,12 +13,12 @@ export interface UpdateCheckResult {
 }
 
 export interface InstallMethod {
-  method: "npm-global" | "bun-global" | "npx" | "bunx";
+  method: "npm-global" | "bun-global" | "bunx" | "npx";
   command: string;
 }
 
 export const UPDATE_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
-export const CHANGELOG_BASE_URL = "https://github.com/shaik-raiyan/rylow/releases";
+export const CHANGELOG_BASE_URL = "https://github.com/SHAIK-RAIYAN/Rylow/releases";
 export const REGISTRY_DIST_TAGS_URL =
   "https://registry.npmjs.org/-/package/@rylow-ai/cli/dist-tags";
 
@@ -53,6 +53,24 @@ export function compareSemver(a: string, b: string): number {
   return 0;
 }
 
+export interface DistTags {
+  latest?: string | undefined;
+  next?: string | undefined;
+}
+
+/**
+ * Picks the registry dist-tag version to compare against. Prerelease builds
+ * (any version containing "-") track `next`, falling back to `latest`;
+ * stable builds only ever track `latest`.
+ */
+export function selectTargetVersion(currentVersion: string, tags: DistTags): string | undefined {
+  const pick = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
+  if (currentVersion.includes("-")) {
+    return pick(tags.next) ?? pick(tags.latest);
+  }
+  return pick(tags.latest);
+}
+
 /**
  * Detects how Rylow CLI was launched and returns the matching upgrade command.
  * Normative reference: docs/blueprint/product/INSTALLATION_AND_RELEASE.md §5
@@ -60,15 +78,15 @@ export function compareSemver(a: string, b: string): number {
 export function detectInstallMethod(execPath?: string): InstallMethod {
   const target = (execPath ?? process.argv[1] ?? "").toLowerCase();
 
-  // 1. bunx temporary cache execution
-  if (/[\\/]bunx-/.test(target)) {
+  // 0. bunx ephemeral execution (bun's temp cache dirs are named bunx-<uid>-<pkg>)
+  if (/bunx-/.test(target)) {
     return {
       method: "bunx",
       command: "bunx @rylow-ai/cli@latest",
     };
   }
 
-  // 2. Bun global install (~/.bun/install/global or bun bin)
+  // 1. Bun global install (~/.bun/install/global or bun bin)
   if (target.includes(".bun") || target.includes("bun/bin") || target.includes("bun\\bin")) {
     return {
       method: "bun-global",
@@ -106,7 +124,7 @@ export interface CheckUpdateOptions {
 export async function checkForUpdate(options: CheckUpdateOptions = {}): Promise<UpdateCheckResult> {
   const currentVersion = options.currentVersion ?? RYLOW_VERSION;
   const now = options.now ?? Date.now();
-  const cacheDir = options.cacheDir ?? path.join(os.homedir(), ".rylow", "cache");
+  const cacheDir = options.cacheDir ?? path.join(rylowHomeDir(), "cache");
   const cacheFile = path.join(cacheDir, "update.json");
 
   // 1. Check existing cache unless force=true
@@ -162,12 +180,10 @@ export async function checkForUpdate(options: CheckUpdateOptions = {}): Promise<
     clearTimeout(timeout);
 
     if (response.ok) {
-      const data = (await response.json()) as { latest?: string; next?: string };
-      const targetTagVersion = currentVersion.includes("-")
-        ? (data.next ?? data.latest)
-        : data.latest;
-      if (typeof targetTagVersion === "string") {
-        latestVersion = targetTagVersion;
+      const data = (await response.json()) as DistTags;
+      const target = selectTargetVersion(currentVersion, data);
+      if (target !== undefined) {
+        latestVersion = target;
       }
     }
   } catch {

@@ -1,6 +1,6 @@
 import type { InputEvent, Line } from "../renderer/interface.js";
 import type { Component, RenderCtx } from "./types.js";
-import { stringWidth, truncateLine } from "./utils.js";
+import { boxRow, boxWidthFor, lineWidth, stringWidth, truncateLine } from "./utils.js";
 
 export interface SelectorItem<T = string> {
   id: T;
@@ -46,9 +46,9 @@ export function getFilteredItems<T>(state: SelectorState<T>): SelectorItem<T>[] 
 export const selectorComponent: Component<SelectorState<unknown>> = {
   id: "selector",
   render(state: SelectorState<unknown>, ctx?: RenderCtx): Line[] {
-    const width = ctx?.width || 80;
-    const boxWidth = Math.min(Math.max(10, width - 1), 100);
-    const innerWidth = Math.max(6, boxWidth - 4);
+    const width = Math.max(ctx?.width || 80, 20);
+    const boxWidth = boxWidthFor(width);
+    const innerWidth = Math.max(10, boxWidth - 4);
     const filtered = getFilteredItems(state);
     const maxVis = state.maxVisible ?? 8;
 
@@ -66,87 +66,49 @@ export const selectorComponent: Component<SelectorState<unknown>> = {
     const visibleItems = filtered.slice(startIdx, startIdx + maxVis);
 
     const titleStr = state.title;
-    let filterStr = state.filterText ? ` [Filter: ${state.filterText}] ` : " ";
-    const maxFilterWidth = Math.max(1, boxWidth - 10);
-    if (stringWidth(filterStr) > maxFilterWidth) {
-      filterStr = truncateLine(filterStr, maxFilterWidth);
-    }
-    const maxTitleWidth = Math.max(0, boxWidth - 6 - stringWidth(filterStr));
-    const safeTitle =
-      stringWidth(titleStr) > maxTitleWidth ? truncateLine(titleStr, maxTitleWidth) : titleStr;
-    const topBarLength = Math.max(
-      0,
-      boxWidth - 6 - stringWidth(safeTitle) - stringWidth(filterStr),
+    const filterStr = state.filterText ? ` [Filter: ${state.filterText}] ` : " ";
+    // Header: "╭─ " + title + " " + bar + filter + "─╮" spans exactly boxWidth.
+    const filterLine = truncateLine([{ text: filterStr }], Math.max(1, boxWidth - 8));
+    const filterShown = filterLine[0]?.text ?? " ";
+    const title = truncateLine(
+      [{ text: titleStr, style: "accent" }],
+      Math.max(0, boxWidth - 6 - stringWidth(filterShown)),
     );
-    const topBar = "─".repeat(topBarLength);
-    const bottomBar = "─".repeat(Math.max(0, boxWidth - 2));
+    const topBarLength = Math.max(0, boxWidth - 6 - lineWidth(title) - stringWidth(filterShown));
+    const bottomBar = "─".repeat(boxWidth - 2);
 
     const result: Line[] = [
       [
         { text: "╭─ ", style: "border" },
-        { text: safeTitle, style: "accent" },
-        { text: ` ${topBar}`, style: "border" },
-        { text: filterStr, style: state.filterText ? "prompt.text" : "border" },
+        ...title,
+        { text: ` ${"─".repeat(topBarLength)}`, style: "border" },
+        { text: filterShown, style: state.filterText ? "prompt.text" : "border" },
         { text: "─╮", style: "border" },
       ],
     ];
 
     if (visibleItems.length === 0) {
-      const msg = "  (no matching items found)";
-      const availWidth = Math.max(0, boxWidth - 4);
-      const safeMsg = stringWidth(msg) > availWidth ? truncateLine(msg, availWidth) : msg;
-      const padding = " ".repeat(Math.max(0, availWidth - stringWidth(safeMsg)));
-      result.push([
-        { text: "│ ", style: "border" },
-        { text: safeMsg, style: "text.subtle" },
-        { text: padding },
-        { text: " │", style: "border" },
-      ]);
+      result.push(
+        boxRow([{ text: " (no matching items found)", style: "text.subtle" }], innerWidth),
+      );
     } else {
+      let lastGroup: string | undefined;
       for (let i = 0; i < visibleItems.length; i++) {
         const item = visibleItems[i];
         if (!item) continue;
-        const actualIdx = startIdx + i;
-        const isSelected = actualIdx === selectedIdx;
-
-        const cursor = isSelected ? "▶ " : "  ";
-        const cursorStyle = isSelected ? "accent" : "text.subtle";
-        const labelStyle = isSelected ? "accent" : "text";
-
-        const cursorWidth = stringWidth(cursor);
-        const avail = Math.max(0, innerWidth - cursorWidth);
-
-        let badgeText = item.badge ? ` [${item.badge}]` : "";
-        let descText = item.description ? `  ${item.description}` : "";
-        let labelText = item.label;
-
-        if (stringWidth(labelText) + stringWidth(badgeText) + stringWidth(descText) > avail) {
-          const needed = stringWidth(labelText) + stringWidth(badgeText);
-          if (needed < avail) {
-            descText = truncateLine(descText, avail - needed);
-          } else {
-            descText = "";
-            if (stringWidth(labelText) < avail) {
-              badgeText = truncateLine(badgeText, avail - stringWidth(labelText));
-            } else {
-              badgeText = "";
-              labelText = truncateLine(labelText, avail);
-            }
-          }
+        // A heading whenever the group changes (and at the top of the window).
+        if (item.group && item.group !== lastGroup) {
+          result.push(boxRow([{ text: item.group, style: "text.subtle" }], innerWidth));
         }
-
-        const used = stringWidth(labelText) + stringWidth(badgeText) + stringWidth(descText);
-        const padding = " ".repeat(Math.max(0, avail - used));
-
-        result.push([
-          { text: "│ ", style: "border" },
-          { text: cursor, style: cursorStyle },
-          { text: labelText, style: labelStyle },
-          badgeText ? { text: badgeText, style: "status.segment.mode" } : { text: "" },
-          descText ? { text: descText, style: "text.subtle" } : { text: "" },
-          { text: padding },
-          { text: " │", style: "border" },
-        ]);
+        lastGroup = item.group;
+        const isSelected = startIdx + i === selectedIdx;
+        const content: Line = [
+          { text: isSelected ? "▶ " : "  ", style: isSelected ? "accent" : "text.subtle" },
+          { text: item.label, style: isSelected ? "accent" : "text" },
+        ];
+        if (item.badge) content.push({ text: ` [${item.badge}]`, style: "status.segment.mode" });
+        if (item.description) content.push({ text: `  ${item.description}`, style: "text.subtle" });
+        result.push(boxRow(content, innerWidth, "│", isSelected ? "bg.selection" : undefined));
       }
     }
 
@@ -156,19 +118,20 @@ export const selectorComponent: Component<SelectorState<unknown>> = {
       { text: "╯", style: "border" },
     ]);
 
-    const footerText = "   ↑ ↓ Navigate   Enter Select   Esc Cancel   Type to filter";
-    const safeFooter =
-      stringWidth(footerText) > boxWidth ? truncateLine(footerText, boxWidth) : footerText;
-    result.push([
-      {
-        text: safeFooter,
-        style: "text.subtle",
-      },
-    ]);
+    result.push(
+      truncateLine(
+        [
+          {
+            text: "   ↑ ↓ Navigate   Enter Select   Esc Cancel   Type to filter",
+            style: "text.subtle",
+          },
+        ],
+        boxWidth,
+      ),
+    );
 
     return result;
   },
-
   handleInput(
     ev: InputEvent,
     state: SelectorState<unknown>,

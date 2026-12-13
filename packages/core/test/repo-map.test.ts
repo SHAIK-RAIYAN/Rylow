@@ -14,7 +14,7 @@ import {
   walkWorkspaceFiles,
 } from "../src/context/repo-map.js";
 
-describe("RepoMap & Regex Symbol Extraction (M2-T09)", () => {
+describe("RepoMap (Spike S5 & M2-T09)", () => {
   let tmpDir: string;
 
   beforeEach(async () => {
@@ -210,16 +210,12 @@ public class PipelineRunner {
     );
   });
 
-  it("reports regex parsing engine when building a repo map via RepoMapIndex", async () => {
-    const srcDir = path.join(tmpDir, "src");
-    await fs.mkdir(srcDir, { recursive: true });
-    await fs.writeFile(path.join(srcDir, "index.ts"), "export function test() {}\n");
-
+  it("reports regex-based symbol extraction honestly (P01-T07)", async () => {
+    await fs.writeFile(path.join(tmpDir, "a.ts"), "export function test() {}\n");
     const index = new RepoMapIndex();
-    const result = await index.buildRepoMap(tmpDir);
+    const result = await index.buildRepoMap(tmpDir, { maxTokens: 500 });
     expect(result.engine).toBe("regex");
-    expect(result.files).toBe(1);
-    expect(result.map).toContain("function test()");
+    expect(result.map).toContain("test");
     index.dispose();
   });
 

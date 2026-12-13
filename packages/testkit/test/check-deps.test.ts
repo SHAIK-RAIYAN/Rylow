@@ -60,30 +60,41 @@ describe("Dependency-direction check", () => {
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
-  it("detects dynamic forbidden imports and undeclared @rylow dependencies (P01-T06)", () => {
-    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "rylow-deps-dyn-"));
-    const aiDir = path.join(tempDir, "ai");
-    const srcDir = path.join(aiDir, "src");
+  function makePkg(deps: Record<string, string>, source: string): string {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "rylow-deps-test-"));
+    const srcDir = path.join(tempDir, "tui", "src");
     fs.mkdirSync(srcDir, { recursive: true });
-
-    // Declares nothing, yet dynamically imports @rylow/protocol (allowed but undeclared) and @rylow/core (forbidden)
-    fs.writeFileSync(path.join(aiDir, "package.json"), JSON.stringify({ name: "@rylow/ai" }));
     fs.writeFileSync(
-      path.join(srcDir, "dyn.ts"),
-      [
-        'const p = await import("@rylow/protocol/subpath");',
-        'const c = await import("@rylow/core");',
-      ].join("\n"),
+      path.join(tempDir, "tui", "package.json"),
+      JSON.stringify({ name: "@rylow/tui", dependencies: deps }),
     );
+    fs.writeFileSync(path.join(srcDir, "bad.ts"), source);
+    return tempDir;
+  }
 
-    const errors = checkPackageDependencies(tempDir);
-    expect(
-      errors.some((e) => e.includes("[Undeclared dependency]") && e.includes("@rylow/protocol")),
-    ).toBe(true);
-    expect(errors.some((e) => e.includes("[Forbidden import]") && e.includes("@rylow/core"))).toBe(
-      true,
+  it("detects forbidden dynamic imports and subpath imports (P01-T06)", () => {
+    const tempDir = makePkg(
+      { "@rylow/protocol": "*" },
+      'const m = await import("@rylow/core");\nimport { x } from "@rylow/ai/sub/path";\n',
     );
+    try {
+      const errors = checkPackageDependencies(tempDir);
+      expect(errors.some((e) => e.includes("imports '@rylow/core', which violates"))).toBe(true);
+      expect(errors.some((e) => e.includes("imports '@rylow/ai', which violates"))).toBe(true);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
 
-    fs.rmSync(tempDir, { recursive: true, force: true });
+  it("detects allowed but undeclared @rylow imports (P01-T06)", () => {
+    const tempDir = makePkg({}, 'import { y } from "@rylow/protocol";\n');
+    try {
+      const errors = checkPackageDependencies(tempDir);
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toContain("[Undeclared dependency]");
+      expect(errors[0]).toContain("'@rylow/protocol'");
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 });

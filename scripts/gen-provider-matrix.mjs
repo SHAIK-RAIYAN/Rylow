@@ -4,7 +4,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 const rootDir = process.cwd();
-const seedPath = path.join(rootDir, "packages", "ai", "catalog", "seed.json");
+const seedPath = path.join(rootDir, "packages", "ai", "src", "catalog", "seed.json");
 
 /**
  * Generate Markdown provider matrix from seed catalog and registry data.
@@ -13,7 +13,7 @@ const seedPath = path.join(rootDir, "packages", "ai", "catalog", "seed.json");
 export function generateProviderMatrix(options = {}) {
   const seedRaw = options.seedData ?? JSON.parse(fs.readFileSync(seedPath, "utf-8"));
   const models = seedRaw.models ?? [];
-  const updatedAt = seedRaw.updatedAt ? seedRaw.updatedAt.split("T")[0] : "2026-11-15";
+  const updatedAt = (seedRaw.generatedAt ?? seedRaw.updatedAt ?? "unknown").split("T")[0];
 
   // Group models by provider
   const byProvider = new Map();
@@ -100,7 +100,7 @@ export function generateProviderMatrix(options = {}) {
     {
       id: "moonshot",
       family: "openai-chat",
-      baseUrl: "https://api.kimi.ai/coding/v1",
+      baseUrl: "https://api.moonshot.ai/v1",
       auth: "Bearer",
       freeTier: "No (PAYG)",
     },
@@ -220,21 +220,22 @@ export function generateProviderMatrix(options = {}) {
   return lines.join("\n");
 }
 
+/**
+ * Resolves the --output target. indexOf returns -1 when --output is absent, so
+ * guard it: never fall through to argv[0] (the node binary), which --write
+ * would otherwise overwrite.
+ */
+export function resolveOutputPath(argv) {
+  const i = argv.indexOf("--output");
+  return i >= 0 && argv[i + 1] ? argv[i + 1] : path.join(rootDir, "PROVIDER_MATRIX.md");
+}
+
 // Run CLI when invoked directly
 const isMain = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
 if (isMain) {
   const content = generateProviderMatrix();
   const writeFlag = process.argv.includes("--write");
-  const eqArg = process.argv.find((arg) => arg.startsWith("--output="));
-  const outputIndex = process.argv.indexOf("--output");
-  const nextArg = outputIndex !== -1 ? process.argv[outputIndex + 1] : undefined;
-  if (outputIndex !== -1 && (!nextArg || nextArg.startsWith("-"))) {
-    throw new Error("--output requires a file path argument");
-  }
-  const outputPath =
-    (eqArg ? eqArg.slice("--output=".length) : undefined) ||
-    nextArg ||
-    path.join(rootDir, "docs", "blueprint", "providers", "PROVIDER_MATRIX.md");
+  const outputPath = resolveOutputPath(process.argv);
 
   if (writeFlag) {
     fs.mkdirSync(path.dirname(outputPath), { recursive: true });

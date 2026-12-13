@@ -3,8 +3,9 @@
   "compilerOptions": {
     "rootDir": "src",
     "outDir": "../../.tsbuild/ai",
-    "tsBuildInfoFile": "../../.tsbuild/ai.tsbuildinfo"
+    "tsBuildInfoFile": "../../.tsbuild/ai.tsbuildinfo",
+    "resolveJsonModule": true
   },
   "references": [{ "path": "../protocol" }],
-  "include": ["src/**/*"]
+  "include": ["src/**/*", "src/**/*.json"]
 }

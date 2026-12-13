@@ -40,7 +40,7 @@ describe("Composer & TUI Reliability (Prompt 3)", () => {
       expect(lines.length).toBeGreaterThanOrEqual(3); // top border, content, bottom border
 
       for (const line of lines) {
-        expect(lineWidth(line)).toBe(80);
+        expect(lineWidth(line)).toBe(79); // last terminal column stays free (P05-T10)
       }
     });
 
@@ -51,7 +51,7 @@ describe("Composer & TUI Reliability (Prompt 3)", () => {
 
       const lines = composerComponent.render(state, makeCtx(40));
       for (const line of lines) {
-        expect(lineWidth(line)).toBe(40);
+        expect(lineWidth(line)).toBe(39); // last terminal column stays free (P05-T10)
       }
     });
 
@@ -80,7 +80,7 @@ describe("Composer & TUI Reliability (Prompt 3)", () => {
       expect(renderedText).not.toContain("│");
 
       for (const line of lines) {
-        expect(lineWidth(line)).toBe(80);
+        expect(lineWidth(line)).toBe(79); // last terminal column stays free (P05-T10)
       }
     });
   });
@@ -173,7 +173,7 @@ describe("Composer & TUI Reliability (Prompt 3)", () => {
       // Verify border alignment with wide characters
       const lines = composerComponent.render(state, makeCtx(80));
       for (const line of lines) {
-        expect(lineWidth(line)).toBe(80);
+        expect(lineWidth(line)).toBe(79); // last terminal column stays free (P05-T10)
       }
 
       // Backspace deletes '界'
@@ -431,7 +431,7 @@ describe("Composer & TUI Reliability (Prompt 3)", () => {
       expect(renderedText).toContain("line 8");
 
       for (const line of lines) {
-        expect(lineWidth(line)).toBe(80);
+        expect(lineWidth(line)).toBe(79); // last terminal column stays free (P05-T10)
       }
     });
   });

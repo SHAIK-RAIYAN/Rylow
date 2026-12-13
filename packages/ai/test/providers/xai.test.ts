@@ -12,7 +12,7 @@ describe("xAI (Grok) Provider & Quirks (M3-T08 / PA-5)", () => {
     expect(xaiProvider.baseUrl).toBe("https://api.x.ai/v1");
     expect(xaiProvider.authType).toBe("bearer");
     expect(xaiProvider.apiKeyEnv).toBe("XAI_API_KEY");
-    expect(xaiProvider.defaultModel).toBe("grok-2-1212");
+    expect(xaiProvider.defaultModel).toBe("grok-4.7");
     expect(xaiProvider.quirks?.stripParams).toEqual([
       "presence_penalty",
       "frequency_penalty",

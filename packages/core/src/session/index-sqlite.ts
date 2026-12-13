@@ -1,5 +1,18 @@
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import type { RylowEvent } from "@rylow/protocol";
+import { redactSecrets } from "@rylow/sandbox";
+
+/**
+ * node:sqlite is loaded on first use, not at import: importing it prints an
+ * ExperimentalWarning, and most sessions never need it.
+ */
+function openDatabase(location: string): DatabaseSync {
+  const mod = process.getBuiltinModule?.("node:sqlite") as typeof import("node:sqlite") | undefined;
+  if (!mod) {
+    throw new Error("SQLITE_UNAVAILABLE: node:sqlite is not available on this Node version.");
+  }
+  return new mod.DatabaseSync(location);
+}
 
 export interface SessionRecord {
   id: string;
@@ -116,13 +129,13 @@ export class SqliteSessionIndex {
   private readonly db: DatabaseSync;
 
   constructor(location: string = ":memory:") {
-    this.db = new DatabaseSync(location);
+    this.db = openDatabase(location);
     this.initSchema(location !== ":memory:");
   }
 
   static isAvailable(): boolean {
     try {
-      const testDb = new DatabaseSync(":memory:");
+      const testDb = openDatabase(":memory:");
       testDb.exec("CREATE VIRTUAL TABLE _test_fts USING fts5(col);");
       testDb.close();
       return true;
@@ -135,7 +148,19 @@ export class SqliteSessionIndex {
     if (enableWal) {
       this.db.exec("PRAGMA journal_mode = WAL;");
     }
-    this.db.exec("PRAGMA user_version = 1;");
+    // Several rylow processes share ~/.rylow/index.db: wait for a lock instead of failing.
+    this.db.exec("PRAGMA busy_timeout = 3000;");
+    // v1 kept session_events_fts contentless, which corrupted deletes and made
+    // "rebuild" illegal. v2 stores the body. The index is derived data: an old
+    // table is dropped and refilled from events.jsonl.
+    const version = Number(
+      (this.db.prepare("PRAGMA user_version").get() as { user_version?: number } | undefined)
+        ?.user_version ?? 0,
+    );
+    if (version === 1) {
+      this.db.exec("DROP TABLE IF EXISTS session_events_fts; DELETE FROM events_meta;");
+    }
+    this.db.exec("PRAGMA user_version = 2;");
 
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS sessions (
@@ -170,7 +195,6 @@ export class SqliteSessionIndex {
 
       CREATE VIRTUAL TABLE IF NOT EXISTS session_events_fts USING fts5(
         body,
-        content='',
         tokenize='unicode61 remove_diacritics 2'
       );
 
@@ -341,10 +365,20 @@ export class SqliteSessionIndex {
     }));
   }
 
+  /** Number of events indexed for a session (used to detect a stale or missing index). */
+  countSessionEvents(sessionId: string): number {
+    const row = this.db
+      .prepare("SELECT COUNT(*) AS n FROM events_meta WHERE session_id = ?")
+      .get(sessionId) as { n?: number } | undefined;
+    return Number(row?.n ?? 0);
+  }
+
+  /** Indexes one event. Secrets are redacted before they reach the index; re-indexing is a no-op. */
   indexEvent(meta: EventMetaRecord, body: string): number {
     const insertMeta = this.db.prepare(`
       INSERT INTO events_meta (event_id, session_id, agent, turn, kind, ts, trust)
       VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(event_id) DO NOTHING
     `);
 
     const result = insertMeta.run(
@@ -357,13 +391,19 @@ export class SqliteSessionIndex {
       meta.trust,
     );
 
+    if (Number(result.changes) === 0) {
+      const existing = this.db
+        .prepare("SELECT rowid FROM events_meta WHERE event_id = ?")
+        .get(meta.eventId) as { rowid?: number } | undefined;
+      return Number(existing?.rowid ?? 0);
+    }
     const rowid = Number(result.lastInsertRowid);
 
     const insertFts = this.db.prepare(`
       INSERT INTO session_events_fts (rowid, body)
       VALUES (?, ?)
     `);
-    insertFts.run(rowid, body);
+    insertFts.run(rowid, redactSecrets(body));
 
     return rowid;
   }
@@ -458,6 +498,13 @@ export class SqliteSessionIndex {
     }));
   }
 
+  private storedBody(rowid: number): string | undefined {
+    const row = this.db.prepare("SELECT body FROM session_events_fts WHERE rowid = ?").get(rowid) as
+      | { body?: string }
+      | undefined;
+    return row?.body;
+  }
+
   searchRecall(options: SearchRecallOptions): { hits: RecallHitRecord[]; note?: string } {
     // 1. Around mode
     if (options.around) {
@@ -467,8 +514,11 @@ export class SqliteSessionIndex {
       }
 
       const hits: RecallHitRecord[] = neighbors.map((item) => {
-        const body = options.resolveBody?.(item.eventId) ?? `[Event ${item.kind}: ${item.eventId}]`;
-        const snippet = createHighlightSnippet(body, options.query ?? "", 600);
+        const body =
+          options.resolveBody?.(item.eventId) ??
+          this.storedBody(item.rowid) ??
+          `[Event ${item.kind}: ${item.eventId}]`;
+        const snippet = createHighlightSnippet(redactSecrets(body), options.query ?? "", 600);
         const isTarget = item.eventId === options.around;
         return {
           event: item.eventId,
@@ -528,8 +578,11 @@ export class SqliteSessionIndex {
 
       const hits: RecallHitRecord[] = rows.map((r) => {
         const eventId = String(r.event_id);
-        const body = options.resolveBody?.(eventId) ?? `[Event ${String(r.kind)}: ${eventId}]`;
-        const snippet = createHighlightSnippet(body, rawQuery, 600);
+        const body =
+          options.resolveBody?.(eventId) ??
+          this.storedBody(Number(r.rowid)) ??
+          `[Event ${String(r.kind)}: ${eventId}]`;
+        const snippet = createHighlightSnippet(redactSecrets(body), rawQuery, 600);
         // In FTS5 BM25, lower rank is better (negative float); convert to positive normalized relevance
         const rank = Number(r.rank ?? 0);
         const score = Math.round(Math.abs(rank) * 100) / 100;
@@ -558,51 +611,19 @@ export class SqliteSessionIndex {
       const rows = this.db
         .prepare("SELECT rowid FROM events_meta WHERE session_id = ?")
         .all(sessionId) as { rowid: number }[];
-      const deleteFts = this.db.prepare(
-        "INSERT INTO session_events_fts(session_events_fts, rowid, body) VALUES('delete', ?, '')",
-      );
-      for (const r of rows) {
-        try {
-          deleteFts.run(r.rowid);
-        } catch {
-          // ignore
-        }
-      }
+      const deleteFts = this.db.prepare("DELETE FROM session_events_fts WHERE rowid = ?");
+      for (const r of rows) deleteFts.run(r.rowid);
       this.db.prepare("DELETE FROM events_meta WHERE session_id = ?").run(sessionId);
     } else {
-      this.db.exec(
-        "DELETE FROM events_meta; INSERT INTO session_events_fts(session_events_fts) VALUES('rebuild');",
-      );
+      this.db.exec("DELETE FROM session_events_fts; DELETE FROM events_meta;");
     }
 
-    let currentTurn = 1;
+    let turn = 0;
     for (const evt of events) {
-      if (
-        evt.type === "turn.started" &&
-        "turnIndex" in evt.data &&
-        typeof evt.data.turnIndex === "number"
-      ) {
-        currentTurn = evt.data.turnIndex;
-      }
-      const body = extractEventBody(evt);
-      let kind = "event";
-      if (evt.type === "user.message") kind = "user";
-      else if (evt.type === "turn.completed" || evt.type === "agent.completed") kind = "assistant";
-      else if (evt.type.startsWith("tool.")) kind = "tool";
-      else if (evt.type === "context.compacted") kind = "summary";
-      else if (evt.type === "plan.updated") kind = "decision";
-
+      if (evt.type === "turn.started") turn += 1;
       this.indexEvent(
-        {
-          eventId: evt.id,
-          sessionId: evt.session || sessionId || "ses_unknown",
-          agent: evt.agent || "main",
-          turn: currentTurn,
-          kind,
-          ts: evt.ts,
-          trust: "trusted",
-        },
-        body,
+        describeEventForIndex(evt, Math.max(1, turn), sessionId),
+        extractEventBody(evt),
       );
     }
   }
@@ -736,13 +757,44 @@ export class SqliteSessionIndex {
  */
 export function sanitizeFts5Query(rawQuery: string): string {
   const tokens = rawQuery
-    .replace(/[^a-zA-Z0-9_]/g, " ")
+    .replace(/[^\p{L}\p{N}_]/gu, " ")
     .trim()
     .split(/\s+/)
     .filter((t) => t.length > 0);
 
   if (tokens.length === 0) return "";
   return tokens.map((t) => `"${t}"*`).join(" OR ");
+}
+
+/** Index row kind for an event type (matches the recall tool's kind filter). */
+export function indexKindFor(type: RylowEvent["type"]): string {
+  if (type === "user.message") return "user";
+  if (type === "assistant.message" || type === "agent.completed") return "assistant";
+  if (type.startsWith("tool.")) return "tool";
+  if (type === "context.compacted") return "summary";
+  if (type === "plan.updated") return "decision";
+  return "event";
+}
+
+/**
+ * Metadata row for an event. Tool output is untrusted data (it can carry
+ * injected instructions), so those rows are marked and the recall tool wraps them.
+ */
+export function describeEventForIndex(
+  evt: RylowEvent,
+  turn: number,
+  fallbackSessionId?: string,
+): EventMetaRecord {
+  const kind = indexKindFor(evt.type);
+  return {
+    eventId: evt.id,
+    sessionId: evt.session || fallbackSessionId || "ses_unknown",
+    agent: evt.agent || "main",
+    turn,
+    kind,
+    ts: evt.ts,
+    trust: kind === "tool" ? "untrusted" : "trusted",
+  };
 }
 
 /**
@@ -805,7 +857,7 @@ export function createHighlightSnippet(body: string, query: string, maxLength = 
   const queryTerms = query
     .toLowerCase()
     .split(/\s+/)
-    .map((t) => t.replace(/[^a-zA-Z0-9_-]/g, ""))
+    .map((t) => t.replace(/[^\p{L}\p{N}_-]/gu, ""))
     .filter((t) => t.length > 1);
 
   if (queryTerms.length === 0) {

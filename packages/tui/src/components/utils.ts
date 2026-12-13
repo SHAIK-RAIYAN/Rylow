@@ -1,10 +1,10 @@
 import type { Line } from "../renderer/interface.js";
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: standard ANSI escape sequence regex
-const ANSI_REGEX = /\x1b\[[0-9;]*[a-zA-Z~]/g;
-const EXTENDED_PICTOGRAPHIC_REGEX = /\p{Extended_Pictographic}/u;
+const ANSI_REGEX = /\x1b\[[0-9;:?]*[a-zA-Z~]/g;
 
-const { eastAsianWidth } = require("get-east-asian-width");
+const COMBINING = /^\p{M}$/u;
+const EMOJI_PRESENTATION = /^\p{Emoji_Presentation}$/u;
 
 const segmenter = new Intl.Segmenter("en", { granularity: "grapheme" });
 
@@ -23,32 +23,44 @@ export function graphemeWidth(grapheme: string): number {
   if (!grapheme) return 0;
   const cp = grapheme.codePointAt(0) ?? 0;
 
-  // Zero-width characters (combining marks, variation selectors, etc.)
+  // Zero width: combining marks, zero-width spaces/joiners, variation
+  // selectors and controls on their own.
   if (
-    (cp >= 0x0300 && cp <= 0x036f) ||
-    (cp >= 0x1ab0 && cp <= 0x1aff) ||
-    (cp >= 0x1dc0 && cp <= 0x1dff) ||
+    cp < 0x20 ||
+    (cp >= 0x7f && cp < 0xa0) ||
+    COMBINING.test(String.fromCodePoint(cp)) ||
     (cp >= 0x200b && cp <= 0x200f) ||
-    (cp >= 0x2028 && cp <= 0x202e) ||
-    (cp >= 0xfe00 && cp <= 0xfe0e) ||
+    (cp >= 0x2060 && cp <= 0x2064) ||
+    (cp >= 0xfe00 && cp <= 0xfe0f) ||
     (cp >= 0xe0100 && cp <= 0xe01ef)
   ) {
     return 0;
   }
 
-  // 2 if the grapheme contains U+FE0F or a ZWJ
-  if (grapheme.includes("\uFE0F") || grapheme.includes("\u200D")) {
+  // Emoji: an explicit emoji presentation (VS16), a ZWJ sequence, or a
+  // character whose default presentation is emoji (✅ ❌ ⚡ ⏳ ⭐ 🚀 …).
+  if (
+    grapheme.includes("️") ||
+    grapheme.includes("‍") ||
+    EMOJI_PRESENTATION.test(String.fromCodePoint(cp))
+  ) {
     return 2;
   }
 
-  // First code point is Extended_Pictographic with default emoji presentation
-  const firstChar = String.fromCodePoint(cp);
-  if (EXTENDED_PICTOGRAPHIC_REGEX.test(firstChar)) {
-    return 2;
-  }
-
-  // East Asian Wide or Fullwidth
-  if (eastAsianWidth(cp) === 2) {
+  // East Asian Wide and Fullwidth.
+  if (
+    (cp >= 0x1100 && cp <= 0x115f) ||
+    (cp >= 0x2e80 && cp <= 0xa4cf && cp !== 0x303f) ||
+    (cp >= 0xac00 && cp <= 0xd7a3) ||
+    (cp >= 0xf900 && cp <= 0xfaff) ||
+    (cp >= 0xfe10 && cp <= 0xfe19) ||
+    (cp >= 0xfe30 && cp <= 0xfe6f) ||
+    (cp >= 0xff00 && cp <= 0xff60) ||
+    (cp >= 0xffe0 && cp <= 0xffe6) ||
+    (cp >= 0x1f000 && cp <= 0x1faff) ||
+    (cp >= 0x20000 && cp <= 0x2fffd) ||
+    (cp >= 0x30000 && cp <= 0x3fffd)
+  ) {
     return 2;
   }
 
@@ -101,150 +113,36 @@ export function lineWidth(line: Line): number {
 }
 
 /**
- * Truncates text in the middle with an ellipsis (…) if it exceeds maxWidth.
+ * Truncates text in the middle with an ellipsis (…) so it fits maxWidth
+ * columns, cutting only between graphemes.
  */
 export function truncateMiddle(text: string, maxWidth: number): string {
-  if (maxWidth <= 0) return "";
-  if (maxWidth === 1) return "…";
   if (stringWidth(text) <= maxWidth) return text;
-
+  if (maxWidth <= 0) return "";
   const graphemes = getGraphemes(text);
-  const budget = maxWidth - 1; // 1 column for …
-  const headBudget = Math.floor(budget / 2);
-  const tailBudget = budget - headBudget;
-
+  // One column for the ellipsis; the rest is split between head and tail.
+  const budget = maxWidth - 1;
+  const headBudget = Math.ceil(budget / 2);
   let head = "";
-  let headW = 0;
+  let used = 0;
   for (const g of graphemes) {
-    const gw = graphemeWidth(g);
-    if (headW + gw > headBudget) break;
+    const w = graphemeWidth(g);
+    if (used + w > headBudget) break;
     head += g;
-    headW += gw;
+    used += w;
   }
-
+  // Columns the head could not use (a wide grapheme at the cut) go to the tail.
+  const tailLimit = budget - used;
   let tail = "";
-  let tailW = 0;
+  used = 0;
   for (let i = graphemes.length - 1; i >= 0; i--) {
-    const g = graphemes[i];
-    if (!g) continue;
-    const gw = graphemeWidth(g);
-    if (tailW + gw > tailBudget) break;
+    const g = graphemes[i] ?? "";
+    const w = graphemeWidth(g);
+    if (used + w > tailLimit) break;
     tail = g + tail;
-    tailW += gw;
+    used += w;
   }
-
   return `${head}…${tail}`;
-}
-
-/**
- * Sanitizes span text: replaces tabs with 4 spaces and strips non-SGR control characters.
- */
-export function sanitizeSpanText(text: string): string {
-  if (!text) return "";
-  const noTabs = text.replace(/\t/g, "    ");
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control character removal
-  return noTabs.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
-}
-
-/**
- * Truncates a plain string with '…' so its total display width does not exceed maxWidth.
- */
-export function truncateText(text: string, maxWidth: number): string {
-  if (maxWidth <= 0) return "";
-  if (stringWidth(text) <= maxWidth) return text;
-  const budget = Math.max(0, maxWidth - 1);
-  let res = "";
-  let w = 0;
-  for (const seg of segmenter.segment(text)) {
-    const gw = graphemeWidth(seg.segment);
-    if (w + gw > budget) break;
-    w += gw;
-    res += seg.segment;
-  }
-  return `${res}…`;
-}
-
-/**
- * Truncates a Line or string so its total display width does not exceed maxWidth.
- * When the next grapheme would cause total width to exceed maxWidth - 1,
- * it cuts and appends '…'.
- */
-export function truncateLine(line: Line, maxWidth: number): Line;
-export function truncateLine(line: string, maxWidth: number): string;
-export function truncateLine(line: Line | string, maxWidth: number): Line | string {
-  if (typeof line === "string") {
-    return truncateText(line, maxWidth);
-  }
-  if (maxWidth <= 0) return [];
-  const total = lineWidth(line);
-  if (total <= maxWidth) return line;
-
-  const budget = Math.max(0, maxWidth - 1);
-  let curWidth = 0;
-  const result: Line = [];
-
-  for (const span of line) {
-    if (curWidth >= budget) break;
-    const segs = getGraphemes(span.text);
-    let spanText = "";
-    for (const g of segs) {
-      const gw = graphemeWidth(g);
-      if (curWidth + gw > budget) {
-        curWidth = budget + 1; // mark exhausted
-        break;
-      }
-      spanText += g;
-      curWidth += gw;
-    }
-    if (spanText.length > 0) {
-      result.push({ text: spanText, style: span.style });
-    }
-    if (curWidth > budget) break;
-  }
-
-  const lastStyle = line[line.length - 1]?.style;
-  const lastSpan = result[result.length - 1];
-  if (lastSpan && lastSpan.style === lastStyle) {
-    lastSpan.text += "…";
-  } else {
-    result.push({ text: "…", style: lastStyle });
-  }
-
-  return result;
-}
-
-/**
- * Normalizes a list of live lines: splits on \n, sanitizes characters, and truncates to maxWidth.
- */
-export function prepareLiveLines(lines: Line[], maxWidth: number): Line[] {
-  const flattened: Line[] = [];
-
-  for (const line of lines) {
-    let currentLine: Line = [];
-
-    for (const span of line) {
-      const sanitized = sanitizeSpanText(span.text);
-      if (!sanitized.includes("\n")) {
-        currentLine.push({ text: sanitized, style: span.style });
-      } else {
-        const parts = sanitized.split("\n");
-        for (let i = 0; i < parts.length; i++) {
-          const part = parts[i] ?? "";
-          if (part.length > 0 || i < parts.length - 1) {
-            currentLine.push({ text: part, style: span.style });
-          }
-          if (i < parts.length - 1) {
-            flattened.push(currentLine);
-            currentLine = [];
-          }
-        }
-      }
-    }
-    flattened.push(currentLine);
-  }
-
-  const truncated = flattened.map((ln) => truncateLine(ln, maxWidth));
-  return truncated as Line[];
 }
 
 /**
@@ -252,4 +150,127 @@ export function prepareLiveLines(lines: Line[], maxWidth: number): Line[] {
  */
 export function linesToString(lines: Line[]): string {
   return lines.map((l) => l.map((s) => s.text).join("")).join("\n");
+}
+
+// biome-ignore lint/suspicious/noControlCharactersInRegex: SGR escape sequences
+const SGR_SPLIT_REGEX = /(\x1b\[[0-9;:]*m)/;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: SGR escape sequences
+const SGR_ONLY_REGEX = /^\x1b\[[0-9;:]*m$/;
+// Any escape sequence (CSI, OSC, other ESC) or C0/DEL control except \n.
+const CONTROL_REGEX =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal control characters
+  /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[ -~]?|[\x00-\x09\x0b-\x1f\x7f]/g;
+
+/**
+ * Makes span text safe to place on one terminal row: tabs become 4 spaces,
+ * SGR color sequences are kept, every other escape sequence and control
+ * character is removed. Newlines are kept; split them with `splitLineOnNewlines`.
+ */
+export function sanitizeSpanText(text: string): string {
+  if (!text) return text;
+  return text
+    .replace(/\r\n?/g, "\n")
+    .replace(/\t/g, "    ")
+    .replace(CONTROL_REGEX, (m) => (SGR_ONLY_REGEX.test(m) ? m : ""));
+}
+
+/**
+ * Sanitizes every span of a Line and splits it into several Lines wherever a
+ * span contains a newline, so no rendered row ever holds a raw `\n`.
+ */
+export function splitLineOnNewlines(line: Line): Line[] {
+  const out: Line[] = [[]];
+  for (const span of line) {
+    const parts = sanitizeSpanText(span.text).split("\n");
+    for (let i = 0; i < parts.length; i++) {
+      if (i > 0) out.push([]);
+      const text = parts[i] ?? "";
+      if (text) (out[out.length - 1] as Line).push({ text, style: span.style });
+    }
+  }
+  return out;
+}
+
+/**
+ * Clips a Line to at most `maxWidth` display columns. When it is too wide,
+ * graphemes are kept while they fit in `maxWidth - 1` columns and `…` is
+ * appended, so the result never exceeds `maxWidth`. SGR sequences inside span
+ * text take no columns and are kept.
+ */
+export function truncateLine(line: Line, maxWidth: number, ellipsis = "…"): Line {
+  if (lineWidth(line) <= maxWidth) return line;
+  const ellipsisWidth = stringWidth(ellipsis);
+  const budget = Math.max(0, maxWidth - ellipsisWidth);
+  const out: Line = [];
+  let used = 0;
+  for (const span of line) {
+    let text = "";
+    let full = false;
+    for (const piece of span.text.split(SGR_SPLIT_REGEX)) {
+      if (SGR_ONLY_REGEX.test(piece)) {
+        text += piece;
+        continue;
+      }
+      for (const g of getGraphemes(piece)) {
+        const w = graphemeWidth(g);
+        if (used + w > budget) {
+          full = true;
+          break;
+        }
+        used += w;
+        text += g;
+      }
+      if (full) break;
+    }
+    if (full) {
+      if (maxWidth > 0) out.push({ text: `${text}${ellipsis}`, style: span.style });
+      return out;
+    }
+    out.push({ text, style: span.style });
+  }
+  return out;
+}
+
+/**
+ * Width of a bordered box: one column narrower than the space it is given
+ * (the last terminal column stays free), at most 100 columns.
+ */
+export function boxWidthFor(width: number | undefined): number {
+  return Math.min(Math.max(width || 80, 20) - 1, 100);
+}
+
+/**
+ * Puts every span of a line on the background of `bgToken` ("bg.selection",
+ * "diff.add.bg", ...): each span's style becomes "<style>+<bgToken>". With
+ * `fillWidth` the line is padded with background-colored spaces to that many
+ * columns. Where the terminal has no color the background token resolves to
+ * nothing and the line looks as before.
+ */
+export function withBg(line: Line, bgToken: string, fillWidth?: number): Line {
+  const out: Line = line.map((span) => ({
+    text: span.text,
+    style: span.style ? `${span.style}+${bgToken}` : bgToken,
+  }));
+  if (fillWidth !== undefined) {
+    const pad = fillWidth - lineWidth(line);
+    if (pad > 0) out.push({ text: " ".repeat(pad), style: bgToken });
+  }
+  return out;
+}
+
+/**
+ * One bordered box row "│ content… │" whose content is clipped and padded to
+ * innerWidth. With `bgToken` the content and padding sit on that background.
+ */
+export function boxRow(content: Line, innerWidth: number, border = "│", bgToken?: string): Line {
+  const clipped = truncateLine(content, innerWidth);
+  const pad = " ".repeat(Math.max(0, innerWidth - lineWidth(clipped)));
+  const body: Line = bgToken
+    ? withBg([...clipped, { text: pad }], bgToken)
+    : [...clipped, { text: pad }];
+  return [
+    { text: `${border} `, style: "border" },
+    ...body,
+    { text: ` ${border}`, style: "border" },
+  ];
 }

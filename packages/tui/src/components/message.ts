@@ -1,93 +1,54 @@
 import type { Line } from "../renderer/interface.js";
-import { renderMarkdown } from "./markdown.js";
+import { renderMarkdown, wrapRuns } from "./markdown.js";
 import type { Component, RenderCtx } from "./types.js";
-import { stringWidth } from "./utils.js";
+import { boxRow, boxWidthFor, stringWidth } from "./utils.js";
 
 export interface UserMessageProps {
   content: string;
 }
 
+/** Marker and indent of message text: "› " on the first row, two spaces after. */
+const MESSAGE_INDENT = 2;
+
 export const userMessageComponent: Component<UserMessageProps> = {
   id: "user-message",
   render(props: UserMessageProps, ctx: RenderCtx): Line[] {
-    const lines = props.content.split("\n");
-    const width = Math.max(ctx.width, 20);
-
-    if (ctx.density === "compact") {
-      const result: Line[] = [
-        [
-          { text: "● ", style: "prompt.symbol" },
-          { text: "you: ", style: "role.user" },
-        ],
-      ];
-      for (const l of lines) {
-        result.push([{ text: `  ${l}` }]);
-      }
-      return result;
+    const room = Math.max(10, ctx.width - 1 - MESSAGE_INDENT);
+    const rows: Line[] = [];
+    for (const paragraph of props.content.split(/\r?\n/)) {
+      // Word-wrapped to the width: a long line never runs past the edge.
+      rows.push(...wrapRuns(paragraph ? [{ text: paragraph }] : [], room));
     }
-
-    const boxWidth = Math.min(width, 100);
-    const topBar = "─".repeat(Math.max(0, boxWidth - 8));
-    const bottomBar = "─".repeat(Math.max(0, boxWidth - 2));
-
-    const result: Line[] = [
-      [
-        { text: "┌ you ", style: "border" },
-        { text: topBar, style: "border" },
-        { text: "┐", style: "border" },
-      ],
-    ];
-
-    for (const l of lines) {
-      const padding = " ".repeat(Math.max(0, boxWidth - 4 - stringWidth(l)));
-      result.push([
-        { text: "│ ", style: "border" },
-        { text: l },
-        { text: padding },
-        { text: " │", style: "border" },
-      ]);
-    }
-
-    result.push([
-      { text: "└", style: "border" },
-      { text: bottomBar, style: "border" },
-      { text: "┘", style: "border" },
+    if (rows.length === 0) rows.push([]);
+    return rows.map((row, i) => [
+      i === 0 ? { text: "› ", style: "role.user" } : { text: " ".repeat(MESSAGE_INDENT) },
+      ...row,
     ]);
-
-    return result;
   },
 };
 
 export interface AssistantMessageProps {
   content: string;
+  /** Kept for callers that pass it; a streaming message renders exactly like a finished one. */
   streaming?: boolean | undefined;
-  hideHeader?: boolean | undefined;
 }
 
+/** The assistant's reply is markdown set directly under the conversation, indented to line up with the user's text. */
 export const assistantMessageComponent: Component<AssistantMessageProps> = {
   id: "assistant-message",
   render(props: AssistantMessageProps, ctx: RenderCtx): Line[] {
-    const result: Line[] = [];
-    if (!props.hideHeader) {
-      result.push([
-        { text: "● ", style: "role.assistant" },
-        { text: "rylow", style: "role.assistant" },
-        props.streaming ? { text: " [streaming...]", style: "text.muted" } : { text: "" },
-      ]);
-    }
-
-    const mdLines = renderMarkdown(props.content, ctx);
-    for (const line of mdLines) {
-      result.push([{ text: "  " }, ...line]);
-    }
-
-    return result;
+    const inner: RenderCtx = { ...ctx, width: Math.max(12, ctx.width - MESSAGE_INDENT) };
+    return renderMarkdown(props.content, inner).map((line) =>
+      line.length === 0 ? line : [{ text: " ".repeat(MESSAGE_INDENT) }, ...line],
+    );
   },
 };
 
 export interface ReasoningBlockProps {
   reasoning: string;
   expanded?: boolean | undefined;
+  /** How long the model thought; the collapsed line reads "Thought for 8s". */
+  durationMs?: number | undefined;
 }
 
 export const reasoningBlockComponent: Component<ReasoningBlockProps> = {
@@ -96,42 +57,40 @@ export const reasoningBlockComponent: Component<ReasoningBlockProps> = {
     if (!props.reasoning) return [];
 
     if (!props.expanded) {
-      return [
-        [
-          { text: "  💭 ", style: "role.reasoning" },
-          {
-            text: `Thought for ${props.reasoning.length} characters (collapsed)`,
-            style: "text.muted",
-          },
-        ],
-      ];
+      const what =
+        props.durationMs !== undefined
+          ? `Thought for ${formatElapsedShort(props.durationMs)}`
+          : `Thought for ${props.reasoning.length} characters (collapsed)`;
+      return [[{ text: `  ▸ ${what}`, style: "role.reasoning" }]];
     }
 
-    const lines = props.reasoning.split("\n");
-    const width = Math.min(ctx.width, 100);
-    const borderFill = "─".repeat(Math.max(0, width - 16));
-
+    const boxWidth = boxWidthFor(ctx.width);
+    const inner = Math.max(10, boxWidth - 4);
+    const took = props.durationMs !== undefined ? ` ${formatElapsedShort(props.durationMs)} ` : " ";
+    const title = ` Thinking${took}`;
     const result: Line[] = [
       [
-        { text: "  ╭─ Thinking ", style: "border" },
-        { text: borderFill, style: "border" },
-        { text: "─╮", style: "border" },
+        { text: "╭─", style: "border" },
+        { text: title, style: "role.reasoning" },
+        { text: "─".repeat(Math.max(0, boxWidth - 3 - stringWidth(title))), style: "border" },
+        { text: "╮", style: "border" },
       ],
     ];
-
-    for (const line of lines) {
-      result.push([
-        { text: "  │ ", style: "border" },
-        { text: line, style: "role.reasoning" },
-      ]);
+    for (const paragraph of props.reasoning.split(/\r?\n/)) {
+      const rows = wrapRuns(paragraph ? [{ text: paragraph, style: "role.reasoning" }] : [], inner);
+      for (const row of rows) result.push(boxRow(row, inner));
     }
-
     result.push([
-      { text: "  ╰", style: "border" },
-      { text: "─".repeat(Math.max(0, width - 6)), style: "border" },
+      { text: "╰", style: "border" },
+      { text: "─".repeat(Math.max(0, boxWidth - 2)), style: "border" },
       { text: "╯", style: "border" },
     ]);
-
     return result;
   },
 };
+
+/** "8s", "1m 05s": whole seconds (never "0.0s" for a quick thought). */
+function formatElapsedShort(ms: number): string {
+  const s = Math.max(1, Math.round(ms / 1000));
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
+}

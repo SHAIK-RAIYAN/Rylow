@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { SkillTrust } from "./types.js";
+import type { SkillSource, SkillTrust } from "./types.js";
 
 export interface SkillLockEntry {
   source: string;
@@ -123,4 +123,42 @@ export async function setLockfileTrust(
     return true;
   }
   return false;
+}
+
+/**
+ * Records a trust decision for a discovered skill in the lockfile of the scope
+ * it lives in, bound to its current content hash (a changed skill is untrusted
+ * again). Skills read from .agents/skills or built in have no lockfile scope,
+ * so the decision cannot be kept and the reason says so.
+ */
+export async function persistSkillTrust(
+  skill: { name: string; source: SkillSource; contentHash: string },
+  trust: "trusted" | "blocked",
+  options: { workspaceRoot: string; userHome?: string | undefined },
+): Promise<{ ok: true; lockfilePath: string } | { ok: false; reason: string }> {
+  const scope = skill.source === "project" ? "project" : skill.source === "user" ? "user" : null;
+  if (!scope) {
+    return {
+      ok: false,
+      reason:
+        skill.source === "builtin"
+          ? `'${skill.name}' is built in and always trusted.`
+          : `'${skill.name}' is read from ${skill.source}, which has no trust lockfile. Copy it into .rylow/skills (project) or ~/.rylow/skills (user) to manage its trust.`,
+    };
+  }
+  const lockfilePath = getLockfilePath({
+    scope,
+    workspaceRoot: options.workspaceRoot,
+    userHome: options.userHome,
+  });
+  const existing = (await readSkillsLockfile(lockfilePath)).skills[skill.name];
+  await updateLockfileEntry(lockfilePath, skill.name, {
+    source: existing?.source ?? "local",
+    resolved: existing?.resolved,
+    subdir: existing?.subdir,
+    installedAt: existing?.installedAt ?? new Date().toISOString(),
+    contentHash: skill.contentHash,
+    trust,
+  });
+  return { ok: true, lockfilePath };
 }

@@ -11,7 +11,7 @@ export const fireworksProvider: ProviderDef = {
   baseUrl: "https://api.fireworks.ai/inference/v1",
   authType: "bearer",
   apiKeyEnv: "FIREWORKS_API_KEY",
-  defaultModel: "accounts/fireworks/models/llama-v3p3-70b-instruct",
+  defaultModel: "accounts/fireworks/models/glm-5p3",
   docUrl: "https://docs.fireworks.ai/",
   quirks: {
     streamUsage: true,

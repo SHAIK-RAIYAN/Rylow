@@ -152,7 +152,8 @@ export function verifySubagentEvidence(
 
         // Path jail check: ensure evidence stays inside workspace root
         const absPath = path.resolve(workspaceRoot, relPath);
-        if (!absPath.startsWith(path.resolve(workspaceRoot))) {
+        const relToRoot = path.relative(path.resolve(workspaceRoot), absPath);
+        if (relToRoot.startsWith("..") || path.isAbsolute(relToRoot)) {
           details.push({
             evidence: ev,
             valid: false,

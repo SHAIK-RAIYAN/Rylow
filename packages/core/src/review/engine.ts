@@ -1,7 +1,6 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import type { ModelCatalog } from "@rylow/ai";
 import { dedupeAndMergeFindings } from "./dedupe.js";
+import { collectReviewDiff } from "./diff.js";
 import type {
   ModelReviewResult,
   MultiModelReviewResult,
@@ -9,8 +8,6 @@ import type {
   ReviewOptions,
 } from "./types.js";
 import { verifyReviewFindings } from "./verify.js";
-
-const execFileAsync = promisify(execFile);
 
 /**
  * Estimates cost for multi-model code review.
@@ -92,23 +89,14 @@ export async function runMultiModelReview(
   const startTime = Date.now();
   const workspaceRoot = options.workspaceRoot;
   const baseRef = options.baseRef ?? "HEAD";
-  const models =
-    options.models && options.models.length > 0 ? options.models : ["claude-3-5-sonnet", "gpt-4o"];
+  const models = options.models ?? [];
   const confirmAboveUsd = options.confirmAboveUsd ?? 0.5;
 
+  const reviewerFn = options.reviewerFn;
+
   // 1. Retrieve diff
-  let diff = options.diff;
-  if (diff === undefined) {
-    try {
-      const { stdout } = await execFileAsync("git", ["diff", baseRef], {
-        cwd: workspaceRoot,
-        maxBuffer: 10 * 1024 * 1024,
-      });
-      diff = stdout;
-    } catch (_err) {
-      diff = "";
-    }
-  }
+  // Tracked changes plus untracked files. A git failure throws: it must not read as "no changes".
+  const diff = options.diff ?? (await collectReviewDiff(workspaceRoot, baseRef));
 
   // 2. Cost estimation
   const estimatedCostUsd = estimateReviewCost(models, diff, catalog);
@@ -129,26 +117,60 @@ export async function runMultiModelReview(
     };
   }
 
+  // Without a real reviewer nothing can be reviewed: say so instead of reporting a clean result.
+  if (!reviewerFn) {
+    return {
+      diff,
+      baseRef,
+      models,
+      results: [],
+      mergedFindings: [],
+      agreementCount: 0,
+      verifiedCount: 0,
+      estimatedCostUsd: 0,
+      requiresConfirmation: false,
+      durationMs: Date.now() - startTime,
+      error: "NO_REVIEWER",
+    };
+  }
+  if (models.length === 0) {
+    return {
+      diff,
+      baseRef,
+      models,
+      results: [],
+      mergedFindings: [],
+      agreementCount: 0,
+      verifiedCount: 0,
+      estimatedCostUsd: 0,
+      requiresConfirmation: false,
+      durationMs: Date.now() - startTime,
+      error: "NO_MODELS",
+    };
+  }
+
+  // More than one model costs more than the person may expect: ask before spending.
+  if (requiresConfirmation && models.length > 1 && !options.confirmed) {
+    return {
+      diff,
+      baseRef,
+      models,
+      results: [],
+      mergedFindings: [],
+      agreementCount: 0,
+      verifiedCount: 0,
+      estimatedCostUsd,
+      requiresConfirmation,
+      durationMs: Date.now() - startTime,
+      error: "NEEDS_CONFIRMATION",
+    };
+  }
+
   // 3. Run reviewers in parallel
   const reviewTasks = models.map(async (model): Promise<ModelReviewResult> => {
     const modelStart = Date.now();
     try {
-      if (options.reviewerFn) {
-        return await options.reviewerFn(model, diff as string, workspaceRoot);
-      }
-
-      // Default fallback simulated reviewer
-      return {
-        model,
-        findings: [],
-        summary: `Review completed by ${model}`,
-        durationMs: Date.now() - modelStart,
-        tokens: {
-          input: Math.ceil((diff as string).length / 4) + 200,
-          output: 50,
-        },
-        costUsd: 0.001,
-      };
+      return await reviewerFn(model, diff, workspaceRoot, options.signal);
     } catch (err) {
       return {
         model,

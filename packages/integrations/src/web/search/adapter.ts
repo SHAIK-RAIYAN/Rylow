@@ -2,6 +2,7 @@ import process from "node:process";
 import { redactSecrets } from "@rylow/core";
 import type { ToolContract } from "@rylow/protocol";
 import { BraveSearchAdapter } from "./brave.js";
+import { DuckDuckGoSearchAdapter } from "./duckduckgo.js";
 import { ExaSearchAdapter } from "./exa.js";
 import { SearxngSearchAdapter } from "./searxng.js";
 import { TavilySearchAdapter } from "./tavily.js";
@@ -38,6 +39,9 @@ export function resolveSearchAdapter(
     timeoutMs: options.timeoutMs,
   };
 
+  if (requestedProvider === "duckduckgo") {
+    return new DuckDuckGoSearchAdapter(adapterOptions);
+  }
   if (requestedProvider === "brave") {
     return new BraveSearchAdapter(adapterOptions);
   }

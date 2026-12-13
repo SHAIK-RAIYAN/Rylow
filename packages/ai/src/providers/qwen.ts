@@ -17,7 +17,7 @@ export const qwenProvider: ProviderDef = {
   baseUrl: QWEN_BASE_URLS.intl,
   authType: "bearer",
   apiKeyEnv: "DASHSCOPE_API_KEY",
-  defaultModel: "qwen-plus",
+  defaultModel: "qwen3.7-plus",
   docUrl: "https://www.alibabacloud.com/help/en/model-studio",
   quirks: {
     streamUsage: true,

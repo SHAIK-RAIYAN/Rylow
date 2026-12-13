@@ -156,16 +156,24 @@ describe("Token Usage & Cost Meter (M3-T12)", () => {
       source: "seed",
     };
 
-    // 200,000 input tokens:
-    // First 100,000 at $0.10/M = $0.01
-    // Next 100,000 at $0.50/M = $0.05
-    // Total = $0.06
+    // 200,000 input tokens: the prompt is over the 100K threshold, so the
+    // whole request is billed at the tier rate (Anthropic pricing docs:
+    // "A request whose prompt is over 100,000 tokens pays higher prices").
+    // 200,000 at $0.50/M = $0.10
     const tiered = calculateTokenCost(
       model,
       { input: 200000, output: 0 },
       { referenceDate: new Date("2026-11-10T00:00:00Z") },
     );
-    expect(tiered.costUsd).toBe(0.06);
+    expect(tiered.costUsd).toBe(0.1);
+
+    // At or below the threshold the base rate applies.
+    const base = calculateTokenCost(
+      model,
+      { input: 100000, output: 0 },
+      { referenceDate: new Date("2026-11-10T00:00:00Z") },
+    );
+    expect(base.costUsd).toBe(0.01);
   });
 
   it("evaluates free tiers and local providers as $0.00", () => {

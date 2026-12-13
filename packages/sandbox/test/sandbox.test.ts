@@ -88,7 +88,13 @@ describe("Sandbox Execution Framework (M0-T13 Spike S3)", () => {
   describe("Linux Bubblewrap Argument Builder", () => {
     it("generates bwrap arguments with bind mounts and unshared network", () => {
       const policy = createDummyPolicy();
-      const args = buildBwrapArgs({ file: "npm", argv: ["test"], cwd: "/app" }, policy);
+      // Mask targets must exist (bwrap cannot mount under a read-only root), so the dummy
+      // paths are reported as existing directories here (P08-T07).
+      const args = buildBwrapArgs(
+        { file: "npm", argv: ["test"], cwd: "/app" },
+        policy,
+        () => "dir",
+      );
 
       expect(args).toContain("--die-with-parent");
       expect(args).toContain("--ro-bind");

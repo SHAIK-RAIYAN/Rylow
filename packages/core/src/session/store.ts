@@ -1,16 +1,15 @@
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import process from "node:process";
 import {
   type ApprovalMode,
+  ErrorCode,
   generateEventId,
   generateSessionId,
   type RylowEvent,
   rylowEventSchema,
 } from "@rylow/protocol";
-import { canonicalWorkspaceRoot } from "@rylow/sandbox";
 import {
   applyEvent,
   createInitialSessionState,
@@ -42,12 +41,22 @@ export interface OpenSessionOptions extends SessionStoreOptions {
 }
 
 /**
- * Computes project ID: first 16 hex chars of sha256(canonical realpath, lowercased on win32).
+ * Computes project ID: first 16 hex chars of sha256(realpath).
+ * The realpath collapses symlinks, junctions and 8.3 short names. On Windows the
+ * path is also lowercased because the filesystem is case-insensitive, so `E:\X`
+ * and `e:\x` map to the same project (and therefore the same sessions).
  */
 export function computeProjectId(projectRoot: string): string {
-  const canonical = canonicalWorkspaceRoot(projectRoot);
-  const normalized = process.platform === "win32" ? canonical.toLowerCase() : canonical;
-  return createHash("sha256").update(normalized).digest("hex").slice(0, 16);
+  let resolved = path.resolve(projectRoot);
+  try {
+    resolved = realpathSync.native(resolved);
+  } catch {
+    // Path does not exist (yet): hash the resolved path as-is.
+  }
+  if (process.platform === "win32") {
+    resolved = resolved.toLowerCase();
+  }
+  return createHash("sha256").update(resolved).digest("hex").slice(0, 16);
 }
 
 /**
@@ -79,9 +88,11 @@ export class SessionStore {
 
   private fileHandle: fs.FileHandle | null = null;
   private writeBuffer: string = "";
+  /** Tail of the write queue: appends and flushes run one at a time. */
+  private chain: Promise<void> = Promise.resolve();
   private events: RylowEvent[] = [];
   private state: SessionState;
-  private chain: Promise<void> = Promise.resolve();
+  private onAppended: ((event: RylowEvent) => void) | undefined;
 
   private constructor(
     sessionDir: string,
@@ -171,21 +182,10 @@ export class SessionStore {
     }
 
     const onWarning = options.onWarning ?? (() => {});
-    const rawBuffer = await fs.readFile(eventsPath);
-    const hasTornTail = rawBuffer.length > 0 && rawBuffer[rawBuffer.length - 1] !== 0x0a;
-    let contentToParseBuffer = rawBuffer;
-    let truncateOffset: number | null = null;
-    let tornTailLine = "";
-
-    if (hasTornTail) {
-      const lastNewlineIdx = rawBuffer.lastIndexOf(0x0a);
-      truncateOffset = lastNewlineIdx === -1 ? 0 : lastNewlineIdx + 1;
-      contentToParseBuffer = rawBuffer.subarray(0, truncateOffset);
-      tornTailLine = rawBuffer.subarray(truncateOffset).toString("utf8").trim();
-    }
-
-    const rawContent = contentToParseBuffer.toString("utf8");
-    const rawLines = rawContent.split(/\r?\n/);
+    const rawBytes = await fs.readFile(eventsPath);
+    const rawLines = rawBytes.toString("utf8").split(/\r?\n/);
+    const endsMidLine = rawBytes.length > 0 && rawBytes[rawBytes.length - 1] !== 0x0a;
+    let tailLineValid = false;
 
     const validEvents: RylowEvent[] = [];
 
@@ -193,13 +193,13 @@ export class SessionStore {
       const line = rawLines[i]?.trim();
       if (!line) continue;
 
-      const isLastLine = i === rawLines.length - 1 && !hasTornTail;
+      const isLastLine = i === rawLines.length - 1;
 
       let parsedJson: unknown;
       try {
         parsedJson = JSON.parse(line);
       } catch (err: unknown) {
-        if (isLastLine) {
+        if (isLastLine && endsMidLine) {
           onWarning(`Ignoring truncated tail line in events.jsonl: ${(err as Error).message}`);
         } else {
           onWarning(`Skipping corrupt line ${i + 1} in events.jsonl: ${(err as Error).message}`);
@@ -214,21 +214,22 @@ export class SessionStore {
       }
 
       validEvents.push(parseResult.data);
+      if (isLastLine) tailLineValid = true;
     }
 
-    if (truncateOffset !== null) {
-      if (tornTailLine.length > 0) {
-        let parseDetail = "missing trailing newline";
-        try {
-          JSON.parse(tornTailLine);
-        } catch (err: unknown) {
-          parseDetail = (err as Error).message;
-        }
-        onWarning(
-          `Ignoring truncated tail line in events.jsonl: ${parseDetail} (repaired at byte offset ${truncateOffset})`,
-        );
+    // A crash mid-write leaves a last line without its newline. A complete
+    // event only lacks the terminator; anything else is a torn fragment that
+    // is cut off, so the next append starts on a fresh line instead of being
+    // glued onto it (and lost on the next load).
+    let tornBytes = 0;
+    if (endsMidLine) {
+      if (tailLineValid) {
+        await fs.appendFile(eventsPath, "\n", "utf8");
+      } else {
+        const keep = rawBytes.lastIndexOf(0x0a) + 1;
+        tornBytes = rawBytes.length - keep;
+        await fs.truncate(eventsPath, keep);
       }
-      await fs.truncate(eventsPath, truncateOffset);
     }
 
     // Attempt to load latest snapshot for fast resume
@@ -251,6 +252,28 @@ export class SessionStore {
 
     const store = new SessionStore(sessionDir, foldedState, validEvents, options);
     await store.openHandle();
+    if (tornBytes > 0) {
+      const message = `Removed a torn ${tornBytes}-byte tail line from events.jsonl (interrupted write).`;
+      await store.append({
+        v: 1,
+        id: generateEventId(),
+        ts: new Date().toISOString(),
+        session: foldedState.meta.id,
+        agent: "main",
+        type: "error.raised",
+        data: {
+          severity: "warning",
+          error: {
+            code: ErrorCode.STORE_CORRUPT_LINE,
+            class: "store",
+            retryable: false,
+            audience: "user",
+            userMessage: message,
+          },
+        },
+      });
+      await store.fsync();
+    }
     return store;
   }
 
@@ -260,6 +283,18 @@ export class SessionStore {
     }
   }
 
+  /**
+   * Saves an atomic snapshot of current session state and returns the snapshot metadata.
+   */
+  async saveSnapshot(): Promise<SessionSnapshot> {
+    const lastEventId = this.state.lastEventId ?? this.events[this.events.length - 1]?.id ?? "";
+    return await writeSnapshot(this.sessionDir, this.state, lastEventId, this.events.length);
+  }
+
+  /**
+   * Runs `fn` after every previously queued write has settled, so concurrent
+   * callers (parallel tool callbacks) never interleave buffer swaps or writes.
+   */
   private serialize<T>(fn: () => Promise<T>): Promise<T> {
     const run = this.chain.then(fn, fn);
     this.chain = run.then(
@@ -270,84 +305,89 @@ export class SessionStore {
   }
 
   /**
-   * Saves an atomic snapshot of current session state and returns the snapshot metadata.
+   * Registers a callback that sees every event right after it is recorded
+   * (the recall index uses it). It must not throw; failures are reported as warnings.
    */
-  async saveSnapshot(): Promise<SessionSnapshot> {
-    return await this.serialize(() => this.saveSnapshotUnlocked());
+  setOnAppended(fn: ((event: RylowEvent) => void) | undefined): void {
+    this.onAppended = fn;
   }
 
-  private async saveSnapshotUnlocked(): Promise<SessionSnapshot> {
-    const lastEventId = this.state.lastEventId ?? this.events[this.events.length - 1]?.id ?? "";
-    return await writeSnapshot(this.sessionDir, this.state, lastEventId, this.events.length);
+  private notifyAppended(event: RylowEvent): void {
+    if (!this.onAppended) return;
+    try {
+      this.onAppended(event);
+    } catch (err) {
+      this.onWarning(`onAppended hook failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   /**
    * Append an event to the session.
    * Flushes immediately and calls fsync if the event is a durability boundary.
    */
-  async append(event: RylowEvent): Promise<void> {
-    return await this.serialize(() => this.appendUnlocked(event));
-  }
+  append(event: RylowEvent): Promise<void> {
+    return this.serialize(async () => {
+      await this.openHandle();
 
-  private async appendUnlocked(event: RylowEvent): Promise<void> {
-    await this.openHandle();
+      this.writeBuffer += `${JSON.stringify(event)}\n`;
+      this.events.push(event);
+      applyEvent(this.state, event);
+      this.notifyAppended(event);
 
-    const line = `${JSON.stringify(event)}\n`;
-    this.writeBuffer += line;
-    this.events.push(event);
-    applyEvent(this.state, event);
+      if (this.snapshotInterval > 0 && this.events.length % this.snapshotInterval === 0) {
+        await this.saveSnapshot();
+      }
 
-    if (this.snapshotInterval > 0 && this.events.length % this.snapshotInterval === 0) {
-      await this.saveSnapshotUnlocked();
-    }
-
-    if (isFsyncBoundary(event.type)) {
-      await this.flushUnlocked(true);
-    }
+      if (isFsyncBoundary(event.type)) {
+        await this.flushUnlocked(true);
+      }
+    });
   }
 
   /**
    * Append multiple events in a single batch.
    */
-  async appendBatch(events: RylowEvent[]): Promise<void> {
-    if (events.length === 0) return;
-    return await this.serialize(() => this.appendBatchUnlocked(events));
-  }
+  appendBatch(events: RylowEvent[]): Promise<void> {
+    if (events.length === 0) return Promise.resolve();
+    return this.serialize(async () => {
+      await this.openHandle();
 
-  private async appendBatchUnlocked(events: RylowEvent[]): Promise<void> {
-    await this.openHandle();
-
-    const oldLength = this.events.length;
-    let requiresSync = false;
-    for (const event of events) {
-      this.writeBuffer += `${JSON.stringify(event)}\n`;
-      this.events.push(event);
-      applyEvent(this.state, event);
-      if (isFsyncBoundary(event.type)) {
-        requiresSync = true;
+      const oldLength = this.events.length;
+      let requiresSync = false;
+      for (const event of events) {
+        this.writeBuffer += `${JSON.stringify(event)}\n`;
+        this.events.push(event);
+        applyEvent(this.state, event);
+        this.notifyAppended(event);
+        if (isFsyncBoundary(event.type)) {
+          requiresSync = true;
+        }
       }
-    }
 
-    const newLength = this.events.length;
-    if (
-      this.snapshotInterval > 0 &&
-      Math.floor(newLength / this.snapshotInterval) > Math.floor(oldLength / this.snapshotInterval)
-    ) {
-      await this.saveSnapshotUnlocked();
-    }
+      const newLength = this.events.length;
+      if (
+        this.snapshotInterval > 0 &&
+        Math.floor(newLength / this.snapshotInterval) >
+          Math.floor(oldLength / this.snapshotInterval)
+      ) {
+        await this.saveSnapshot();
+      }
 
-    await this.flushUnlocked(requiresSync);
+      await this.flushUnlocked(requiresSync);
+    });
   }
 
   /**
    * Flush write buffer to disk and optionally sync.
    */
-  async flush(sync = false): Promise<void> {
-    return await this.serialize(() => this.flushUnlocked(sync));
+  flush(sync = false): Promise<void> {
+    return this.serialize(() => this.flushUnlocked(sync));
   }
 
-  private async flushUnlocked(sync = false): Promise<void> {
+  private async flushUnlocked(sync: boolean): Promise<void> {
     if (this.writeBuffer.length > 0 && this.fileHandle) {
+      // Take the buffer before awaiting so lines appended meanwhile are
+      // neither lost nor written twice.
       const buf = this.writeBuffer;
       this.writeBuffer = "";
       await this.fileHandle.write(buf);
@@ -424,8 +464,8 @@ export class SessionStore {
   /**
    * Close file handle and sync remaining data.
    */
-  async close(): Promise<void> {
-    return await this.serialize(async () => {
+  close(): Promise<void> {
+    return this.serialize(async () => {
       await this.flushUnlocked(true);
       if (this.fileHandle) {
         await this.fileHandle.close();

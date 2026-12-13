@@ -136,3 +136,25 @@ describe("/mcp Manager & CLI Commands (M4-T12)", () => {
     expect(listOut).toContain("my-pg");
   });
 });
+
+describe("rylow mcp add honors RYLOW_HOME (P14-T09)", () => {
+  it("writes settings under RYLOW_HOME, not HOME", async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-mcp-h-"));
+    const rylowHome = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-mcp-rh-"));
+    try {
+      const sink = { write: () => true } as unknown as NodeJS.WritableStream;
+      const code = await runMcpCommand(parseArgs(["mcp", "add", "srv", "--stdio", "node x.js"]), {
+        stdout: sink,
+        stderr: sink,
+        env: { HOME: home, USERPROFILE: home, RYLOW_HOME: rylowHome },
+      });
+      expect(code).toBe(0);
+      const saved = JSON.parse(await fs.readFile(path.join(rylowHome, "settings.json"), "utf8"));
+      expect(saved.mcp.servers.srv.type).toBe("stdio");
+      await expect(fs.stat(path.join(home, ".rylow", "settings.json"))).rejects.toThrow();
+    } finally {
+      await fs.rm(home, { recursive: true, force: true });
+      await fs.rm(rylowHome, { recursive: true, force: true });
+    }
+  });
+});

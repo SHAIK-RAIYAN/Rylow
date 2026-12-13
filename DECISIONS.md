@@ -845,25 +845,6 @@ ADR-lite log of architectural and technical decisions made during implementation
   7. Added 18 comprehensive unit and regression tests in `packages/tui/test/composer-reliability.test.ts`.
 - **Consequences:** Resolves all Prompt 3 priorities. Every character typed appears strictly inside the bordered composer with accurate cursor tracking. All 1019 tests pass across 144 test files.
 
-## DEC-0097: 2026-11-29 — Remove Unused web-tree-sitter Stub from @rylow/core (P01-T07)
-- **Context:** Audit finding P01-T07 showed `TreeSitterGrammarLoader` in `packages/core/src/context/repo-map.ts` initialized `web-tree-sitter` WASM without loading any language grammars or running any AST parse — `extractSymbols()` immediately delegated to `extractSymbolsRegex()`, paying ~7–50ms WASM initialization overhead and bundling `web-tree-sitter` (which also emitted direct `eval` bundler warnings and lacked packaged `.wasm` assets).
-- **Decision:**
-  1. Removed `web-tree-sitter` from `packages/core/package.json` and removed `TreeSitterGrammarLoader` from `packages/core/src/context/repo-map.ts`, making `RepoMapIndex` invoke `extractSymbolsRegex()` directly and report `engine: "regex"`.
-  2. Updated `repo_map` tool contract metadata, `README.md`, and `IMPLEMENTATION_STATUS.md` to accurately state regex-based symbol extraction.
-  3. Re-adding tree-sitter in the future is permitted only if all three conditions are met: (a) `web-tree-sitter.wasm` is copied into the bundled CLI `dist/` via tsdown, (b) language `.wasm` grammars are fetched on demand (or explicitly packaged), and (c) an actual AST extraction path with parity/regression tests is wired in.
-- **Consequences:** Eliminates unused WASM dependency, removes bundler direct-eval warnings in `tsdown`, and aligns docs/tool descriptions with actual runtime behavior.
-
-## DEC-0036: 2026-11-29 — Add `@xterm/headless` as devDependency in `@rylow/tui` for Virtual Terminal Harness
-- **Context:** P05-T00 requires an in-memory virtual terminal harness to test `PiTuiRenderer` screen output, differential redraws, resize handling, line clipping, and cursor movements without attaching to an actual OS PTY or TTY.
-- **Decision:** Add `@xterm/headless` (latest 5.x) as a `devDependency` to `packages/tui`. License: MIT.
-- **Alternatives Considered:** Raw ANSI escape sequence string regex matching (rejected: fails to capture terminal cursor movements, line wraps, screen reflows, and scrollback correctly).
-- **Consequences:** Deterministic in-memory terminal emulation tests with full access to terminal grid lines, buffer history, and screen rendering assertions.
-
-## DEC-0037: 2026-11-29 — Add `get-east-asian-width` for Display Width Correctness (P05-T13)
-- **Context:** P05-T13 requires accurate terminal column width calculation for Unicode characters, specifically East Asian Wide/Fullwidth characters, emojis (Extended_Pictographic), combining marks, and zero-width characters in `graphemeWidth` and `truncateMiddle`.
-- **Decision:** Add `get-east-asian-width` (MIT license, ~5 KB) to `package.json` for accurate Unicode East Asian Width property lookup.
-- **Alternatives Considered:** Manual lookup tables (rejected: hard to maintain across Unicode revisions).
-- **Consequences:** Accurate character and grapheme width calculations across all terminal components, preventing line overflow and border misalignment.
 
 
 
@@ -902,5 +883,75 @@ ADR-lite log of architectural and technical decisions made during implementation
 
 
 
+## DEC-0097: 2026-12-12 — Remove web-tree-sitter; repo_map uses regex-based symbol extraction (P01-T07)
+- **Context:** DEC-0006/DEC-0038 described an "AST-backed" repo map using `web-tree-sitter`. In practice `TreeSitterGrammarLoader.extractSymbols` always used the regex path, no grammars were ever loaded, `web-tree-sitter.wasm` was not copied into the published `dist/`, and init failures were swallowed. The dependency added roughly 350 KB to the bundle plus a direct-`eval` build warning while providing no parsing.
+- **Decision:** Remove `TreeSitterGrammarLoader` and the `web-tree-sitter` dependency. `RepoMapIndex` calls `extractSymbolsRegex` directly and reports `engine: "regex"`; the `repo_map` tool schema and description say "regex-based symbol extraction". The regex extractor and personalized PageRank are unchanged.
+- **Conditions for re-adding tree-sitter:** (1) the wasm runtime is copied into `packages/cli/dist` via tsdown `copy` and loaded with an explicit path; (2) language grammars are fetched on demand (or bundled) with integrity checks and an offline fallback that is reported, not silent; (3) a real parse path produces symbols, covered by tests that fail if the regex path is used instead; (4) init errors are surfaced in `rylow doctor`.
+- **Consequences:** Smaller bundle, no `eval` warning, and documentation that matches behavior.
 
+## DEC-0098: 2026-12-12 — Dev-only `@xterm/headless` for virtual-terminal renderer tests (P05-T00)
+- **Name / version / license:** `@xterm/headless` 5.5.0 (latest 5.x), MIT. Unpacked size about 1 MB, no runtime dependencies.
+- **Scope:** `devDependencies` of `@rylow/tui` only. It is imported only from `packages/tui/test/helpers/virtual-term.ts`; nothing in `src/` uses it, so it is never bundled into `@rylow-ai/cli`.
+- **Why:** renderer bugs (wrong cursor-up counts, wrapped lines, resize reflow, scrollback duplication) only show up in how a real terminal interprets the escape stream. Asserting on raw escape strings cannot catch them. A headless xterm.js gives deterministic, offline screen snapshots.
 
+## DEC-0099: 2026-12-13 — Optional `@napi-rs/keyring` for OS keychain storage (P06-T14)
+- **Name / version / license:** `@napi-rs/keyring` 2.1.2 (pinned exactly), MIT. The JS package is about 48 KB unpacked; npm installs one prebuilt native binary per platform from its optional dependencies (for example `@napi-rs/keyring-win32-x64-msvc` 2.1.2, about 2.0 MB unpacked). No other runtime dependencies.
+- **Scope:** `optionalDependencies` of `@rylow-ai/cli`, marked `neverBundle` in tsdown so the native module is loaded from `node_modules` at runtime. `@rylow/ai` loads it lazily with `import("@napi-rs/keyring")` and uses the root `AsyncEntry` class (`getPassword` / `setPassword` / `deletePassword`) and `findCredentialsAsync` (checked in `index.d.ts` of 2.1.2).
+- **Why:** API keys belong in the OS credential store (Windows Credential Manager, macOS Keychain, Linux Secret Service), not in a plaintext JSON file. The code already tried to import the package, but it was never declared, so the keychain path never ran.
+- **Fallback (honest):** when the optional install is skipped or the native module fails to load, the adapter reports the keychain as unavailable, credentials go to `~/.rylow/credentials.json` (0600 on POSIX; on Windows the ACL is restricted with `icacls` for the `whoami` user, and a failure is reported as a warning), and `rylow auth status` / `rylow auth login` print "keychain unavailable — using ~/.rylow/credentials.json".
+
+## DEC-0100: 2026-12-13 — web_fetch pins connections with a `node:http(s)` lookup, not undici (P08-T05)
+- **Context:** the plan suggests an undici `Agent` with `connect.lookup` so the address vetted by the SSRF guard is the address the socket uses (closing the DNS-rebinding window between check and connect). Node's built-in fetch does not expose its bundled undici, and `undici` is not a declared dependency of this repo.
+- **Decision:** no new dependency. The default web_fetch transport (`createPinnedFetch` in `packages/integrations/src/web/fetch/pinned-fetch.ts`) is a small GET client over `node:http`/`node:https` whose `lookup` option (`createPinnedLookup`) resolves the name, refuses the connection if ANY answer is private or reserved, and returns only vetted addresses. TLS SNI and certificate checks still use the original hostname. Redirects stay manual and each hop is re-validated by `checkUrlSafety`.
+- **Consequences:** same guarantee as the undici design with no bundle growth. Injected `fetchFn` (tests) bypasses the pin by design. No proxy support in the pinned transport; corporate-proxy users would need an explicit `fetchFn`.
+
+## DEC-0101: 2026-12-13 — OS sandbox: `sandbox.enabled` auto/on/off, allowlist network runs open until a proxy exists (P08-T07)
+- **Context:** shell and run_check never used the OS sandbox (`sandboxed ?? false`), and the Seatbelt and bwrap providers were unusable if enabled.
+- **Decision:** new setting `sandbox.enabled: "auto" | "on" | "off"` (default `"auto"`). `auto` enables the sandbox on macOS when `sandbox-exec` works and on Linux when `bwrap` works, never on Windows (DEC-0005). `on` is the same but a missing sandbox is fail-closed: `runProcess` refuses with `SANDBOX_UNAVAILABLE` and the policy engine denies R2 in auto mode. `resolveSandbox` (sandbox package) caches the probe once per session; `createRuntime` passes the result to shell and run_check and the policy context (`runtime.sandboxContext`). The older `sandbox.mode` key still names the backend preference and is untouched.
+- **Network:** `allowlist` cannot be enforced without a proxy, so at runtime it is mapped to `on` and reported (doctor, startup warning, KI-008). The plan said to emit `(allow network-outbound)` in the Seatbelt generator itself; I kept the generator strict (SEC-SB-002 pins it) and put the explicit, documented relaxation in one place, `resolveSandbox`. Sandboxing with open network is still stricter than the previous behavior (no sandbox at all).
+- **Profile fixes:** Seatbelt gains mach-lookup, signal, ipc-posix-shm, file-ioctl, `/dev/null` and tty writes, realpath'd and escaped paths. bwrap emits the read-only root first, then `--dev/--proc/--tmpfs /tmp`, then writable binds, re-protects `denyWrite` paths, masks only paths that exist (files via `/dev/null`, dirs via tmpfs), and unshares the network unless the mode is `on`.
+
+## DEC-0102: 2026-12-13 — cross-spawn 7.0.6 -> 7.1.2 via `npm audit fix` (P08-CARRY)
+- **Context:** `npm audit` reported a critical `cross-spawn` advisory (command/argument injection on Windows, GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f) for 7.0.0-7.1.0. It is a transitive dependency of `@modelcontextprotocol/client` 2.4.0 (`^7.0.5`), used when Rylow spawns stdio MCP servers.
+- **Decision:** the patched 7.1.2 satisfies the existing `^7.0.5` range, so only the lockfile changed (`npm audit fix`): no `overrides`, no manifest edit, no new dependency. `npm audit` now reports 0 vulnerabilities; `npm ci --dry-run` is clean. MCP tests (integrations package, `mcp-cmd`, scenario-15) pass. npm also dropped a stale `dependencies` block for `@napi-rs/keyring` from the `packages/cli` lock entry (it is, and stays, an optional dependency).
+
+## DEC-0103: 2026-12-13 — `cross-spawn` 7.1.2 declared in `@rylow/integrations` for LSP servers (P09-T04)
+- **Context:** `LspManager`'s default `spawnClientFn` returned `null`, so no language server could ever start. Phase 09 names `cross-spawn` for this.
+- **Decision:** declare `cross-spawn` `7.1.2` (MIT, ~10 KB, already in the tree via `@modelcontextprotocol/client`, so the lockfile only gains the workspace edge and the bundle does not grow) in `packages/integrations/package.json`. `createSpawnClientFn` (`packages/integrations/src/lsp/spawn.ts`) uses it with `stdio: "pipe"` and `windowsHide: true`, which also resolves Windows `.cmd` shims. ENOENT yields `null` plus a "not installed" note. A local `.d.ts` types it (no `@types/cross-spawn` dependency).
+- **Related security change:** `lsp.servers` is now user/managed-only in the settings merge, like `providers.*.baseUrl`: a language-server command is executed, so a repository must not choose it.
+
+## DEC-0104: 2026-12-13 — `marked` 17.0.6 renders markdown tokens in the TUI (P12-T02)
+- **Name / version / license:** `marked` 17.0.6 (pinned exactly), MIT. About 440 KB unpacked, no dependencies. Declared in `dependencies` of `@rylow/tui`; tsdown bundles it into `@rylow-ai/cli` like the other non-`@rylow` code, so the published package gains no install-time dependency.
+- **Scope:** only `marked.lexer` is used. Rylow renders the tokens itself into styled `Line[]` (wrapping, hanging indents, box tables, gutter code blocks); marked's HTML renderer is never called and no HTML is produced or sanitized.
+- **Why:** the hand-written block parser handled headings, bullets and fences only (no tables, nested or ordered lists, quotes with inline text, wrapping). The lexer is well tested for CommonMark and GFM edge cases and has no catastrophic-backtracking reports on streamed partial input (checked by the prefix test in `markdown-hang.test.ts`).
+- **Install note:** the package was installed from the local npm cache (no network was used); `package-lock.json` carries the registry URL and integrity hash.
+
+## DEC-0105: 2026-12-13 — in-house syntax highlighter instead of `highlight.js` (P12-T02)
+- **Context:** the plan names `highlight.js/lib/core` with about 15 language packs. It is not in the dependency tree and this work ran offline, so it could not be added.
+- **Decision:** `packages/tui/src/components/highlight.ts` is a small scanner (comments, strings, numbers, keywords, types, calls, variables, punctuation) with per-language keyword sets for ts/js/json/bash/powershell/python/go/rust/java/c/cpp/csharp/sql/css and line-based modes for yaml/toml/diff/markdown/html. Token kinds map to the `syntax.*` theme tokens.
+- **Consequences:** no dependency or bundle growth (about 15 KB of source). It is not a grammar: nested template-literal expressions, regex literals and heredocs are colored coarsely. Languages not listed render as plain code. Swapping in highlight.js later only means replacing `highlightCode`, which already returns `Line[]` with `syntax.*` styles.
+
+## DEC-0106: 2026-12-13 — Repairs follow fix-plan phases 00-14; package name is `@rylow-ai/cli` (P14-T07)
+- **Context:** an audit found that the earlier "98/98 tasks, 100% complete" status was not true (see `IMPLEMENTATION_STATUS.md`). Repairs were done in order from an external fix plan (phases P00-P14, 2026-11/12), one task per commit with the task ID in the message.
+- **Decision:** the fix plan is the work order for the repair. Every phase was verified only on Windows 11 / Node 24 with scripted models and a virtual terminal; `KNOWN_ISSUES.md` lists what was never run. Phase P14-T08 (release) waits for the owner.
+- **Naming:** this supersedes the package name `@rylow/cli` used in older entries (DEC-0003 and others, and the update and uninstall text in DEC-0091/DEC-0092). The published package and command are `@rylow-ai/cli` / `rylow`. The inner workspace packages keep the `@rylow/*` names and are private, bundled by tsdown. Old entries are left unchanged.
+
+## DEC-0107: 2026-12-13 — `picomatch` declared in `@rylow/sandbox` for .gitignore matching (P10-T07)
+- **Name / version / license:** `picomatch` 4.0.7 (pinned), MIT, already a dependency of `core` and `tools`, so the lockfile only gains one workspace edge. A local `.d.ts` (`src/types/picomatch.d.ts`) types it.
+- **Why:** `packages/sandbox/src/ignore.ts` parses per-directory `.gitignore` files so grep, glob and the repo map skip ignored files from one shared implementation, and skips secret paths through the path jail. The sandbox package sits below tools and core in the layering, so it owns this helper.
+- **Consequences:** no bundle growth (picomatch was already bundled). Pattern edge cases that differ from git itself are possible; the tests cover the common forms (negation, directory-only rules, nested files).
+
+## DEC-0108: 2026-12-13 — `tsc` writes to `.tsbuild/`, tsdown owns `dist/` (P01-T04)
+- **Context:** `tsc -b` and tsdown both wrote into each package's `dist/`, so a typecheck could overwrite or mix with the bundle that gets published.
+- **Decision:** every package `tsconfig.json` sets `outDir` to `.tsbuild/<package>` at the repo root (with matching `tsBuildInfoFile`), and `.tsbuild/` is gitignored. Only `packages/cli/dist` (tsdown output) is published, and its `files` list is `dist/**/*.mjs`, README and LICENSE. `scripts/gen-guide.mjs` reads the compiled modules from `.tsbuild`, so `npm run gen:guide` runs `tsc -b` first.
+- **Consequences:** tests and scripts that import compiled code must look in `.tsbuild`, not `dist`.
+
+## DEC-0109: 2026-12-13 — Windows string commands prefer `pwsh` (PowerShell 7), fall back to `powershell.exe` (P02-T01)
+- **Context:** the Windows shell ran PowerShell 5.1 with a broken environment and many tests failed on Windows.
+- **Decision:** `packages/sandbox/src/runner.ts` resolves the Windows shell once per process: `pwsh.exe` when found on PATH, otherwise `powershell.exe`. On POSIX, string commands run with a plain `-c`. argv-form `.cmd` and `.bat` shims run through a safe wrapper (P02-T03), the child environment comes from a case-insensitive allowlist (P02-T02), and output is bounded and decoded as a stream (P02-T04).
+- **Consequences:** without PowerShell 7 the 5.1 fallback is used. The `shell.*` settings (`windowsShell`, `maxOutputBytes`, `envAllowlist`) exist in the schema but no code outside the schema reads them (KI-032). macOS and Linux shell paths were not run in this repair.
+
+## DEC-0110: 2026-12-13 — `get-east-asian-width` and `@vscode/ripgrep` were not added; `highlight.js` replaced by an in-house scanner (P14-T07)
+- **Context:** the fix plan listed `get-east-asian-width`, `@vscode/ripgrep` and `highlight.js` among the dependencies to add. None of the three is in any `package.json`.
+- **Decision:** no new dependency for these. Cell widths use the in-house grapheme and width code in `@rylow/tui`. `grep` uses `rg` from PATH when present, otherwise the built-in JS engine (KI-007 tracks adding the bundled binary). Syntax highlighting is in-house (DEC-0105).
+- **Consequences:** fewer dependencies and a smaller package; the cost is the gaps recorded in KI-007 and KI-023. Revisit when the network is available for a registry install; each addition needs its own DEC entry with name, version, license and size.

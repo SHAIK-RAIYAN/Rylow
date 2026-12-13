@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { statSync } from "node:fs";
 import process from "node:process";
 import { promisify } from "node:util";
 import type {
@@ -42,34 +43,62 @@ export async function defaultBwrapProbeExec(
   }
 }
 
+/** "dir" | "file" | undefined (missing). bwrap cannot create mountpoints under a read-only root. */
+function kindOf(p: string): "dir" | "file" | undefined {
+  try {
+    return statSync(p).isDirectory() ? "dir" : "file";
+  } catch {
+    return undefined;
+  }
+}
+
 /**
- * Builds bubblewrap (bwrap) CLI arguments from SandboxPolicy
+ * Builds bubblewrap (bwrap) CLI arguments from SandboxPolicy.
+ *
+ * Order matters: bwrap applies mounts left to right, so the read-only root comes first and
+ * everything layered over it (/dev, /proc, /tmp, writable binds, masks) comes after.
  */
 export function buildBwrapArgs(
   cmd: { file: string; argv: string[]; cwd: string },
   policy: SandboxPolicy,
+  /** Test seam: how to classify a host path (default: stat). */
+  pathKind: (p: string) => "dir" | "file" | undefined = kindOf,
 ): string[] {
-  const args: string[] = ["--die-with-parent", "--dev", "/dev", "--proc", "/proc"];
+  const args: string[] = ["--die-with-parent"];
 
-  // Read-only binds
+  // 1. Read-only binds (normally "/" )
   for (const root of policy.readRoots) {
     args.push("--ro-bind", root, root);
   }
 
-  // Writable binds
+  // 2. Fresh /dev, /proc and /tmp over the read-only root
+  args.push("--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp");
+
+  // 3. Writable binds (the workspace and the real temp dir)
   if (policy.mode === "workspace-write") {
     for (const root of policy.writeRoots) {
       args.push("--bind", root, root);
     }
   }
 
-  // Mask sensitive paths / denyRead
-  for (const deny of policy.denyRead) {
-    args.push("--tmpfs", deny);
+  // 4. Protected paths stay read-only even inside a writable root (e.g. .git, .rylow)
+  if (policy.mode === "workspace-write") {
+    for (const deny of policy.denyWrite) {
+      if (pathKind(deny) !== undefined) args.push("--ro-bind", deny, deny);
+    }
   }
 
-  // Network isolation
-  if (policy.network.mode === "off") {
+  // 5. Mask sensitive paths: directories become empty tmpfs, files are replaced by /dev/null.
+  //    Missing paths are skipped (nothing to hide, and bwrap cannot mount on them).
+  for (const deny of policy.denyRead) {
+    const kind = pathKind(deny);
+    if (kind === "dir") args.push("--tmpfs", deny);
+    else if (kind === "file") args.push("--ro-bind", "/dev/null", deny);
+  }
+
+  // 6. Network isolation. "allowlist" is not enforceable without a proxy, so callers decide
+  //    the effective mode (see resolveSandbox); only "on" keeps the host network.
+  if (policy.network.mode !== "on") {
     args.push("--unshare-net");
   }
 

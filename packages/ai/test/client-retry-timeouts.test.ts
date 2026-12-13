@@ -1,0 +1,216 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createHttpModelClient } from "../src/client.js";
+import { parseGeminiError } from "../src/codecs/google-genai.js";
+import { parseOpenAIChatError } from "../src/codecs/openai-chat.js";
+import { streamWithRetryAndFallback } from "../src/error-taxonomy.js";
+import { retryAfterSeconds } from "../src/http-guard.js";
+import { deepseekProvider } from "../src/providers/deepseek.js";
+import { calculateBackoffMs } from "../src/retry.js";
+import type { NormalizedRequest, StreamEvent } from "../src/types.js";
+
+// P06-T02: Retry-After is honored, Gemini per-minute 429s retry while per-day
+// quotas do not, and stalled connections / streams time out as retryable.
+
+const req: NormalizedRequest = {
+  model: {
+    id: "deepseek/deepseek-chat",
+    name: "DeepSeek Chat",
+    provider: "deepseek",
+    family: "openai-chat",
+    contextWindow: 128000,
+    maxOutput: 8192,
+    caps: { tools: true, parallelTools: true, reasoning: false },
+  },
+  system: [],
+  messages: [{ id: "m1", role: "user", content: [{ type: "text", text: "hi" }] }],
+  tools: [],
+  toolChoice: "auto",
+  maxOutputTokens: 256,
+  metadata: { sessionId: "s1", agentId: "main", role: "main" },
+};
+
+const okSse =
+  'data: {"id":"c1","model":"deepseek-chat","choices":[{"index":0,"delta":{"content":"ok"}}]}\n\n' +
+  'data: {"id":"c1","model":"deepseek-chat","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n' +
+  "data: [DONE]\n\n";
+
+function client(
+  fetchFn: typeof fetch,
+  extra: { connectTimeoutMs?: number; idleTimeoutMs?: number } = {},
+) {
+  return createHttpModelClient({
+    resolvedProvider: { def: deepseekProvider, apiKey: "sk-test", headers: {} },
+    fetchFn,
+    ...extra,
+  });
+}
+
+async function drain(stream: AsyncIterable<StreamEvent>): Promise<StreamEvent[]> {
+  const events: StreamEvent[] = [];
+  for await (const e of stream) events.push(e);
+  return events;
+}
+
+describe("retryAfterSeconds (P06-T02)", () => {
+  it("prefers retry-after-ms, then retry-after, then Gemini retryDelay", () => {
+    const both = new Headers({ "retry-after-ms": "1500", "retry-after": "9" });
+    expect(retryAfterSeconds(both, "")).toBe(1.5);
+    expect(retryAfterSeconds(new Headers({ "retry-after": "2" }), "")).toBe(2);
+    const gemini = JSON.stringify({
+      error: {
+        code: 429,
+        status: "RESOURCE_EXHAUSTED",
+        details: [{ "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "36s" }],
+      },
+    });
+    expect(retryAfterSeconds(new Headers(), gemini)).toBe(36);
+    expect(retryAfterSeconds(new Headers(), "not json")).toBeUndefined();
+  });
+
+  it("reads an HTTP-date retry-after", () => {
+    const at = new Date(Date.now() + 10_000).toUTCString();
+    const sec = retryAfterSeconds(new Headers({ "retry-after": at }), "");
+    expect(sec).toBeGreaterThan(8);
+    expect(sec).toBeLessThanOrEqual(10);
+  });
+
+  it("caps a provider hint at 60s", () => {
+    expect(calculateBackoffMs(0, 90)).toBe(60_000);
+    expect(calculateBackoffMs(0, 1.5)).toBe(1500);
+  });
+});
+
+describe("HTTP retry and timeouts (P06-T02)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("waits at least the retry-after delay after a 429, then succeeds", async () => {
+    const callTimes: number[] = [];
+    const fetchFn: typeof fetch = async () => {
+      callTimes.push(Date.now());
+      if (callTimes.length === 1) {
+        return new Response('{"error":{"message":"slow down"}}', {
+          status: 429,
+          headers: { "retry-after": "2" },
+        });
+      }
+      return new Response(okSse, { status: 200 });
+    };
+    const delays: number[] = [];
+    const done = drain(
+      streamWithRetryAndFallback({
+        modelClient: client(fetchFn),
+        request: req,
+        onRetry: (_a, delayMs) => delays.push(delayMs),
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(callTimes).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    const events = await done;
+
+    expect(delays).toEqual([2000]);
+    expect(callTimes).toHaveLength(2);
+    expect((callTimes[1] ?? 0) - (callTimes[0] ?? 0)).toBeGreaterThanOrEqual(2000);
+    expect(events.some((e) => e.type === "end")).toBe(true);
+  });
+
+  it("aborts a body that never yields with a retryable PROVIDER_STREAM_IDLE", async () => {
+    let aborted = false;
+    const fetchFn: typeof fetch = async (_url, init) => {
+      init?.signal?.addEventListener("abort", () => {
+        aborted = true;
+      });
+      const body = {
+        [Symbol.asyncIterator]() {
+          return { next: () => new Promise<IteratorResult<Uint8Array>>(() => {}) };
+        },
+      };
+      return { ok: true, status: 200, headers: new Headers(), body } as unknown as Response;
+    };
+    const done = drain(client(fetchFn, { idleTimeoutMs: 5000 }).stream(req));
+    const check = expect(done).rejects.toMatchObject({
+      code: "PROVIDER_STREAM_IDLE",
+      retryable: true,
+    });
+    await vi.advanceTimersByTimeAsync(5000);
+    await check;
+    expect(aborted).toBe(true);
+  });
+
+  it("a chunk resets the idle watchdog", async () => {
+    const fetchFn: typeof fetch = async () => {
+      async function* body(): AsyncIterable<string> {
+        yield 'data: {"id":"c1","model":"m","choices":[{"index":0,"delta":{"content":"a"}}]}\n\n';
+        await new Promise((r) => setTimeout(r, 4000));
+        yield okSse;
+      }
+      return { ok: true, status: 200, headers: new Headers(), body: body() } as unknown as Response;
+    };
+    const done = drain(client(fetchFn, { idleTimeoutMs: 5000 }).stream(req));
+    await vi.advanceTimersByTimeAsync(4000);
+    const events = await done;
+    expect(events.some((e) => e.type === "end")).toBe(true);
+  });
+
+  it("times out a request whose headers never arrive", async () => {
+    const fetchFn: typeof fetch = (_url, init) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+      });
+    const done = drain(client(fetchFn, { connectTimeoutMs: 3000 }).stream(req));
+    const check = expect(done).rejects.toMatchObject({
+      code: "PROVIDER_RETRYABLE",
+      retryable: true,
+    });
+    await vi.advanceTimersByTimeAsync(3000);
+    await check;
+  });
+
+  it("a caller abort is not reported as a timeout", async () => {
+    const ac = new AbortController();
+    const fetchFn: typeof fetch = (_url, init) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new Error("user aborted")));
+      });
+    const done = drain(client(fetchFn).stream(req, ac.signal));
+    const check = expect(done).rejects.toThrow("user aborted");
+    ac.abort();
+    await check;
+  });
+});
+
+describe("status classification (P06-T02)", () => {
+  it("chat treats 408, 409 and 529 as retryable", () => {
+    for (const status of [408, 409, 529]) {
+      expect(parseOpenAIChatError(status, '{"error":{"message":"x"}}').retryable).toBe(true);
+    }
+    expect(parseOpenAIChatError(400, '{"error":{"message":"bad"}}').retryable).toBe(false);
+  });
+
+  it("gemini 429 per-minute is retryable; per-day quota is not", () => {
+    const perMinute = JSON.stringify({
+      error: {
+        code: 429,
+        status: "RESOURCE_EXHAUSTED",
+        message: "You exceeded your current quota.",
+        details: [
+          {
+            "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+            violations: [{ quotaId: "GenerateRequestsPerMinutePerProjectPerModel-FreeTier" }],
+          },
+        ],
+      },
+    });
+    expect(parseGeminiError(429, perMinute).retryable).toBe(true);
+
+    const perDay = perMinute.replace("PerMinute", "PerDay");
+    const err = parseGeminiError(429, perDay);
+    expect(err.retryable).toBe(false);
+    expect(err.userMessage).toBe("Daily free-tier quota exhausted for this model.");
+  });
+});

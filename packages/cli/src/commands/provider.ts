@@ -1,13 +1,26 @@
 import {
+  applyProviderSettings,
+  builtinProviderDefs,
+  checkBaseUrl,
   createHttpModelClient,
   defaultRegistry,
+  firstServedModel,
+  ModelCatalog,
   type NormalizedRequest,
   type ProtocolFamily,
   type ProviderRegistry,
+  probeLocalServer,
 } from "@rylow/ai";
-import { rylowUserAgent } from "@rylow/protocol";
+import { rylowUserAgent, type Settings } from "@rylow/protocol";
 import type { ParsedArgs } from "../args.js";
+import {
+  applyUserProviderSettings,
+  deleteUserSetting,
+  updateUserSettings,
+} from "../runtime/settings-io.js";
 import type { DoctorIO } from "./doctor.js";
+
+type ProviderSettingsEntry = Settings["providers"][string];
 
 export interface ProviderCommandOptions {
   registry?: ProviderRegistry | undefined;
@@ -30,25 +43,35 @@ export async function runProviderCommand(
 
   const subcommand = args.positionals[0] ?? "list";
 
+  // Saved custom providers and base-URL overrides (user settings only).
+  for (const w of await applyUserProviderSettings(registry)) stderr.write(`Warning: ${w}\n`);
+
   // Subcommand: list
   if (subcommand === "list") {
-    const providers = registry.list();
+    const providers = registry.list().filter((p) => p.id !== "gemini");
+
+    // Keyless local servers are probed (1 s) instead of being assumed ready.
+    const local = providers.filter((p) => p.authType === "none");
+    const probes = new Map(
+      await Promise.all(
+        local.map(async (p) => [p.id, await probeLocalServer(p, fetchFn)] as const),
+      ),
+    );
 
     if (args.flags.json) {
-      const jsonOutput = await Promise.all(
-        providers.map(async (p) => {
-          const apiKey = await registry.resolveApiKeyAsync(p.id);
-          return {
-            id: p.id,
-            name: p.name,
-            family: p.family,
-            baseUrl: p.baseUrl,
-            authType: p.authType,
-            configured: p.authType === "none" || Boolean(apiKey),
-            defaultModel: p.defaultModel ?? null,
-          };
-        }),
-      );
+      const jsonOutput = providers.map((p) => {
+        const apiKey = registry.resolveApiKey(p.id);
+        return {
+          id: p.id,
+          name: p.name,
+          family: p.family,
+          baseUrl: p.baseUrl,
+          authType: p.authType,
+          configured:
+            p.authType === "none" ? (probes.get(p.id)?.running ?? false) : Boolean(apiKey),
+          defaultModel: p.defaultModel ?? null,
+        };
+      });
       stdout.write(`${JSON.stringify(jsonOutput, null, 2)}\n`);
       return 0;
     }
@@ -60,10 +83,15 @@ export async function runProviderCommand(
     stdout.write(`${"-".repeat(95)}\n`);
 
     for (const p of providers) {
-      const apiKey = await registry.resolveApiKeyAsync(p.id);
-      const configured = p.authType === "none" || Boolean(apiKey);
+      const apiKey = registry.resolveApiKey(p.id);
       const statusStr =
-        p.authType === "none" ? "Local / Ready" : configured ? "Ready" : "Missing Key";
+        p.authType === "none"
+          ? probes.get(p.id)?.running
+            ? "Local / Running"
+            : "Local / Not running"
+          : apiKey
+            ? "Ready"
+            : "Missing Key";
 
       stdout.write(
         `${p.id.padEnd(14)} ${p.name.padEnd(20)} ${p.family.padEnd(16)} ${p.baseUrl.padEnd(32)} ${statusStr}\n`,
@@ -90,7 +118,7 @@ export async function runProviderCommand(
       return 1;
     }
 
-    const apiKey = await registry.resolveApiKeyAsync(id);
+    const apiKey = registry.resolveApiKey(id);
     const credManager = registry.getCredentialManager();
     const cred = credManager.resolveSync(id) ?? (await credManager.resolve(id));
     const credSource = cred?.source ?? (apiKey ? "env" : "none");
@@ -208,7 +236,7 @@ export async function runProviderCommand(
     // 1. Auth Check
     const apiKey = await registry.resolveApiKeyAsync(def.id);
     if (def.authType !== "none" && !apiKey) {
-      const errMsg = `Missing API key for '${def.id}'. Set ${def.apiKeyEnv ?? "key"} or run 'rylow login ${def.id}'.`;
+      const errMsg = `Missing API key for '${def.id}'. Set ${def.apiKeyEnv ?? "key"} or run 'rylow auth login ${def.id}'.`;
       if (args.flags.json) {
         stdout.write(
           `${JSON.stringify(
@@ -249,12 +277,14 @@ export async function runProviderCommand(
         "User-Agent": rylowUserAgent(),
       };
       if (apiKey) {
-        if (def.authType === "bearer") {
+        if (def.authType === "bearer" || def.authType === "none") {
           probeHeaders.Authorization = `Bearer ${apiKey}`;
         } else if (def.authType === "header" && def.authHeader) {
           probeHeaders[def.authHeader] = apiKey;
         }
       }
+      // Anthropic's GET /v1/models requires the anthropic-version header.
+      if (def.family === "anthropic-messages") probeHeaders["anthropic-version"] = "2023-06-01";
 
       const res = await fetchFn(probeUrl, { method: "GET", headers: probeHeaders });
       connLatencyMs = Date.now() - tConn0;
@@ -312,10 +342,25 @@ export async function runProviderCommand(
     }
 
     // 3. Streaming Inference Probe
-    const testModel =
+    // Model: --model, else the catalog's recommended model, else (local
+    // servers) the first model the server reports.
+    const catalogDefault = new ModelCatalog({ registry }).defaultFor(def.id);
+    let testModel =
       (args.flags.model as string | undefined) ||
-      def.defaultModel ||
-      (def.id === "ollama" ? "llama3" : "default");
+      (catalogDefault ? catalogDefault.slice(def.id.length + 1) : undefined) ||
+      "";
+    if (!testModel) {
+      const probeAuth = await registry.resolveProviderAsync(def.id);
+      testModel =
+        (await firstServedModel(def, fetchFn, probeAuth?.headers ?? {}).catch(() => undefined)) ??
+        "";
+    }
+    if (!testModel) {
+      stderr.write(
+        `No model to test for '${def.id}'. Load a model on the server or pass --model <id>.\n`,
+      );
+      return 1;
+    }
 
     const resolved = await registry.resolveProviderAsync(def.id);
     if (!resolved) {
@@ -358,7 +403,7 @@ export async function runProviderCommand(
         ],
         tools: [],
         toolChoice: "auto",
-        maxOutputTokens: 10,
+        maxOutputTokens: 64, // Responses requires >= 16
         metadata: {
           sessionId: "diag_session",
           agentId: "main",
@@ -426,7 +471,7 @@ export async function runProviderCommand(
           },
         ],
         toolChoice: "auto",
-        maxOutputTokens: 50,
+        maxOutputTokens: 64,
         metadata: {
           sessionId: "diag_session",
           agentId: "main",
@@ -537,16 +582,26 @@ export async function runProviderCommand(
     return overallPassed ? 0 : 1;
   }
 
-  // Subcommand: add <id> --family <family> --base-url <url>
+  // Subcommand: add <id> [--family <family>] --base-url <url> [--api-key-env NAME] [--default-model X]
+  // Persists to settings.providers[id]. A built-in id overrides its base URL /
+  // default model (e.g. Qwen China, a remote Ollama); any other id is a custom
+  // provider and needs --family and --base-url.
   if (subcommand === "add") {
     const id = args.positionals[1];
     if (!id) {
       stderr.write(
-        "Error: Missing provider ID.\nUsage: rylow provider add custom-<name> --family <family> --base-url <url>\n",
+        "Error: Missing provider ID.\nUsage: rylow provider add <id> --family <family> --base-url <url> [--api-key-env NAME] [--default-model X]\n",
+      );
+      return 1;
+    }
+    if (!/^[a-z0-9][a-z0-9_-]*$/.test(id) || id === "gemini") {
+      stderr.write(
+        `Error: Invalid provider id '${id}'. Use lowercase letters, digits, '-' and '_'.\n`,
       );
       return 1;
     }
 
+    const builtin = builtinProviderDefs().get(id);
     const family = args.flags.family as string | undefined;
     const validFamilies: ProtocolFamily[] = [
       "openai-chat",
@@ -554,65 +609,86 @@ export async function runProviderCommand(
       "anthropic-messages",
       "google-genai",
     ];
-
-    if (!family || !validFamilies.includes(family as ProtocolFamily)) {
+    if ((!builtin || family) && (!family || !validFamilies.includes(family as ProtocolFamily))) {
       stderr.write(
         `Error: Invalid or missing --family '${family ?? ""}'. Allowed families: ${validFamilies.join(", ")}\n`,
+      );
+      return 1;
+    }
+    if (builtin && family && family !== builtin.family) {
+      stderr.write(
+        `Error: '${id}' is a built-in ${builtin.family} provider; its family cannot be changed. Add a custom id instead.\n`,
       );
       return 1;
     }
 
     const baseUrl =
       (args.flags["base-url"] as string | undefined) ?? (args.flags.baseUrl as string | undefined);
-
-    if (!baseUrl) {
-      stderr.write("Error: Missing --base-url flag.\n");
-      return 1;
-    }
-
-    try {
-      const parsedUrl = new URL(baseUrl);
-      // Security check (ADAPTERS §11, PROVIDER_NOTES §custom): Refuse non-TLS remote hosts unless loopback
-      if (parsedUrl.protocol === "http:") {
-        const hostname = parsedUrl.hostname.toLowerCase();
-        const isLoopback =
-          hostname === "localhost" ||
-          hostname === "127.0.0.1" ||
-          hostname === "::1" ||
-          hostname.startsWith("192.168.") ||
-          hostname.startsWith("10.");
-        if (!isLoopback) {
-          stderr.write(
-            `Security Error: Non-TLS remote hosts are refused for '${baseUrl}'. Use https:// or a loopback address.\n`,
-          );
-          return 1;
-        }
-      }
-    } catch {
-      stderr.write(`Error: Invalid URL '${baseUrl}'.\n`);
-      return 1;
-    }
-
     const apiKeyEnv = args.flags["api-key-env"] as string | undefined;
     const defaultModel =
       (args.flags["default-model"] as string | undefined) ??
       (args.flags.model as string | undefined);
+    const numCtxFlag = args.flags["num-ctx"];
+    const numCtx = numCtxFlag !== undefined ? Number(numCtxFlag) : undefined;
 
-    registry.register({
-      id,
-      name: `Custom Provider (${id})`,
-      family: family as ProtocolFamily,
-      baseUrl,
-      authType: apiKeyEnv ? "bearer" : "none",
+    if (!baseUrl && !builtin) {
+      stderr.write("Error: Missing --base-url flag.\n");
+      return 1;
+    }
+    if (!baseUrl && !defaultModel && numCtx === undefined && !apiKeyEnv) {
+      stderr.write(
+        `Error: Nothing to change for built-in '${id}'. Pass --base-url, --default-model or --num-ctx.\n`,
+      );
+      return 1;
+    }
+    if (numCtx !== undefined && (!Number.isInteger(numCtx) || numCtx <= 0)) {
+      stderr.write(`Error: --num-ctx must be a positive integer.\n`);
+      return 1;
+    }
+    if (apiKeyEnv && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(apiKeyEnv)) {
+      stderr.write(`Error: Invalid --api-key-env '${apiKeyEnv}'.\n`);
+      return 1;
+    }
+
+    const allowInsecure = Boolean(args.flags["allow-insecure"]);
+    if (baseUrl) {
+      const check = checkBaseUrl(baseUrl, allowInsecure);
+      if (!check.ok) {
+        stderr.write(`Security Error: ${check.error}\n`);
+        return 1;
+      }
+      if (check.warning) stderr.write(`Warning: ${check.warning}\n`);
+    }
+
+    const entry: Record<string, unknown> = {
+      ...(family && !builtin ? { family } : {}),
+      ...(baseUrl ? { baseUrl } : {}),
       ...(apiKeyEnv ? { apiKeyEnv } : {}),
       ...(defaultModel ? { defaultModel } : {}),
-    });
+      ...(numCtx !== undefined ? { numCtx } : {}),
+      ...(allowInsecure ? { allowInsecure: true } : {}),
+    };
+    const saved = await updateUserSettings({ providers: { [id]: entry } });
+    if (!saved.ok) {
+      stderr.write(`Failed to save provider '${id}' to ${saved.path}: ${saved.error}\n`);
+      return 1;
+    }
+    for (const w of applyProviderSettings(registry, {
+      providers: { [id]: entry as ProviderSettingsEntry },
+    })) {
+      stderr.write(`Warning: ${w}\n`);
+    }
 
-    stdout.write(`Provider '${id}' added successfully.\n`);
+    stdout.write(
+      builtin
+        ? `Provider '${id}' override saved to ${saved.path}.\n`
+        : `Provider '${id}' added and saved to ${saved.path}.\n`,
+    );
     return 0;
   }
 
-  // Subcommand: remove <id>
+  // Subcommand: remove <id> — deletes settings.providers[id]. A built-in
+  // provider goes back to its shipped definition; a custom one is unregistered.
   if (subcommand === "remove") {
     const id = args.positionals[1];
     if (!id) {
@@ -620,11 +696,25 @@ export async function runProviderCommand(
       return 1;
     }
 
-    if (!registry.has(id)) {
+    const removed = await deleteUserSetting(["providers", id]);
+    if (!removed.ok) {
+      stderr.write(`Failed to update ${removed.path}: ${removed.error}\n`);
+      return 1;
+    }
+    const builtin = builtinProviderDefs().get(id);
+    if (builtin) {
+      registry.register(builtin);
+      stdout.write(
+        removed.existed
+          ? `Override for built-in provider '${id}' removed.\n`
+          : `Built-in provider '${id}' has no saved override.\n`,
+      );
+      return 0;
+    }
+    if (!removed.existed && !registry.has(id)) {
       stderr.write(`Provider '${id}' not found.\n`);
       return 1;
     }
-
     registry.unregister(id);
     stdout.write(`Provider '${id}' removed successfully.\n`);
     return 0;

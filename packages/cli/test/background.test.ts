@@ -46,7 +46,7 @@ describe("Background Session & Attach CLI (M4-T13)", () => {
 
   it("refuses background execution if agents.background is false and --allow-background is not supplied", async () => {
     const errWriter = createStringWriter();
-    const parsed = parseArgs(["run", "--background", "analyze codebase"]);
+    const parsed = parseArgs(["run", "--background", "--model", "mock/echo", "analyze codebase"]);
 
     const exitCode = await runBackgroundSession(
       parsed,
@@ -66,7 +66,14 @@ describe("Background Session & Attach CLI (M4-T13)", () => {
 
   it("spawns background worker and writes background.json when allowed", async () => {
     const outWriter = createStringWriter();
-    const parsed = parseArgs(["run", "--background", "--allow-background", "run automated tests"]);
+    const parsed = parseArgs([
+      "run",
+      "--background",
+      "--model",
+      "mock/echo",
+      "--allow-background",
+      "run automated tests",
+    ]);
 
     let spawnedArgs: string[] = [];
     const exitCode = await runBackgroundSession(
@@ -107,6 +114,8 @@ describe("Background Session & Attach CLI (M4-T13)", () => {
     const parsed = parseArgs([
       "run",
       "--background",
+      "--model",
+      "mock/echo",
       "--allow-background",
       "--json",
       "check dependencies",

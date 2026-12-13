@@ -1,26 +1,45 @@
-import { type CredentialManager, defaultCredentialManager } from "@rylow/ai";
+import {
+  type CredentialManager,
+  closestId,
+  defaultCredentialManager,
+  defaultRegistry,
+  KEYCHAIN_UNAVAILABLE_MESSAGE,
+  type ProviderRegistry,
+  verifyApiKey,
+} from "@rylow/ai";
 import type { ParsedArgs } from "../args.js";
 import type { CliIO } from "../cli.js";
+import { applyUserProviderSettings } from "../runtime/settings-io.js";
 
 export function formatAuthHelp(): string {
   return `rylow auth — Credential and authentication management
 
 Usage:
   rylow auth status [provider] [--json]
-  rylow auth login <provider> [--stdin] [--profile <profile>] [--no-verify]
+  rylow auth login <provider> [--with-key-stdin] [--profile <profile>] [--no-verify]
   rylow auth logout [provider|--all] [--profile <profile>]
 
 Commands:
   status [provider]    Display credential status, source (env/keychain/file), and fingerprints
-  login <provider>     Securely store API key into OS keychain (or fallback file)
+  login <provider>     Store an API key in the OS keychain (or the fallback file).
+                       On a terminal the key is read with a masked prompt.
   logout <provider>    Remove stored credentials from keychain and file store
+                       (environment variables are never changed)
 
 Flags:
-  --stdin              Read API key from standard input (recommended for scripts)
+  --with-key-stdin     Read the API key from standard input (alias: --stdin).
+                       Never pass the key as an argument: it would be saved in
+                       your shell history and visible in the process list.
+  --no-verify          Do not check the key against the provider's models endpoint
   --profile <name>     Store/retrieve credential for named profile (default: "default")
-  --all                Logout from all providers
+  --all                Logout from all providers (keychain and file)
   --json               Output status as JSON
 `;
+}
+
+export interface AuthCommandOptions {
+  registry?: ProviderRegistry | undefined;
+  fetchFn?: typeof fetch | undefined;
 }
 
 /**
@@ -28,12 +47,15 @@ Flags:
  */
 export async function runAuthCommand(
   args: ParsedArgs,
-  io: CliIO = {},
+  io: CliIO & { fetchFn?: typeof fetch | undefined } = {},
   credentialManager: CredentialManager = defaultCredentialManager,
+  options: AuthCommandOptions = {},
 ): Promise<number> {
   const stdout = io.stdout ?? process.stdout;
   const stderr = io.stderr ?? process.stderr;
   const stdin = io.stdin ?? process.stdin;
+  const registry = options.registry ?? defaultRegistry;
+  const fetchFn = options.fetchFn ?? io.fetchFn ?? globalThis.fetch;
 
   const subCommand = args.positionals[0] || "status";
   const targetProvider = args.positionals[1];
@@ -47,11 +69,13 @@ export async function runAuthCommand(
   if (subCommand === "status") {
     const providerIds = targetProvider ? [targetProvider] : undefined;
     const statuses = await credentialManager.getStatus(providerIds);
+    const keychain = await credentialManager.keychainStatus();
 
     if (args.flags.json) {
       stdout.write(`${JSON.stringify(statuses, null, 2)}\n`);
     } else {
       stdout.write("Rylow Credential Status:\n");
+      if (!keychain.available) stdout.write(`Note: ${KEYCHAIN_UNAVAILABLE_MESSAGE}\n`);
       stdout.write("------------------------------------------------------------\n");
       for (const st of statuses) {
         const sourceStr = st.sourceDetail || st.source;
@@ -80,21 +104,49 @@ export async function runAuthCommand(
       stderr.write("Error: Missing provider argument for 'rylow auth login <provider>'.\n");
       return 2;
     }
+    // An extra positional is almost always a key typed on the command line.
+    if (args.positionals.length > 2 || typeof args.flags["with-key-stdin"] === "string") {
+      stderr.write(
+        "Error: Do not pass the API key as an argument (it ends up in shell history and the process list).\n" +
+          `Pipe it instead: <key-source> | rylow auth login ${targetProvider} --with-key-stdin\n`,
+      );
+      return 2;
+    }
+
+    for (const w of await applyUserProviderSettings(registry)) stderr.write(`Warning: ${w}\n`);
+    const providerId = targetProvider.toLowerCase();
+    const def = registry.get(providerId);
+    if (!def) {
+      const ids = registry.list().map((p) => p.id);
+      const suggestion = closestId(providerId, ids);
+      stderr.write(
+        `Error: Unknown provider '${targetProvider}'.${suggestion ? ` Did you mean '${suggestion}'?` : ""}\n` +
+          "Run 'rylow provider list' to see available providers.\n",
+      );
+      return 2;
+    }
 
     const profile = typeof args.flags.profile === "string" ? args.flags.profile : "default";
 
     let apiKey = "";
-
-    if (args.flags.stdin) {
-      // Read key from stdin
-      apiKey = await readFromStdin(stdin);
-    } else if (typeof args.flags["with-key-stdin"] === "string") {
-      apiKey = args.flags["with-key-stdin"];
-    } else {
-      stderr.write(
-        "Interactive masked input is only supported in TUI. Use '--stdin' to pass API key via stdin.\n",
-      );
-      return 2;
+    try {
+      if (args.flags.stdin || args.flags["with-key-stdin"]) {
+        apiKey = await readFromStdin(stdin);
+      } else if ((stdin as NodeJS.ReadStream).isTTY) {
+        apiKey = await readMaskedKey(
+          stdin as NodeJS.ReadStream,
+          stderr,
+          `API key for ${def.name}: `,
+        );
+      } else {
+        stderr.write(
+          `Error: No terminal for a masked prompt. Pipe the key: <key-source> | rylow auth login ${providerId} --with-key-stdin\n`,
+        );
+        return 2;
+      }
+    } catch (err) {
+      stderr.write(`${(err as Error).message}\n`);
+      return 1;
     }
 
     const trimmed = apiKey.trim();
@@ -103,13 +155,24 @@ export async function runAuthCommand(
       return 1;
     }
 
+    const skipVerify = Boolean(args.flags["no-verify"]) || def.authType === "none";
+    if (!skipVerify) {
+      const check = await verifyApiKey(def, trimmed, fetchFn);
+      if (!check.ok && check.rejected) {
+        stderr.write(`Error: ${check.message}. The key was not saved.\n`);
+        return 1;
+      }
+      if (!check.ok) {
+        stderr.write(`Warning: ${check.message}. Saving it anyway (use --no-verify to skip).\n`);
+      }
+    }
+
     try {
-      const result = await credentialManager.store(targetProvider, trimmed, {
-        profile,
-      });
+      const result = await credentialManager.store(providerId, trimmed, { profile });
       stdout.write(
-        `Successfully saved credential for provider '${targetProvider}' [profile: ${profile}] to ${result.source}.\nKey fingerprint: ${result.fingerprint}\n`,
+        `Successfully saved credential for provider '${providerId}' [profile: ${profile}] to ${result.source}.\nKey fingerprint: ${result.fingerprint}\n`,
       );
+      if (result.source === "file") stdout.write(`Note: ${KEYCHAIN_UNAVAILABLE_MESSAGE}\n`);
       return 0;
     } catch (err: unknown) {
       stderr.write(`Failed to store credential: ${(err as Error).message}\n`);
@@ -124,7 +187,9 @@ export async function runAuthCommand(
 
     if (isAll) {
       const delRes = await credentialManager.deleteAll();
-      stdout.write(`Logged out from all stored credentials (${delRes.count} entries removed).\n`);
+      stdout.write(
+        `Logged out from all stored credentials (${delRes.keychain} keychain, ${delRes.file} file entries removed).\n`,
+      );
       return 0;
     }
 
@@ -164,5 +229,49 @@ function readFromStdin(stream: NodeJS.ReadableStream): Promise<string> {
     stream.on("error", (err) => {
       reject(err);
     });
+  });
+}
+
+/**
+ * Reads a secret from a TTY in raw mode, echoing "*" per character.
+ * Enter submits, Backspace deletes, Ctrl+C / Ctrl+D cancel. Raw mode is
+ * always restored.
+ */
+export function readMaskedKey(
+  stdin: NodeJS.ReadStream,
+  out: { write: (s: string) => unknown },
+  prompt: string,
+): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    let value = "";
+    const wasRaw = stdin.isRaw;
+    const finish = (err?: Error) => {
+      stdin.off("data", onData);
+      stdin.setRawMode?.(Boolean(wasRaw));
+      stdin.pause();
+      out.write("\n");
+      if (err) reject(err);
+      else resolve(value);
+    };
+    const onData = (chunk: Buffer | string) => {
+      for (const ch of chunk.toString("utf8")) {
+        if (ch === "\r" || ch === "\n") return finish();
+        if (ch === "\u0003" || ch === "\u0004") return finish(new Error("Login cancelled."));
+        if (ch === "\u007f" || ch === "\b") {
+          if (value.length > 0) {
+            value = value.slice(0, -1);
+            out.write("\b \b");
+          }
+          continue;
+        }
+        if (ch < " ") continue; // ignore other control characters
+        value += ch;
+        out.write("*");
+      }
+    };
+    out.write(prompt);
+    stdin.setRawMode?.(true);
+    stdin.resume();
+    stdin.on("data", onData);
   });
 }

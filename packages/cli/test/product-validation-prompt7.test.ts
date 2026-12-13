@@ -135,6 +135,7 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
         const app = new InteractiveApp({
           workspaceRoot: tmpDir,
           modelClient: client,
+          model: "mock/echo",
           io,
           plain: true,
         });
@@ -164,6 +165,7 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
         const app = new InteractiveApp({
           workspaceRoot: tmpDir,
           modelClient: client,
+          model: "mock/echo",
           io,
           plain: true,
         });
@@ -260,9 +262,9 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
         const app = new InteractiveApp({
           workspaceRoot: tmpDir,
           modelClient: mockClient,
+          model: "mock/echo",
           toolRegistry: registry,
           mode: "auto",
-          checks: { verifyAfterEdit: false },
           io,
           plain: true,
         });
@@ -274,7 +276,7 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
           .getState()
           .committedLines.map((l) => l.map((s) => s.text).join(""))
           .join("\n");
-        expect(text).toContain("Reading index.ts");
+        expect(text).toContain("read_file  index.ts");
         expect(text).toContain("Inspected index.ts successfully.");
       } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });
@@ -321,16 +323,26 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
         const app = new InteractiveApp({
           workspaceRoot: tmpDir,
           modelClient: mockClient,
+          model: "mock/echo",
           toolRegistry: registry,
           mode: "auto",
-          isTrusted: true,
-          checks: { verifyAfterEdit: false },
+          // auto mode only applies in a trusted folder (P04-T04)
+          trusted: true,
           io,
           plain: true,
         });
 
         await app.init();
-        await app.runTurn("Fix bug in math.ts");
+        // Since P04-T06 the verification checks after an edit go through policy;
+        // run_check (R2) asks in auto mode without a sandbox, so approve like a user.
+        const approver = setInterval(() => {
+          app.getState().approvalPrompt?.resolve({ decision: "approve_once" });
+        }, 5);
+        try {
+          await app.runTurn("Fix bug in math.ts");
+        } finally {
+          clearInterval(approver);
+        }
 
         const updatedContent = await fs.readFile(targetFile, "utf8");
         expect(updatedContent).toContain("return a + b;");
@@ -383,9 +395,10 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
       );
 
       const text = linesToString(lines);
-      expect(text).toContain("diff math.ts");
-      expect(text).toContain("+1");
-      expect(text).toContain("-1");
+      // P12-T04: no box and no stats header (the card header carries those);
+      // rows have old/new line numbers.
+      expect(text).not.toContain("diff math.ts");
+      expect(text).toContain("@@ -1,3 +1,3 @@");
       expect(text).toContain("+export function add");
       expect(text).toContain("-export function add");
     });
@@ -427,6 +440,7 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
         const app = new InteractiveApp({
           workspaceRoot: tmpDir,
           modelClient: mockClient,
+          model: "mock/echo",
           toolRegistry: registry,
           mode: "ask",
           io,
@@ -505,6 +519,7 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
         const app = new InteractiveApp({
           workspaceRoot: tmpDir,
           modelClient: slowClient,
+          model: "mock/echo",
           io,
           plain: true,
         });
@@ -626,7 +641,8 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
 
       const statusText = linesToString(statusLines);
       expect(statusText.length).toBeGreaterThan(0);
-      expect(statusText).toContain("google…5-flash");
+      // The provider prefix is dropped (P12-T06); 14 columns with 1 for "…" (P05-T13).
+      expect(statusText).toContain("gemini-…-flash");
       expect(statusText).toContain("ctx 35%");
 
       const diffLines = diffViewComponent.render(
@@ -639,9 +655,12 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
         renderCtx,
       );
       const diffText = linesToString(diffLines);
-      expect(diffText).toContain("[diff]");
-      expect(diffText).toContain("+1");
-      expect(diffText).toContain("-1");
+      // P12-T04: rows are clipped to the width instead of collapsing to a summary.
+      expect(diffText).toContain("+const x = 1;");
+      expect(diffText).toContain("-const x = 0;");
+      for (const row of diffLines) {
+        expect(row.map((s) => s.text).join("").length).toBeLessThanOrEqual(37);
+      }
     });
 
     // Journey 15: Windows Terminal & PowerShell 7 environment
@@ -717,15 +736,15 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
         renderCtx,
       );
       const userText = linesToString(userLines);
-      expect(userText).toContain("you");
-      expect(userText).toContain("Refactor auth middleware");
+      // P12-T06: "› text", no box and no "you" label.
+      expect(userText).toBe("› Refactor auth middleware");
     });
 
     it("State 4: Active composer with cursor and placeholder", () => {
       const composer = createComposerState();
       const lines = composerComponent.render(composer, renderCtx);
       const text = linesToString(lines);
-      expect(text).toContain("Ask Rylow or type /help...");
+      expect(text).toContain("Ask rylow…  (/ for commands, Shift+Enter for newline)");
       expect(text).toContain("╭");
       expect(text).toContain("╰");
     });
@@ -757,16 +776,16 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
       const lines = toolCardComponent.render(
         {
           name: "read_file",
-          actionDescription: "Reading src/auth.ts",
+          args: { path: "src/auth.ts" },
           state: "succeeded",
-          durationMs: 85,
-          summary: "(42 lines, 1.2 KB)",
+          elapsedMs: 85,
+          summary: "42 lines",
         },
         renderCtx,
       );
       const text = lines.map((l) => l.map((s) => s.text).join("")).join("");
-      expect(text).toContain("Reading src/auth.ts");
-      expect(text).toContain("0.09s");
+      expect(text).toContain("read_file  src/auth.ts");
+      expect(text).toContain("0.0s");
     });
 
     it("State 8: Approval prompt dialog", () => {
@@ -779,11 +798,11 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
         renderCtx,
       );
       const text = linesToString(lines);
-      expect(text).toContain("Approval needed");
-      expect(text).toContain("R2 execute");
-      expect(text).toContain("$ npm test");
-      expect(text).toContain("[y] once");
-      expect(text).toContain("[n] deny");
+      expect(text).toContain("Approve shell command?");
+      expect(text).toContain(" R2 ");
+      expect(text).toContain("npm test");
+      expect(text).toContain("[y] yes");
+      expect(text).toContain("[n] no");
     });
 
     it("State 9: Actionable error screen (What / Why / Next)", () => {

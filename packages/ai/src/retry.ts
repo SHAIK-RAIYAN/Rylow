@@ -13,7 +13,12 @@ export interface BackoffOptions {
   baseMs?: number | undefined;
   capMs?: number | undefined;
   maxWaitMs?: number | undefined;
+  /** Longest delay taken from a provider retry-after hint (default 60s). */
+  retryAfterCapMs?: number | undefined;
 }
+
+/** Longest single wait taken from a provider Retry-After / retryDelay hint. */
+export const RETRY_AFTER_CAP_MS = 60_000;
 
 /**
  * Parse retry-after header value (either seconds or HTTP-date).
@@ -26,9 +31,9 @@ export function parseRetryAfter(header: string | number | null | undefined): num
   }
 
   const str = String(header).trim();
-  if (/^\d+(\.\d+)?s?$/i.test(str)) {
-    const num = parseFloat(str.replace(/s$/i, ""));
-    return Math.max(0, num * 1000);
+  // Delta-seconds; fractions come from retry-after-ms / RetryInfo conversions.
+  if (/^\d+(\.\d+)?$/.test(str)) {
+    return Math.round(Number(str) * 1000);
   }
 
   // Check if it's an HTTP date
@@ -64,7 +69,8 @@ export function calculateBackoffMs(
         retryable: false,
       });
     }
-    return Math.min(retryAfter, 60000);
+    // Honor the provider's hint, but never sleep longer than the cap.
+    return Math.min(retryAfter, options.retryAfterCapMs ?? RETRY_AFTER_CAP_MS);
   }
 
   // Full jitter: random between 0.5 and 1.0 * min(cap, base * 2^attempt)
@@ -121,10 +127,8 @@ export async function executeWithRetry<T>(
 
       let retryAfterHeader: string | number | undefined;
       if (typeof err === "object" && err !== null && "retryAfter" in err) {
-        const val = (err as { retryAfter: unknown }).retryAfter;
-        if (typeof val === "number" || typeof val === "string") {
-          retryAfterHeader = val;
-        }
+        const hinted = (err as { retryAfter: unknown }).retryAfter;
+        if (typeof hinted === "number" || typeof hinted === "string") retryAfterHeader = hinted;
       }
 
       const delayMs = calculateBackoffMs(attempt, retryAfterHeader, options);

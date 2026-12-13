@@ -1,3 +1,4 @@
+import type { Theme } from "../theme/tokens.js";
 export interface StyledSpan {
   text: string;
   style?: string | undefined;
@@ -20,7 +21,6 @@ export interface RendererCaps {
   hyperlinks: boolean;
   colorDepth: 0 | 4 | 8 | 24;
   unicode: "full" | "basic" | "ascii";
-  isTTY?: boolean | undefined;
 }
 
 export type KeyName =
@@ -60,7 +60,7 @@ export interface RendererOptions {
   stdin?: NodeJS.ReadableStream | undefined;
   cols?: number | undefined;
   rows?: number | undefined;
-  theme?: string | undefined;
+  theme?: string | Theme | undefined;
   screenReader?: boolean | undefined;
   reducedMotion?: boolean | undefined;
 }
@@ -75,6 +75,7 @@ export interface Renderer {
   onResize(cb: (size: { cols: number; rows: number }) => void): () => void;
   onInput(cb: (ev: InputEvent) => void): () => void;
   stop(reason?: "exit" | "crash" | "suspend"): Promise<void>;
+  /** Synchronously restores terminal modes (raw mode, cursor, protocols); idempotent. */
   restoreTerminalSync?(): void;
-  setTheme?(theme: string): void;
+  setTheme?(theme: string | Theme): void;
 }

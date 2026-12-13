@@ -1,0 +1,8 @@
+  ✓ edit_file  src/auth/token.ts  · +2 −1              0.0s
+   │       @@ -40,7 +40,9 @@
+   │ 40 40  function check(exp: number, now: number) {
+   │ 41    -  if (exp < now) return false;                 
+   │    41 +  if (exp <= now) return false;                
+   │    42 +  // expired exactly now                       
+   │ 42 43    return true;
+   │ 43 44  }
