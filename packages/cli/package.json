@@ -1,6 +1,6 @@
 {
   "name": "@rylow-ai/cli",
-  "version": "0.1.0-alpha.2",
+  "version": "0.1.0-alpha.3",
   "description": "Rylow — a terminal-native, multi-provider AI coding agent",
   "license": "Apache-2.0",
   "type": "module",
