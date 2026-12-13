@@ -130,7 +130,7 @@ export class SemanticVectorIndex {
         end_line INTEGER NOT NULL,
         hash TEXT NOT NULL,
         content TEXT NOT NULL,
-        embedding BLOB NOT NULL
+        embedding BLOB
       );
       CREATE INDEX IF NOT EXISTS idx_chunks_path ON code_chunks(path);
 
@@ -194,7 +194,7 @@ export class SemanticVectorIndex {
 
       // Generate embedding vector
       const vector = await embedFn(chunkText);
-      const serialized = serializeVector(vector);
+      const serialized = vector.length > 0 ? serializeVector(vector) : null;
 
       insertChunkStmt.run(chunkId, normPath, startLine, endLine, fileHash, chunkText, serialized);
       insertFtsStmt.run(chunkId, normPath, chunkText);
@@ -245,7 +245,7 @@ export class SemanticVectorIndex {
         start_line: number;
         end_line: number;
         content: string;
-        embedding: Buffer;
+        embedding: Buffer | null;
       }>;
 
       if (filterPath) {
@@ -263,7 +263,7 @@ export class SemanticVectorIndex {
       // Compute cosine similarity for each chunk
       const scoredVector: Array<{ row: (typeof rows)[0]; score: number }> = [];
       for (const row of rows) {
-        const chunkVec = deserializeVector(row.embedding);
+        const chunkVec = row.embedding ? deserializeVector(row.embedding) : new Float32Array(0);
         const sim = cosineSimilarity(queryVec, chunkVec);
         scoredVector.push({ row, score: sim });
       }
