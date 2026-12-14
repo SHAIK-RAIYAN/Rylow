@@ -1,6 +1,6 @@
 # Install
 
-Rylow needs **Node.js 22.19 or newer**. Only Node 24 on Windows 11 was run while this was written; other versions and systems are untested (see `KNOWN_ISSUES.md`, KI-027).
+Rylow needs **Node.js 22.19 or newer**. Local verification has only been run on Node 24 on Windows 11. GitHub Actions exposed a missing-lockfile-entry install failure across its OS/Node matrix; the lockfile fix is awaiting a successful CI rerun (see `KNOWN_ISSUES.md`, KI-027).
 
 ## Run without installing
 
