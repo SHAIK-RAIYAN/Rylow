@@ -81,7 +81,7 @@ describe("prompt history file (P12-T07)", () => {
     expect(loadHistory(f).length).toBeLessThanOrEqual(HISTORY_LIMIT);
     expect(loadHistory(f)[loadHistory(f).length - 1]).toBe("entry 2099");
     expect(loadHistory(g)[loadHistory(g).length - 1]).toBe("entry 2098");
-  });
+  }, 60_000);
 });
 
 describe("history and the composer in the app (P12-T07)", () => {

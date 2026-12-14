@@ -95,6 +95,9 @@ export function appendHistory(
 
 /** Keeps the last HISTORY_LIMIT entries of every workspace once the file grows large. */
 function compactIfLarge(file: HistoryFile): void {
+  // Minimum valid JSONL entry (`{"ws":"","text":"","ts":0}\n`) is 30 bytes,
+  // so smaller files cannot reach COMPACT_AT_LINES and need not be read.
+  if (fs.statSync(file.path).size < COMPACT_AT_LINES * 30) return;
   const raw = fs.readFileSync(file.path, "utf8");
   if (raw.split("\n").length < COMPACT_AT_LINES) return;
   const kept = new Map<string, HistoryLine[]>();

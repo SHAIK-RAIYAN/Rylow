@@ -2,12 +2,20 @@ name: Release
 
 on:
   push:
+    branches:
+      - main
     tags:
       - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: write
   id-token: write
+
+# Serialize publishes so rapid commits or simultaneous tag pushes never race on npm.
+concurrency:
+  group: release-publish
+  cancel-in-progress: false
 
 jobs:
   release:
@@ -45,6 +53,61 @@ jobs:
       - name: Run golden tests
         run: npm run test:golden
 
+      - name: Resolve package version to publish
+        id: resolve_ver
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE_VER=$(node -p "require('./packages/cli/package.json').version")
+
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            TAG_VER="${GITHUB_REF_NAME#v}"
+            if [ "${BASE_VER}" != "${TAG_VER}" ]; then
+              echo "Tag ${TAG_VER} does not match packages/cli/package.json version ${BASE_VER}"
+              exit 1
+            fi
+            if npm view "@rylow-ai/cli@${BASE_VER}" version >/dev/null 2>&1; then
+              echo "Version ${BASE_VER} is already published on npm; skipping duplicate publish."
+              echo "skip_publish=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "skip_publish=false" >> "$GITHUB_OUTPUT"
+            fi
+            echo "version=${BASE_VER}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # On branch pushes or manual dispatches, publish the base version if unused,
+          # otherwise append a monotonic prerelease/CI suffix so every verified build ships.
+          PUBLISH_VER="${BASE_VER}"
+          if npm view "@rylow-ai/cli@${PUBLISH_VER}" version >/dev/null 2>&1; then
+            if [[ "${BASE_VER}" == *-* ]]; then
+              CANDIDATE="${BASE_VER}.${GITHUB_RUN_NUMBER}"
+            else
+              CANDIDATE="${BASE_VER}-ci.${GITHUB_RUN_NUMBER}"
+            fi
+            ATTEMPT=0
+            while npm view "@rylow-ai/cli@${CANDIDATE}" version >/dev/null 2>&1; do
+              ATTEMPT=$((ATTEMPT + 1))
+              if [[ "${BASE_VER}" == *-* ]]; then
+                CANDIDATE="${BASE_VER}.${GITHUB_RUN_NUMBER}.${ATTEMPT}"
+              else
+                CANDIDATE="${BASE_VER}-ci.${GITHUB_RUN_NUMBER}.${ATTEMPT}"
+              fi
+            done
+            PUBLISH_VER="${CANDIDATE}"
+            node -e '
+              const fs = require("fs");
+              const p = "packages/cli/package.json";
+              const pkg = JSON.parse(fs.readFileSync(p, "utf8"));
+              pkg.version = process.argv[1];
+              fs.writeFileSync(p, `${JSON.stringify(pkg, null, 2)}\n`);
+            ' "${PUBLISH_VER}"
+          fi
+
+          echo "Resolved publish version: ${PUBLISH_VER}"
+          echo "version=${PUBLISH_VER}" >> "$GITHUB_OUTPUT"
+          echo "skip_publish=false" >> "$GITHUB_OUTPUT"
+
       - name: Build @rylow-ai/cli
         run: npm run build
 
@@ -66,62 +129,48 @@ jobs:
             }
           '
 
-      - name: Verify tag matches package version
-        shell: bash
-        run: |
-          PKG=$(node -p "require('./packages/cli/package.json').version"); TAG="${GITHUB_REF_NAME#v}"
-          [ "$PKG" = "$TAG" ] || { echo "Tag $TAG != package $PKG"; exit 1; }
-
-      - name: Determine dist-tag
-        id: dist_tag
-        shell: bash
-        run: |
-          VER="${GITHUB_REF_NAME#v}"
-          # Any prerelease (version containing "-") goes to "next"; stable goes to "latest".
-          if [[ "$VER" == *-* ]]; then
-            echo "tag=next" >> $GITHUB_OUTPUT
-          else
-            echo "tag=latest" >> $GITHUB_OUTPUT
-          fi
-
       - name: Publish to npm
         id: publish
+        if: steps.resolve_ver.outputs.skip_publish != 'true'
         shell: bash
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          DIST_TAG="${{ steps.dist_tag.outputs.tag }}"
-          echo "Publishing @rylow-ai/cli with dist-tag: ${DIST_TAG}"
-          npm publish --workspace @rylow-ai/cli --access public --tag "${DIST_TAG}" --provenance
+          set -euo pipefail
+          PUBLISH_VER="${{ steps.resolve_ver.outputs.version }}"
+
+          # Support either explicit NPM_TOKEN secret or npm Trusted Publishing (OIDC).
+          if [ -n "${NPM_TOKEN:-}" ]; then
+            export NODE_AUTH_TOKEN="${NPM_TOKEN}"
+          else
+            npm config delete //registry.npmjs.org/:_authToken 2>/dev/null || true
+          fi
+
+          # Always publish to "latest" so `npm install -g @rylow-ai/cli` and
+          # `npx -y @rylow-ai/cli` resolve the exact same newest build.
+          echo "Publishing @rylow-ai/cli@${PUBLISH_VER} with dist-tag: latest"
+          npm publish --workspace @rylow-ai/cli --access public --tag latest --provenance
+
+          # Keep "next" synced too when NPM_TOKEN is configured (trusted publishing only authorizes publish).
+          if [ -n "${NPM_TOKEN:-}" ]; then
+            npm dist-tag add "@rylow-ai/cli@${PUBLISH_VER}" next || true
+          fi
 
       - name: Create GitHub Release
-        if: steps.publish.outcome == 'success'
+        if: github.ref_type == 'tag' && success()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
+          set -euo pipefail
+          PUBLISH_VER="${{ steps.resolve_ver.outputs.version }}"
           npm pack -w @rylow-ai/cli --pack-destination .
           TARBALL=$(ls rylow-ai-cli-*.tgz | head -n 1)
           PRERELEASE_FLAG=""
-          if [[ "${{ steps.dist_tag.outputs.tag }}" != "latest" ]]; then
+          if [[ "${PUBLISH_VER}" == *-* ]]; then
             PRERELEASE_FLAG="--prerelease"
           fi
           gh release create "${GITHUB_REF_NAME}" "${TARBALL}" \
             --title "Rylow ${GITHUB_REF_NAME}" \
             --generate-notes \
             ${PRERELEASE_FLAG} || echo "Release creation skipped or already exists."
-
-      - name: Point latest at prerelease until a stable release exists
-        if: steps.publish.outcome == 'success' && steps.dist_tag.outputs.tag == 'next'
-        shell: bash
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          # TODO(1.0): remove this step once a stable release ships; until then plain
-          # `npx @rylow-ai/cli` (which resolves "latest") must get the newest prerelease.
-          # npm trusted publishing (OIDC) only authorizes `npm publish`, so this needs an
-          # NPM_TOKEN repo secret with write access to @rylow-ai/cli.
-          VER="${GITHUB_REF_NAME#v}"
-          if [ -n "${NODE_AUTH_TOKEN}" ]; then
-            npm dist-tag add "@rylow-ai/cli@${VER}" latest
-          else
-            echo "NPM_TOKEN secret not set; skipping latest dist-tag update."
-          fi

@@ -60,15 +60,20 @@ export interface DistTags {
 
 /**
  * Picks the registry dist-tag version to compare against. Prerelease builds
- * (any version containing "-") track `next`, falling back to `latest`;
+ * (any version containing "-") track the newer of `next` and `latest`;
  * stable builds only ever track `latest`.
  */
 export function selectTargetVersion(currentVersion: string, tags: DistTags): string | undefined {
   const pick = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
+  const latest = pick(tags.latest);
+  const next = pick(tags.next);
   if (currentVersion.includes("-")) {
-    return pick(tags.next) ?? pick(tags.latest);
+    if (next && latest) {
+      return compareSemver(latest, next) > 0 ? latest : next;
+    }
+    return next ?? latest;
   }
-  return pick(tags.latest);
+  return latest;
 }
 
 /**

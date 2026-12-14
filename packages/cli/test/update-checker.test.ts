@@ -9,6 +9,9 @@ describe("update checker dist-tag selection (P01-T02)", () => {
     expect(
       selectTargetVersion("0.1.0-alpha.1", { latest: "0.1.0-alpha.1", next: "0.1.0-alpha.3" }),
     ).toBe("0.1.0-alpha.3");
+    expect(
+      selectTargetVersion("0.1.0-alpha.1", { latest: "0.1.0-alpha.4", next: "0.1.0-alpha.3" }),
+    ).toBe("0.1.0-alpha.4");
     expect(selectTargetVersion("0.1.0-alpha.1", { latest: "0.1.0-alpha.2" })).toBe("0.1.0-alpha.2");
   });
 
