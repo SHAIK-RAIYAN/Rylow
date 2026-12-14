@@ -212,7 +212,7 @@ describe("exit gate 5: NO_COLOR (mono)", () => {
     app.render();
     await vt.flush();
     expect(raw()).not.toMatch(
-      new RegExp(`${ESC}\\[[0-9;]*(?:3[0-7]|4[0-7]|9[0-7]|10[0-7]|38|48)[;m]`),
+      new RegExp(`${ESC}\\[[0-9;]*(?:3[0-7]|4[0-7]|9[0-7]|10[0-7]|38|48)(?:;[0-9;]*)?m`),
     );
     expect(raw()).not.toContain("38;");
     expect(raw()).not.toContain("48;");

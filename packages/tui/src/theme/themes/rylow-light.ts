@@ -1,22 +1,22 @@
 import type { Theme } from "../tokens.js";
-import { ANSI16_BASE } from "./ansi16.js";
+import { ANSI16_LIGHT } from "./ansi16.js";
 
 export const rylowLightTheme: Theme = {
   name: "rylow-light",
   displayName: "Rylow Light",
   version: 1,
-  ansi16: ANSI16_BASE,
+  ansi16: ANSI16_LIGHT,
   appearance: "light",
   palette: {
     ink: "#1A1D24",
-    dim: "#5F6677",
-    subtle: "#8D95A5",
+    dim: "#525866",
+    subtle: "#636B7C",
     paper: "#F9FAFC",
     panel: "#EEF1F6",
     violet: "#6F42C1",
-    teal: "#0E8A6F",
-    amber: "#B07204",
-    rose: "#D73A49",
+    teal: "#09735C",
+    amber: "#8C5800",
+    rose: "#BF2636",
     sky: "#0366D6",
   },
   tokens: {
@@ -107,7 +107,7 @@ export const rylowLightTheme: Theme = {
     "status.mode.plan": { fg: "$sky", bold: true },
     "status.mode.ask": { fg: "$dim" },
     "status.mode.auto-edit": { fg: "$amber", bold: true },
-    "status.mode.auto": { fg: "#C25E00", bold: true },
+    "status.mode.auto": { fg: "#A14C00", bold: true },
     "status.mode.yolo": { fg: "$rose", bold: true },
     "status.segment.ctx.ok": { fg: "$teal" },
     "status.segment.ctx.warn": { fg: "$amber" },

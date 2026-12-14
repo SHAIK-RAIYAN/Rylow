@@ -101,6 +101,7 @@ export class ThemeResolver {
       return { fg: "green", bold: true };
     if (styleRef === "prompt.symbol") return { fg: "cyan", bold: true };
     if (styleRef === "prompt.cursor") return { inverse: true };
+    if (styleRef === "text.bold") return { bold: true };
     if (styleRef === "prompt.placeholder") return { dim: true };
     if (styleRef === "border" || styleRef === "border.default") return { dim: true };
 

@@ -248,7 +248,7 @@ export function formatActionableError(err: unknown, ctx: ErrorContext = {}): Lin
   // What happened
   lines.push([
     { text: "│ ", style: "border" },
-    { text: "What happened: ", style: "text.bold" },
+    { text: "What happened: ", style: "md.bold" },
     { text: info.what, style: "text" },
   ]);
 
@@ -262,7 +262,7 @@ export function formatActionableError(err: unknown, ctx: ErrorContext = {}): Lin
   // What to do next
   lines.push([
     { text: "│ ", style: "border" },
-    { text: "What to do next:", style: "text.bold" },
+    { text: "What to do next:", style: "md.bold" },
   ]);
 
   for (const step of info.next) {

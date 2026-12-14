@@ -9,8 +9,8 @@ export const highContrastTheme: Theme = {
   appearance: "dark",
   palette: {
     ink: "#ffffff",
-    dim: "#cccccc",
-    subtle: "#888888",
+    dim: "#d4d4d4",
+    subtle: "#9E9E9E",
     night: "#000000",
     panel: "#141414",
     violet: "#ff79c6",
