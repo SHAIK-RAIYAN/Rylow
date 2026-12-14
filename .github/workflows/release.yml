@@ -142,8 +142,10 @@ jobs:
           PUBLISH_VER="${{ steps.resolve_ver.outputs.version }}"
 
           # Support either explicit NPM_TOKEN secret or npm Trusted Publishing (OIDC).
-          if [ -n "${NPM_TOKEN:-}" ]; then
+          NPM_TOKEN="${NPM_TOKEN//[[:space:]]/}"
+          if [ -n "${NPM_TOKEN}" ]; then
             export NODE_AUTH_TOKEN="${NPM_TOKEN}"
+            npm config set //registry.npmjs.org/:_authToken "${NPM_TOKEN}"
           else
             npm config delete //registry.npmjs.org/:_authToken 2>/dev/null || true
           fi
