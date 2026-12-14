@@ -135,6 +135,8 @@ jobs:
         shell: bash
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO_PRIVATE: ${{ github.event.repository.private }}
         run: |
           set -euo pipefail
           PUBLISH_VER="${{ steps.resolve_ver.outputs.version }}"
@@ -146,10 +148,29 @@ jobs:
             npm config delete //registry.npmjs.org/:_authToken 2>/dev/null || true
           fi
 
+          # npm provenance is only supported when publishing from a public repository.
+          if [ -z "${REPO_PRIVATE:-}" ]; then
+            REPO_PRIVATE=$(node -e '
+              fetch(`https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}`, {
+                headers: {
+                  Authorization: `Bearer ${process.env.GH_TOKEN}`,
+                  "User-Agent": "rylow-release-ci"
+                }
+              })
+                .then((r) => r.ok ? r.json() : { private: true })
+                .then((d) => console.log(Boolean(d.private)))
+                .catch(() => console.log("true"));
+            ')
+          fi
+          PROVENANCE_FLAG=""
+          if [ "${REPO_PRIVATE}" = "false" ]; then
+            PROVENANCE_FLAG="--provenance"
+          fi
+
           # Always publish to "latest" so `npm install -g @rylow-ai/cli` and
           # `npx -y @rylow-ai/cli` resolve the exact same newest build.
-          echo "Publishing @rylow-ai/cli@${PUBLISH_VER} with dist-tag: latest"
-          npm publish --workspace @rylow-ai/cli --access public --tag latest --provenance
+          echo "Publishing @rylow-ai/cli@${PUBLISH_VER} with dist-tag: latest (private repo: ${REPO_PRIVATE})"
+          npm publish --workspace @rylow-ai/cli --access public --tag latest ${PROVENANCE_FLAG}
 
           # Keep "next" synced too when NPM_TOKEN is configured (trusted publishing only authorizes publish).
           if [ -n "${NPM_TOKEN:-}" ]; then
