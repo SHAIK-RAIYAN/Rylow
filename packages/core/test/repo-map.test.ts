@@ -467,4 +467,38 @@ export function helper_${i}() { return ${i}; }
     expect(truncated).toContain("src/auth/session.ts");
     expect(truncated).not.toContain("src/api/routes.ts");
   });
+
+  it("codeOnly skips non-code files and non-source tool/cache directories", async () => {
+    await fs.mkdir(path.join(tmpDir, "src"), { recursive: true });
+    await fs.mkdir(path.join(tmpDir, ".agents", "skills"), { recursive: true });
+    await fs.mkdir(path.join(tmpDir, "venv", "lib"), { recursive: true });
+    await fs.mkdir(path.join(tmpDir, "__pycache__"), { recursive: true });
+
+    await fs.writeFile(path.join(tmpDir, "src", "main.ts"), "export function main() {}\n");
+    await fs.writeFile(path.join(tmpDir, "README.md"), "# docs\n");
+    await fs.writeFile(path.join(tmpDir, "data.json"), '{"k":1}\n');
+    await fs.writeFile(path.join(tmpDir, ".agents", "skills", "skill.ts"), "export const s = 1;\n");
+    await fs.writeFile(path.join(tmpDir, "venv", "lib", "mod.py"), "def f(): pass\n");
+    await fs.writeFile(path.join(tmpDir, "__pycache__", "cached.py"), "def g(): pass\n");
+
+    const files = await walkWorkspaceFiles(tmpDir, { codeOnly: true });
+    expect(files).toEqual(["src/main.ts"]);
+  });
+
+  it("stops walking and marks result stale when AbortSignal is aborted", async () => {
+    await fs.mkdir(path.join(tmpDir, "src"), { recursive: true });
+    await fs.writeFile(path.join(tmpDir, "src", "a.ts"), "export function a() {}\n");
+
+    const ac = new AbortController();
+    ac.abort();
+
+    const walked = await walkWorkspaceFiles(tmpDir, { signal: ac.signal });
+    expect(walked).toEqual([]);
+
+    const index = new RepoMapIndex();
+    const res = await index.buildRepoMap(tmpDir, { signal: ac.signal });
+    expect(res.stale).toBe(true);
+    expect(res.files).toBe(0);
+    expect(res.map).toBe("");
+  });
 });

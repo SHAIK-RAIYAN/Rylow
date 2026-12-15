@@ -28,8 +28,11 @@ export interface RepoMapBuildOptions {
   query?: string | undefined;
   workingSet?: string[] | undefined;
   maxTokens?: number | undefined;
+  maxFiles?: number | undefined;
+  codeOnly?: boolean | undefined;
   exclude?: string[] | undefined;
   forceFullRebuild?: boolean | undefined;
+  signal?: AbortSignal | undefined;
 }
 
 export interface RepoMapResult {
@@ -46,6 +49,9 @@ export interface WalkOptions {
   root?: string | undefined;
   exclude?: string[] | undefined;
   maxFiles?: number | undefined;
+  /** When true, only code extensions supported by detectLanguage() are visited (skips reading unknown files). */
+  codeOnly?: boolean | undefined;
+  signal?: AbortSignal | undefined;
 }
 
 const DEFAULT_IGNORE_DIRS = new Set([
@@ -56,9 +62,35 @@ const DEFAULT_IGNORE_DIRS = new Set([
   "target",
   "vendor",
   ".venv",
+  "venv",
+  "__pycache__",
+  ".pytest_cache",
+  ".mypy_cache",
+  ".tox",
   ".cache",
   ".turbo",
   ".next",
+  ".nuxt",
+  ".svelte-kit",
+  ".output",
+  ".vite",
+  ".parcel-cache",
+  ".tsbuild",
+  ".npm",
+  ".bun",
+  ".pnpm-store",
+  ".yarn",
+  ".cargo",
+  ".rustup",
+  ".gradle",
+  ".m2",
+  ".agents",
+  ".claude",
+  ".gemini",
+  ".vscode",
+  ".idea",
+  ".rylow",
+  "AppData",
   "coverage",
 ]);
 
@@ -457,9 +489,18 @@ export class FileGraph {
    */
   resolveEdges(): void {
     const symbolToFiles = new Map<string, string[]>();
+    const baseNameToPaths = new Map<string, string[]>();
 
-    // Index unique symbols
+    // Index unique symbols and file basenames once
     for (const [filePath, node] of this.nodes) {
+      const baseName = path.basename(filePath, path.extname(filePath));
+      let baseList = baseNameToPaths.get(baseName);
+      if (!baseList) {
+        baseList = [];
+        baseNameToPaths.set(baseName, baseList);
+      }
+      baseList.push(filePath);
+
       for (const sym of node.symbols) {
         let fileList = symbolToFiles.get(sym.name);
         if (!fileList) {
@@ -472,31 +513,48 @@ export class FileGraph {
       }
     }
 
+    const uniqueSymbols: Array<[string, string]> = [];
+    const uniqueTargetFullBaseToPaths = new Map<string, Set<string>>();
+    for (const [symName, definingFiles] of symbolToFiles) {
+      if (definingFiles.length === 1 && definingFiles[0]) {
+        const targetPath = definingFiles[0];
+        uniqueSymbols.push([symName, targetPath]);
+        const fullBase = path.basename(targetPath);
+        let targets = uniqueTargetFullBaseToPaths.get(fullBase);
+        if (!targets) {
+          targets = new Set();
+          uniqueTargetFullBaseToPaths.set(fullBase, targets);
+        }
+        targets.add(targetPath);
+      }
+    }
+
+    const extensions = [
+      "",
+      ".ts",
+      ".tsx",
+      ".js",
+      ".jsx",
+      "/index.ts",
+      "/index.js",
+      ".py",
+      ".go",
+      ".rs",
+      ".java",
+      ".c",
+      ".h",
+      ".cpp",
+    ];
+
     // Resolve imports and references
     for (const [filePath, node] of this.nodes) {
+      if (node.imports.length === 0) continue;
       const dir = path.dirname(filePath);
 
       // 1. Resolve direct imports
       for (const rawImport of node.imports) {
-        // Relative imports: ./foo, ../bar
         if (rawImport.startsWith(".")) {
           const candidateBase = path.normalize(path.join(dir, rawImport)).replace(/\\/g, "/");
-          const extensions = [
-            "",
-            ".ts",
-            ".tsx",
-            ".js",
-            ".jsx",
-            "/index.ts",
-            "/index.js",
-            ".py",
-            ".go",
-            ".rs",
-            ".java",
-            ".c",
-            ".h",
-            ".cpp",
-          ];
           for (const ext of extensions) {
             const candidate = candidateBase + ext;
             if (this.nodes.has(candidate)) {
@@ -505,29 +563,31 @@ export class FileGraph {
             }
           }
         } else {
-          // Non-relative import matching file basename
-          for (const targetPath of this.nodes.keys()) {
-            const baseName = path.basename(targetPath, path.extname(targetPath));
-            if (rawImport === baseName || rawImport.endsWith(`/${baseName}`)) {
+          const slashIdx = rawImport.lastIndexOf("/");
+          const importBase = slashIdx === -1 ? rawImport : rawImport.slice(slashIdx + 1);
+          const matches = baseNameToPaths.get(importBase);
+          if (matches) {
+            for (const targetPath of matches) {
               this.addEdge(filePath, targetPath);
+            }
+          }
+          // Check full-basename match for files with unique symbols
+          const fullBaseTargets = uniqueTargetFullBaseToPaths.get(importBase);
+          if (fullBaseTargets) {
+            for (const targetPath of fullBaseTargets) {
+              if (targetPath !== filePath) {
+                this.addEdge(filePath, targetPath);
+              }
             }
           }
         }
       }
 
-      // 2. Resolve unique symbol references
-      for (const [symName, definingFiles] of symbolToFiles) {
-        if (definingFiles.length === 1) {
-          const targetPath = definingFiles[0];
-          if (targetPath && targetPath !== filePath) {
-            // If the node imports this symbol or matches it in imports
-            const hasSymImport = node.imports.some(
-              (imp) => imp.includes(symName) || imp.endsWith(path.basename(targetPath)),
-            );
-            if (hasSymImport) {
-              this.addEdge(filePath, targetPath);
-            }
-          }
+      // 2. Resolve unique symbol references matching import text
+      const joinedImports = node.imports.join("\0");
+      for (const [symName, targetPath] of uniqueSymbols) {
+        if (targetPath !== filePath && joinedImports.includes(symName)) {
+          this.addEdge(filePath, targetPath);
         }
       }
     }
@@ -547,16 +607,17 @@ export class FileGraph {
     if (n === 0) return new Map();
 
     const validSeeds = seeds.filter((s) => this.nodes.has(s));
-    const teleportSeeds = validSeeds.length > 0 ? validSeeds : paths;
-    const teleportProb = 1.0 / teleportSeeds.length;
+    const teleportSeeds = new Set(validSeeds.length > 0 ? validSeeds : paths);
+    const teleportProb = 1.0 / teleportSeeds.size;
 
-    // Teleport vector
     const teleport = new Map<string, number>();
+    const validOutEdges = new Map<string, string[]>();
     for (const p of paths) {
-      teleport.set(p, teleportSeeds.includes(p) ? teleportProb : 0);
+      teleport.set(p, teleportSeeds.has(p) ? teleportProb : 0);
+      const out = Array.from(this.edges.get(p) ?? []).filter((dst) => this.nodes.has(dst));
+      validOutEdges.set(p, out);
     }
 
-    // Initial rank distribution
     let ranks = new Map<string, number>();
     const initialProb = 1.0 / n;
     for (const p of paths) {
@@ -573,7 +634,7 @@ export class FileGraph {
       let sinkRank = 0;
       for (const src of paths) {
         const currentRank = ranks.get(src) ?? 0;
-        const outEdges = Array.from(this.edges.get(src) ?? []).filter((dst) => this.nodes.has(dst));
+        const outEdges = validOutEdges.get(src) ?? [];
 
         if (outEdges.length === 0) {
           sinkRank += currentRank;
@@ -585,7 +646,6 @@ export class FileGraph {
         }
       }
 
-      // Distribute sink rank across teleport vector
       if (sinkRank > 0) {
         for (const p of paths) {
           nextRanks.set(p, (nextRanks.get(p) ?? 0) + damping * sinkRank * (teleport.get(p) ?? 0));
@@ -667,7 +727,7 @@ export async function walkWorkspaceFiles(
   const ignoreMatchers = ignorePatterns.map((pat) => picomatch(pat, { dot: true }));
 
   async function walk(currentDir: string, gitignore: GitIgnore): Promise<void> {
-    if (result.length >= maxFiles) return;
+    if (options?.signal?.aborted || result.length >= maxFiles) return;
 
     let dirents: Dirent[];
     try {
@@ -678,6 +738,7 @@ export async function walkWorkspaceFiles(
     dirents.sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0));
 
     for (const dirent of dirents) {
+      if (options?.signal?.aborted || result.length >= maxFiles) return;
       const entry = dirent.name;
       if (DEFAULT_IGNORE_DIRS.has(entry)) continue;
       // Links are never followed: loops end and nothing outside the workspace is read.
@@ -689,12 +750,37 @@ export async function walkWorkspaceFiles(
       // Check hard secret exclusions
       if (isSecretPath(fullPath)) continue;
 
+      const isDir = dirent.isDirectory();
+      const isFile = dirent.isFile();
+
       // Check ignore matchers
       const isIgnored =
-        gitignore.ignores(fullPath, dirent.isDirectory()) ||
+        gitignore.ignores(fullPath, isDir) ||
         ignoreMatchers.some((m) => m(relPath) || m(entry)) ||
         customExcludeMatchers.some((m) => m(relPath) || m(entry));
       if (isIgnored) continue;
+
+      if (isDir) {
+        await walk(fullPath, await gitignore.descend(fullPath));
+        continue;
+      }
+
+      if (!isFile) {
+        let fallbackStat: import("node:fs").Stats;
+        try {
+          fallbackStat = await fs.stat(fullPath);
+        } catch {
+          continue;
+        }
+        if (fallbackStat.isDirectory()) {
+          await walk(fullPath, await gitignore.descend(fullPath));
+          continue;
+        }
+        if (!fallbackStat.isFile()) continue;
+      }
+
+      const lang = detectLanguage(entry);
+      if (options?.codeOnly && lang === "unknown") continue;
 
       let stat: import("node:fs").Stats;
       try {
@@ -703,33 +789,28 @@ export async function walkWorkspaceFiles(
         continue;
       }
 
-      if (stat.isDirectory()) {
-        await walk(fullPath, await gitignore.descend(fullPath));
-      } else {
-        // Skip files > 1 MB
-        if (stat.size > 1024 * 1024) continue;
+      // Skip files > 1 MB
+      if (stat.size > 1024 * 1024) continue;
 
-        // Check binary for unknown file extensions
-        const lang = detectLanguage(entry);
-        if (lang === "unknown") {
-          let fd: fs.FileHandle | null = null;
-          try {
-            fd = await fs.open(fullPath, "r");
-            const buffer = Buffer.alloc(8192);
-            const { bytesRead } = await fd.read(buffer, 0, 8192, 0);
-            if (isBinaryBuffer(buffer.subarray(0, bytesRead))) {
-              continue;
-            }
-          } catch {
+      // Check binary for unknown file extensions
+      if (lang === "unknown") {
+        let fd: fs.FileHandle | null = null;
+        try {
+          fd = await fs.open(fullPath, "r");
+          const buffer = Buffer.alloc(8192);
+          const { bytesRead } = await fd.read(buffer, 0, 8192, 0);
+          if (isBinaryBuffer(buffer.subarray(0, bytesRead))) {
             continue;
-          } finally {
-            await fd?.close();
           }
+        } catch {
+          continue;
+        } finally {
+          await fd?.close();
         }
-
-        result.push(relPath);
-        if (result.length >= maxFiles) return;
       }
+
+      result.push(relPath);
+      if (result.length >= maxFiles) return;
     }
   }
 
@@ -768,47 +849,92 @@ export class RepoMapIndex {
     const allFiles = await walkWorkspaceFiles(targetDir, {
       root: workspaceRoot,
       exclude: options?.exclude,
+      maxFiles: options?.maxFiles,
+      codeOnly: options?.codeOnly,
+      signal: options?.signal,
     });
+    if (options?.signal?.aborted) {
+      return {
+        map: "",
+        files: 0,
+        engine: "regex",
+        stale: true,
+        durationMs: performance.now() - startTime,
+      };
+    }
 
     const currentFileSet = new Set(allFiles);
 
-    // 2. Incremental stat & parse
-    for (const relPath of allFiles) {
-      const fullPath = path.join(targetDir, relPath);
-      let stat: import("node:fs").Stats;
-      try {
-        stat = await fs.stat(fullPath);
-      } catch {
-        continue;
+    // 2. Incremental stat & parse (bounded concurrency to avoid sequential I/O latency & EMFILE)
+    const STAT_BATCH = 32;
+    for (let i = 0; i < allFiles.length; i += STAT_BATCH) {
+      if (options?.signal?.aborted) {
+        return {
+          map: "",
+          files: 0,
+          engine: "regex",
+          stale: true,
+          durationMs: performance.now() - startTime,
+        };
       }
+      const batch = allFiles.slice(i, i + STAT_BATCH);
+      await Promise.all(
+        batch.map(async (relPath) => {
+          if (options?.signal?.aborted) return;
+          const fullPath = path.join(targetDir, relPath);
+          let stat: import("node:fs").Stats;
+          try {
+            stat = await fs.stat(fullPath);
+          } catch {
+            return;
+          }
 
-      const cached = this.fileCache.get(relPath);
-      if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
-        // Unchanged: reuse cached node
-        continue;
-      }
+          const cached = this.fileCache.get(relPath);
+          if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+            return;
+          }
 
-      // Needs parse
-      try {
-        const content = await fs.readFile(fullPath, "utf-8");
-        if (isMinifiedContent(content)) {
-          continue;
-        }
-        const lang = detectLanguage(relPath);
-        const { symbols, imports } = extractSymbolsRegex(content, lang);
-        this.fileCache.set(relPath, {
-          mtimeMs: stat.mtimeMs,
-          size: stat.size,
-          node: {
-            path: relPath,
-            lang,
-            symbols,
-            imports,
-          },
-        });
-      } catch {
-        // Read or parse failure, skip
-      }
+          const lang = detectLanguage(relPath);
+          if (lang === "unknown") {
+            // Non-code files yield no symbols or imports; skip reading up to 1 MB per file.
+            this.fileCache.set(relPath, {
+              mtimeMs: stat.mtimeMs,
+              size: stat.size,
+              node: { path: relPath, lang, symbols: [], imports: [] },
+            });
+            return;
+          }
+
+          try {
+            const content = await fs.readFile(fullPath, "utf-8");
+            if (isMinifiedContent(content)) {
+              return;
+            }
+            const { symbols, imports } = extractSymbolsRegex(content, lang);
+            this.fileCache.set(relPath, {
+              mtimeMs: stat.mtimeMs,
+              size: stat.size,
+              node: {
+                path: relPath,
+                lang,
+                symbols,
+                imports,
+              },
+            });
+          } catch {
+            // Read or parse failure, skip
+          }
+        }),
+      );
+    }
+    if (options?.signal?.aborted) {
+      return {
+        map: "",
+        files: 0,
+        engine: "regex",
+        stale: true,
+        durationMs: performance.now() - startTime,
+      };
     }
 
     // Prune deleted files
