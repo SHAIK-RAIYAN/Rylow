@@ -658,7 +658,7 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
         });
 
         await app.init();
-        await app.runTurn("Hi");
+        await app.runTurn("Summarize what this project does.");
 
         const out = getStdout();
         expect(out).toContain("Hello world! I am Rylow.");

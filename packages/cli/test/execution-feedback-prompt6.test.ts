@@ -386,7 +386,7 @@ describe("Prompt 6 — Agent Execution Feedback & Error Handling", () => {
         });
 
         await app.init();
-        await app.runTurn("Hello");
+        await app.runTurn("Inspect the auth module.");
 
         const committedText = app
           .getState()

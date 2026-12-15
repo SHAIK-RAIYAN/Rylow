@@ -41,6 +41,7 @@ export function registerSemanticSearch(opts: SemanticToolsOptions): SemanticHand
   if (cfg.enabled !== true) return undefined;
 
   const index = new SemanticVectorIndex();
+  const ac = new AbortController();
   const state = {
     building: true,
     indexed: 0,
@@ -54,7 +55,7 @@ export function registerSemanticSearch(opts: SemanticToolsOptions): SemanticHand
 
   // Chunks are always indexed (for BM25); vectors are real or empty, never invented.
   const embedForIndex = async (text: string): Promise<number[]> => {
-    if (!opts.embed || state.vectorNote) return [];
+    if (!opts.embed || state.vectorNote || state.disposed || ac.signal.aborted) return [];
     try {
       return await opts.embed(text);
     } catch (err) {
@@ -65,23 +66,48 @@ export function registerSemanticSearch(opts: SemanticToolsOptions): SemanticHand
 
   const ready = (async () => {
     try {
+      // Yield one event-loop turn so background indexing never contends with immediate UI startup.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      if (state.disposed || ac.signal.aborted) return;
+
       const files = await walkWorkspaceFiles(opts.workspaceRoot, {
         maxFiles: opts.maxFiles ?? 1500,
+        signal: ac.signal,
       });
+      if (state.disposed || ac.signal.aborted) return;
+
       const targets = files.filter((f) => INDEXABLE.test(f));
       state.total = targets.length;
-      for (const rel of targets) {
-        if (state.disposed) return;
-        try {
-          const content = await fs.readFile(path.join(opts.workspaceRoot, rel), "utf8");
-          await index.indexFile(rel, content, embedForIndex);
-        } catch {
-          // Unreadable file: skip it.
+      const concurrency = opts.embed ? 4 : 8;
+      for (let i = 0; i < targets.length; i += concurrency) {
+        if (state.disposed || ac.signal.aborted) return;
+        const batch = targets.slice(i, i + concurrency);
+        await Promise.all(
+          batch.map(async (rel) => {
+            if (state.disposed || ac.signal.aborted) return;
+            try {
+              const content = await fs.readFile(path.join(opts.workspaceRoot, rel), {
+                encoding: "utf8",
+                signal: ac.signal,
+              });
+              if (state.disposed || ac.signal.aborted) return;
+              await index.indexFile(rel, content, embedForIndex);
+            } catch {
+              // Unreadable file or cancelled: skip it.
+            } finally {
+              if (!state.disposed) state.indexed++;
+            }
+          }),
+        );
+        // Yield briefly between batches so foreground streaming and key input stay responsive.
+        if (i + concurrency < targets.length && !state.disposed) {
+          await new Promise<void>((resolve) => setImmediate(resolve));
         }
-        state.indexed++;
       }
     } catch (err) {
-      state.vectorNote ??= `Index build failed (${err instanceof Error ? err.message : String(err)}); results may be incomplete.`;
+      if (!state.disposed) {
+        state.vectorNote ??= `Index build failed (${err instanceof Error ? err.message : String(err)}); results may be incomplete.`;
+      }
     } finally {
       state.building = false;
     }
@@ -117,6 +143,7 @@ export function registerSemanticSearch(opts: SemanticToolsOptions): SemanticHand
     ready,
     dispose: async () => {
       state.disposed = true;
+      ac.abort();
       await ready.catch(() => {});
       index.close();
     },
