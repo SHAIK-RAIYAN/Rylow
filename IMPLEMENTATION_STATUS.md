@@ -5,7 +5,7 @@ This file replaces an earlier version that claimed "98/98 tasks, 100% complete".
 
 **Branch:** `fix/overhaul` (fix-plan phases P00-P13 done, P14 docs in progress, P14-T08 release not done).
 **Last full run:** 2026-12-13, Windows 11, Node 24.21. `npm test`: 278 test files passed, 2150 tests passed, 5 skipped (2155 total), exit 0.
-**Not pushed:** no CI run exists on GitHub for this work.
+**CI follow-up:** GitHub Actions run `49380353616` (2026-12-14) failed at `npm ci` on all six OS/Node matrix jobs because `@emnapi/core` and `@emnapi/runtime` were missing from `package-lock.json`. The lockfile has been regenerated with npm 10.9.3; a successful CI rerun is still needed.
 
 ## How far to trust this
 
