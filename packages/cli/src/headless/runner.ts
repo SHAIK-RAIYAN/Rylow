@@ -194,7 +194,10 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
         sandbox: runtime.sandboxContext,
         allowYolo: runtime.settings.permissions.allowYolo,
         checks: {
-          verifyOnFinish: runtime.settings.checks.verifyAfterEdit,
+          // Verification checks after an edit are opt-in via --yes in headless mode (P04-T06).
+          // Do not rely solely on onApprovalRequest rejecting verification, because an active
+          // sandbox (e.g. bwrap on Linux) or allow rule auto-allows R2 tools without prompting.
+          verifyOnFinish: Boolean(options.yes) && runtime.settings.checks.verifyAfterEdit,
           kinds: runtime.settings.checks.verifyKinds,
           maxFixAttempts: runtime.settings.checks.maxFixAttempts,
         },

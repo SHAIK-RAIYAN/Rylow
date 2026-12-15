@@ -6,7 +6,7 @@ import type { ModelClient, NormalizedRequest, StreamEvent } from "@rylow/ai";
 import { ToolRegistry, WorkspaceTrustStore } from "@rylow/core";
 import { type ContentBlock, defineToolContract, rylowEventSchema } from "@rylow/protocol";
 import { canonicalWorkspaceRoot } from "@rylow/sandbox";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { runCli } from "../src/cli.js";
 import { runHeadless } from "../src/headless/runner.js";
@@ -497,6 +497,98 @@ describe("Headless Runner & NDJSON Streaming (M1-T20 / Integration Scenario 13)"
       expect(result.exitCode).toBe(0);
       expect(checks).toBe(0);
     } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("P04-T06 regression: skips verification without --yes even when R2 tools are auto-allowed (e.g. active sandbox or rule), and runs verification with --yes", async () => {
+    const tmpHome = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-headless-home-"));
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-headless-verify-reg-"));
+    vi.stubEnv("RYLOW_HOME", tmpHome);
+    try {
+      await new WorkspaceTrustStore({
+        trustFilePath: path.join(tmpHome, "trust.json"),
+      }).trust(canonicalWorkspaceRoot(tmpDir));
+      const { io } = createMockIo();
+      const makeRegistry = (onCheck: () => void) => {
+        const reg = new ToolRegistry();
+        reg.register({
+          contract: defineToolContract({
+            name: "write_file",
+            description: "Write",
+            inputSchema: z.object({ path: z.string() }),
+            outputSchema: z.any(),
+            risk: "R1",
+            concurrencySafe: false,
+          }),
+          execute: async (input) => ({ ok: true, data: { path: input.path } }),
+        });
+        reg.register({
+          contract: defineToolContract({
+            name: "run_check",
+            description: "Check",
+            inputSchema: z.object({ kind: z.string() }),
+            outputSchema: z.any(),
+            risk: "R2",
+            concurrencySafe: false,
+          }),
+          execute: async () => {
+            onCheck();
+            return { ok: true, data: { status: "passed" } };
+          },
+        });
+        return reg;
+      };
+
+      // Configure verifyAfterEdit and allowYolo in user settings so R2 run_check does not prompt on any OS.
+      await fs.writeFile(
+        path.join(tmpHome, "settings.json"),
+        JSON.stringify({
+          permissions: { allowYolo: true },
+          checks: { verifyAfterEdit: true, verifyKinds: ["typecheck"] },
+        }),
+        "utf8",
+      );
+
+      let checksWithoutYes = 0;
+      const noYesResult = await runHeadless({
+        prompt: "edit",
+        workspaceRoot: tmpDir,
+        modelClient: new ScriptedMockModelClient([
+          { toolCalls: [{ id: "w1", name: "write_file", args: { path: "a.ts" } }] },
+          { text: "Edited a.ts." },
+        ]),
+        model: "mock/echo",
+        toolRegistry: makeRegistry(() => {
+          checksWithoutYes += 1;
+        }),
+        mode: "yolo",
+        io,
+      });
+      expect(noYesResult.exitCode).toBe(0);
+      expect(checksWithoutYes).toBe(0);
+
+      let checksWithYes = 0;
+      const yesResult = await runHeadless({
+        prompt: "edit",
+        workspaceRoot: tmpDir,
+        modelClient: new ScriptedMockModelClient([
+          { toolCalls: [{ id: "w2", name: "write_file", args: { path: "b.ts" } }] },
+          { text: "Edited b.ts." },
+        ]),
+        model: "mock/echo",
+        toolRegistry: makeRegistry(() => {
+          checksWithYes += 1;
+        }),
+        mode: "auto",
+        yes: true,
+        io,
+      });
+      expect(yesResult.exitCode).toBe(0);
+      expect(checksWithYes).toBe(1);
+    } finally {
+      vi.unstubAllEnvs();
+      await fs.rm(tmpHome, { recursive: true, force: true });
       await fs.rm(tmpDir, { recursive: true, force: true });
     }
   });
