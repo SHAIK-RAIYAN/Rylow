@@ -49,16 +49,18 @@ export async function defaultSeatbeltProbeExec(
  * Seatbelt matches real paths). Paths that do not exist yet keep their literal tail.
  */
 export function realPathLoose(p: string): string {
-  if (process.platform === "win32") return p;
+  if (process.platform === "win32" || !path.isAbsolute(p)) return p;
+  const preserveTrailingSlash = p.length > 1 && p.endsWith("/");
   let current = p;
   const tail: string[] = [];
   for (let i = 0; i < 64; i++) {
     try {
       const real = realpathSync.native(current);
-      return tail.length > 0 ? path.join(real, ...tail.reverse()) : real;
+      const joined = tail.length > 0 ? path.join(real, ...tail.reverse()) : real;
+      return preserveTrailingSlash && !joined.endsWith("/") ? `${joined}/` : joined;
     } catch {
       const parent = path.dirname(current);
-      if (parent === current) return p;
+      if (parent === current || parent === ".") return p;
       tail.push(path.basename(current));
       current = parent;
     }
@@ -66,9 +68,23 @@ export function realPathLoose(p: string): string {
   return p;
 }
 
-/** Escapes a path for use inside a double-quoted Seatbelt string. */
+/** Escapes a path for use inside a double-quoted Seatbelt string literal. */
 function sbString(p: string): string {
-  return realPathLoose(p).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  // Strip NUL/control bytes and escape backslashes, quotes, and whitespace escapes so no
+  // path can break out of `"..."` or inject new Seatbelt expressions.
+  const resolved = realPathLoose(p);
+  let out = "";
+  for (let i = 0; i < resolved.length; i++) {
+    const code = resolved.charCodeAt(i);
+    if (code === 0x5c) out += "\\\\";
+    else if (code === 0x22) out += '\\"';
+    else if (code === 0x0a) out += "\\n";
+    else if (code === 0x0d) out += "\\r";
+    else if (code === 0x09) out += "\\t";
+    else if (code < 0x20 || code === 0x7f) continue;
+    else out += resolved[i];
+  }
+  return out;
 }
 
 /**
