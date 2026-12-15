@@ -88,6 +88,8 @@ const TABLE: Row[] = [
   ["cmd", "R3", "cmd"],
   ["bash < script.sh", "R3"],
   ["perl -e 'print 1'", "R3"],
+  ['D:\\NodeJs\\node.exe -e "process.exit(1)"', "R3", "pwsh"],
+  ['/usr/bin/node -e "process.exit(1)"', "R3"],
   // --- T01.9 git global options ---
   ["git -C repo push --force", "R3"],
   ["git -c user.name=x push", "R3"],

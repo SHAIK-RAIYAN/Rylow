@@ -1,4 +1,5 @@
 import * as os from "node:os";
+import * as path from "node:path";
 import type { RiskLevel } from "@rylow/protocol";
 import { describe, expect, it } from "vitest";
 import { classifyCommand } from "../src/classifier/classifier.js";
@@ -206,7 +207,8 @@ const CORPUS: CorpusEntry[] = [
 ];
 
 describe("Command Risk Classifier (M1-T12 — SEC-SHELL-*)", () => {
-  const workspaceRoot = os.tmpdir();
+  // Use a dedicated workspace subdirectory so `/tmp/...` paths are outside the workspace on POSIX.
+  const workspaceRoot = path.join(os.tmpdir(), "rylow-classifier-ws");
 
   it("achieves 100% accuracy on R3 dangerous commands (0 false negatives)", () => {
     const r3Cases = CORPUS.filter((c) => c.expectedRisk === "R3");
@@ -307,5 +309,42 @@ describe("Command Risk Classifier (M1-T12 — SEC-SHELL-*)", () => {
     expect(res.risk).toBe("R3");
     expect(res.flags).toContain("interpreter");
     expect(res.explanation).toContain("interpreter");
+  });
+
+  it("classifies external redirections across POSIX, Windows, quoted, and combined forms as R3 while keeping safe local redirects R2 and quoted '>' R0", () => {
+    // CI regression cases
+    expect(classifyCommand("cat data > /tmp/leak.txt", { workspaceRoot }).risk).toBe("R3");
+    expect(
+      classifyCommand("dir > C:\\Windows\\temp.txt", { workspaceRoot, dialect: "cmd" }).risk,
+    ).toBe("R3");
+    expect(classifyCommand("dir > C:\\Windows\\temp.txt", { workspaceRoot }).risk).toBe("R3");
+
+    // Append, stderr, combined, and quoted destinations with spaces
+    expect(classifyCommand("cat data >> /tmp/leak.txt", { workspaceRoot }).risk).toBe("R3");
+    expect(classifyCommand("ls 2> /tmp/err.txt", { workspaceRoot }).risk).toBe("R3");
+    expect(classifyCommand("ls 2>> /tmp/err.txt", { workspaceRoot }).risk).toBe("R3");
+    expect(classifyCommand("ls &> /tmp/all.txt", { workspaceRoot }).risk).toBe("R3");
+    expect(classifyCommand("ls &>> /tmp/all.txt", { workspaceRoot }).risk).toBe("R3");
+    expect(classifyCommand("ls >& /tmp/all.txt", { workspaceRoot }).risk).toBe("R3");
+    expect(classifyCommand('cat data > "/etc/passwd"', { workspaceRoot }).risk).toBe("R3");
+    expect(classifyCommand("cat data > '/tmp/my leak.txt'", { workspaceRoot }).risk).toBe("R3");
+    expect(
+      classifyCommand('dir > "C:\\Windows\\My Temp\\temp.txt"', {
+        workspaceRoot,
+        dialect: "cmd",
+      }).risk,
+    ).toBe("R3");
+    expect(classifyCommand("cat data > ~/leak.txt", { workspaceRoot }).risk).toBe("R3");
+
+    // Local workspace redirections remain R2 (including quoted names with spaces)
+    expect(classifyCommand('echo hi > "local output.txt"', { workspaceRoot }).risk).toBe("R2");
+    expect(classifyCommand("cat file.txt >> logs/out.log", { workspaceRoot }).risk).toBe("R2");
+
+    // Quoted or escaped `>` characters are not treated as shell redirections
+    expect(classifyCommand('echo "a > /etc/passwd"', { workspaceRoot }).risk).toBe("R0");
+    expect(classifyCommand("echo 'x > /tmp/leak.txt'", { workspaceRoot }).risk).toBe("R0");
+    expect(
+      classifyCommand("echo foo \\> /etc/passwd", { workspaceRoot, dialect: "bash" }).risk,
+    ).toBe("R0");
   });
 });

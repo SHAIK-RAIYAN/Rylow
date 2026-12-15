@@ -250,6 +250,7 @@ function containerEscapesWorkspace(cmd: string, argv: string[], workspaceRoot: s
     if (!isPathLike) continue; // named volume
     if (
       hostPath.startsWith("~") ||
+      (process.platform !== "win32" && isWindowsDriveOrUncPath(hostPath)) ||
       !isWithin(workspaceRoot, path.resolve(workspaceRoot, hostPath))
     ) {
       return true;
@@ -530,6 +531,28 @@ function unwrapWrapper(argv: string[]): Unwrapped | null {
   return { inner: argv.slice(j), wrapper: name, floor };
 }
 
+/** True when a path uses a Windows drive prefix (C:\...) or UNC prefix (\\server\...). */
+function isWindowsDriveOrUncPath(p: string): boolean {
+  return /^[A-Za-z]:/.test(p) || p.startsWith("\\\\") || p.startsWith("//");
+}
+
+/**
+ * Checks whether a parsed redirection target stays safely inside the workspace root,
+ * accounting for Windows drive/UNC paths on POSIX hosts, home shortcuts, and env vars.
+ */
+function isRedirectTargetInJail(workspaceRoot: string, target: string): boolean {
+  if (target === "~" || target.startsWith("~/") || target.startsWith("~\\")) {
+    return false;
+  }
+  if (target.includes("$") || /^%[^%]+%/.test(target)) {
+    return false;
+  }
+  if (process.platform !== "win32" && isWindowsDriveOrUncPath(target)) {
+    return false;
+  }
+  return isWithin(workspaceRoot, target);
+}
+
 /** Redirect targets that discard output; they never write a real file. */
 function isHarmlessRedirectTarget(target: string): boolean {
   const t = target.toLowerCase();
@@ -567,10 +590,13 @@ function classifySingle(
   let redirectRisk: RiskLevel = "R0";
 
   for (const r of sub.redirects) {
+    if (r.op === "<<" || r.op === "<<<") {
+      continue;
+    }
     if (isHarmlessRedirectTarget(r.target)) {
       continue;
     }
-    const isTargetInJail = isWithin(workspaceRoot, r.target);
+    const isTargetInJail = isRedirectTargetInJail(workspaceRoot, r.target);
     checkedRedirects.push({
       op: r.op,
       target: r.target,
@@ -951,7 +977,7 @@ function classifyInternal(
   }
 
   const dialect = detectDialect(command, options);
-  const tokenizeRes = tokenizeCommand(command);
+  const tokenizeRes = tokenizeCommand(command, dialect);
 
   // If unparseable -> R3 immediately
   if (!tokenizeRes.ok || tokenizeRes.subcommands.length === 0) {

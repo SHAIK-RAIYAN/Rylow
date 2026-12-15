@@ -1,4 +1,5 @@
 import * as path from "node:path";
+import type { ShellDialect } from "./types.js";
 
 /** Lowercased command basename with any Windows `.exe` suffix removed (handles / and \). */
 export function normalizeCommandName(binary: string): string {
@@ -53,11 +54,13 @@ export interface TokenizeResult {
  * Splits a command string into individual subcommands across operators (;, &&, ||, |, \n).
  * Handles quoting, redirection extraction, and detects unparseable/dynamic syntax.
  */
-export function tokenizeCommand(commandStr: string): TokenizeResult {
+export function tokenizeCommand(commandStr: string, dialect?: ShellDialect): TokenizeResult {
   const trimmed = commandStr.trim();
   if (!trimmed) {
     return { ok: true, subcommands: [] };
   }
+  // Windows shells (cmd, pwsh) use `\` as a path separator rather than an escape char.
+  const backslashEscapes = dialect !== "cmd" && dialect !== "pwsh";
 
   // Quick check for high-risk dynamic constructs
   if (/-\s*encodedcommand/i.test(trimmed) || /\[scriptblock\]::create/i.test(trimmed)) {
@@ -100,7 +103,7 @@ export function tokenizeCommand(commandStr: string): TokenizeResult {
       continue;
     }
 
-    if (char === "\\") {
+    if (char === "\\" && backslashEscapes && !inSingleQuote) {
       isEscaped = true;
       currentRaw += char;
       i++;
@@ -153,7 +156,7 @@ export function tokenizeCommand(commandStr: string): TokenizeResult {
       hasSubshellOrSubstitution = true;
     }
 
-    // Redirections: >, >>, 2>, <, &>
+    // Redirections: >, >>, 2>, 2>>, *>, &>, &>>, >&, <, <<, <<<
     if (char === ">" || char === "<" || (char === "&" && nextChar === ">")) {
       // A bare fd number (2>) or PowerShell stream star (*>) belongs to the operator.
       if (currentToken && /^(\d+|\*)$/.test(currentToken)) {
@@ -163,9 +166,20 @@ export function tokenizeCommand(commandStr: string): TokenizeResult {
         currentTokens.push(currentToken);
         currentToken = "";
       }
-      const gt = char === "&" ? i + 1 : i;
-      const append = trimmed[gt] === ">" && trimmed[gt + 1] === ">";
-      const op = char === "&" ? (append ? "&>>" : "&>") : append ? ">>" : char;
+      let op: string;
+      if (char === "&") {
+        op = trimmed[i + 1] === ">" && trimmed[i + 2] === ">" ? "&>>" : "&>";
+      } else if (char === ">") {
+        if (trimmed[i + 1] === ">") {
+          op = ">>";
+        } else if (trimmed[i + 1] === "&" && !/[\d-]/.test(trimmed[i + 2] ?? "")) {
+          op = ">&";
+        } else {
+          op = ">";
+        }
+      } else {
+        op = trimmed[i + 1] === "<" ? (trimmed[i + 2] === "<" ? "<<<" : "<<") : "<";
+      }
       currentRaw += op;
       i += op.length;
 
@@ -186,12 +200,88 @@ export function tokenizeCommand(commandStr: string): TokenizeResult {
         i++;
       }
 
-      // Read target
+      // Read target, handling quotes, spaces inside quotes, and POSIX escapes while
+      // keeping Windows drive/UNC backslashes intact.
       let target = "";
-      while (i < trimmed.length && !/[\s;&|<>]/.test(trimmed[i] ?? "")) {
-        target += trimmed[i];
-        currentRaw += trimmed[i];
+      let tSingle = false;
+      let tDouble = false;
+      let tEscaped = false;
+      while (i < trimmed.length) {
+        const ch = trimmed[i] ?? "";
+        if (tEscaped) {
+          target += ch;
+          currentRaw += ch;
+          tEscaped = false;
+          i++;
+          continue;
+        }
+        if (tSingle) {
+          currentRaw += ch;
+          i++;
+          if (ch === "'") {
+            tSingle = false;
+          } else {
+            target += ch;
+          }
+          continue;
+        }
+        if (tDouble) {
+          currentRaw += ch;
+          i++;
+          if (ch === "\\" && backslashEscapes && (trimmed[i] === '"' || trimmed[i] === "\\")) {
+            const nextQuoted = trimmed[i] ?? "";
+            target += nextQuoted;
+            currentRaw += nextQuoted;
+            i++;
+            continue;
+          }
+          if (ch === '"') {
+            tDouble = false;
+          } else {
+            target += ch;
+          }
+          continue;
+        }
+        if (/[\s;&|<>]/.test(ch)) {
+          break;
+        }
+        if (ch === "'") {
+          tSingle = true;
+          currentRaw += ch;
+          i++;
+          continue;
+        }
+        if (ch === '"') {
+          tDouble = true;
+          currentRaw += ch;
+          i++;
+          continue;
+        }
+        if (
+          ch === "\\" &&
+          backslashEscapes &&
+          !/^[A-Za-z]:/.test(target) &&
+          !target.startsWith("\\\\")
+        ) {
+          const nextT = trimmed[i + 1] ?? "";
+          if (/[\s"'\\;&|<>]/.test(nextT)) {
+            tEscaped = true;
+            currentRaw += ch;
+            i++;
+            continue;
+          }
+        }
+        target += ch;
+        currentRaw += ch;
         i++;
+      }
+
+      if (tSingle || tDouble) {
+        return {
+          ok: false,
+          subcommands: [],
+          unparseableReason: "Unbalanced quotes in command string",
+        };
       }
 
       if (target) {
