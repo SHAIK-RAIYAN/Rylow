@@ -35,7 +35,7 @@ bunx @rylow-ai/cli
 
 ## Status: alpha
 
-Rylow is **alpha** software. This repair was done and checked locally only on Windows 11 with Node 24, using scripted models and a virtual terminal. GitHub Actions run `49620184052` passed dependency installation, build, pack, and `npx` smoke in the Bun matrix, but Bun's local-tarball smoke failed; the workflow now installs the tarball in a temporary Bun project and awaits a successful rerun. Details: [IMPLEMENTATION_STATUS.md](./IMPLEMENTATION_STATUS.md) and [KNOWN_ISSUES.md](./KNOWN_ISSUES.md).
+Rylow is **alpha** software. This repair was done and checked locally only on Windows 11 with Node 24, using scripted models and a virtual terminal. The Platform & Packaging Matrix passed all 12 jobs in GitHub Actions run `49621511738`, including Bun smoke on Windows, macOS, and Linux. Separate CI and Release runs still have unrelated offline test failures; details are in [IMPLEMENTATION_STATUS.md](./IMPLEMENTATION_STATUS.md) and [KNOWN_ISSUES.md](./KNOWN_ISSUES.md).
 
 Never run: real provider calls (no API keys, no Ollama), real MCP or LSP servers, GitHub or Vercel backends, the live DuckDuckGo search page, real terminals (Windows Terminal, macOS, Linux), and the macOS/Linux OS sandbox.
 

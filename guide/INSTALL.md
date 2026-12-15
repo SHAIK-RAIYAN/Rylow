@@ -1,6 +1,6 @@
 # Install
 
-Rylow needs **Node.js 22.19 or newer**. Local verification has only been run on Node 24 on Windows 11. GitHub Actions run `49620184052` passed `npm ci`, build, pack, and `npx` smoke, but the Bun matrix failed while running the packed tarball; the workflow now installs it in an isolated Bun project and awaits a successful rerun (see `KNOWN_ISSUES.md`, KI-027).
+Rylow needs **Node.js 22.19 or newer**. Local verification has only been run on Node 24 on Windows 11. The packed-tarball Bun smoke passed on Windows, macOS, and Linux in Platform & Packaging Matrix run `49621511738` (see `KNOWN_ISSUES.md`, KI-027 for the separate CI test failures).
 
 ## Run without installing
 
