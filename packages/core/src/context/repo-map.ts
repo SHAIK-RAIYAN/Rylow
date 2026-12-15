@@ -52,6 +52,8 @@ export interface WalkOptions {
   /** When true, only code extensions supported by detectLanguage() are visited (skips reading unknown files). */
   codeOnly?: boolean | undefined;
   signal?: AbortSignal | undefined;
+  /** Optional stat sink populated during traversal to avoid duplicate fs.stat syscalls. */
+  statCache?: Map<string, { mtimeMs: number; size: number }> | undefined;
 }
 
 const DEFAULT_IGNORE_DIRS = new Set([
@@ -606,56 +608,80 @@ export class FileGraph {
     const n = paths.length;
     if (n === 0) return new Map();
 
-    const validSeeds = seeds.filter((s) => this.nodes.has(s));
-    const teleportSeeds = new Set(validSeeds.length > 0 ? validSeeds : paths);
-    const teleportProb = 1.0 / teleportSeeds.size;
-
-    const teleport = new Map<string, number>();
-    const validOutEdges = new Map<string, string[]>();
-    for (const p of paths) {
-      teleport.set(p, teleportSeeds.has(p) ? teleportProb : 0);
-      const out = Array.from(this.edges.get(p) ?? []).filter((dst) => this.nodes.has(dst));
-      validOutEdges.set(p, out);
+    const idxByPath = new Map<string, number>();
+    for (let i = 0; i < n; i++) {
+      const p = paths[i];
+      if (p !== undefined) idxByPath.set(p, i);
     }
 
-    let ranks = new Map<string, number>();
-    const initialProb = 1.0 / n;
-    for (const p of paths) {
-      ranks.set(p, initialProb);
+    const seedIndices: number[] = [];
+    for (const s of seeds) {
+      const idx = idxByPath.get(s);
+      if (idx !== undefined) seedIndices.push(idx);
     }
 
-    // Power iterations
+    const teleport = new Float64Array(n);
+    if (seedIndices.length > 0) {
+      const prob = 1.0 / seedIndices.length;
+      for (const idx of seedIndices) teleport[idx] = prob;
+    } else {
+      teleport.fill(1.0 / n);
+    }
+
+    const outEdges: number[][] = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const p = paths[i] ?? "";
+      const targets: number[] = [];
+      for (const dst of this.edges.get(p) ?? []) {
+        const dstIdx = idxByPath.get(dst);
+        if (dstIdx !== undefined) targets.push(dstIdx);
+      }
+      outEdges[i] = targets;
+    }
+
+    let ranks = new Float64Array(n);
+    ranks.fill(1.0 / n);
+    let nextRanks = new Float64Array(n);
+
+    // Power iterations over dense typed arrays (avoids per-iteration Map/string churn).
     for (let iter = 0; iter < iterations; iter++) {
-      const nextRanks = new Map<string, number>();
-      for (const p of paths) {
-        nextRanks.set(p, (1.0 - damping) * (teleport.get(p) ?? 0));
+      for (let i = 0; i < n; i++) {
+        nextRanks[i] = (1.0 - damping) * (teleport[i] ?? 0);
       }
 
       let sinkRank = 0;
-      for (const src of paths) {
-        const currentRank = ranks.get(src) ?? 0;
-        const outEdges = validOutEdges.get(src) ?? [];
-
-        if (outEdges.length === 0) {
+      for (let src = 0; src < n; src++) {
+        const currentRank = ranks[src] ?? 0;
+        const edges = outEdges[src];
+        if (!edges || edges.length === 0) {
           sinkRank += currentRank;
         } else {
-          const distributed = (damping * currentRank) / outEdges.length;
-          for (const dst of outEdges) {
-            nextRanks.set(dst, (nextRanks.get(dst) ?? 0) + distributed);
+          const distributed = (damping * currentRank) / edges.length;
+          for (let j = 0; j < edges.length; j++) {
+            const dst = edges[j] as number;
+            nextRanks[dst] = (nextRanks[dst] ?? 0) + distributed;
           }
         }
       }
 
       if (sinkRank > 0) {
-        for (const p of paths) {
-          nextRanks.set(p, (nextRanks.get(p) ?? 0) + damping * sinkRank * (teleport.get(p) ?? 0));
+        const sinkContrib = damping * sinkRank;
+        for (let i = 0; i < n; i++) {
+          nextRanks[i] = (nextRanks[i] ?? 0) + sinkContrib * (teleport[i] ?? 0);
         }
       }
 
+      const swap = ranks;
       ranks = nextRanks;
+      nextRanks = swap;
     }
 
-    return ranks;
+    const result = new Map<string, number>();
+    for (let i = 0; i < n; i++) {
+      const p = paths[i];
+      if (p !== undefined) result.set(p, ranks[i] ?? 0);
+    }
+    return result;
   }
 }
 
@@ -761,7 +787,9 @@ export async function walkWorkspaceFiles(
       if (isIgnored) continue;
 
       if (isDir) {
-        await walk(fullPath, await gitignore.descend(fullPath));
+        const childIgnore = await gitignore.descend(fullPath);
+        if (options?.signal?.aborted) return;
+        await walk(fullPath, childIgnore);
         continue;
       }
 
@@ -772,8 +800,11 @@ export async function walkWorkspaceFiles(
         } catch {
           continue;
         }
+        if (options?.signal?.aborted) return;
         if (fallbackStat.isDirectory()) {
-          await walk(fullPath, await gitignore.descend(fullPath));
+          const childIgnore = await gitignore.descend(fullPath);
+          if (options?.signal?.aborted) return;
+          await walk(fullPath, childIgnore);
           continue;
         }
         if (!fallbackStat.isFile()) continue;
@@ -788,9 +819,11 @@ export async function walkWorkspaceFiles(
       } catch {
         continue;
       }
+      if (options?.signal?.aborted) return;
 
       // Skip files > 1 MB
       if (stat.size > 1024 * 1024) continue;
+      options?.statCache?.set(relPath, { mtimeMs: stat.mtimeMs, size: stat.size });
 
       // Check binary for unknown file extensions
       if (lang === "unknown") {
@@ -844,14 +877,16 @@ export class RepoMapIndex {
       this.clear();
     }
 
-    // 1. Walk workspace files
+    // 1. Walk workspace files (collecting stats in the same pass to skip duplicate stat calls)
     const targetDir = options?.path ? path.resolve(workspaceRoot, options.path) : workspaceRoot;
+    const statCache = new Map<string, { mtimeMs: number; size: number }>();
     const allFiles = await walkWorkspaceFiles(targetDir, {
       root: workspaceRoot,
       exclude: options?.exclude,
       maxFiles: options?.maxFiles,
       codeOnly: options?.codeOnly,
       signal: options?.signal,
+      statCache,
     });
     if (options?.signal?.aborted) {
       return {
@@ -882,11 +917,14 @@ export class RepoMapIndex {
         batch.map(async (relPath) => {
           if (options?.signal?.aborted) return;
           const fullPath = path.join(targetDir, relPath);
-          let stat: import("node:fs").Stats;
-          try {
-            stat = await fs.stat(fullPath);
-          } catch {
-            return;
+          let stat = statCache.get(relPath);
+          if (!stat) {
+            try {
+              const s = await fs.stat(fullPath);
+              stat = { mtimeMs: s.mtimeMs, size: s.size };
+            } catch {
+              return;
+            }
           }
 
           const cached = this.fileCache.get(relPath);
@@ -906,7 +944,11 @@ export class RepoMapIndex {
           }
 
           try {
-            const content = await fs.readFile(fullPath, "utf-8");
+            const content = await fs.readFile(fullPath, {
+              encoding: "utf-8",
+              signal: options?.signal,
+            });
+            if (options?.signal?.aborted) return;
             if (isMinifiedContent(content)) {
               return;
             }

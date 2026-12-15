@@ -1,5 +1,5 @@
 import type { ModelClient, ModelInfo } from "@rylow/ai";
-import type { ApprovalMode, RiskLevel, RylowEvent } from "@rylow/protocol";
+import type { ApprovalMode, PerfTrace, RiskLevel, RylowEvent } from "@rylow/protocol";
 import type { ContextBudgeterSettings } from "../context/budgeter.js";
 import type { SummarizerFn } from "../context/compaction-t1.js";
 import type { Orchestrator } from "../orchestrator/orchestrator.js";
@@ -85,11 +85,16 @@ export interface RunInput {
         fallback?: string[] | undefined;
         allowedProviders?: string[] | undefined;
         maxRetries?: number | undefined;
+        maxTimeoutRetries?: number | undefined;
         retryBaseMs?: number | undefined;
         retryCapMs?: number | undefined;
         allowCrossProviderFallback?: boolean | undefined;
       }
     | undefined;
+  /** Opt-in monotonic latency tracer. */
+  perf?: PerfTrace | undefined;
+  /** When false, disables the deterministic greeting fast path even for pure greetings. */
+  greetingFastPath?: boolean | undefined;
   onEvent?: ((event: RylowEvent) => void) | undefined;
   onApprovalRequest?: ((prompt: ToolApprovalPrompt) => Promise<ToolApprovalResponse>) | undefined;
 }
