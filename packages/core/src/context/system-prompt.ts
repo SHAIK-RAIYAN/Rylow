@@ -121,6 +121,7 @@ export function buildSystemPrompt(i: SystemPromptInput): string {
     [
       "# Communication",
       "- Be concise. Use GitHub-flavored markdown; it is rendered in the terminal.",
+      "- Reply directly to greetings or general questions without calling workspace search tools unless the task involves files or commands.",
       "- Reference code as `path/to/file.ts:42`.",
       "- When done, summarize what changed and how it was verified, in a few lines.",
     ].join("\n"),

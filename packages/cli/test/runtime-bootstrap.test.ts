@@ -497,4 +497,23 @@ describe("settings warnings are visible (P03-T06)", () => {
       await fs.rm(ws, { recursive: true, force: true });
     }
   });
+
+  it("skips automatic repo-map walking when launched in the user home directory", async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-homemap-"));
+    vi.stubEnv("RYLOW_HOME", home);
+    try {
+      const rt = await createRuntime({
+        cwd: os.homedir(),
+        model: "mock/echo",
+        trusted: false,
+      });
+      const t0 = performance.now();
+      const map = await rt.contextDeps().repoMap?.();
+      expect(map).toBeUndefined();
+      expect(performance.now() - t0).toBeLessThan(100);
+      await rt.dispose();
+    } finally {
+      await fs.rm(home, { recursive: true, force: true });
+    }
+  });
 });

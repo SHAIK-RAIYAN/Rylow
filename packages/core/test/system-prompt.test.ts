@@ -123,5 +123,6 @@ describe("gatherSystemPromptInput (P03-T04)", () => {
     expect(
       buildSystemPrompt(await gatherSystemPromptInput(root, "ask", "mock/echo", ["shell"])),
     ).toBe(p);
+    expect(p).toContain("Reply directly to greetings or general questions");
   });
 });

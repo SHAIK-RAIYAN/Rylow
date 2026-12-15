@@ -573,23 +573,48 @@ ${data?.rawTail ?? ""}`.trim(),
         toolRegistry.listVisible().map((t) => t.contract.name),
       ),
     );
-  // Ranked repo map for the prompt: built once per session, never blocks the first turn for long.
+  // Ranked repo map for the prompt: built once per session, skipped for $HOME/root,
+  // and aborted cleanly if it takes longer than 1s so it never starves Turn 1 or disk I/O.
   const repoMapIndex = new RepoMapIndex();
+  const isHomeOrRoot =
+    workspaceRoot === canonicalWorkspaceRoot(os.homedir()) ||
+    path.dirname(workspaceRoot) === workspaceRoot;
   let repoMapBuild: Promise<string | undefined> | undefined;
   const repoMap = (): Promise<string | undefined> => {
-    repoMapBuild ??= repoMapIndex
-      .buildRepoMap(workspaceRoot, { maxTokens: 1500 })
-      .then((r) => (r.files > 20 && r.map ? r.map : undefined))
-      .catch((err: unknown) => {
-        settingsWarnings.push(
-          `Repo map skipped: ${err instanceof Error ? err.message : String(err)}`,
-        );
-        return undefined;
+    if (isHomeOrRoot) return Promise.resolve(undefined);
+    if (!repoMapBuild) {
+      const ac = new AbortController();
+      let timeoutResolve: ((value: undefined) => void) | undefined;
+      const timeoutPromise = new Promise<undefined>((resolve) => {
+        timeoutResolve = resolve;
       });
-    return Promise.race([
-      repoMapBuild,
-      new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 4000).unref()),
-    ]);
+      const timer = setTimeout(() => {
+        ac.abort();
+        timeoutResolve?.(undefined);
+      }, 1000);
+      timer.unref();
+      repoMapBuild = Promise.race([
+        repoMapIndex
+          .buildRepoMap(workspaceRoot, {
+            maxTokens: 1500,
+            maxFiles: 2500,
+            codeOnly: true,
+            signal: ac.signal,
+          })
+          .then((r) => (!r.stale && r.files > 20 && r.map ? r.map : undefined))
+          .catch((err: unknown) => {
+            if (!ac.signal.aborted) {
+              settingsWarnings.push(
+                `Repo map skipped: ${err instanceof Error ? err.message : String(err)}`,
+              );
+            }
+            return undefined;
+          })
+          .finally(() => clearTimeout(timer)),
+        timeoutPromise,
+      ]);
+    }
+    return repoMapBuild;
   };
   let promptMode = mode;
   let promptModel = model;
