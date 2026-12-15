@@ -1,5 +1,14 @@
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
 import process from "node:process";
-import { buildContextPacket, estimateTokens, ToolRegistry } from "@rylow/core";
+import {
+  buildContextPacket,
+  estimateTokens,
+  runAgent,
+  SessionStore,
+  ToolRegistry,
+} from "@rylow/core";
 import { defineToolContract } from "@rylow/protocol";
 import { type Frame, type Line, PiTuiRenderer, type TerminalCaps } from "@rylow/tui";
 import { z } from "zod";
@@ -240,6 +249,56 @@ export async function runPerfBenchmark(options?: {
     budget: 1000,
     hardFail: 5000,
     passed: growthSlope <= 5000,
+  };
+
+  // 6. P23: Pure greeting fast-path execution (Budget: <= 100ms, Hard fail: > 250ms)
+  const benchDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-perf-p23-"));
+  const p23Times: number[] = [];
+  const unusedClient: Parameters<typeof runAgent>[1]["modelClient"] = {
+    stream() {
+      throw new Error("Greeting fast path must not invoke modelClient");
+    },
+  };
+  const emptyRegistry = new ToolRegistry();
+  try {
+    const session = await SessionStore.create({
+      projectRoot: benchDir,
+      baseDir: benchDir,
+      model: "mock/model",
+    });
+    try {
+      for (let i = 0; i < 10; i++) {
+        const t0 = performance.now();
+        await runAgent(
+          {
+            prompt: "HI",
+            projectRoot: benchDir,
+            session,
+            model: "mock/model",
+            greetingFastPath: true,
+          },
+          { modelClient: unusedClient, toolRegistry: emptyRegistry },
+        );
+        p23Times.push(performance.now() - t0);
+      }
+    } finally {
+      await session.close();
+    }
+  } finally {
+    await fs.rm(benchDir, { recursive: true, force: true });
+  }
+  p23Times.sort((a, b) => a - b);
+  const p23Measured = Number((p23Times[Math.floor(p23Times.length * 0.95)] ?? 0).toFixed(2));
+  const p23Budget = 100 * multiplier;
+  const p23HardFail = 250 * multiplier;
+  metrics.P23 = {
+    id: "P23",
+    name: "Greeting fast-path execution (p95)",
+    measured: p23Measured,
+    unit: "ms",
+    budget: p23Budget,
+    hardFail: p23HardFail,
+    passed: p23Measured <= p23HardFail,
   };
 
   const allPassed = Object.values(metrics).every((m) => m.passed);
