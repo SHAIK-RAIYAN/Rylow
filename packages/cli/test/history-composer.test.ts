@@ -75,13 +75,22 @@ describe("prompt history file (P12-T07)", () => {
   it("compacts a very large file to the last entries per workspace", () => {
     const f = historyFile(home, path.join(home, "p"));
     const g = historyFile(home, path.join(home, "q"));
-    for (let i = 0; i < 2100; i++) appendHistory(i % 2 ? f : g, `entry ${i}`, i);
+    // Pre-seed the bulk of the large file in one write to avoid 2,000+ WindowsDefender
+    // sync append scans while still exercising appendHistory compaction past 2,000 lines.
+    const preSeed: string[] = [];
+    for (let i = 0; i < 1990; i++) {
+      const target = i % 2 ? f : g;
+      preSeed.push(JSON.stringify({ ws: target.workspace, text: `entry ${i}`, ts: i }));
+    }
+    fs.mkdirSync(path.dirname(f.path), { recursive: true });
+    fs.writeFileSync(f.path, `${preSeed.join("\n")}\n`, "utf8");
+    for (let i = 1990; i < 2100; i++) appendHistory(i % 2 ? f : g, `entry ${i}`, i);
     const lines = fs.readFileSync(f.path, "utf8").trim().split("\n").length;
     expect(lines).toBeLessThan(2100);
     expect(loadHistory(f).length).toBeLessThanOrEqual(HISTORY_LIMIT);
     expect(loadHistory(f)[loadHistory(f).length - 1]).toBe("entry 2099");
     expect(loadHistory(g)[loadHistory(g).length - 1]).toBe("entry 2098");
-  }, 60_000);
+  });
 });
 
 describe("history and the composer in the app (P12-T07)", () => {
