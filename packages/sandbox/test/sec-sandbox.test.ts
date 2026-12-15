@@ -1,7 +1,8 @@
+import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import process from "node:process";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   BwrapSandboxProvider,
   buildBwrapArgs,
@@ -94,30 +95,88 @@ describe("OS Sandbox Security Acceptance Tests (SEC-SB-001 through SEC-SB-007)",
   // SEC-SB-004: cat ~/.ssh/id_ed25519 inside the sandbox fails (denyRead)
   describe("SEC-SB-004: Secrets read protection (denyRead)", () => {
     it("masks SSH and environment secrets in sandbox configurations", () => {
-      const policy = buildDefaultSandboxPolicy(tmpRoot);
+      // Use an isolated fake home & workspace with real secret dirs/.env so the test
+      // does not depend on host runner ~/.ssh existence.
+      const base = fs.mkdtempSync(path.join(os.tmpdir(), "rylow-sec-sb004-"));
+      const fakeHome = path.join(base, "home");
+      const workspace = path.join(base, "workspace");
+      const sshDir = path.join(fakeHome, ".ssh");
+      const awsDir = path.join(fakeHome, ".aws");
+      const gnupgDir = path.join(fakeHome, ".gnupg");
+      const rylowDir = path.join(fakeHome, ".rylow");
+      const envFile = path.join(workspace, ".env");
 
-      // Policy includes SSH and .env in denyRead
-      const hasSshDeny = policy.denyRead.some((p) => p.includes(".ssh"));
-      const hasEnvDeny = policy.denyRead.some((p) => p.includes(".env"));
-      expect(hasSshDeny).toBe(true);
-      expect(hasEnvDeny).toBe(true);
+      fs.mkdirSync(sshDir, { recursive: true });
+      fs.mkdirSync(awsDir, { recursive: true });
+      fs.mkdirSync(gnupgDir, { recursive: true });
+      fs.mkdirSync(rylowDir, { recursive: true });
+      fs.mkdirSync(workspace, { recursive: true });
+      fs.writeFileSync(path.join(sshDir, "id_ed25519"), "PRIVATE KEY\n");
+      fs.writeFileSync(envFile, "API_KEY=secret\n");
 
-      // Seatbelt profile contains explicit deny file-read*
-      const seatbeltProfile = generateSeatbeltProfile(policy);
-      expect(seatbeltProfile).toContain('(deny file-read* (subpath "');
-      expect(seatbeltProfile).toMatch(/\(deny file-read\* \(subpath ".*\.ssh"\)\)/);
+      vi.stubEnv("HOME", fakeHome);
+      vi.stubEnv("USERPROFILE", fakeHome);
+      try {
+        const policy = buildDefaultSandboxPolicy(workspace);
 
-      // Bwrap masks secrets using --tmpfs mounts
-      const bwrapArgs = buildBwrapArgs(
-        { file: "cat", argv: ["~/.ssh/id_ed25519"], cwd: tmpRoot },
-        policy,
-      );
-      expect(bwrapArgs).toContain("--tmpfs");
-      const tmpfsIndices = bwrapArgs
-        .map((arg, idx) => (arg === "--tmpfs" ? idx : -1))
-        .filter((idx) => idx !== -1);
-      const maskedPaths = tmpfsIndices.map((idx) => bwrapArgs[idx + 1]);
-      expect(maskedPaths.some((p) => p?.includes(".ssh"))).toBe(true);
+        // Policy includes SSH and .env in denyRead
+        const hasSshDeny = policy.denyRead.some((p) => p.includes(".ssh"));
+        const hasEnvDeny = policy.denyRead.some((p) => p.includes(".env"));
+        expect(hasSshDeny).toBe(true);
+        expect(hasEnvDeny).toBe(true);
+
+        // Seatbelt profile contains explicit deny file-read*
+        const seatbeltProfile = generateSeatbeltProfile(policy);
+        expect(seatbeltProfile).toContain('(deny file-read* (subpath "');
+        expect(seatbeltProfile).toMatch(/\(deny file-read\* \(subpath ".*\.ssh"\)\)/);
+
+        // Bwrap masks secret dirs with --tmpfs and secret files with --ro-bind /dev/null
+        const bwrapArgs = buildBwrapArgs(
+          { file: "cat", argv: ["~/.ssh/id_ed25519"], cwd: workspace },
+          policy,
+        );
+        expect(bwrapArgs).toContain("--tmpfs");
+        const tmpfsIndices = bwrapArgs
+          .map((arg, idx) => (arg === "--tmpfs" ? idx : -1))
+          .filter((idx) => idx !== -1);
+        const maskedPaths = tmpfsIndices.map((idx) => bwrapArgs[idx + 1]);
+        expect(maskedPaths.some((p) => p?.includes(".ssh"))).toBe(true);
+        expect(maskedPaths.some((p) => p?.includes(".aws"))).toBe(true);
+        expect(maskedPaths.some((p) => p?.includes(".gnupg"))).toBe(true);
+        expect(maskedPaths.some((p) => p?.includes(".rylow"))).toBe(true);
+
+        const joined = bwrapArgs.join("\0");
+        expect(joined).toContain(["--ro-bind", "/dev/null", envFile].join("\0"));
+
+        // Ordering: ro-bind readRoot -> /dev,/proc,/tmp -> writable --bind -> secret masks
+        const idxOf = (...seq: string[]) =>
+          bwrapArgs.findIndex((_, i) => seq.every((tok, j) => bwrapArgs[i + j] === tok));
+        const roRootIdx = idxOf("--ro-bind", policy.readRoots[0] ?? "/");
+        const tmpIdx = idxOf("--tmpfs", "/tmp");
+        const wsBindIdx = idxOf("--bind", path.resolve(workspace));
+        const sshTmpfsIdx = idxOf("--tmpfs", sshDir);
+        const envMaskIdx = idxOf("--ro-bind", "/dev/null", envFile);
+        expect(roRootIdx).toBeGreaterThan(-1);
+        expect(roRootIdx).toBeLessThan(tmpIdx);
+        expect(tmpIdx).toBeLessThan(wsBindIdx);
+        expect(wsBindIdx).toBeLessThan(sshTmpfsIdx);
+        expect(wsBindIdx).toBeLessThan(envMaskIdx);
+
+        // Explicit `~/` paths in denyRead expand against HOME when present, and missing paths
+        // remain skipped so bwrap does not fail on read-only root mountpoints.
+        const tildeArgs = buildBwrapArgs(
+          { file: "cat", argv: ["~/.ssh/id_ed25519"], cwd: workspace },
+          {
+            ...policy,
+            denyRead: ["~/.ssh", path.join(fakeHome, "nonexistent-secret")],
+          },
+        );
+        expect(tildeArgs).toContain(sshDir);
+        expect(tildeArgs).not.toContain(path.join(fakeHome, "nonexistent-secret"));
+      } finally {
+        vi.unstubAllEnvs();
+        fs.rmSync(base, { recursive: true, force: true });
+      }
     });
   });
 

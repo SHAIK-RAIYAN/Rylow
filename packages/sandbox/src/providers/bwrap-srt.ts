@@ -1,5 +1,7 @@
 import { execFile } from "node:child_process";
 import { statSync } from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import process from "node:process";
 import { promisify } from "node:util";
 import type {
@@ -43,6 +45,15 @@ export async function defaultBwrapProbeExec(
   }
 }
 
+/** Expands leading `~` or `~/` against the current home directory. */
+function resolveHomeAlias(p: string): string {
+  if (p === "~") return os.homedir();
+  if (p.startsWith("~/") || p.startsWith("~\\")) {
+    return path.join(os.homedir(), p.slice(2));
+  }
+  return p;
+}
+
 /** "dir" | "file" | undefined (missing). bwrap cannot create mountpoints under a read-only root. */
 function kindOf(p: string): "dir" | "file" | undefined {
   try {
@@ -68,7 +79,8 @@ export function buildBwrapArgs(
 
   // 1. Read-only binds (normally "/" )
   for (const root of policy.readRoots) {
-    args.push("--ro-bind", root, root);
+    const resolved = resolveHomeAlias(root);
+    args.push("--ro-bind", resolved, resolved);
   }
 
   // 2. Fresh /dev, /proc and /tmp over the read-only root
@@ -77,23 +89,26 @@ export function buildBwrapArgs(
   // 3. Writable binds (the workspace and the real temp dir)
   if (policy.mode === "workspace-write") {
     for (const root of policy.writeRoots) {
-      args.push("--bind", root, root);
+      const resolved = resolveHomeAlias(root);
+      args.push("--bind", resolved, resolved);
     }
   }
 
   // 4. Protected paths stay read-only even inside a writable root (e.g. .git, .rylow)
   if (policy.mode === "workspace-write") {
     for (const deny of policy.denyWrite) {
-      if (pathKind(deny) !== undefined) args.push("--ro-bind", deny, deny);
+      const resolved = resolveHomeAlias(deny);
+      if (pathKind(resolved) !== undefined) args.push("--ro-bind", resolved, resolved);
     }
   }
 
   // 5. Mask sensitive paths: directories become empty tmpfs, files are replaced by /dev/null.
   //    Missing paths are skipped (nothing to hide, and bwrap cannot mount on them).
   for (const deny of policy.denyRead) {
-    const kind = pathKind(deny);
-    if (kind === "dir") args.push("--tmpfs", deny);
-    else if (kind === "file") args.push("--ro-bind", "/dev/null", deny);
+    const resolved = resolveHomeAlias(deny);
+    const kind = pathKind(resolved);
+    if (kind === "dir") args.push("--tmpfs", resolved);
+    else if (kind === "file") args.push("--ro-bind", "/dev/null", resolved);
   }
 
   // 6. Network isolation. "allowlist" is not enforceable without a proxy, so callers decide
