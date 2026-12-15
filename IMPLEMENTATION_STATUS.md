@@ -5,7 +5,7 @@ This file replaces an earlier version that claimed "98/98 tasks, 100% complete".
 
 **Branch:** `fix/overhaul` (fix-plan phases P00-P13 done, P14 docs in progress, P14-T08 release not done).
 **Last full run:** 2026-12-13, Windows 11, Node 24.21. `npm test`: 278 test files passed, 2150 tests passed, 5 skipped (2155 total), exit 0.
-**CI follow-up:** GitHub Actions run `49380353616` (2026-12-14) failed at `npm ci` on all six OS/Node matrix jobs because `@emnapi/core` and `@emnapi/runtime` were missing from `package-lock.json`. The lockfile has been regenerated with npm 10.9.3; a successful CI rerun is still needed.
+**CI follow-up:** Platform & Packaging Matrix run `49621511738` (2026-12-15) passed all 12 jobs, including the expanded Bun and cross-installer smoke tests on Windows, macOS, and Linux. The preceding Bun smoke failure (`49620184052`) is resolved by `scripts/bun-smoke.mjs`. Separate CI (`49621511599`) and Release (`49621511739`) runs failed in the offline test suite on existing tests for secret redaction, headless verification, command classification, sandbox profiles, and onboarding; those failures are unrelated to the Bun smoke change and remain untriaged.
 
 ## How far to trust this
 
@@ -23,7 +23,7 @@ Status: **Real** = implemented and tested, **Partial** = works with a stated gap
 
 | Area | Status | Evidence | Notes |
 |---|---|---|---|
-| Build, lint, typecheck, layering | Real | `npm run build`, `lint`, `typecheck`, `check:deps`, `node scripts/pack-smoke.mjs` (P00, P01) | Windows only. CI workflows exist but have never run on GitHub. |
+| Build, lint, typecheck, layering | Real | `npm run build`, `lint`, `typecheck`, `check:deps`, `node scripts/pack-smoke.mjs` (P00, P01) | Local verification was Windows only. Platform & Packaging Matrix run 49621511738 passed all 12 platform and Bun smoke jobs; separate CI test failures are noted above. |
 | Packaging | Real | `scripts/pack-smoke.mjs`; `npm pack --dry-run -w @rylow-ai/cli` lists dist `.mjs` files, README, LICENSE, package.json | Prereleases publish to `next`; moving `latest` needs an `NPM_TOKEN` secret the owner must add. Never published. |
 | Windows shell (pwsh, env allowlist) | Verified on Windows only | P02 tests | Not run on macOS/Linux shells in this repair. |
 | Runtime bootstrap (settings, credentials, model resolution, system prompt) | Real (fake models) | P03 tests | Keychain is optional via `@napi-rs/keyring`, with an honest file fallback (DEC-0099). Real keychain not exercised. |
