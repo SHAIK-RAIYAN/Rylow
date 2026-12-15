@@ -3,9 +3,11 @@ import {
   createRylowError,
   ErrorCode,
   type Message,
+  type PerfTrace,
   type RylowError,
 } from "@rylow/protocol";
 import { convertHistory } from "./convert.js";
+import { getRequestPerf } from "./perf-context.js";
 import { calculateBackoffMs } from "./retry.js";
 import type { ModelClient, NormalizedRequest, StreamEvent } from "./types.js";
 
@@ -444,6 +446,8 @@ export interface FallbackRoutingConfig {
   fallback?: string[] | undefined;
   allowedProviders?: string[] | undefined;
   maxRetries?: number | undefined;
+  /** Max retries specifically for connection/stream timeout stalls (default 2). */
+  maxTimeoutRetries?: number | undefined;
   retryBaseMs?: number | undefined;
   retryCapMs?: number | undefined;
   allowCrossProviderFallback?: boolean | undefined;
@@ -455,6 +459,7 @@ export interface StreamWithFallbackOptions {
   request: NormalizedRequest;
   signal?: AbortSignal | undefined;
   routing?: FallbackRoutingConfig | undefined;
+  perf?: PerfTrace | undefined;
   onRetry?: ((attempt: number, delayMs: number, error: RylowError) => void) | undefined;
   onFallback?:
     | ((
@@ -482,6 +487,7 @@ export async function* streamWithRetryAndFallback(
   options: StreamWithFallbackOptions,
 ): AsyncGenerator<StreamEvent, void, unknown> {
   const { modelClient, getModelClient, signal, routing, onRetry, onFallback, onQuirk } = options;
+  const perf = options.perf ?? getRequestPerf(options.request);
 
   let currentModel = options.request.model.id;
   let activeReq = options.request;
@@ -543,7 +549,9 @@ export async function* streamWithRetryAndFallback(
 
     const client = getModelClient ? getModelClient(currentModel) : modelClient;
     const maxRetries = routing?.maxRetries ?? 5;
+    const maxTimeoutRetries = routing?.maxTimeoutRetries ?? 2;
     let attempt = 0;
+    let timeoutAttempts = 0;
     let repairedQuirkOnce = false;
 
     // Retry loop for this specific model candidate
@@ -560,10 +568,34 @@ export async function* streamWithRetryAndFallback(
       // Set once output reached the caller. A bare `start` event carries no
       // output, so a failure right after it can still be retried cleanly.
       let hasYielded = false;
+      const attemptStartMs = perf?.enabled ? performance.now() : 0;
+      let sawFirstEvent = false;
+      let sawFirstReasoning = false;
+      let sawFirstText = false;
       try {
         const stream = client.stream(activeReq, signal);
 
         for await (const evt of stream) {
+          if (perf?.enabled) {
+            const elapsed = performance.now() - attemptStartMs;
+            if (!sawFirstEvent) {
+              sawFirstEvent = true;
+              perf.setCounter("firstEventMs", elapsed);
+            }
+            if (!sawFirstReasoning && evt.type === "reasoning.delta" && evt.text) {
+              sawFirstReasoning = true;
+              perf.setCounter("firstReasoningMs", elapsed);
+            }
+            if (!sawFirstText && evt.type === "text.delta" && evt.text) {
+              sawFirstText = true;
+              perf.setCounter("firstTextDeltaMs", elapsed);
+            }
+            if (evt.type === "usage") {
+              const cached = evt.usage.cacheReadTokens ?? 0;
+              perf.setMeta("cacheUsed", cached > 0);
+              perf.setCounter("cachedInputTokens", cached);
+            }
+          }
           if (evt.type !== "start") hasYielded = true;
           yield evt;
         }
@@ -602,8 +634,15 @@ export async function* streamWithRetryAndFallback(
         }
 
         // 2. Retryable error handling (429, 500, etc.)
+        const isTimeoutStall =
+          classified.code === ErrorCode.PROVIDER_STREAM_IDLE ||
+          /timeout|idle/i.test(classified.cause?.message ?? "");
         if (classified.retryable) {
-          if (attempt < maxRetries) {
+          const allowedHere = isTimeoutStall
+            ? timeoutAttempts < maxTimeoutRetries && attempt < maxRetries
+            : attempt < maxRetries;
+          if (allowedHere) {
+            if (isTimeoutStall) timeoutAttempts++;
             // Provider hint in seconds, attached by the HTTP client from
             // retry-after-ms / Retry-After / Gemini RetryInfo.retryDelay.
             let retryAfterHeader: string | number | undefined;
@@ -624,28 +663,33 @@ export async function* streamWithRetryAndFallback(
               capMs: routing?.retryCapMs,
             });
 
+            if (perf?.enabled) {
+              perf.incCounter("retryCount", 1);
+              perf.incCounter("retryWaitMs", delayMs);
+            }
             if (onRetry) {
               onRetry(attempt + 1, delayMs, classified);
             }
 
             await new Promise<void>((resolve, reject) => {
-              const timer = setTimeout(resolve, delayMs);
+              let onAbort: (() => void) | undefined;
+              const timer = setTimeout(() => {
+                if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+                resolve();
+              }, delayMs);
               if (signal) {
-                signal.addEventListener(
-                  "abort",
-                  () => {
-                    clearTimeout(timer);
-                    reject(
-                      createRylowError({
-                        code: ErrorCode.CANCELLED,
-                        class: "internal",
-                        userMessage: "Cancelled during retry delay",
-                        retryable: false,
-                      }),
-                    );
-                  },
-                  { once: true },
-                );
+                onAbort = () => {
+                  clearTimeout(timer);
+                  reject(
+                    createRylowError({
+                      code: ErrorCode.CANCELLED,
+                      class: "internal",
+                      userMessage: "Cancelled during retry delay",
+                      retryable: false,
+                    }),
+                  );
+                };
+                signal.addEventListener("abort", onAbort, { once: true });
               }
             });
 

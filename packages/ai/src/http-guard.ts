@@ -1,8 +1,12 @@
-import { createRylowError, ErrorCode, type RylowError } from "@rylow/protocol";
+import { createRylowError, ErrorCode, type PerfTrace, type RylowError } from "@rylow/protocol";
 
 /** Max wait for response headers after a model request is sent. */
 export const DEFAULT_CONNECT_TIMEOUT_MS = 30_000;
-/** Max silence between streamed body chunks before the request is aborted. */
+/** Max wait for the first body chunk from hosted providers after headers arrive. */
+export const DEFAULT_FIRST_CHUNK_TIMEOUT_MS = 30_000;
+/** Max wait for the first body chunk from local inference engines (Ollama, llama.cpp, vLLM). */
+export const DEFAULT_LOCAL_FIRST_CHUNK_TIMEOUT_MS = 120_000;
+/** Max silence between streamed body chunks once streaming has started. */
 export const DEFAULT_IDLE_TIMEOUT_MS = 120_000;
 
 function header(headers: Headers | undefined, name: string): string | null {
@@ -66,60 +70,120 @@ export interface RequestGuardOptions {
   provider: string;
   signal?: AbortSignal | undefined;
   connectTimeoutMs?: number | undefined;
+  firstChunkTimeoutMs?: number | undefined;
   idleTimeoutMs?: number | undefined;
+  totalTimeoutMs?: number | undefined;
+  isLocal?: boolean | undefined;
+  perf?: PerfTrace | undefined;
 }
 
 /**
  * Per-request timeouts for a streaming model call:
- * - connect: the request is aborted when no response headers arrive in time;
- * - idle: a watchdog, reset on every body chunk, aborts a silent stream.
- * Both raise retryable errors. A caller abort still wins and passes through.
+ * - connect: max wait for HTTP response headers;
+ * - firstChunk: max wait for the first body chunk after headers arrive (shorter for hosted APIs,
+ *   longer for local inference servers so model load / prompt eval still completes);
+ * - idle: watchdog, reset on every body chunk, aborting a stalled mid-stream connection;
+ * - total: optional overall deadline covering headers + full stream.
+ * A caller abort still wins and passes through.
  */
 export class RequestGuard {
   private readonly controller = new AbortController();
   private readonly userSignal: AbortSignal | undefined;
   private readonly connectMs: number;
+  private readonly firstChunkMs: number;
   private readonly idleMs: number;
+  private readonly totalMs: number | undefined;
   private readonly provider: string;
+  private readonly perf: PerfTrace | undefined;
+  private requestStartMs = 0;
+  private totalTimer: ReturnType<typeof setTimeout> | undefined;
+  private totalTimedOut = false;
   readonly signal: AbortSignal;
 
   constructor(opts: RequestGuardOptions) {
     this.provider = opts.provider;
     this.connectMs = opts.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
     this.idleMs = opts.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
+    const defaultFirstChunk = opts.isLocal
+      ? DEFAULT_LOCAL_FIRST_CHUNK_TIMEOUT_MS
+      : DEFAULT_FIRST_CHUNK_TIMEOUT_MS;
+    this.firstChunkMs = opts.firstChunkTimeoutMs ?? Math.min(defaultFirstChunk, this.idleMs);
+    this.totalMs = opts.totalTimeoutMs;
+    this.perf = opts.perf;
     this.userSignal = opts.signal;
     this.signal = this.userSignal
       ? AbortSignal.any([this.userSignal, this.controller.signal])
       : this.controller.signal;
   }
 
+  private armTotalTimer(): void {
+    if (this.totalMs === undefined || this.totalTimer !== undefined) return;
+    this.totalTimer = setTimeout(() => {
+      this.totalTimedOut = true;
+      this.controller.abort(this.totalTimeoutError());
+    }, this.totalMs);
+  }
+
+  private clearTotalTimer(): void {
+    if (this.totalTimer !== undefined) {
+      clearTimeout(this.totalTimer);
+      this.totalTimer = undefined;
+    }
+  }
+
   /** fetch with the guard's signal and a connect timer cleared once headers arrive. */
   async fetch(fetchFn: typeof fetch, url: string, init: RequestInit): Promise<Response> {
+    this.requestStartMs = performance.now();
+    this.armTotalTimer();
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
       this.controller.abort(this.connectTimeoutError());
     }, this.connectMs);
     try {
-      return await fetchFn(url, { ...init, signal: this.signal });
+      const res = await fetchFn(url, { ...init, signal: this.signal });
+      if (this.perf?.enabled) {
+        const headerMs = performance.now() - this.requestStartMs;
+        this.perf.setCounter("httpHeadersMs", headerMs);
+        this.perf.recordDuration("http_headers", headerMs, { provider: this.provider });
+      }
+      return res;
     } catch (err) {
-      if (timedOut && !this.userSignal?.aborted) throw this.connectTimeoutError();
+      if (this.totalTimedOut && !this.userSignal?.aborted) throw this.totalTimeoutError();
+      if (timedOut && !this.userSignal?.aborted) {
+        this.clearTotalTimer();
+        throw this.connectTimeoutError();
+      }
+      this.clearTotalTimer();
       throw err;
     } finally {
       clearTimeout(timer);
     }
   }
 
-  /** Wraps a response body with the idle watchdog. */
+  /** Wraps a response body with independent first-chunk and inter-chunk watchdogs. */
   async *watch<T>(body: AsyncIterable<T>): AsyncGenerator<T, void, unknown> {
     const it = body[Symbol.asyncIterator]();
     let finished = false;
+    let sawFirstChunk = false;
+    let lastChunkAt = performance.now();
+    let chunkCount = 0;
+    let maxGapMs = 0;
     try {
       while (true) {
+        const timeoutMs = sawFirstChunk ? this.idleMs : this.firstChunkMs;
         let timer: ReturnType<typeof setTimeout> | undefined;
         const idle = new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(this.idleError()), this.idleMs);
+          timer = setTimeout(
+            () => reject(sawFirstChunk ? this.idleError() : this.firstChunkTimeoutError()),
+            timeoutMs,
+          );
         });
+        const onTotalAbort = this.totalTimedOut ? Promise.reject(this.totalTimeoutError()) : null;
+        if (onTotalAbort) {
+          this.clearTotalTimer();
+          throw await onTotalAbort;
+        }
         const next = it.next();
         // If the watchdog wins, the abandoned read may reject later on abort.
         next.catch(() => {});
@@ -127,6 +191,9 @@ export class RequestGuard {
         try {
           r = await Promise.race([next, idle]);
         } catch (err) {
+          if (this.totalTimedOut && !this.userSignal?.aborted) {
+            throw this.totalTimeoutError();
+          }
           if ((err as RylowError | null)?.code === ErrorCode.PROVIDER_STREAM_IDLE) {
             this.controller.abort(err);
           }
@@ -136,11 +203,30 @@ export class RequestGuard {
         }
         if (r.done) {
           finished = true;
+          if (this.perf?.enabled) {
+            this.perf.setCounter("chunkCount", chunkCount);
+            this.perf.setCounter("maxStreamGapMs", maxGapMs);
+          }
           return;
         }
+        const now = performance.now();
+        chunkCount += 1;
+        if (!sawFirstChunk) {
+          sawFirstChunk = true;
+          if (this.perf?.enabled) {
+            const firstMs = this.requestStartMs > 0 ? now - this.requestStartMs : now - lastChunkAt;
+            this.perf.setCounter("firstBodyChunkMs", firstMs);
+            this.perf.recordDuration("first_body_chunk", firstMs, { provider: this.provider });
+          }
+        } else {
+          const gap = now - lastChunkAt;
+          if (gap > maxGapMs) maxGapMs = gap;
+        }
+        lastChunkAt = now;
         yield r.value;
       }
     } finally {
+      this.clearTotalTimer();
       if (!finished) {
         // Do not await: a stalled body may never settle its pending read.
         it.return?.()?.catch(() => {});
@@ -159,6 +245,21 @@ export class RequestGuard {
     });
   }
 
+  private firstChunkTimeoutError(): RylowError {
+    return createRylowError({
+      code: ErrorCode.PROVIDER_STREAM_IDLE,
+      class: "provider",
+      retryable: true,
+      userMessage: `No response data received from ${this.provider} within ${Math.round(this.firstChunkMs / 1000)}s (first-chunk timeout).`,
+      hint: "Raise network.firstChunkTimeoutMs in settings for slow or reasoning models.",
+      audience: "user",
+      cause: {
+        provider: this.provider,
+        message: "first-chunk timeout: no body data received after headers",
+      },
+    });
+  }
+
   private idleError(): RylowError {
     return createRylowError({
       code: ErrorCode.PROVIDER_STREAM_IDLE,
@@ -168,6 +269,18 @@ export class RequestGuard {
       hint: "Raise network.idleTimeoutMs in settings for slow local models.",
       audience: "user",
       cause: { provider: this.provider, message: "no stream data within the idle timeout" },
+    });
+  }
+
+  private totalTimeoutError(): RylowError {
+    return createRylowError({
+      code: ErrorCode.PROVIDER_RETRYABLE,
+      class: "provider",
+      retryable: true,
+      userMessage: `${this.provider} request exceeded ${Math.round((this.totalMs ?? 0) / 1000)}s total timeout.`,
+      hint: "Raise network.requestTimeoutMs in settings if long responses are expected.",
+      audience: "user",
+      cause: { provider: this.provider, message: "request timeout exceeded total deadline" },
     });
   }
 }
