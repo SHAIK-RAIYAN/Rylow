@@ -35,7 +35,7 @@ bunx @rylow-ai/cli
 
 ## Status: alpha
 
-Rylow is **alpha** software. This repair was done and checked locally only on Windows 11 with Node 24, using scripted models and a virtual terminal. GitHub Actions has run, but its latest matrix stopped at dependency installation because two optional packages were missing from the lockfile; the lockfile fix still needs a successful CI rerun. Details: [IMPLEMENTATION_STATUS.md](./IMPLEMENTATION_STATUS.md) and [KNOWN_ISSUES.md](./KNOWN_ISSUES.md).
+Rylow is **alpha** software. This repair was done and checked locally only on Windows 11 with Node 24, using scripted models and a virtual terminal. GitHub Actions run `49620184052` passed dependency installation, build, pack, and `npx` smoke in the Bun matrix, but Bun's local-tarball smoke failed; the workflow now installs the tarball in a temporary Bun project and awaits a successful rerun. Details: [IMPLEMENTATION_STATUS.md](./IMPLEMENTATION_STATUS.md) and [KNOWN_ISSUES.md](./KNOWN_ISSUES.md).
 
 Never run: real provider calls (no API keys, no Ollama), real MCP or LSP servers, GitHub or Vercel backends, the live DuckDuckGo search page, real terminals (Windows Terminal, macOS, Linux), and the macOS/Linux OS sandbox.
 

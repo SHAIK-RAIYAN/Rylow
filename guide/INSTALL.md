@@ -1,6 +1,6 @@
 # Install
 
-Rylow needs **Node.js 22.19 or newer**. Local verification has only been run on Node 24 on Windows 11. GitHub Actions exposed a missing-lockfile-entry install failure across its OS/Node matrix; the lockfile fix is awaiting a successful CI rerun (see `KNOWN_ISSUES.md`, KI-027).
+Rylow needs **Node.js 22.19 or newer**. Local verification has only been run on Node 24 on Windows 11. GitHub Actions run `49620184052` passed `npm ci`, build, pack, and `npx` smoke, but the Bun matrix failed while running the packed tarball; the workflow now installs it in an isolated Bun project and awaits a successful rerun (see `KNOWN_ISSUES.md`, KI-027).
 
 ## Run without installing
 

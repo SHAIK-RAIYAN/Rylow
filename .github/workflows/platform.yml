@@ -74,6 +74,14 @@ jobs:
           TARBALL: ${{ steps.pack.outputs.tarball }}
         run: |
           npx -y --package "./${TARBALL}" rylow --version
-          bunx --package "./${TARBALL}" rylow --version
+          TARBALL_PATH="$(cd "$(dirname "$TARBALL")" && pwd -P)/$(basename "$TARBALL")"
+          BUN_SMOKE_DIR="$(mktemp -d)"
+          trap 'rm -rf "$BUN_SMOKE_DIR"' EXIT
+          printf '{"name":"rylow-bun-smoke","private":true,"version":"1.0.0"}\n' > "$BUN_SMOKE_DIR/package.json"
+          (
+            cd "$BUN_SMOKE_DIR" || exit
+            bun add "$TARBALL_PATH"
+            bunx rylow --version
+          )
           npm i -g "./${TARBALL}" --ignore-scripts
           rylow doctor --json

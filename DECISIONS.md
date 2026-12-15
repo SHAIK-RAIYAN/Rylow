@@ -955,3 +955,8 @@ ADR-lite log of architectural and technical decisions made during implementation
 - **Context:** the fix plan listed `get-east-asian-width`, `@vscode/ripgrep` and `highlight.js` among the dependencies to add. None of the three is in any `package.json`.
 - **Decision:** no new dependency for these. Cell widths use the in-house grapheme and width code in `@rylow/tui`. `grep` uses `rg` from PATH when present, otherwise the built-in JS engine (KI-007 tracks adding the bundled binary). Syntax highlighting is in-house (DEC-0105).
 - **Consequences:** fewer dependencies and a smaller package; the cost is the gaps recorded in KI-007 and KI-023. Revisit when the network is available for a registry install; each addition needs its own DEC entry with name, version, license and size.
+
+## DEC-0111: 2026-12-15 — Install the local tarball before Bun smoke execution (CI-152813029676)
+- **Context:** Platform & Packaging Matrix run `49620184052` passed the package build and `npx` smoke, but Bun 1.4.5 failed `bunx --package "./${TARBALL}" rylow --version` with `ENOENT extracting tarball from rylow` on Ubuntu, macOS, and Windows.
+- **Decision:** Install the packed tarball with `bun add` into an isolated temporary project, then run its installed `rylow` binary with `bunx`. This avoids the failing `bunx --package` local-tarball form and leaves the repository package manifests unchanged.
+- **Consequences:** The Bun smoke continues to validate the packed artifact across all OSes without adding a dependency; a successful GitHub Actions rerun is still required.
