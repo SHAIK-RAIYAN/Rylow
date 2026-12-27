@@ -51,6 +51,8 @@ export async function createFakeOAuthServer(
     const pathname = parsedUrl.pathname;
     let rawBody = "";
 
+    // utf8 decoding keeps multi-byte characters intact across chunk boundaries
+    req.setEncoding("utf8");
     req.on("data", (chunk) => {
       rawBody += chunk;
     });
