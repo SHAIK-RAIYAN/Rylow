@@ -108,6 +108,10 @@ describe("env-aware classification", () => {
     expect(isForbiddenEnvKey("ld_preload")).toBe(true);
     expect(isForbiddenEnvKey("Path")).toBe(true);
     expect(isForbiddenEnvKey("MY_VAR")).toBe(false);
+    // keys the tools-side floor used to carry on its own list (UX4-TOOLS-01)
+    for (const k of ["ZDOTDIR", "GEM_HOME", "RUSTC_BOOTSTRAP", "PERL5DB", "RUBYOPT", "ps4"]) {
+      expect(isForbiddenEnvKey(k)).toBe(true);
+    }
     expect(findForbiddenEnvKeys({ FOO: "1", GIT_EXTERNAL_DIFF: "x" })).toEqual([
       "GIT_EXTERNAL_DIFF",
     ]);

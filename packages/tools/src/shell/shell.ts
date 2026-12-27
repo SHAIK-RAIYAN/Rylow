@@ -95,24 +95,6 @@ export interface ShellRiskRequest {
 }
 export type ShellRiskClassifier = (req: ShellRiskRequest) => RiskLevel;
 
-const RISK_ORDER: RiskLevel[] = ["R0", "R1", "R2", "R3"];
-const maxRisk = (a: RiskLevel, b: RiskLevel): RiskLevel =>
-  RISK_ORDER.indexOf(a) >= RISK_ORDER.indexOf(b) ? a : b;
-
-/**
- * Variables that make a process load or run code of the caller's choosing. Setting one next
- * to an otherwise harmless command (ls, git diff) is code execution.
- */
-const CODE_EXEC_ENV =
-  /^(LD_|DYLD_|BASH_ENV$|ENV$|NODE_OPTIONS$|NODE_PATH$|PATH$|PATHEXT$|COMSPEC$|PSMODULEPATH$|PYTHON|PERL5|RUBY|GEM_|JAVA_TOOL_OPTIONS$|_JAVA_OPTIONS$|PROMPT_COMMAND$|PS4$|IFS$|SHELLOPTS$|BASHOPTS$|ZDOTDIR$|GIT_|RUSTC|CARGO_|NPM_CONFIG_|HOME$|XDG_CONFIG_HOME$)/i;
-
-/** Floor for the env a call sets: code-executing keys are R3, anything else is R2. */
-function envRiskFloor(env: Record<string, string> | undefined): RiskLevel {
-  const keys = Object.keys(env ?? {});
-  if (keys.length === 0) return "R0";
-  return keys.some((k) => CODE_EXEC_ENV.test(k)) ? "R3" : "R2";
-}
-
 let classifierOptions: Pick<ClassifierOptions, "safeCommands" | "dangerousCommands"> = {};
 
 /** Applies settings.shell.safeCommands / dangerousCommands to the shell tool's classifier. */
@@ -123,9 +105,8 @@ export function setShellClassifierOptions(
 }
 
 /**
- * Default classifier. It hands the sandbox classifier the whole call ({command, env, cwd}) so
- * an env-aware classifier can use it, and applies the env floor on top, so a call never
- * ranks below what its env allows.
+ * Default classifier: hands the sandbox classifier the whole call ({command, env, cwd}). The env
+ * floor (forbidden key R3, any other key R2) lives there, on isForbiddenEnvKey.
  */
 export const defaultShellRiskClassifier: ShellRiskClassifier = (req) => {
   const options = {
@@ -134,7 +115,7 @@ export const defaultShellRiskClassifier: ShellRiskClassifier = (req) => {
     cwd: req.cwd,
     ...classifierOptions,
   } as ClassifierOptions;
-  return maxRisk(classifyCommand(req.command, options).risk, envRiskFloor(req.env));
+  return classifyCommand(req.command, options).risk;
 };
 
 let activeClassifier: ShellRiskClassifier = defaultShellRiskClassifier;

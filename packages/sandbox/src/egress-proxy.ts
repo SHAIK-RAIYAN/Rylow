@@ -133,12 +133,16 @@ export async function startEgressProxy(options: EgressProxyOptions = {}): Promis
       if (!res.headersSent) res.writeHead(502);
       res.end();
     });
+    // Client gone (or done): do not leave the upstream request hanging.
+    res.once("close", () => upstream.destroy());
     req.pipe(upstream);
   });
 
   server.on("connection", track);
 
   server.on("connect", async (req, clientSocket: Duplex, head: Buffer) => {
+    // Before the async lookup: an early client reset must not be an unhandled 'error'.
+    clientSocket.on("error", () => clientSocket.destroy());
     const target = splitHostPort(req.url ?? "", 443);
     if (!target) {
       refuse(clientSocket, "bad target");
@@ -158,13 +162,17 @@ export async function startEgressProxy(options: EgressProxyOptions = {}): Promis
     });
     track(upstream);
     upstream.on("error", () => clientSocket.destroy());
-    clientSocket.on("error", () => upstream.destroy());
+    // pipe() does not propagate close: tear both halves down together.
+    upstream.once("close", () => clientSocket.destroy());
+    clientSocket.once("close", () => upstream.destroy());
   });
 
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => resolve());
   });
+  // The shared proxy must not keep the CLI alive at exit; live connections still do.
+  server.unref();
   const port = (server.address() as net.AddressInfo).port;
   return {
     port,
