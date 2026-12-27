@@ -16,7 +16,12 @@ export interface HeadlessRunOptions {
   yes?: boolean | undefined;
   maxTurns?: number | undefined;
   maxCostUsd?: number | undefined;
-  offline?: boolean | undefined;
+  /** Aborts the run from outside (tests, hosts); the run ends as cancelled, exit 130. */
+  signal?: AbortSignal | undefined;
+  /** Turn SIGINT/SIGTERM into a clean cancel (exit 130). The CLI entry sets this. */
+  handleSignals?: boolean | undefined;
+  /** Wall-clock limit in seconds; the run stops with exit 5. Background runs default to agents.backgroundTimeoutSec. */
+  timeoutSec?: number | undefined;
   io?:
     | {
         stdin?: NodeJS.ReadableStream | undefined;

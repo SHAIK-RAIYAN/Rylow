@@ -8,6 +8,7 @@ import {
   resolveLatestSessionId,
   resumeSession,
   tailSessionEvents,
+  writeBackgroundMeta,
 } from "@rylow/core";
 import type { ParsedArgs } from "../args.js";
 import type { CliIO } from "../cli.js";
@@ -97,7 +98,9 @@ export async function runResumeCommand(parsed: ParsedArgs, io: CliIO = {}): Prom
   if (backgroundMeta && backgroundMeta.status === "running") {
     const alive = isProcessAlive(backgroundMeta.pid);
     if (alive) {
-      stdout.write(
+      // With --json stdout is pure NDJSON: the human lines go to stderr.
+      const note = parsed.flags.json ? stderr : stdout;
+      note.write(
         `Attached to active background session: ${targetSessionId} (PID ${backgroundMeta.pid})\nTailing events (Ctrl+C to detach)...\n`,
       );
       const eventsPath = path.join(sessionDir, "events.jsonl");
@@ -115,6 +118,10 @@ export async function runResumeCommand(parsed: ParsedArgs, io: CliIO = {}): Prom
               stdout.write(`\n[tool] ${event.data.name}\n`);
             } else if (event.type === "tool.completed") {
               stdout.write(`[tool] ${event.data.name} completed\n`);
+            } else if (event.type === "tool.failed") {
+              stdout.write(`[tool] ${event.data.name} failed\n`);
+            } else if (event.type === "tool.cancelled") {
+              stdout.write(`[tool] ${event.data.name} cancelled\n`);
             } else if (event.type === "session.ended") {
               stdout.write(`\n[session] Session ended: ${event.data.reason}\n`);
             }
@@ -126,12 +133,23 @@ export async function runResumeCommand(parsed: ParsedArgs, io: CliIO = {}): Prom
       );
 
       const refreshed = await readBackgroundMeta(sessionDir);
-      const finalStatus =
-        refreshed?.status === "running" ? "completed" : (refreshed?.status ?? "completed");
-      stdout.write(
-        `\nBackground session finished (status: ${finalStatus}, exit code: ${refreshed?.exitCode ?? 0}).\n`,
+      // The worker is gone but never wrote a result: it crashed or was killed.
+      const crashed = !refreshed || refreshed.status === "running";
+      const finalStatus = crashed ? "error" : refreshed.status;
+      const code = crashed ? 1 : (refreshed.exitCode ?? (finalStatus === "completed" ? 0 : 1));
+      if (crashed && refreshed) {
+        await writeBackgroundMeta(sessionDir, {
+          ...refreshed,
+          status: "error",
+          exitCode: 1,
+          endedAt: new Date().toISOString(),
+          error: "The background worker stopped without finishing.",
+        });
+      }
+      note.write(
+        `\nBackground session ${crashed ? "stopped unexpectedly" : "finished"} (status: ${finalStatus}, exit code: ${code}).\n`,
       );
-      return refreshed?.exitCode ?? 0;
+      return code;
     }
   }
 

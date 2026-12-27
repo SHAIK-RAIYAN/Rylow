@@ -3,6 +3,7 @@ import { type ParsedArgs, parseArgs } from "./args.js";
 import { runAuthCommand } from "./commands/auth.js";
 import { type DoctorIO, runDoctor } from "./commands/doctor.js";
 import { runProviderCommand } from "./commands/provider.js";
+import { loadWorkspaceDotenv } from "./runtime/dotenv.js";
 import { installSqliteWarningFilter } from "./warnings.js";
 
 export const CLI_NAME = "rylow";
@@ -234,13 +235,8 @@ export async function runCli(
   io: CliIO = {},
 ): Promise<number> {
   if (process.env.NODE_ENV !== "test" && !process.env.VITEST) {
-    try {
-      if (typeof process.loadEnvFile === "function") {
-        process.loadEnvFile();
-      }
-    } catch {
-      // Ignore missing or unreadable .env file
-    }
+    // Provider keys only: a workspace .env may not set RYLOW_*, NODE_*, PATH and the like.
+    loadWorkspaceDotenv(process.cwd());
   }
 
   const stdout = io.stdout ?? process.stdout;
@@ -279,6 +275,15 @@ export async function runCli(
     }
     stdout.write(formatHelp());
     return 0;
+  }
+
+  // The detached worker is `rylow run --internal-background-worker <id>`; it must be
+  // routed before the foreground `run` path below.
+  if (parsed.flags["internal-background-worker"]) {
+    const flag = parsed.flags["internal-background-worker"];
+    const sessionId = typeof flag === "string" ? flag : (parsed.positionals[0] ?? "");
+    const { runInternalBackgroundWorker } = await import("./commands/background.js");
+    return runInternalBackgroundWorker(sessionId, parsed, io);
   }
 
   // Headless runner: rylow run "prompt" or rylow -p "prompt"
@@ -325,6 +330,7 @@ ${piped}`
       mode: typeof modeFlag === "string" ? (modeFlag as ApprovalMode) : undefined,
       model: typeof parsed.flags.model === "string" ? parsed.flags.model : undefined,
       effort: typeof parsed.flags.effort === "string" ? parsed.flags.effort : undefined,
+      handleSignals: true,
       io,
     });
     return res.exitCode;
@@ -358,15 +364,6 @@ ${piped}`
 
   const route = parsed.command ? COMMAND_ROUTES[parsed.command] : undefined;
   if (route) return route(parsed, io);
-
-  if (parsed.flags["internal-background-worker"]) {
-    const sessionId =
-      typeof parsed.flags["internal-background-worker"] === "string"
-        ? parsed.flags["internal-background-worker"]
-        : (parsed.positionals[0] ?? "");
-    const { runInternalBackgroundWorker } = await import("./commands/background.js");
-    return runInternalBackgroundWorker(sessionId, parsed, io);
-  }
 
   // A lone word that is a typo of a command ("rylow modle") must not start a paid run.
   if (parsed.command && parsed.positionals.length === 0 && !KNOWN_COMMANDS.has(parsed.command)) {
