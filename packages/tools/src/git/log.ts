@@ -1,7 +1,7 @@
 import { defineToolContract, type ToolContract, type ToolExecutionResult } from "@rylow/protocol";
 import { resolveInJail } from "@rylow/sandbox";
 import { z } from "zod";
-import { execGit } from "./git-runner.js";
+import { execGit, unsafeRevision } from "./git-runner.js";
 
 export const gitLogInputSchema = z.object({
   maxCount: z
@@ -45,6 +45,12 @@ export async function executeGitLog(
 ): Promise<ToolExecutionResult<GitLogOutput>> {
   const maxCount = input.maxCount ?? 20;
 
+  if (input.ref !== undefined) {
+    // A leading dash would be parsed by git as an option (--output=<file> writes files).
+    const unsafe = unsafeRevision(input.ref, "ref");
+    if (unsafe) return { ok: false, error: unsafe };
+  }
+
   let safePath: string | undefined;
   if (input.path) {
     const check = resolveInJail(input.path, { workspaceRoot });
@@ -60,6 +66,7 @@ export async function executeGitLog(
   // Format: %H (full sha) \x1f %an <%ae> (author) \x1f %aI (ISO date) \x1f %s (subject) \x1e (record sep)
   const args = ["log", `-n${maxCount}`, "--format=%H%x1f%an <%ae>%x1f%aI%x1f%s%x1e"];
 
+  args.push("--end-of-options");
   if (input.ref) {
     args.push(input.ref);
   }

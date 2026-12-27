@@ -1,11 +1,11 @@
 import { defineToolContract, type ToolContract, type ToolExecutionResult } from "@rylow/protocol";
-import { resolveInJail } from "@rylow/sandbox";
+import { redactSecrets, resolveInJail } from "@rylow/sandbox";
 import { z } from "zod";
-import { execGit } from "./git-runner.js";
+import { execGit, unsafeRevision } from "./git-runner.js";
 
 export const gitDiffInputSchema = z.object({
   base: z
-    .union([z.enum(["HEAD", "staged", "session", "checkpoint"]), z.string()])
+    .union([z.enum(["HEAD", "staged"]), z.string()])
     .default("HEAD")
     .describe("What to diff against: 'HEAD' (default), 'staged' for the index, or any commit/ref."),
   paths: z
@@ -71,18 +71,32 @@ export async function executeGitDiff(
     }
   }
 
-  const diffArgs: string[] = ["diff"];
-  const numstatArgs: string[] = ["diff", "--numstat"];
+  // The old 'session' and 'checkpoint' bases silently diffed against HEAD. Say so.
+  if (base === "session" || base === "checkpoint") {
+    return {
+      ok: false,
+      error: `base '${base}' is not supported. Use 'HEAD', 'staged' or a commit/ref.`,
+    };
+  }
+  if (base !== "staged" && base !== "HEAD") {
+    // A leading dash would be parsed by git as an option (--output=<file> writes files).
+    const unsafe = unsafeRevision(base, "base");
+    if (unsafe) return { ok: false, error: unsafe };
+  }
+
+  // --relative: paths are relative to the workspace, not the repo top level.
+  const diffArgs: string[] = ["diff", "--relative"];
+  const numstatArgs: string[] = ["diff", "--relative", "--numstat"];
 
   if (base === "staged") {
     diffArgs.push("--cached");
     numstatArgs.push("--cached");
-  } else if (base === "HEAD" || base === "session" || base === "checkpoint") {
+  } else if (base === "HEAD") {
     diffArgs.push("HEAD");
     numstatArgs.push("HEAD");
   } else {
-    diffArgs.push(base);
-    numstatArgs.push(base);
+    diffArgs.push("--end-of-options", base);
+    numstatArgs.push("--end-of-options", base);
   }
 
   if (safePaths.length > 0) {
@@ -144,8 +158,8 @@ export async function executeGitDiff(
     };
   }
 
-  let fullDiff = diffRes.stdout;
-  let truncated = false;
+  let fullDiff = redactSecrets(diffRes.stdout);
+  let truncated = diffRes.truncated === true;
 
   const rawBytes = Buffer.byteLength(fullDiff, "utf8");
   if (rawBytes > maxBytes) {
@@ -156,6 +170,8 @@ export async function executeGitDiff(
     const cleanSlice = lastNewline !== -1 ? slice.slice(0, lastNewline) : slice;
     fullDiff = `${cleanSlice}\n\n... [diff truncated: exceeded maxBytes limit of ${maxBytes} bytes]`;
     truncated = true;
+  } else if (truncated) {
+    fullDiff = `${fullDiff}\n\n... [diff truncated: git output too large]`;
   }
 
   return {

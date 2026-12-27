@@ -3,7 +3,79 @@ import * as path from "node:path";
 import { defineToolContract, type ToolContract, type ToolExecutionResult } from "@rylow/protocol";
 import { canonicalWorkspaceRoot } from "@rylow/sandbox";
 import { z } from "zod";
-import { execGit } from "./git-runner.js";
+import { execGit, unsafeRevision } from "./git-runner.js";
+
+const IS_CASE_INSENSITIVE = process.platform === "win32" || process.platform === "darwin";
+const MARKER_FILE = ".rylow-agent";
+/** Cap on the diff text returned by the diff action (bytes). */
+const WORKTREE_DIFF_MAX_BYTES = 200_000;
+const SAFE_AGENT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+function comparable(p: string): string {
+  const resolved = path.resolve(p);
+  return IS_CASE_INSENSITIVE ? resolved.toLowerCase() : resolved;
+}
+
+async function realpathLoose(p: string): Promise<string> {
+  try {
+    return await fs.realpath(p);
+  } catch {
+    return path.resolve(p);
+  }
+}
+
+function isInside(child: string, parent: string): boolean {
+  const c = comparable(child);
+  const p = comparable(parent);
+  return c === p || c.startsWith(p.endsWith(path.sep) ? p : p + path.sep);
+}
+
+/** Worktree paths git knows about, canonicalised (the main checkout comes first). */
+async function registeredWorktrees(root: string): Promise<string[]> {
+  const res = await execGit(["worktree", "list", "--porcelain"], root);
+  if (res.exitCode !== 0) return [];
+  const out: string[] = [];
+  for (const line of res.stdout.split(/\r?\n/)) {
+    if (line.startsWith("worktree ")) out.push(await realpathLoose(line.slice(9).trim()));
+  }
+  return out;
+}
+
+/**
+ * Resolves the worktree an action targets. Only a worktree that git lists, that is not
+ * the main checkout and that carries a .rylow-agent marker qualifies, so no action can
+ * touch an arbitrary directory.
+ */
+async function resolveOwnedWorktree(
+  root: string,
+  baseWorktreeDir: string,
+  input: { path?: string | undefined; agentId?: string | undefined },
+): Promise<{ ok: true; target: string } | { ok: false; error: string }> {
+  let candidate: string | undefined;
+  if (input.path) candidate = path.resolve(root, input.path);
+  else if (input.agentId) {
+    if (!SAFE_AGENT_ID.test(input.agentId)) return { ok: false, error: "Invalid agentId." };
+    candidate = path.resolve(baseWorktreeDir, input.agentId);
+  }
+  if (!candidate) return { ok: false, error: "Either path or agentId is required." };
+  const real = await realpathLoose(candidate);
+  const registered = await registeredWorktrees(root);
+  const isMain = registered[0] !== undefined && comparable(registered[0]) === comparable(root);
+  const list = isMain ? registered.slice(1) : registered;
+  const match = list.find((w) => comparable(w) === comparable(real));
+  if (!match) {
+    return {
+      ok: false,
+      error: `'${input.path ?? input.agentId}' is not a worktree created by this tool.`,
+    };
+  }
+  try {
+    await fs.access(path.join(match, MARKER_FILE));
+  } catch {
+    return { ok: false, error: `'${input.path ?? input.agentId}' has no ${MARKER_FILE} marker.` };
+  }
+  return { ok: true, target: match };
+}
 
 export const gitWorktreeScopeSchema = z.object({
   write: z.boolean().default(true).describe("Whether the agent may write in the worktree."),
@@ -33,7 +105,12 @@ export const gitWorktreeInputSchema = z.object({
   path: z.string().optional().describe("Worktree directory (remove/diff)."),
   baseSha: z.string().optional().describe("Commit to base a new worktree on (default: HEAD)."),
   branch: z.string().optional().describe("Branch name for a new worktree."),
-  force: z.boolean().default(true).describe("Force removal even with local changes (remove)."),
+  force: z
+    .boolean()
+    .default(false)
+    .describe(
+      "add: replace an existing Rylow worktree at the same path (never any other directory).",
+    ),
   worktreeDir: z.string().optional().describe("Parent directory for new worktrees."),
   scope: gitWorktreeScopeSchema
     .optional()
@@ -84,7 +161,13 @@ export const gitWorktreeContract: ToolContract<GitWorktreeInput, GitWorktreeOutp
     outputSchema: gitWorktreeOutputSchema,
     risk: "R1",
     concurrencySafe: false,
-    riskOf: (input) => (input.action === "list" || input.action === "diff" ? "R0" : "R1"),
+    // remove deletes a directory tree, so it always asks like delete_path.
+    riskOf: (input) =>
+      input.action === "list" || input.action === "diff"
+        ? "R0"
+        : input.action === "remove"
+          ? "R3"
+          : "R1",
   });
 
 export async function executeGitWorktree(
@@ -115,17 +198,20 @@ export async function executeGitWorktree(
 
   switch (input.action) {
     case "add": {
+      if (input.agentId !== undefined && !SAFE_AGENT_ID.test(input.agentId)) {
+        return { ok: false, error: "Invalid agentId: use letters, digits, '.', '_' or '-'." };
+      }
       const agentId = input.agentId ?? `agt_${Math.random().toString(36).slice(2, 10)}`;
       const targetPath = input.path
         ? path.resolve(root, input.path)
         : path.resolve(baseWorktreeDir, agentId);
 
-      await fs.mkdir(path.dirname(targetPath), { recursive: true });
-
-      // Clean existing worktree if present
-      if (input.force) {
-        await execGit(["worktree", "remove", "--force", targetPath], root).catch(() => {});
-        await fs.rm(targetPath, { recursive: true, force: true }).catch(() => {});
+      // A worktree can never live in, or above, the workspace it was cut from.
+      if (isInside(targetPath, root) || isInside(root, targetPath)) {
+        return {
+          ok: false,
+          error: "Worktree path must be outside the workspace.",
+        };
       }
 
       // Base commit SHA, resolved by the rev-parse above
@@ -137,20 +223,65 @@ export async function executeGitWorktree(
       }
       const resolvedSha = resolvedBaseSha.trim();
       const branchName = input.branch ?? `rylow/${agentId}`;
+      const badBranch = unsafeRevision(branchName, "branch");
+      if (badBranch) return { ok: false, error: badBranch };
+      const refCheck = await execGit(["check-ref-format", "--branch", branchName], root);
+      if (refCheck.exitCode !== 0) {
+        return { ok: false, error: `Invalid branch name '${branchName}'.` };
+      }
+
+      await execGit(["worktree", "prune"], root);
+
+      // Never delete a directory we do not own. A Rylow worktree is replaced only with
+      // force; anything else that already exists and is not empty is an error.
+      const existing = await resolveOwnedWorktree(root, baseWorktreeDir, { path: targetPath });
+      if (existing.ok) {
+        if (!input.force) {
+          return {
+            ok: false,
+            error: `A worktree already exists at '${targetPath}'. Pass force to replace it.`,
+          };
+        }
+        await execGit(["worktree", "remove", "--force", existing.target], root);
+      } else {
+        const entries = await fs.readdir(targetPath).catch(() => undefined);
+        if (entries && entries.length > 0) {
+          return {
+            ok: false,
+            error: `'${targetPath}' already exists and is not a Rylow worktree.`,
+          };
+        }
+      }
+
+      await fs.mkdir(path.dirname(targetPath), { recursive: true });
+
+      // An existing branch is only replaced inside the rylow/ namespace (our own
+      // leftovers). A user branch is never deleted.
+      const branchExists =
+        (await execGit(["rev-parse", "--verify", "--quiet", `refs/heads/${branchName}`], root))
+          .exitCode === 0;
+      if (branchExists) {
+        if (!branchName.startsWith("rylow/")) {
+          return {
+            ok: false,
+            error: `BRANCH_EXISTS: branch '${branchName}' already exists. Pick another name.`,
+          };
+        }
+        const del = await execGit(["branch", "-D", branchName], root);
+        if (del.exitCode !== 0) {
+          return {
+            ok: false,
+            error: `BRANCH_EXISTS: branch '${branchName}' is in use: ${del.stderr.trim()}`,
+          };
+        }
+      }
 
       let addRes = await execGit(
         ["worktree", "add", "-b", branchName, targetPath, resolvedSha],
         root,
       );
       if (addRes.exitCode !== 0) {
-        await execGit(["branch", "-D", branchName], root).catch(() => {});
-        addRes = await execGit(
-          ["worktree", "add", "-b", branchName, targetPath, resolvedSha],
-          root,
-        );
-        if (addRes.exitCode !== 0) {
-          addRes = await execGit(["worktree", "add", "--detach", targetPath, resolvedSha], root);
-        }
+        addRes = await execGit(["worktree", "add", "--detach", targetPath, resolvedSha], root);
       }
 
       if (addRes.exitCode !== 0) {
@@ -170,7 +301,7 @@ export async function executeGitWorktree(
       };
 
       await fs.writeFile(
-        path.join(targetPath, ".rylow-agent"),
+        path.join(targetPath, MARKER_FILE),
         JSON.stringify(marker, null, 2),
         "utf8",
       );
@@ -243,22 +374,23 @@ export async function executeGitWorktree(
     }
 
     case "remove": {
-      let targetPath = input.path ? path.resolve(root, input.path) : undefined;
-      if (!targetPath && input.agentId) {
-        targetPath = path.resolve(baseWorktreeDir, input.agentId);
-      }
-      if (!targetPath) {
+      const owned = await resolveOwnedWorktree(root, baseWorktreeDir, input);
+      if (!owned.ok) return { ok: false, error: owned.error };
+      const targetPath = owned.target;
+
+      // The .rylow-agent marker is untracked, so a plain remove would always refuse.
+      // The target is a verified Rylow worktree and the call is R3 (user approved).
+      const rm = await execGit(["worktree", "remove", "--force", targetPath], root);
+      if (rm.exitCode !== 0) {
         return {
           ok: false,
-          error: "Either path or agentId is required to remove a worktree.",
+          error: `Failed to remove worktree: ${rm.stderr.trim() || rm.stdout.trim()}`,
         };
       }
-
-      await execGit(["worktree", "remove", "--force", targetPath], root).catch(() => {});
-      if (input.agentId) {
+      // Drop the branch only when it is the rylow/ branch this tool created for the agent.
+      if (input.agentId && SAFE_AGENT_ID.test(input.agentId)) {
         await execGit(["branch", "-D", `rylow/${input.agentId}`], root).catch(() => {});
       }
-      await fs.rm(targetPath, { recursive: true, force: true }).catch(() => {});
 
       return {
         ok: true,
@@ -311,37 +443,38 @@ export async function executeGitWorktree(
     }
 
     case "diff": {
-      let targetPath = input.path ? path.resolve(root, input.path) : undefined;
-      if (!targetPath && input.agentId) {
-        targetPath = path.resolve(baseWorktreeDir, input.agentId);
-      }
-      if (!targetPath) {
-        return {
-          ok: false,
-          error: "Either path or agentId is required to diff a worktree.",
-        };
-      }
+      const owned = await resolveOwnedWorktree(root, baseWorktreeDir, input);
+      if (!owned.ok) return { ok: false, error: owned.error };
+      const targetPath = owned.target;
 
       let baseSha = input.baseSha;
       if (!baseSha) {
         try {
-          const raw = await fs.readFile(path.join(targetPath, ".rylow-agent"), "utf8");
+          const raw = await fs.readFile(path.join(targetPath, MARKER_FILE), "utf8");
           const m: GitWorktreeMarker = JSON.parse(raw);
           baseSha = m.baseSha;
         } catch {
           baseSha = "HEAD";
         }
       }
+      const badBase = unsafeRevision(baseSha, "baseSha");
+      if (badBase) return { ok: false, error: badBase };
 
+      // Files the subagent created are untracked and git diff skips them. Intent-to-add
+      // puts them in the index (no content) so they show up as new files.
+      await execGit(["add", "-N", "--", "."], targetPath).catch(() => {});
       const [diffRes, numstatRes] = await Promise.all([
-        execGit(["diff", baseSha, "--binary"], targetPath),
-        execGit(["diff", baseSha, "--numstat"], targetPath),
+        execGit(["diff", "--end-of-options", baseSha], targetPath, {
+          maxBytes: WORKTREE_DIFF_MAX_BYTES * 4,
+        }),
+        execGit(["diff", "--numstat", "--end-of-options", baseSha], targetPath),
       ]);
 
       const files: Array<{ path: string; added: number; removed: number }> = [];
       for (const line of numstatRes.stdout.split(/\r?\n/)) {
         if (!line.trim()) continue;
-        const [addedStr, removedStr, filePath] = line.split(/\s+/);
+        const [addedStr, removedStr, ...rest] = line.split("	");
+        const filePath = rest.join("	");
         if (filePath) {
           files.push({
             path: filePath,
@@ -351,13 +484,20 @@ export async function executeGitWorktree(
         }
       }
 
+      let diffText = diffRes.stdout;
+      if (Buffer.byteLength(diffText, "utf8") > WORKTREE_DIFF_MAX_BYTES || diffRes.truncated) {
+        diffText = `${Buffer.from(diffText, "utf8").subarray(0, WORKTREE_DIFF_MAX_BYTES).toString("utf8")}
+
+... [diff truncated: ${files.length} files changed, use files for the list]`;
+      }
+
       return {
         ok: true,
         data: {
           isGitRepo: true,
           path: targetPath,
           baseSha,
-          diff: diffRes.stdout,
+          diff: diffText,
           files,
         },
       };
