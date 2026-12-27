@@ -580,7 +580,6 @@ function kill(
   state.lastKill = dir;
 }
 
-
 interface StyleRange {
   start: number;
   end: number;
