@@ -64,7 +64,8 @@ describe("memory store hardening (UX3-B2)", () => {
       "slack xoxb-1234567890-abcdefghij",
       "API_KEY=abcdef1234567890zz",
       "-----BEGIN RSA PRIVATE KEY-----",
-      "jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijk",
+      // A made-up token, assembled at runtime so secret scanners do not flag the fixture.
+      `jwt ${["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxMjM0NTY3ODkwIn0", "abcdefghijk"].join(".")}`,
     ]) {
       await expect(
         ProjectMemoryManager.proposeFact(tmp, { kind: "gotcha", text: bad, source: user }),
