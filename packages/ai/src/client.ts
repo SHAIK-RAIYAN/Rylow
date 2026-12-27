@@ -27,6 +27,7 @@ import { firstServedModel, ollamaHost } from "./discovery.js";
 import { RequestGuard, withRetryAfter } from "./http-guard.js";
 import { priceUsage } from "./meter.js";
 import { cleanModelId } from "./model-id.js";
+import { getRequestPerf } from "./perf-context.js";
 import { defaultRegistry, type ProviderRegistry, type ResolvedProvider } from "./registry.js";
 import type { ModelClient, NormalizedRequest, StreamEvent } from "./types.js";
 
@@ -62,8 +63,12 @@ export interface HttpModelClientOptions {
   onFallback?: ((fromFamily: string, toFamily: string, reason: string) => void) | undefined;
   /** Max wait for response headers (default 30s; settings network.connectTimeoutMs). */
   connectTimeoutMs?: number | undefined;
+  /** Max wait for first body chunk after headers (default 30s hosted / 120s local). */
+  firstChunkTimeoutMs?: number | undefined;
   /** Max silence between stream chunks (default 120s; settings network.idleTimeoutMs). */
   idleTimeoutMs?: number | undefined;
+  /** Optional overall request deadline covering headers + stream. */
+  requestTimeoutMs?: number | undefined;
 }
 
 /**
@@ -103,11 +108,25 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
         },
       };
 
+      const isLocalProvider =
+        Boolean(def.ollamaNative) ||
+        def.id === "ollama" ||
+        def.id === "llamacpp" ||
+        def.id === "vllm" ||
+        def.id === "lmstudio";
+      const perf = getRequestPerf(req);
+      perf?.setMeta("provider", def.id);
+      perf?.setMeta("model", req.model.id);
+
       const guard = new RequestGuard({
         provider: def.id,
         signal,
         connectTimeoutMs: options.connectTimeoutMs,
+        firstChunkTimeoutMs: options.firstChunkTimeoutMs,
         idleTimeoutMs: options.idleTimeoutMs,
+        totalTimeoutMs: options.requestTimeoutMs,
+        isLocal: isLocalProvider,
+        perf,
       });
       const post = (url: string, headers: Record<string, string>, payload: unknown) =>
         guard.fetch(fetchFn, url, { method: "POST", headers, body: JSON.stringify(payload) });
@@ -287,8 +306,12 @@ export interface AutoModelClientOptions {
   fetchFn?: typeof fetch | undefined;
   /** Max wait for response headers (default 30s). */
   connectTimeoutMs?: number | undefined;
+  /** Max wait for first body chunk after headers (default 30s hosted / 120s local). */
+  firstChunkTimeoutMs?: number | undefined;
   /** Max silence between stream chunks (default 120s). */
   idleTimeoutMs?: number | undefined;
+  /** Optional overall request deadline covering headers + stream. */
+  requestTimeoutMs?: number | undefined;
 }
 
 /**
@@ -396,7 +419,9 @@ export function createAutoModelClient(options: AutoModelClientOptions = {}): Mod
         fetchFn,
         modelId: nativeModelId,
         connectTimeoutMs: options.connectTimeoutMs,
+        firstChunkTimeoutMs: options.firstChunkTimeoutMs,
         idleTimeoutMs: options.idleTimeoutMs,
+        requestTimeoutMs: options.requestTimeoutMs,
       });
 
       // Prices each usage event from the catalog (undefined when unpriced).

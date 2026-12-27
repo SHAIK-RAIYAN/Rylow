@@ -1,10 +1,13 @@
+import { PerfTrace } from "@rylow/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHttpModelClient } from "../src/client.js";
 import { parseGeminiError } from "../src/codecs/google-genai.js";
 import { parseOpenAIChatError } from "../src/codecs/openai-chat.js";
 import { streamWithRetryAndFallback } from "../src/error-taxonomy.js";
 import { retryAfterSeconds } from "../src/http-guard.js";
+import { attachRequestPerf } from "../src/perf-context.js";
 import { deepseekProvider } from "../src/providers/deepseek.js";
+import { ollamaProvider } from "../src/providers/ollama.js";
 import { calculateBackoffMs } from "../src/retry.js";
 import type { NormalizedRequest, StreamEvent } from "../src/types.js";
 
@@ -212,5 +215,103 @@ describe("status classification (P06-T02)", () => {
     const err = parseGeminiError(429, perDay);
     expect(err.retryable).toBe(false);
     expect(err.userMessage).toBe("Daily free-tier quota exhausted for this model.");
+  });
+});
+
+describe("first-chunk, inter-chunk, total timeouts and retry cap", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("aborts a hosted response that sends headers then stalls before the first chunk at 30s (not 120s)", async () => {
+    const fetchFn: typeof fetch = async () => {
+      const body = {
+        [Symbol.asyncIterator]() {
+          return { next: () => new Promise<IteratorResult<Uint8Array>>(() => {}) };
+        },
+      };
+      return { ok: true, status: 200, headers: new Headers(), body } as unknown as Response;
+    };
+    const done = drain(client(fetchFn).stream(req));
+    const check = expect(done).rejects.toMatchObject({
+      code: "PROVIDER_STREAM_IDLE",
+      retryable: true,
+    });
+    await vi.advanceTimersByTimeAsync(29_999);
+    await vi.advanceTimersByTimeAsync(1);
+    await check;
+  });
+
+  it("allows slow local inference (ollama) up to 120s before first chunk by default", async () => {
+    const fetchFn: typeof fetch = async () => {
+      async function* body(): AsyncIterable<string> {
+        await new Promise((r) => setTimeout(r, 45_000));
+        yield '{"message":{"role":"assistant","content":"ok"},"done":false}\n';
+        yield '{"done":true,"prompt_eval_count":5,"eval_count":2}\n';
+      }
+      return { ok: true, status: 200, headers: new Headers(), body: body() } as unknown as Response;
+    };
+    const localClient = createHttpModelClient({
+      resolvedProvider: { def: ollamaProvider, headers: {} },
+      fetchFn,
+    });
+    const localReq: NormalizedRequest = {
+      ...req,
+      model: { ...req.model, id: "ollama/llama3", provider: "ollama" },
+    };
+    const done = drain(localClient.stream(localReq));
+    await vi.advanceTimersByTimeAsync(45_000);
+    const events = await done;
+    expect(events.some((e) => e.type === "text.delta" && e.text === "ok")).toBe(true);
+  });
+
+  it("separates short firstChunkTimeoutMs from longer inter-chunk idleTimeoutMs", async () => {
+    const fetchFn: typeof fetch = async () => {
+      async function* body(): AsyncIterable<string> {
+        yield 'data: {"id":"c1","model":"m","choices":[{"index":0,"delta":{"content":"a"}}]}\n\n';
+        await new Promise((r) => setTimeout(r, 4000));
+        yield okSse;
+      }
+      return { ok: true, status: 200, headers: new Headers(), body: body() } as unknown as Response;
+    };
+    const done = drain(
+      client(fetchFn, { firstChunkTimeoutMs: 500, idleTimeoutMs: 5000 } as never).stream(req),
+    );
+    await vi.advanceTimersByTimeAsync(4000);
+    const events = await done;
+    expect(events.some((e) => e.type === "end")).toBe(true);
+  });
+
+  it("caps timeout stall retries at 2 before falling back or failing", async () => {
+    let calls = 0;
+    const fetchFn: typeof fetch = async () => {
+      calls++;
+      const body = {
+        [Symbol.asyncIterator]() {
+          return { next: () => new Promise<IteratorResult<Uint8Array>>(() => {}) };
+        },
+      };
+      return { ok: true, status: 200, headers: new Headers(), body } as unknown as Response;
+    };
+    const perf = new PerfTrace(true);
+    const tracedReq = { ...req };
+    attachRequestPerf(tracedReq, perf);
+
+    const done = drain(
+      streamWithRetryAndFallback({
+        modelClient: client(fetchFn, { firstChunkTimeoutMs: 100 } as never),
+        request: tracedReq,
+        routing: { retryBaseMs: 50, retryCapMs: 50 },
+        perf,
+      }),
+    );
+    const check = expect(done).rejects.toMatchObject({ code: "PROVIDER_STREAM_IDLE" });
+    await vi.advanceTimersByTimeAsync(2000);
+    await check;
+    expect(calls).toBe(3); // 1 initial attempt + 2 timeout retries
+    expect(perf.summary().counters.retryCount).toBe(2);
   });
 });

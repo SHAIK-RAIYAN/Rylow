@@ -56,7 +56,7 @@ describe("interactive and headless expose the same tools (P09-T07)", () => {
       plain: true,
     });
     await app.init();
-    await app.runTurn("hello");
+    await app.runTurn("Inspect available tools.");
     app.exit(0);
     return (client.requests[0]?.tools ?? []).map((t) => t.name).sort();
   }
@@ -64,7 +64,7 @@ describe("interactive and headless expose the same tools (P09-T07)", () => {
   async function headlessToolNames(): Promise<string[]> {
     const client = new ScriptedClient([{ text: "ok" }]);
     const result = await runHeadless({
-      prompt: "hello",
+      prompt: "Inspect available tools.",
       workspaceRoot: ws,
       model: "mock/echo",
       mode: "ask",

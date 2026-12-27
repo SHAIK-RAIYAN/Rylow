@@ -221,10 +221,13 @@ export async function gatherSystemPromptInput(
   mode: ApprovalMode,
   model: string,
   toolNames: string[],
+  precomputed?: { gitBranch?: string | undefined; hasGitBranch?: boolean | undefined },
 ): Promise<SystemPromptInput> {
   const shell = getShellInfo();
   const [branch, instructionsText, skillIndexText, memoryFacts] = await Promise.all([
-    currentGitBranch(workspaceRoot),
+    precomputed?.hasGitBranch
+      ? Promise.resolve(precomputed.gitBranch)
+      : currentGitBranch(workspaceRoot),
     loadInstructionsText(workspaceRoot),
     loadSkillIndexText(workspaceRoot),
     loadMemoryFacts(workspaceRoot),

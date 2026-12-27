@@ -140,13 +140,13 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
           plain: true,
         });
         await app.init();
-        await app.runTurn("Hello Rylow");
+        await app.runTurn("Inspect the workspace status");
 
         const text = app
           .getState()
           .committedLines.map((l) => l.map((s) => s.text).join(""))
           .join("\n");
-        expect(text).toContain("Hello Rylow");
+        expect(text).toContain("Inspect the workspace status");
         expect(text).toContain("Welcome! How can I help you code today?");
       } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });

@@ -73,7 +73,7 @@ const settingsCall = (id: string, changes: unknown[], reason = "You asked.") => 
 describe("/settings in the app", () => {
   it("replaces the chat while open and brings it back exactly", async () => {
     const { app, screen } = await boot([{ text: "hello there" }]);
-    await app.runTurn("hi");
+    await app.runTurn("tell me something");
     // The wordmark finishes drawing itself (300 ms) before the screen is compared.
     await sleep(400);
     const before = await screen();

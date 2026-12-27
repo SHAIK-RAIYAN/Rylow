@@ -369,6 +369,10 @@ export interface ToolRegistryRuntime {
   embedFn?: SemanticToolsOptions["embed"];
   /** Per-server MCP startup timeout (default 10 s). */
   mcpStartTimeoutMs?: number | undefined;
+  /** When true, starts MCP servers without awaiting them during registry construction. */
+  deferMcpStart?: boolean | undefined;
+  /** When true, skips starting MCP servers (e.g. fast greeting-only headless run). */
+  skipMcpStartup?: boolean | undefined;
 }
 
 export interface BuiltToolRegistry {
@@ -377,6 +381,8 @@ export interface BuiltToolRegistry {
   semantic?: SemanticHandle | undefined;
   /** MCP lifecycle and status (always present; has no servers when none are configured). */
   mcp: McpController;
+  /** Resolves once initial MCP startup has settled (immediate when deferred or skipped). */
+  mcpReady: Promise<void>;
   /** Stops MCP servers and language servers. Idempotent. */
   dispose: () => Promise<void>;
 }
@@ -439,12 +445,27 @@ export async function createToolRegistry(rt: ToolRegistryRuntime): Promise<Built
   });
   if (semantic) disposers.push(() => semantic.dispose());
 
-  await mcp.start();
-  disposers.push(() => mcp.dispose());
+  let mcpReady: Promise<void> = Promise.resolve();
+  if (!rt.skipMcpStartup) {
+    if (rt.deferMcpStart) {
+      mcpReady = mcp.start().catch((err: unknown) => {
+        rt.onWarning(`MCP startup failed: ${err instanceof Error ? err.message : String(err)}`);
+      });
+    } else {
+      await mcp.start();
+    }
+  }
+  disposers.push(() =>
+    mcpReady.then(
+      () => mcp.dispose(),
+      () => mcp.dispose(),
+    ),
+  );
 
   return {
     registry,
     mcp,
+    mcpReady,
     semantic,
     dispose: async () => {
       if (disposed) return;
