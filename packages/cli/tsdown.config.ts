@@ -15,6 +15,8 @@ export default defineConfig({
     "voice-capture-worker": "../voice/src/capture/pv-worker.ts",
   },
   format: ["esm"],
+  // Smaller install: about half the size. Error names checked at runtime are set explicitly, not class names.
+  minify: true,
   clean: true,
   define: {
     __RYLOW_VERSION__: JSON.stringify(pkg.version),
