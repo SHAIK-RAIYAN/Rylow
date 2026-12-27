@@ -95,16 +95,16 @@ function makeState(clock = { t: 0 }): InteractiveState {
 }
 
 describe("errors: real message plus one next step (UX-COPY-03/04, CLI-INTERACTIVE-17)", () => {
-  it("shows the real redacted message, not a canned one", () => {
+  it("shows plain copy for a known failure and never leaks the key", () => {
     const lines = formatActionableError(
       new Error("401 Unauthorized: key sk-proj-abcdefghijklmnopqrstuvwx is not valid"),
       { provider: "openai" },
     );
     const out = text(lines);
     expect(lines).toHaveLength(2);
-    expect(out).toContain("✗ 401 Unauthorized: key ");
+    expect(out).toContain("✗ Invalid API key for OpenAI.");
     expect(out).not.toContain("sk-proj-abcdefghijklmnopqrstuvwx");
-    expect(out).toContain("  ⎿ Run /login openai");
+    expect(out).toContain("  ⎿ Run /connect openai");
   });
 
   it("classifies by structured code and class before looking at the message", () => {
@@ -115,7 +115,7 @@ describe("errors: real message plus one next step (UX-COPY-03/04, CLI-INTERACTIV
       audience: "user",
       userMessage: "You have exceeded your balance",
     };
-    expect(classifyInteractiveError(err).title).toBe("Rate limit or quota");
+    expect(classifyInteractiveError(err).title).toBe("Out of credits");
     // A message that merely contains "network" or "balance" is not enough.
     expect(classifyInteractiveError(new Error("Neural network layer count balance")).title).toBe(
       "Error",

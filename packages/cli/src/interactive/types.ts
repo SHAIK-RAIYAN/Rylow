@@ -154,6 +154,20 @@ export interface InteractiveState {
   approvalPrompt: PendingApproval | null;
   status: StatusLineProps;
   lifecycleStatus?: string | undefined;
+  /**
+   * A request is waiting to be retried (set by the provider.retry event). The working row can show
+   * the label and count down from startedAt + delayMs; it is cleared with lifecycleStatus.
+   */
+  retry?:
+    | {
+        attempt: number;
+        maxAttempts: number;
+        delayMs: number;
+        reason: "rate_limited" | "overloaded" | "network" | "server";
+        label: string;
+        startedAt: number;
+      }
+    | undefined;
   costUsd: number;
   totalTokens: number;
   theme?: string | undefined;

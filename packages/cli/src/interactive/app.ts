@@ -53,7 +53,7 @@ import {
 } from "@rylow/tui";
 import { shortSessionId } from "../commands/resume.js";
 import { createRuntime, NO_MODEL_TUI_MESSAGE, type Runtime } from "../runtime/bootstrap.js";
-import { copyWithOsc52 } from "./commands/shared.js";
+import { copyWithOsc52, isFreeModel } from "./commands/shared.js";
 import { confirmSkillViaSelector } from "./commands/skills.js";
 import { executeSlashCommand, isBlockedWhileRunning } from "./commands.js";
 import { formatActionableError, formatNotice, formatStopReason } from "./errors.js";
@@ -251,7 +251,7 @@ export class InteractiveApp {
         mode: initialMode,
         contextPercent: undefined,
         costUsd: undefined,
-        isFree: initialModel.startsWith("ollama/"),
+        isFree: initialModel ? isFreeModel(initialModel) : false,
         effort: this.runtime.effort,
         gitBranch,
       },

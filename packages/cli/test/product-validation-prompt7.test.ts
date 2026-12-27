@@ -486,12 +486,12 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
 
       expect(actionable.title).toContain("Authentication");
       expect(actionable.what).toContain("Provider 'anthropic' rejected the credentials");
-      expect(actionable.next.some((s) => s.includes("/login anthropic"))).toBe(true);
+      expect(actionable.next.some((s) => s.includes("/connect anthropic"))).toBe(true);
 
       const lines = formatActionableError(err, { provider: "anthropic" });
       const text = lines.map((l) => l.map((s) => s.text).join("")).join("\n");
-      expect(text).toContain("✗ 401 Unauthorized: Invalid API key provided");
-      expect(text).toContain("⎿ Run /login anthropic");
+      expect(text).toContain("✗ Invalid API key for Anthropic.");
+      expect(text).toContain("⎿ Run /connect anthropic");
     });
 
     // Journey 11: Interrupt running request
@@ -808,8 +808,8 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
     it("State 9: Error screen (real message + one next step)", () => {
       const lines = formatActionableError(new Error("401 Unauthorized"), { provider: "openai" });
       const text = lines.map((l) => l.map((s) => s.text).join("")).join("\n");
-      expect(text).toContain("✗ 401 Unauthorized");
-      expect(text).toContain("⎿ Run /login openai");
+      expect(text).toContain("✗ Invalid API key for OpenAI.");
+      expect(text).toContain("⎿ Run /connect openai");
     });
 
     it("State 10: Help documentation screen", () => {

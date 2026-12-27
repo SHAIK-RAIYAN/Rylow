@@ -108,10 +108,10 @@ describe("Prompt 6 — Agent Execution Feedback & Error Handling", () => {
       const classified = classifyInteractiveError(err, { provider: "google" });
 
       expect(classified.title).toContain("Authentication");
-      expect(classified.message).toBe("401 Unauthorized: Invalid API key");
+      expect(classified.message).toBe("Invalid API key for Google.");
       expect(classified.what).toContain("Provider 'google' rejected the credentials");
-      expect(classified.why).toContain("missing, expired or revoked");
-      expect(classified.next.some((s) => s.includes("/login google"))).toBe(true);
+      expect(classified.why).toContain("401 Unauthorized");
+      expect(classified.next.some((s) => s.includes("/connect google"))).toBe(true);
       expect(classified.next.some((s) => s.includes("GEMINI_API_KEY"))).toBe(true);
     });
 
@@ -121,7 +121,7 @@ describe("Prompt 6 — Agent Execution Feedback & Error Handling", () => {
 
       expect(classified.title).toContain("Rate limit");
       expect(classified.what).toContain("throttled");
-      expect(classified.why).toContain("Too many requests");
+      expect(classified.why).toContain("Too Many Requests");
       expect(classified.next.some((s) => s.includes("Wait a minute"))).toBe(true);
       expect(classified.next.some((s) => s.includes("/model"))).toBe(true);
     });
@@ -130,9 +130,10 @@ describe("Prompt 6 — Agent Execution Feedback & Error Handling", () => {
       const err = new Error("connect ECONNREFUSED 127.0.0.1:11434");
       const classified = classifyInteractiveError(err, { provider: "ollama" });
 
-      expect(classified.title).toContain("Connection problem");
+      expect(classified.title).toContain("Local server down");
       expect(classified.what).toContain("'ollama'");
-      expect(classified.next.some((s) => s.includes("rylow provider test ollama"))).toBe(true);
+      expect(classified.message).toBe("Cannot reach Ollama on this machine.");
+      expect(classified.next[0]).toBe("Start it with: ollama serve");
     });
 
     it("handles model not found (404)", () => {
@@ -165,13 +166,15 @@ describe("Prompt 6 — Agent Execution Feedback & Error Handling", () => {
       expect(classified.next.some((s) => s.includes("Shift+Tab"))).toBe(true);
     });
 
-    it("formats an error as the real message plus one next step, never a box", () => {
+    it("formats an error as one plain line plus one next step, never a box", () => {
       const err = new Error("401 Unauthorized");
       const lines = formatActionableError(err, { provider: "anthropic" });
       const fullText = lines.map((l) => l.map((s) => s.text).join("")).join("\n");
 
       expect(lines).toHaveLength(2);
-      expect(fullText).toBe("✗ 401 Unauthorized\n  ⎿ Run /login anthropic to enter a key");
+      expect(fullText).toBe(
+        "✗ Invalid API key for Anthropic.\n  ⎿ Run /connect anthropic to enter a key",
+      );
       expect(fullText).not.toMatch(/[╭╮╰╯│]/);
     });
   });
@@ -392,7 +395,7 @@ describe("Prompt 6 — Agent Execution Feedback & Error Handling", () => {
           .join("\n");
 
         expect(committedText).toContain("✗ ");
-        expect(committedText).toContain("⎿ Run /login google");
+        expect(committedText).toContain("⎿ Run /connect google");
         expect(committedText).not.toContain("What happened:");
       } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });

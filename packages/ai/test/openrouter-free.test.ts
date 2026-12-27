@@ -106,7 +106,9 @@ describe("OpenRouter free path (UX2-P03)", () => {
 
   it("reads key info and formats only what the API returned", async () => {
     const fetchFn = (async (_u: string | URL | Request, init?: RequestInit) => {
-      expect((init?.headers as Record<string, string>).Authorization).toBe("Bearer sk-or-test");
+      expect(((init?.headers ?? {}) as Record<string, string>).Authorization).toBe(
+        "Bearer sk-or-test",
+      );
       return new Response(
         JSON.stringify({
           data: { label: "k", is_free_tier: true, usage: 0.5, limit: 5, limit_remaining: 4.5 },

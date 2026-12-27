@@ -316,7 +316,7 @@ describe("rylow run with a model but no API key (P03-T02)", () => {
 });
 
 describe("TUI card for missing credentials (P03-T02)", () => {
-  it("renders an auth error with the /login hint", async () => {
+  it("renders an auth error with the /connect hint", async () => {
     const { formatActionableError } = await import("../src/interactive/errors.js");
     const lines = formatActionableError(
       {
@@ -329,7 +329,8 @@ describe("TUI card for missing credentials (P03-T02)", () => {
       { model: "openai/gpt-5.3-codex" },
     );
     const text = lines.map((l) => l.map((s) => s.text).join("")).join("\n");
-    expect(text).toContain("/login openai");
+    expect(text).toContain("No API key for OpenAI.");
+    expect(text).toContain("/connect openai");
   });
 });
 
