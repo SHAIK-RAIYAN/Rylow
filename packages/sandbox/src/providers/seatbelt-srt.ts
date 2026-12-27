@@ -99,6 +99,20 @@ export function generateSeatbeltProfile(policy: SandboxPolicy): string {
     "(allow sysctl-read)",
     // Needed by almost every real program (dyld, libc, ttys); without them even `echo` fails.
     "(allow mach-lookup)",
+    // ...but not the services that start or script processes outside the sandbox
+    // (`open -a`, osascript / AppleEvents, pasteboard, window server).
+    "(deny mach-lookup",
+    '  (global-name "com.apple.coreservices.launchservicesd")',
+    '  (global-name "com.apple.coreservices.appleevents")',
+    '  (global-name "com.apple.lsd.mapdb")',
+    '  (global-name "com.apple.lsd.modifydb")',
+    '  (global-name "com.apple.pasteboard.1")',
+    '  (global-name "com.apple.dock.server")',
+    '  (global-name "com.apple.windowserver.active")',
+    '  (global-name-prefix "com.apple.coreservices.quarantine")',
+    '  (global-name-prefix "com.apple.ScriptingServices")',
+    '  (global-name-prefix "com.apple.scriptingadditions")',
+    '  (global-name-prefix "com.apple.AppleScript"))',
     "(allow signal (target self))",
     "(allow ipc-posix-shm)",
     "(allow file-ioctl)",

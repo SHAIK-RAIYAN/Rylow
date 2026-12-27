@@ -142,3 +142,45 @@ describe("runProcess forbidden env (SANDBOX-RUN-01)", () => {
     expect(env.FOO).toBe("1");
   });
 });
+
+describe("provider hardening (SANDBOX-SBX-01/02)", () => {
+  const policy = {
+    mode: "workspace-write" as const,
+    readRoots: ["/"],
+    denyRead: [],
+    writeRoots: ["/work", "/tmp"],
+    denyWrite: [],
+    network: { mode: "off" as const, allowDomains: [], denyDomains: [] },
+    env: {},
+    limits: { timeoutMs: 1000, maxOutputBytes: 1000 },
+  };
+
+  it("bwrap unshares pid/ipc, starts a new session and keeps /tmp private", async () => {
+    const { buildBwrapArgs } = await import("../src/index.js");
+    const args = buildBwrapArgs({ file: "ls", argv: [], cwd: "/work" }, policy, (p) =>
+      p === "/run/user" || p === "/var/run/docker.sock"
+        ? p === "/run/user"
+          ? "dir"
+          : "file"
+        : undefined,
+    );
+    for (const f of ["--unshare-pid", "--unshare-ipc", "--new-session"]) {
+      expect(args).toContain(f);
+    }
+    const binds = args.flatMap((a, i) => (a === "--bind" ? [args[i + 1]] : []));
+    expect(binds).toEqual(["/work"]);
+    expect(args.join(" ")).toContain("--tmpfs /run/user");
+    expect(args.join(" ")).toContain("--ro-bind /dev/null /var/run/docker.sock");
+  });
+
+  it("seatbelt denies LaunchServices and AppleEvents lookups after the broad allow", async () => {
+    const { generateSeatbeltProfile } = await import("../src/index.js");
+    const profile = generateSeatbeltProfile(policy);
+    const allow = profile.indexOf("(allow mach-lookup)");
+    const deny = profile.indexOf("(deny mach-lookup");
+    expect(allow).toBeGreaterThan(-1);
+    expect(deny).toBeGreaterThan(allow);
+    expect(profile).toContain("com.apple.coreservices.launchservicesd");
+    expect(profile).toContain("com.apple.coreservices.appleevents");
+  });
+});
