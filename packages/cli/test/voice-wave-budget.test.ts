@@ -215,6 +215,37 @@ describe("voice wave budgets (UX2-V13)", () => {
     expect(motion.clock.armed).toBe(false);
   });
 
+  it("focus out: still listening, the animation pauses (a static frame); focus in resumes", async () => {
+    const { a, session, probe, motion } = await listen({});
+    await advance(600, 33, () => session.emit("level", 0.5));
+    a.handleInput({ type: "focus", focused: false } as never);
+    await advance(200, 33);
+    probe.bytes = 0;
+    const frames0 = motion.frames;
+    await advance(1000, 33, () => session.emit("level", 0.9));
+    expect(a.getState().voice?.phase).toBe("listening");
+    expect(motion.frames).toBe(frames0);
+    expect(probe.bytes).toBe(0);
+    a.handleInput({ type: "focus", focused: true } as never);
+    await advance(600, 33, () => session.emit("level", 0.9));
+    expect(motion.frames).toBeGreaterThan(frames0);
+    expect(probe.bytes).toBeGreaterThan(0);
+  });
+
+  it("exiting Rylow while listening: the session is cancelled, nothing animates, no timers", async () => {
+    const { a, session, motion } = await listen({});
+    await advance(500, 33);
+    a.exit(0);
+    expect(session.cancelled).toBe(true);
+    expect(motion.clock.size).toBe(0);
+    expect(motion.clock.armed).toBe(false);
+    const printed = a
+      .getState()
+      .committedLines.map((l) => l.map((x) => x.text).join(""))
+      .join("");
+    expect(printed).not.toMatch(/[⠀-⣿]/);
+  });
+
   it("motion off: no wave, no ticker, the text-only Listening row", async () => {
     const { a, motion } = await listen({ RYLOW_MOTION: "off" });
     expect(a.getState().voice?.phase).toBe("listening");

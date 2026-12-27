@@ -1,0 +1,2 @@
+                                        |
+-,fade:text.muted@7/8,fade:mix:text.muted>text@1/8@7/8,fade:mix:text.muted>text@2/8@7/8,fade:mix:text.muted>text@3/8@7/8,fade:mix:text.muted>text@4/8@7/8,fade:mix:text.muted>text@5/8@7/8,fade:mix:text.muted>text@6/8@7/8,fade:mix:text.muted>text@7/8@7/8,fade:text@7/8|      ⢀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⡀

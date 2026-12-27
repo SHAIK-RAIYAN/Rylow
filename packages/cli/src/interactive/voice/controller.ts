@@ -12,6 +12,7 @@ import {
   waveDone,
   waveFeed,
   waveFinalize,
+  waveRestart,
 } from "@rylow/tui";
 import { loadVoice, type VoiceLoadResult, type VoiceModule } from "../../runtime/voice-loader.js";
 import { type HoldEffect, HoldSpace, type HoldTimers } from "./hold-space.js";
@@ -73,6 +74,8 @@ export interface VoiceHost {
   waveMode?: (() => "full" | "reduced" | "off") | undefined;
   /** The render context the wave is drawn with (width, rows, caps); enables the byte governor. */
   waveCtx?: (() => RenderCtx) | undefined;
+  /** The terminal has focus (a blurred window gets no animation frames). Default true. */
+  focused?: (() => boolean) | undefined;
   /** The animation clock's time (ms); default `performance.now()`. */
   clockNow?: (() => number) | undefined;
   stopTicker(id: string): void;
@@ -510,7 +513,7 @@ export class VoiceController {
       // already closed
     }
     this.session = undefined;
-    this.resetIdle();
+    this.resetIdle(true);
     this.hold.end();
     this.host.announce("Voice cancelled");
     this.host.render();
@@ -540,7 +543,7 @@ export class VoiceController {
       // already closed
     }
     this.session = undefined;
-    this.resetIdle();
+    this.resetIdle(true);
     this.hold.end();
     this.ui.error = describeVoiceError(e);
     this.host.announce(`Voice problem: ${describeText(e)}`);
@@ -548,15 +551,24 @@ export class VoiceController {
   }
 
   /** Back to idle: no ghost text, no meter, hold-to-talk free again. */
-  private resetIdle(): void {
+  /** A modal view (approval, question, selector, settings) opens: no wave over it, at once. */
+  dropForModal(): void {
+    if (this.ui.phase === "listening") void this.stop().catch(() => undefined);
+    if (this.ui.wave) {
+      this.ui.wave = undefined;
+      this.host.stopTicker("voice");
+    }
+  }
+
+  private resetIdle(cancelled = false): void {
     this.ui.phase = "idle";
     this.ui.partial = "";
     this.ui.progress = undefined;
     this.ui.levels = [];
     const wave = this.ui.wave;
-    if (wave && !this.disposed && wave.mode === "full") {
+    if (wave && !this.disposed && wave.mode === "full" && (this.host.focused?.() ?? true)) {
       // The wave collapses over ~120 ms; its ticker stops itself when it is gone.
-      waveClose(wave, this.clockNow());
+      waveClose(wave, this.clockNow(), cancelled);
     } else {
       this.stopMeter();
     }
@@ -638,7 +650,14 @@ export class VoiceController {
   }
 
   private beginWave(mode: "full" | "reduced"): void {
-    const wave = createWave(this.clockNow(), mode);
+    const now = this.clockNow();
+    const prev = this.ui.wave;
+    let wave: WaveState;
+    if (prev && prev.mode === mode && mode === "full") {
+      // Starting again during the exit: the appear continues from what is on screen.
+      wave = prev;
+      waveRestart(wave, now);
+    } else wave = createWave(now, mode);
     this.ui.wave = wave;
     this.ui.levels = [];
     this.level = 0;
@@ -996,7 +1015,9 @@ function bytesChanged(prev: Line[], next: Line[]): number {
       b !== undefined &&
       a.length === b.length &&
       a.every((s, k) => s.text === b[k]?.text && s.style === b[k]?.style);
-    if (!same) bytes += 40 + (b ? b.reduce((n, s) => n + Buffer.byteLength(s.text), 0) : 0);
+    if (!same)
+      bytes +=
+        40 + (b ? b.reduce((n, s) => n + Buffer.byteLength(s.text) + (s.style ? 24 : 0), 0) : 0);
   }
   return bytes;
 }

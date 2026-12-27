@@ -799,8 +799,6 @@ export function buildFrame(state: InteractiveState, renderCtx: RenderCtx): Frame
           live.push([{ text: `  ${row}`, style: "text.subtle" }]);
         }
       }
-      // Voice: listening with a meter, transcribing, setup progress or the last problem.
-      live.push(...voiceRows(state.voice, renderCtx, false));
       // Prompts typed while a turn runs wait here, dim, one line each.
       live.push(...queuedRows(state, renderCtx));
       // Ctrl+R: the search row sits right above the composer.
@@ -813,6 +811,9 @@ export function buildFrame(state: InteractiveState, renderCtx: RenderCtx): Frame
       live.push(
         ...composerComponent.render({ ...state.composer, running: state.isRunning }, renderCtx),
       );
+      // Voice sits right under the composer box: the waveform, then its hint row (listening,
+      // transcribing, setup progress or the last problem), then the status line.
+      live.push(...voiceRows(state.voice, renderCtx, false));
       const pos = getComposerCursorPosition(state.composer, renderCtx);
       if (searchRow) {
         frameCursor = { row: searchRowIndex, col: historySearchCursorCol(state.composer) };

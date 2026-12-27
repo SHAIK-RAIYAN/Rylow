@@ -138,7 +138,7 @@ describe("voice row above the composer", () => {
 });
 
 describe("voice in the frame", () => {
-  it("shows the row above the composer, the gray words in it and the mic in the status line", () => {
+  it("shows the row under the composer (before the status line), the gray words in it and the mic in the status line", () => {
     const s = makeState();
     s.isRunning = false;
     s.voice = listening();
@@ -163,7 +163,14 @@ describe("voice in the frame", () => {
         .includes("fix the"),
     );
     expect(rowAt).toBeGreaterThanOrEqual(0);
-    expect(rowAt).toBeLessThan(composerAt);
+    expect(rowAt).toBeGreaterThan(composerAt);
+    const statusAt = live.findIndex((l) =>
+      l
+        .map((x) => x.text)
+        .join("")
+        .includes("● mic"),
+    );
+    expect(statusAt).toBeGreaterThan(rowAt);
   });
 
   it("no voice state, no row and no mic", () => {
@@ -313,9 +320,10 @@ describe("voice wave row (UX2-V13)", () => {
 
   it("collapsing after stop: the wave alone, then nothing", () => {
     const wave = createWave(0);
+    // Two wave rows and the hint row stay reserved through the whole exit.
     expect(
       voiceRows({ phase: "idle", mode: "hold", levels: [], partial: "", wave }, ctx(80), false),
-    ).toHaveLength(2);
+    ).toHaveLength(3);
     expect(
       voiceRows({ phase: "idle", mode: "hold", levels: [], partial: "" }, ctx(80), false),
     ).toEqual([]);

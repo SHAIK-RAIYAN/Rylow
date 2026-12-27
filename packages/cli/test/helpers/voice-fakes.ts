@@ -194,7 +194,9 @@ export interface Rig {
   saved: Array<[string, unknown]>;
   clock: { t: number };
   reports: boolean[];
-  tickers: Map<string, () => boolean>;
+  tickers: Map<string, (now?: number) => boolean>;
+  /** Terminal focus the host reports (default true). */
+  focus: { value: boolean };
   allow: { arm: boolean; start: boolean };
   /** What the app does with a key: voice first, then the composer types a plain space. */
   press(ev: Extract<InputEvent, { type: "key" }>): boolean;
@@ -207,7 +209,12 @@ export interface Rig {
 export function makeRig(
   over: Partial<VoiceSettings> = {},
   status: FakeStatus = readyStatus(),
-  extra: { plain?: boolean; animated?: boolean; noConfirm?: boolean } = {},
+  extra: {
+    plain?: boolean;
+    animated?: boolean;
+    noConfirm?: boolean;
+    wave?: "full" | "reduced" | "off";
+  } = {},
 ): Rig {
   const fv = fakeVoice(status);
   const composer = createComposerState();
@@ -226,7 +233,8 @@ export function makeRig(
   const announced: string[] = [];
   const saved: Array<[string, unknown]> = [];
   const reports: boolean[] = [];
-  const tickers = new Map<string, () => boolean>();
+  const tickers = new Map<string, (now?: number) => boolean>();
+  const focus = { value: true };
   const allow = { arm: true, start: true };
   const confirms: string[] = [];
   const confirmAnswer = { value: true };
@@ -244,6 +252,9 @@ export function makeRig(
     announce: (t) => void announced.push(t),
     plain: extra.plain === true,
     animated: () => extra.animated !== false,
+    ...(extra.wave ? { waveMode: () => extra.wave as "full" | "reduced" | "off" } : {}),
+    clockNow: () => clock.t,
+    focused: () => focus.value,
     startTicker: (id, _ms, tick) => void tickers.set(id, tick),
     stopTicker: (id) => void tickers.delete(id),
     confirm: extra.noConfirm
@@ -294,6 +305,7 @@ export function makeRig(
     clock,
     reports,
     tickers,
+    focus,
     allow,
     confirms,
     confirmAnswer,

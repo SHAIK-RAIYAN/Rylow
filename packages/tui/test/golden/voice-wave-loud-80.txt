@@ -1,2 +1,2 @@
-accent                              |                             ⢀⣀⣀⡤⠤⠖⠒⠒⠋⠉⠉⠉⠉⠉⠉⠉⠓⠒⠒⠦⠤⢤⣀⣀
-mix:accent.secondary>accent@2/8     |  ⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣠⠤⠤⠤⠤⠤⠖⠒⠒⠋⠉⠉                      ⠈⠉⠉⠓⠒⠒⠦⠤⠤⠤⠤⢤⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀
+-,mix:text.muted>text@4/8,mix:text.muted>text@5/8,mix:text.muted>text@6/8,mix:text.muted>text@7/8,text|                             ⢀⣀⣀⡤⠤⠖⠒⠒⠋⠉⠉⠉⠉⠉⠉⠉⠓⠒⠒⠦⠤⢤⣀⣀
+-,text.muted,mix:text.muted>text@1/8,mix:text.muted>text@2/8,mix:text.muted>text@3/8,mix:text.muted>text@4/8|  ⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣠⠤⠤⠤⠤⠤⠖⠒⠒⠋⠉⠉                      ⠈⠉⠉⠓⠒⠒⠦⠤⠤⠤⠤⢤⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀

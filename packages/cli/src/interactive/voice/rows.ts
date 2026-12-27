@@ -1,4 +1,14 @@
-import { type Line, type RenderCtx, renderVoiceWave, stringWidth, truncateLine } from "@rylow/tui";
+import {
+  fadeStyle,
+  type Line,
+  type RenderCtx,
+  renderVoiceWave,
+  stringWidth,
+  truncateLine,
+  waveDone,
+  waveLabel,
+  waveLine,
+} from "@rylow/tui";
 import type { VoiceUiState } from "./controller.js";
 
 const BARS_UNICODE = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
@@ -24,9 +34,33 @@ export function meterText(levels: readonly number[], cells: number, ascii: boole
  */
 export function voiceRows(voice: VoiceUiState | undefined, ctx: RenderCtx, plain: boolean): Line[] {
   if (!voice || plain) return [];
-  const rows = voiceTextRows(voice, ctx);
-  // The waveform sits right above the text row (and stays alone for its short collapse).
-  return voice.wave ? [...renderVoiceWave(voice.wave, ctx), ...rows] : rows;
+  const wave = voice.wave;
+  if (!wave) return voiceTextRows(voice, ctx);
+  // The waveform sits right above one hint row. The pair stays reserved through the whole
+  // exit (so the composer moves once, at the end) and the hint fades with the line.
+  const waveRows = renderVoiceWave(wave, ctx);
+  // Done, or the window is too small for the wave: nothing, or the hint row alone.
+  if (waveRows.length === 0 && waveDone(wave)) return voice.error ? voiceTextRows(voice, ctx) : [];
+  const fit = (line: Line): Line => {
+    const room = Math.max(10, ctx.width - 2);
+    return stringWidth(line.map((s) => s.text).join("")) > room ? truncateLine(line, room) : line;
+  };
+  let hint: Line[];
+  const label = waveLabel(wave);
+  if (voice.phase === "idle" && voice.error) hint = voiceTextRows(voice, ctx);
+  else if (label === "cancelled") hint = [fit([{ text: "  Cancelled", style: "text.muted" }])];
+  else if (voice.phase === "idle" || label === "transcribing") {
+    hint = voiceTextRows({ ...voice, phase: "transcribing" }, ctx);
+  } else hint = voiceTextRows(voice, ctx);
+  const k = waveLine(wave);
+  const depth = ctx.caps.colorDepth;
+  const faded =
+    k < 0.999
+      ? hint.map((l) =>
+          l.map((sp) => ({ ...sp, style: fadeStyle(sp.style ?? "text", k, depth) as string })),
+        )
+      : hint;
+  return [...waveRows, ...faded];
 }
 
 function voiceTextRows(voice: VoiceUiState, ctx: RenderCtx): Line[] {

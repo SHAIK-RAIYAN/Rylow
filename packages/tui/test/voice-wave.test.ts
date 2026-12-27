@@ -3,22 +3,36 @@ import { describe, expect, it } from "vitest";
 import type { RenderCtx } from "../src/components/types.js";
 import {
   createWave,
+  easeOutBack,
   followLevel,
+  isLightTheme,
   renderVoiceWave,
   WAVE_ATTACK_MS,
-  WAVE_COLLAPSE_MS,
+  WAVE_CANCEL_MS,
+  WAVE_EXIT_MS,
   WAVE_FLATTEN_MS,
-  WAVE_GROW_MS,
+  WAVE_LINE_MS,
+  WAVE_MIN_TRANSCRIBE_MS,
   WAVE_RELEASE_MS,
+  WAVE_RISE_MS,
+  WAVE_SWEEP_MS,
   type WaveState,
+  waveAdvance,
   waveCells,
   waveClose,
   waveDone,
   waveFeed,
   waveFinalize,
   waveHeights,
+  waveLabel,
+  waveLine,
+  waveRestart,
   waveRows,
+  waveStepStyle,
 } from "../src/components/voice-wave.js";
+import { contrastRatio } from "../src/theme/color-math.js";
+import { parseHex, resolveColorRgb } from "../src/theme/palette.js";
+import { ThemeResolver } from "../src/theme/resolver.js";
 import { getTheme } from "../src/theme/themes/index.js";
 
 type Depth = 0 | 4 | 8 | 24;
@@ -208,82 +222,203 @@ describe("level follower", () => {
   });
 });
 
-describe("transitions", () => {
+describe("choreography", () => {
   const widthOf = (s: WaveState) => waveHeights(s, 38, 2).filter((v) => v >= 0).length;
+  const peak = (s: WaveState) => Math.max(...waveHeights(s, 38, 2));
+  const at = (s: WaveState, t: number) => {
+    s.t = t;
+    return s;
+  };
 
-  it("start: grows from the centre outwards over 180 ms", () => {
+  it("appear: the line draws from the centre over 240 ms, then the bump rises over 180 ms", () => {
     const s = createWave(0);
-    s.t = 0;
-    expect(waveHeights(s, 38, 2).every((v) => v < 0)).toBe(true);
+    expect(waveHeights(at(s, 0), 38, 2).every((v) => v < 0)).toBe(true);
     expect(text(renderVoiceWave(s, ctx(80, 40))).every((l) => l.trim() === "")).toBe(true);
-    s.t = WAVE_GROW_MS / 3;
-    const early = widthOf(s);
-    const h = waveHeights(s, 38, 2);
+    const h = waveHeights(at(s, WAVE_LINE_MS / 4), 38, 2);
     const first = h.findIndex((v) => v >= 0);
     expect(first).toBeGreaterThan(10); // starts in the middle
-    expect(h.length - 1 - h.findLastIndex((v) => v >= 0)).toBe(first); // symmetric growth
-    s.t = WAVE_GROW_MS * 0.7;
-    const later = widthOf(s);
-    s.t = WAVE_GROW_MS;
-    expect(early).toBeGreaterThan(0);
-    expect(later).toBeGreaterThan(early);
-    expect(widthOf(s)).toBe(76);
+    expect(h.length - 1 - h.findLastIndex((v) => v >= 0)).toBe(first); // symmetric
+    const early = widthOf(s);
+    expect(widthOf(at(s, WAVE_LINE_MS * 0.7))).toBeGreaterThan(early);
+    // While the line draws the bump has not started: a flat line.
+    expect(peak(at(s, WAVE_LINE_MS * 0.9))).toBe(0);
+    expect(widthOf(at(s, WAVE_LINE_MS))).toBe(76);
+    // Then it rises, and settles exactly on its silent height.
+    const rest = peak(at(s, WAVE_LINE_MS + WAVE_RISE_MS + 200));
+    expect(peak(at(s, WAVE_LINE_MS + WAVE_RISE_MS * 0.4))).toBeGreaterThan(0);
+    expect(rest).toBeGreaterThanOrEqual(2);
+    // easeOutBack: a small overshoot (about 6%) and an exact landing.
+    const over = Math.max(...Array.from({ length: 100 }, (_, i) => easeOutBack(i / 99)));
+    expect(over).toBeGreaterThan(1.04);
+    expect(over).toBeLessThan(1.08);
+    expect(easeOutBack(1)).toBe(1);
+    expect(easeOutBack(0)).toBeCloseTo(0, 9);
   });
 
-  it("finalizing: the arch eases to a flat line over 200 ms", () => {
-    const s = steady(1, 1000);
-    const top = (x: WaveState) => Math.max(...waveHeights(x, 38, 2));
-    const before = top(s);
-    waveFinalize(s, 1000);
-    s.t = 1100;
-    const mid = top(s);
-    s.t = 1000 + WAVE_FLATTEN_MS;
-    expect(before).toBeGreaterThan(5);
-    expect(mid).toBeGreaterThan(0);
-    expect(mid).toBeLessThan(before);
-    expect(top(s)).toBe(0);
-    // The line is still drawn, full width.
-    const rows = text(renderVoiceWave(s, ctx(80, 40)));
-    expect(rows[1]?.trim()).toHaveLength(76);
-    expect(rows.slice(0, 1).every((r) => r.trim() === "")).toBe(true);
-  });
-
-  it("finalizing pulses the line's color softly", () => {
-    const s = steady(0, 1000);
-    waveFinalize(s, 1000);
-    const styleAt = (t: number) => {
-      s.t = t;
-      return renderVoiceWave(s, ctx(80, 40))[1]?.[0]?.style;
+  it("the line fades in from the background: 8 steps in truecolor, 3 in 256, none at 16 or 0", () => {
+    const fades = (depth: Depth) => {
+      const out = new Set<string | undefined>();
+      for (let t = 20; t < 200; t += 10) {
+        const s = createWave(0);
+        s.t = t;
+        const row = renderVoiceWave(s, ctx(80, 40, { depth }))[1] ?? [];
+        out.add(row.find((x) => x.style)?.style);
+      }
+      return out;
     };
-    const seen = new Set([1000, 1150, 1300, 1450, 1600, 1800].map(styleAt));
-    expect(seen.size).toBeGreaterThan(1);
+    const tc = fades(24);
+    expect(tc.size).toBeGreaterThan(3);
+    expect(tc.size).toBeLessThanOrEqual(9);
+    for (const x of tc) expect(x?.startsWith("fade:")).toBe(true);
+    const c256 = fades(8);
+    expect(c256.size).toBeLessThanOrEqual(4);
+    for (const x of c256) expect(x).toMatch(/^fade:fg=#[0-9a-f]{6}@\d\/3$/);
+    for (const x of fades(4)) expect(x?.startsWith("fade:")).toBe(false);
+    expect([...fades(0)]).toEqual([undefined]);
   });
 
-  it("stop: collapses to the centre over 120 ms and then the rows go", () => {
+  it("release: the bump eases into the line over 200 ms and a highlight travels along it", () => {
+    const s = steady(1, 1000);
+    const before = peak(s);
+    waveFinalize(s, 1000);
+    expect(peak(at(s, 1100))).toBeLessThan(before);
+    expect(peak(at(s, 1100))).toBeGreaterThan(0);
+    expect(peak(at(s, 1000 + WAVE_FLATTEN_MS))).toBe(0);
+    const rows = text(renderVoiceWave(at(s, 1400), ctx(80, 40)));
+    expect(rows[1]?.trim()).toHaveLength(76);
+    expect(rows[0]?.trim()).toBe("");
+    // The band moves, and repeats every 900 ms.
+    const spans = (t: number) => JSON.stringify(renderVoiceWave(at(s, t), ctx(80, 40))[1]);
+    expect(spans(1300)).not.toBe(spans(1500));
+    expect(spans(1300)).toBe(spans(1300 + WAVE_SWEEP_MS));
+    // The band uses the brightest step; no colour, no band.
+    expect(JSON.stringify(renderVoiceWave(at(s, 1500), ctx(80, 40))[1])).toContain(
+      '"style":"text"',
+    );
+    expect(renderVoiceWave(at(s, 1500), ctx(80, 40, { depth: 0 }))[1]).toHaveLength(1);
+  });
+
+  it("transcribing stays visible for at least 250 ms even when the text lands at once", () => {
+    const s = steady(0.5, 1000);
+    waveFinalize(s, 1000);
+    waveClose(s, 1010);
+    expect(s.stage).toBe("finalizing");
+    waveAdvance(s, 1200);
+    expect(s.stage).toBe("finalizing");
+    expect(waveLabel(s)).toBe("transcribing");
+    waveAdvance(s, 1000 + WAVE_MIN_TRANSCRIBE_MS + 5);
+    expect(s.stage).toBe("closing");
+    expect(s.stageAt).toBe(1000 + WAVE_MIN_TRANSCRIBE_MS); // on time, not when the tick came
+    // A late final text (after the minimum) exits at once.
+    const late = steady(0.5, 1000);
+    waveFinalize(late, 1000);
+    waveClose(late, 1600);
+    expect(late.stage).toBe("closing");
+  });
+
+  it("disappear: the line retracts toward the centre over 220 ms and fades; then the rows go", () => {
     const s = steady(0.6, 1000);
-    waveClose(s, 1000);
-    s.t = 1000;
-    expect(waveDone(s)).toBe(false);
+    waveFinalize(s, 1000);
+    waveClose(s, 1400);
+    expect(waveDone(at(s, 1400))).toBe(false);
     expect(renderVoiceWave(s, ctx(80, 40))).toHaveLength(2);
     const w0 = widthOf(s);
-    s.t = 1000 + WAVE_COLLAPSE_MS / 2;
-    expect(widthOf(s)).toBeLessThan(w0);
-    expect(widthOf(s)).toBeGreaterThan(0);
-    s.t = 1000 + WAVE_COLLAPSE_MS;
-    expect(waveDone(s)).toBe(true);
+    const w1 = widthOf(at(s, 1400 + WAVE_EXIT_MS / 2));
+    expect(w1).toBeLessThan(w0);
+    expect(w1).toBeGreaterThan(0);
+    const h = waveHeights(s, 38, 2);
+    const first = h.findIndex((v) => v >= 0);
+    expect(h.length - 1 - h.findLastIndex((v) => v >= 0)).toBe(first);
+    expect(first).toBeGreaterThan(0); // the edges went first
+    const exit = renderVoiceWave(s, ctx(80, 40))[1] ?? [];
+    expect(exit.find((x) => x.style)?.style).toMatch(/^fade:/);
+    for (const x of renderVoiceWave(s, ctx(80, 40, { depth: 0 }))[1] ?? []) {
+      expect(x.style).toBeUndefined();
+    }
+    expect(waveDone(at(s, 1400 + WAVE_EXIT_MS - 1))).toBe(false);
+    expect(waveDone(at(s, 1400 + WAVE_EXIT_MS))).toBe(true);
     expect(renderVoiceWave(s, ctx(80, 40))).toEqual([]);
   });
 
-  it("the row count stays the same through every stage (the composer moves only twice)", () => {
+  it("cancel: a faster 160 ms exit with the Cancelled hint", () => {
+    const s = steady(0.6, 1000);
+    waveClose(s, 1000, true);
+    expect(waveLabel(s)).toBe("cancelled");
+    expect(waveDone(at(s, 1000 + WAVE_CANCEL_MS - 1))).toBe(false);
+    expect(waveDone(at(s, 1000 + WAVE_CANCEL_MS))).toBe(true);
+    // Cancelling while transcribing does not wait for the minimum time.
+    const f = steady(0.6, 1000);
+    waveFinalize(f, 1000);
+    waveClose(f, 1050, true);
+    expect(f.stage).toBe("closing");
+  });
+
+  it("the rows stay reserved the whole time: the count is constant until the exit ends", () => {
     const s = steady(0.5, 1000);
-    const n = () => renderVoiceWave(s, ctx(80, 40)).length;
-    expect(n()).toBe(2);
+    const n = (t: number) => renderVoiceWave(at(s, t), ctx(80, 40)).length;
+    expect(n(1000)).toBe(2);
     waveFinalize(s, 1000);
-    s.t = 1200;
-    expect(n()).toBe(2);
+    for (const t of [1100, 1250, 1400]) expect(n(t)).toBe(2);
     waveClose(s, 1300);
-    s.t = 1350;
-    expect(n()).toBe(2);
+    for (let t = 1300; t < 1300 + WAVE_EXIT_MS; t += 22) expect(n(t)).toBe(2);
+    expect(n(1300 + WAVE_EXIT_MS)).toBe(0);
+  });
+
+  it("restart during the exit reverses smoothly: no jump in line or height", () => {
+    const s = steady(0.6, 1000);
+    waveFinalize(s, 1000);
+    waveClose(s, 1400);
+    at(s, 1510);
+    const lineBefore = waveLine(s);
+    waveRestart(s, 1510);
+    expect(s.stage).toBe("live");
+    expect(waveLine(s)).toBeCloseTo(lineBefore, 6);
+    // ... and it appears again from there: the line completes, then the bump rises.
+    let prev = waveLine(s);
+    for (let t = 1510; t <= 1510 + WAVE_LINE_MS; t += 20) {
+      const line = waveLine(at(s, t));
+      expect(line).toBeGreaterThanOrEqual(prev - 1e-9);
+      prev = line;
+    }
+    expect(prev).toBe(1);
+    expect(peak(at(s, 1510 + WAVE_LINE_MS + WAVE_RISE_MS + 100))).toBeGreaterThanOrEqual(2);
+  });
+
+  it("a very short hold: releasing before the appear ends finishes the line, then flattens", () => {
+    const s = createWave(0);
+    waveFeed(s, 0, 100);
+    waveFinalize(s, 100);
+    const lines: number[] = [];
+    for (let t = 100; t <= 400; t += 25) lines.push(waveLine(at(s, t)));
+    for (let i = 1; i < lines.length; i++) {
+      expect(lines[i] as number).toBeGreaterThanOrEqual(lines[i - 1] as number);
+    }
+    expect(lines[lines.length - 1]).toBe(1);
+    for (let t = 100; t <= 500; t += 25) {
+      expect(renderVoiceWave(at(s, t), ctx(80, 40))).toHaveLength(2);
+    }
+  });
+
+  it("resize mid-animation keeps the time: the shape re-scales, nothing restarts", () => {
+    const s = steady(0.7, 1000);
+    waveFinalize(s, 1000);
+    at(s, 1100);
+    for (const width of [100, 45, 120, 30, 80]) {
+      const rows = renderVoiceWave(s, ctx(width, 30));
+      expect(rows).toHaveLength(width <= 50 ? 1 : 2);
+      for (const l of text(rows)) expect(l.length).toBeLessThanOrEqual(Math.max(width - 1, 3));
+    }
+    const share = (width: number) => {
+      const h = waveHeights(steady(0.7, 1000), waveCells(width), 2);
+      return h.indexOf(Math.max(...h)) / h.length;
+    };
+    expect(Math.abs(share(100) - share(200))).toBeLessThan(0.05);
+    // Tiny sizes never throw; fewer than 12 rows drops the wave rows (the hint row remains).
+    for (const width of [1, 2, 3, 5, 8]) {
+      expect(() => renderVoiceWave(s, ctx(width, 30))).not.toThrow();
+    }
+    expect(renderVoiceWave(s, ctx(80, 11))).toEqual([]);
+    expect(renderVoiceWave(s, ctx(80, 12))).toHaveLength(2);
   });
 });
 
@@ -319,32 +454,135 @@ describe("fallbacks and colour", () => {
     expect(unimodal(h)).toBe(true);
   });
 
+  /** Brightness step of a gradient style: text.muted 0 .. text 8. */
+  const stepOfStyle = (style: string | undefined): number => {
+    if (style === "text") return 8;
+    if (style === "text.muted") return 0;
+    const m = /^mix:text\.muted>text@(\d)\/8$/.exec(style ?? "");
+    return m ? Number(m[1]) : -1;
+  };
+  const styled = (lines: ReturnType<typeof renderVoiceWave>) =>
+    lines.flatMap((l) => l.filter((x) => x.style !== undefined));
+
   it("NO_COLOR (depth 0): glyphs only, no styles", () => {
     const lines = renderVoiceWave(steady(0.5, 1500), ctx(80, 40, { depth: 0 }));
-    for (const l of lines) for (const sp of l) expect(sp.style).toBeUndefined();
-  });
-
-  it("color ladders: truecolor gradient (<= 16 steps), 256 three steps, 16 accent only", () => {
-    const styles = (depth: Depth) =>
-      new Set(
-        renderVoiceWave(steady(0.5, 1500), ctx(80, 40, { depth })).flatMap((l) =>
-          l.map((x) => x.style),
-        ),
-      );
-    const tc = styles(24);
-    expect(tc.size).toBeGreaterThan(1);
-    expect(tc.size).toBeLessThanOrEqual(16);
-    for (const x of tc) {
-      expect(x === "accent" || x?.startsWith("mix:accent.secondary>accent@")).toBe(true);
-    }
-    expect(styles(8).size).toBeLessThanOrEqual(3);
-    expect([...styles(4)]).toEqual(["accent"]);
-  });
-
-  it("every row is one span (bounded bytes) with a foreground only (painted bg stays)", () => {
-    for (const l of renderVoiceWave(steady(1, 1500), ctx(120, 40))) {
+    for (const l of lines) {
       expect(l).toHaveLength(1);
-      expect(l[0]?.style?.includes("bg")).toBeFalsy();
+      expect(l[0]?.style).toBeUndefined();
+    }
+  });
+
+  it("truecolor: a luminance gradient in at most 8+1 steps, brightest at the peak, symmetric", () => {
+    const s = steady(1, 1500);
+    const lines = renderVoiceWave(s, ctx(80, 40));
+    const all = styled(lines);
+    const steps = new Set(all.map((x) => x.style));
+    expect(steps.size).toBeGreaterThan(3);
+    expect(steps.size).toBeLessThanOrEqual(9);
+    for (const x of steps) expect(stepOfStyle(x)).toBeGreaterThanOrEqual(0);
+    // Per column (across both rows): rises toward the peak and falls after it, symmetric.
+    const byCol = new Map<number, number>();
+    for (const l of lines) {
+      let col = 0;
+      for (const sp of l) {
+        for (const ch of sp.text) {
+          if (ch !== " " && sp.style) byCol.set(col - 2, stepOfStyle(sp.style));
+          col++;
+        }
+      }
+    }
+    const cols = [...byCol.keys()].sort((x, y) => x - y);
+    const mid = 38;
+    expect(Math.max(...byCol.values())).toBe(8);
+    for (let k = 1; k < cols.length; k++) {
+      const [c0, c1] = [cols[k - 1] as number, cols[k] as number];
+      const [v0, v1] = [byCol.get(c0) as number, byCol.get(c1) as number];
+      if (c1 <= mid - 4) expect(v1).toBeGreaterThanOrEqual(v0 - 1);
+      if (c0 >= mid + 4) expect(v1).toBeLessThanOrEqual(v0 + 1);
+    }
+    expect(byCol.get(cols[0] as number)).toBeLessThanOrEqual(1);
+    expect(byCol.get(cols[cols.length - 1] as number)).toBeLessThanOrEqual(1);
+    const bright = cols.filter((c) => (byCol.get(c) as number) >= 7);
+    expect(
+      Math.abs((bright[0] as number) + (bright[bright.length - 1] as number) - 2 * mid),
+    ).toBeLessThan(10);
+  });
+
+  it("256 colours: a 3-step gray ramp (255/250/244 dark, 232/238/245 light); 16: white or black", () => {
+    const set = (c: RenderCtx) =>
+      new Set(styled(renderVoiceWave(steady(1, 1500), c)).map((x) => x.style));
+    const dark256 = set(ctx(80, 40, { depth: 8 }));
+    expect(dark256.size).toBeLessThanOrEqual(3);
+    for (const x of dark256) expect(["fg=#eeeeee", "fg=#bcbcbc", "fg=#808080"]).toContain(x);
+    const light = getTheme("github-light");
+    const light256 = set({ ...ctx(80, 40, { depth: 8 }), theme: light });
+    for (const x of light256) expect(["fg=#080808", "fg=#444444", "fg=#8a8a8a"]).toContain(x);
+    for (const x of set(ctx(80, 40, { depth: 4 })))
+      expect(["fg=white", "fg=brightBlack"]).toContain(x);
+    for (const x of set({ ...ctx(80, 40, { depth: 4 }), theme: light })) {
+      expect(["fg=black", "fg=brightBlack"]).toContain(x);
+    }
+  });
+
+  it("dark themes get a white gradient, light themes a dark one, and the dimmest step keeps 3:1", () => {
+    for (const name of ["rylow-dark", "oled", "catppuccin-latte", "github-light"]) {
+      const theme = getTheme(name);
+      const light = isLightTheme(theme);
+      expect(light).toBe(name === "catppuccin-latte" || name === "github-light");
+      const resolver = new ThemeResolver({ theme, colorDepth: 24 });
+      const bg = resolver.resolveStyle("bg")?.bg as string;
+      const bgHex = resolveColorRgb(bg, theme.palette);
+      expect(bgHex).not.toBeNull();
+      const hex = (style: string): string => {
+        const fg = resolver.resolveStyle(style)?.fg as string;
+        const c = resolveColorRgb(fg, theme.palette) as { r: number; g: number; b: number };
+        return `#${[c.r, c.g, c.b].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+      };
+      const bgRgb = bgHex as { r: number; g: number; b: number };
+      const bgStr = `#${[bgRgb.r, bgRgb.g, bgRgb.b].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+      const peak = hex(waveStepStyle(8, 24, light) as string);
+      const tail = hex(waveStepStyle(0, 24, light) as string);
+      expect(contrastRatio(tail, bgStr)).toBeGreaterThanOrEqual(3);
+      expect(contrastRatio(peak, bgStr)).toBeGreaterThan(contrastRatio(tail, bgStr));
+      const lum = (h: string) => parseHex(h)?.r ?? 0;
+      if (light) expect(lum(peak)).toBeLessThan(lum(bgStr));
+      else expect(lum(peak)).toBeGreaterThan(lum(bgStr));
+      // The rendered wave uses these tokens only (no literal colours in truecolor).
+      const used = styled(renderVoiceWave(steady(1, 1500), { ...ctx(80, 40), theme }));
+      for (const x of used) expect(stepOfStyle(x.style)).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  it("every style of an appear, release and exit frame resolves to a colour on every theme", () => {
+    const frames: WaveState[] = [];
+    const appear = createWave(0);
+    appear.t = 120;
+    frames.push(appear);
+    const rel = steady(0.8, 1000);
+    waveFinalize(rel, 1000);
+    rel.t = 1300;
+    frames.push(rel);
+    const exit = steady(0.8, 1000);
+    waveClose(exit, 1000);
+    exit.t = 1100;
+    frames.push(exit);
+    for (const name of ["rylow-dark", "oled", "catppuccin-latte", "github-light"]) {
+      for (const depth of [24, 8, 4] as const) {
+        const resolver = new ThemeResolver({ theme: getTheme(name), colorDepth: depth });
+        for (const f of frames) {
+          const c = { ...ctx(80, 40, { depth }), theme: getTheme(name) };
+          for (const sp of styled(renderVoiceWave(f, c))) {
+            expect(resolver.resolveStyle(sp.style)?.fg, sp.style).toBeDefined();
+          }
+        }
+      }
+    }
+  });
+
+  it("spans carry a foreground only, so a painted background shows through", () => {
+    for (const l of renderVoiceWave(steady(1, 1500), ctx(120, 40))) {
+      for (const sp of l) expect(sp.style?.includes("bg")).toBeFalsy();
+      expect(l.length).toBeLessThanOrEqual(20); // bounded bytes
     }
   });
 
@@ -386,8 +624,11 @@ describe("determinism", () => {
 describe("golden frames (80 columns)", () => {
   const dump = (s: WaveState, c: RenderCtx) =>
     `${renderVoiceWave(s, c)
-      .map((l) => `${(l[0]?.style ?? "-").padEnd(36)}|${l[0]?.text ?? ""}`)
-      .join("\n")}\n`;
+      .map(
+        (l) =>
+          `${[...new Set(l.map((x) => x.style ?? "-"))].join(",").padEnd(40)}|${l.map((x) => x.text).join("")}`,
+      )
+      .join(String.fromCharCode(10))}${String.fromCharCode(10)}`;
   const samples: Array<[string, () => WaveState]> = [
     ["silent", () => steady(0, 1500)],
     ["medium", () => steady(0.25, 1500)],
@@ -398,6 +639,25 @@ describe("golden frames (80 columns)", () => {
         const s = steady(1, 1500);
         waveFinalize(s, 1500);
         s.t = 1500 + WAVE_FLATTEN_MS + 150;
+        return s;
+      },
+    ],
+    [
+      "release",
+      () => {
+        const s = steady(1, 1500);
+        waveFinalize(s, 1500);
+        s.t = 1600;
+        return s;
+      },
+    ],
+    [
+      "exit",
+      () => {
+        const s = steady(0.5, 1500);
+        waveFinalize(s, 1500);
+        waveClose(s, 1800);
+        s.t = 1800 + 110;
         return s;
       },
     ],

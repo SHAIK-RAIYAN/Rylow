@@ -531,6 +531,7 @@ export class InteractiveApp {
       animated: () => this.animate && this.motion.getProfile().mode === "full",
       waveMode: () => (plain || !this.animate ? "off" : this.motion.getProfile().mode),
       clockNow: () => this.motion.clock.now(),
+      focused: () => this.motion.isFocused,
       waveCtx: () => this.renderCtx,
       startTicker: (id, ms, tick) =>
         this.motion.clock.start({ id, intervalMs: ms, tick: (now) => tick(now) }),
@@ -726,6 +727,14 @@ export class InteractiveApp {
     return this.state;
   }
 
+  /** A view that owns the screen and the keyboard (nothing may draw a wave over it). */
+  private modalOpen(): boolean {
+    const s = this.state;
+    return Boolean(
+      s.approvalPrompt || s.questionPrompt || s.inputModal || s.selector || s.settings,
+    );
+  }
+
   render(): void {
     if (this.isExiting || this.editorOpen) return;
     // Live count for the status line ("agents: 2 running").
@@ -736,6 +745,7 @@ export class InteractiveApp {
       this.ensureAgentsPoll();
     }
     this.motion?.sync();
+    if (this.voice && this.state.voice?.wave && this.modalOpen()) this.voice.dropForModal();
     const frame = buildFrame(this.state, this.renderCtx);
     this.renderer.render(frame);
     // While scrolled up the renderer keeps the same content on screen as the history
