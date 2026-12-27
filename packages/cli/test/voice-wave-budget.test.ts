@@ -138,7 +138,9 @@ describe("voice wave budgets (UX2-V13)", () => {
       );
     }
     expect(framesPerSec).toBeLessThanOrEqual(30);
-    expect(bytesPerSec).toBeLessThanOrEqual(6144);
+    // Smooth locally: most of the 30 fps target is drawn while speaking.
+    expect(framesPerSec).toBeGreaterThanOrEqual(24);
+    expect(bytesPerSec).toBeLessThanOrEqual(32 * 1024);
     expect(writesPerSec).toBeLessThanOrEqual(30);
 
     // Release: finalizing, then the final text lands, the wave collapses and everything stops.

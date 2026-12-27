@@ -105,10 +105,10 @@ const METER_MS = 50;
 const WAVE_MS = 33;
 /**
  * Bandwidth governor: a wave frame is drawn only while the bytes it would write (changed rows) fit
- * this budget, so a loud 30 fps arch cannot flood a slow link. Smooth while cheap, thinner while
- * the whole arch is moving. Collapse and finalize frames always draw.
+ * this budget. A local terminal takes the full 30 fps (about 22 KB/s for a moving arch); slow
+ * links (SSH, reduced motion) use the reduced budget. Collapse and finalize frames always draw.
  */
-const WAVE_BYTES_PER_SEC = 5600;
+const WAVE_BYTES_PER_SEC = 32 * 1024;
 const WAVE_REDUCED_BYTES_PER_SEC = 1200;
 const WAVE_BURST_SEC = 0.3;
 const WAVE_REDUCED_MS = 100;
