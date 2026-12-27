@@ -93,6 +93,7 @@ const VERBS: Record<string, string> = {
   git_diff: "Git diff",
   git_log: "Git log",
   git_commit: "Git commit",
+  update_settings: "Settings",
 };
 
 /**
@@ -168,6 +169,14 @@ export function primaryArgOf(name: string, args: Record<string, unknown> | undef
     }
     case "apply_patch":
       return "";
+    case "update_settings": {
+      const keys = Array.isArray(a.changes)
+        ? a.changes
+            .map((c) => (c && typeof c === "object" ? (c as { key?: unknown }).key : undefined))
+            .filter((k): k is string => typeof k === "string")
+        : [];
+      return keys.join(", ");
+    }
     default: {
       const first =
         str("path") ??
