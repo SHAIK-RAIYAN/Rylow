@@ -46,6 +46,7 @@ export interface GeminiPart {
     | undefined;
   functionResponse?:
     | {
+        id?: string | undefined;
         name: string;
         response: Record<string, unknown>;
       }
@@ -78,6 +79,7 @@ export interface GeminiToolConfig {
 }
 
 export interface GeminiThinkingConfig {
+  includeThoughts?: boolean | undefined;
   thinkingBudget?: number | undefined;
   thinkingLevel?: string | undefined;
 }
@@ -240,11 +242,15 @@ export function encodeGeminiHistory(
         if (b.type === "text") {
           parts.push({ text: b.text });
         } else if (b.type === "reasoning") {
-          // Replay thought signature only if same model (Invariant 2)
-          if ((!b.model || sameModelId(b.model, currentModel)) && b.opaque) {
+          // Replay a thought signature and thought text only from the same model
+          // (Invariant 2). A legacy block with no model counts as Gemini's.
+          const ownThought = b.model
+            ? sameModelId(b.model, currentModel)
+            : b.provider === undefined || b.provider === "google";
+          if (ownThought && b.opaque) {
             pendingThoughtSig = b.opaque;
           }
-          if (b.text) {
+          if (b.text && ownThought) {
             parts.push({ text: b.text, thought: true });
           }
         } else if (b.type === "tool_call") {
@@ -261,6 +267,7 @@ export function encodeGeminiHistory(
 
           const callPart: GeminiPart = {
             functionCall: {
+              ...(isGeminiIssuedId(b.id) ? { id: b.id } : {}),
               name: b.name,
               args: parsedArgs,
             },
@@ -291,6 +298,7 @@ export function encodeGeminiHistory(
           const isErr = !(b as { ok?: boolean }).ok || Boolean((b as { error?: string }).error);
           parts.push({
             functionResponse: {
+              ...(isGeminiIssuedId(b.toolCallId) ? { id: b.toolCallId } : {}),
               name: fnName,
               response: {
                 output: wrapped,
@@ -530,14 +538,18 @@ export function buildGeminiRequest(
     (reasoning as { param?: unknown }).param === "thinkingConfig.thinkingLevel";
   if (usesThinkingLevel) {
     const level = catalogEffortValue(reasoning, req.effort);
-    if (level) generationConfig.thinkingConfig = { thinkingLevel: level };
-  } else if (!req.model.caps.thinkingDisable) {
+    generationConfig.thinkingConfig = {
+      includeThoughts: true,
+      ...(level ? { thinkingLevel: level } : {}),
+    };
+  } else if (req.model.caps.reasoning && !req.model.caps.thinkingDisable) {
+    // Only thinking models get a thinkingConfig. No effort set: omit the budget so the
+    // model's own (dynamic) default applies.
     const thinkingBudget = mapEffortToThinkingBudget(req.effort, req.maxOutputTokens);
-    if (thinkingBudget !== undefined || req.model.caps.reasoning) {
-      generationConfig.thinkingConfig = {
-        thinkingBudget: thinkingBudget ?? 2048,
-      };
-    }
+    generationConfig.thinkingConfig = {
+      includeThoughts: true,
+      ...(thinkingBudget !== undefined ? { thinkingBudget } : {}),
+    };
   }
 
   payload.generationConfig = generationConfig;
@@ -706,6 +718,19 @@ export async function* parseGeminiStream(
   // A candidate with finishReason is Gemini's terminal marker.
   if (finishReason === undefined) throw streamTruncatedError("google");
 
+  // Emit usage first: a blocked or malformed turn is still billed.
+  // candidatesTokenCount excludes thinking; thoughts are billed as output.
+  const usage: Usage = {
+    inputTokens,
+    outputTokens: outputTokens + (reasoningTokens ?? 0),
+    ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
+    ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
+  };
+  yield {
+    type: "usage",
+    usage,
+  };
+
   if (finishReason === "MALFORMED_FUNCTION_CALL") {
     throw createRylowError({
       code: ErrorCode.PROVIDER_STREAM_PARSE,
@@ -728,22 +753,11 @@ export async function* parseGeminiStream(
         type: "reasoning",
         text: fullReasoning,
         ...(lastThoughtSig ? { opaque: lastThoughtSig } : {}),
+        provider: "google",
+        model: options.model,
       },
     };
   }
-
-  // Emit usage
-  // candidatesTokenCount excludes thinking; thoughts are billed as output.
-  const usage: Usage = {
-    inputTokens,
-    outputTokens: outputTokens + (reasoningTokens ?? 0),
-    ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
-    ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
-  };
-  yield {
-    type: "usage",
-    usage,
-  };
 
   // Map stop reason
   let stopReason: StopReason = "end_turn";
@@ -764,6 +778,8 @@ export async function* parseGeminiStream(
       type: "reasoning",
       text: fullReasoning,
       ...(lastThoughtSig ? { opaque: lastThoughtSig } : {}),
+      provider: "google",
+      model: options.model,
     });
   }
   if (fullText) {
@@ -834,6 +850,11 @@ function hasPerDayQuotaViolation(details: unknown[] | undefined): boolean {
   return false;
 }
 
+/** Gemini-issued call ids; ids minted by Rylow (`call_<uuid>`) are never sent back. */
+function isGeminiIssuedId(id: string | undefined): id is string {
+  return typeof id === "string" && id.length > 0 && !id.startsWith("call_");
+}
+
 export function parseGeminiError(status: number, bodyText: string): RylowError {
   let parsed: {
     error?: {
@@ -880,8 +901,13 @@ export function parseGeminiError(status: number, bodyText: string): RylowError {
     });
   }
 
-  // 2. Authentication / Permission
+  // 2. Authentication / Permission. A bad API key is a 400 INVALID_ARGUMENT / API_KEY_INVALID.
+  const keyInvalid =
+    /api key not valid|api_key_invalid/i.test(message) ||
+    (Array.isArray(errObj?.details) &&
+      errObj.details.some((d) => (d as { reason?: unknown } | null)?.reason === "API_KEY_INVALID"));
   if (
+    keyInvalid ||
     gStatus === "UNAUTHENTICATED" ||
     gStatus === "PERMISSION_DENIED" ||
     status === 401 ||
@@ -896,7 +922,21 @@ export function parseGeminiError(status: number, bodyText: string): RylowError {
     });
   }
 
-  // 3. Invalid argument / request
+  // 3. Invalid argument / request (an over-long prompt is an overflow, not a bad request)
+  if (
+    (gStatus === "INVALID_ARGUMENT" || status === 400) &&
+    /input token count|exceeds the maximum number of tokens|context window|too long/i.test(message)
+  ) {
+    return createRylowError({
+      code: ErrorCode.CONTEXT_OVERFLOW,
+      class: "context",
+      userMessage: "Context window exceeded. Requires compaction.",
+      detail: message,
+      retryable: false,
+      cause: { status, message },
+      eventId: generateEventId(),
+    });
+  }
   if (gStatus === "INVALID_ARGUMENT" || status === 400) {
     return createRylowError({
       code: ErrorCode.PROVIDER_REQUEST,
