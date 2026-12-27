@@ -187,3 +187,49 @@ describe("graceful limits", () => {
     }
   });
 });
+
+describe("reasoning effort", () => {
+  it("is resolved once and every request of the tool loop carries the same value", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-effort-"));
+    try {
+      const registry = new ToolRegistry();
+      let n = 0;
+      registerFakeTool(registry, "read_file", "R0", { result: () => `r${n++}` });
+      const client = new ScriptedClient([
+        { toolCalls: [{ id: "a", name: "read_file", args: { path: "1" } }] },
+        { toolCalls: [{ id: "b", name: "read_file", args: { path: "2" } }] },
+        { text: "done" },
+      ]);
+      const session = await SessionStore.create({ projectRoot: dir, baseDir: dir });
+      await runAgent(
+        {
+          prompt: "go",
+          projectRoot: dir,
+          session,
+          model: "anthropic/effort-model",
+          modelInfo: {
+            id: "effort-model",
+            name: "effort-model",
+            provider: "anthropic",
+            family: "anthropic-messages",
+            contextWindow: 200000,
+            maxOutput: 8192,
+            caps: {
+              tools: true,
+              parallelTools: true,
+              reasoning: { param: "effort", levels: { low: "low", high: "high" } },
+            },
+          } as never,
+          effort: "high",
+        },
+        { modelClient: client, toolRegistry: registry },
+      );
+      const efforts = client.requests.map((r) => r.effort);
+      expect(efforts).toHaveLength(3);
+      expect(efforts[0]).toBeDefined();
+      expect(new Set(efforts).size).toBe(1);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});

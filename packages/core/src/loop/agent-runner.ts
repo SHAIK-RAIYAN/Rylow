@@ -1086,6 +1086,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
         messages: textifyMessages([...history.messages, ask]),
         tools: [],
         toolChoice: "none",
+        effort,
         maxOutputTokens: Math.min(1024, maxOutputTokens),
         metadata: { sessionId, agentId: "main", role: "main" },
       };
