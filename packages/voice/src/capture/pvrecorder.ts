@@ -71,7 +71,6 @@ export class PvRecorder implements Recorder {
         },
       });
       this.worker = worker;
-      worker.unref();
       worker.on(
         "message",
         (m: { type: string; buf?: ArrayBuffer; code?: string; message?: string }) => {

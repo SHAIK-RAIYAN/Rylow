@@ -64,4 +64,6 @@ try {
     /* already released */
   }
   port?.postMessage({ type: "stopped" });
+  // An open message port keeps a worker thread alive: close it so the thread can exit.
+  port?.close();
 }

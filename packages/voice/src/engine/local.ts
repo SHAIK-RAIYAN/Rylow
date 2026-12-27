@@ -199,11 +199,21 @@ export class WorkerClient {
       for (const p of this.pending.values()) p.reject(err);
       this.pending.clear();
     });
-    // Never keep the app alive for an idle engine.
-    this.child.unref();
-    (this.child.stdin as unknown as { unref?: () => void } | null)?.unref?.();
-    (this.child.stdio[3] as unknown as { unref?: () => void } | null)?.unref?.();
-    (this.child.stderr as unknown as { unref?: () => void } | null)?.unref?.();
+    // An idle engine must never keep the app alive; a pending request must.
+    this.setRef(false);
+  }
+
+  private setRef(on: boolean): void {
+    const streams = [this.child.stdin, this.child.stdio[3], this.child.stderr] as Array<
+      { ref?: () => void; unref?: () => void } | null | undefined
+    >;
+    if (on) {
+      this.child.ref();
+      for (const s of streams) s?.ref?.();
+    } else {
+      this.child.unref();
+      for (const s of streams) s?.unref?.();
+    }
   }
 
   /** The shared warm worker, started on first use. */
@@ -288,20 +298,24 @@ export class WorkerClient {
     const id = this.nextId++;
     return new Promise<FromWorker>((resolve, reject) => {
       const timer = setTimeout(() => {
+        const p = this.pending.get(id);
         this.pending.delete(id);
-        reject(new VoiceError("ENGINE_FAILED", `speech engine did not answer (${msg.t})`));
+        p?.reject(new VoiceError("ENGINE_FAILED", `speech engine did not answer (${msg.t})`));
       }, timeoutMs);
       timer.unref();
       this.pending.set(id, {
         resolve: (m) => {
           clearTimeout(timer);
           resolve(m);
+          if (this.pending.size === 0) this.setRef(false);
         },
         reject: (e) => {
           clearTimeout(timer);
           reject(e);
+          if (this.pending.size === 0) this.setRef(false);
         },
       });
+      this.setRef(true);
       this.write(encodeJson({ ...msg, id }));
     });
   }

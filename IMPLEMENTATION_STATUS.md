@@ -43,6 +43,7 @@ Status: **Real** = implemented and tested, **Partial** = works with a stated gap
 | Subagents, `/review` | Unverified | P11 with scripted models | No real-model run (KI-016). Design limits in KI-017 to KI-019, KI-021. |
 | Slash commands (30) and onboarding | Real (fake models) | P13 tests | Listed in `guide/USAGE.md`, generated from the autocomplete registry. |
 | User docs | Real | `guide/*.md`, sync test | Tables generated from code. Prose reviewed by hand, not by a user. |
+| Voice input (@rylow/voice) | Partial | UX2-V01..V08: package tests (offline), real-model tests on benchmark clips, measured latency | Engine, capture ladder, vocabulary pipeline and Deepgram are built; the composer, keys and /settings UI are a later lane. ElevenLabs and Soniox are stubs (KI-034); nothing ran against a real person's speech or a real cloud (KI-035, KI-037). |
 | Release (0.2.0-alpha.1) | Not done | n/a | P14-T08 needs owner approval: version bump, tag, push, publish. |
 
 ## Withdrawn claims

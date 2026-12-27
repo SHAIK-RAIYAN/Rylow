@@ -33,11 +33,15 @@ const vocabulary = () =>
 
 async function dictate(file: string, over: Partial<Parameters<typeof createVoiceSession>[0]> = {}) {
   const samples = toMono16k(readWavFile(path.join(audio, file)));
+  let fed!: () => void;
+  const allFed = new Promise<void>((r) => {
+    fed = r;
+  });
   const session = createVoiceSession({
     modelsDir: root,
     recorderFactory: async (h) => {
       const rec = new FileRecorder({ samples, speed: 20 });
-      await rec.start(h);
+      await rec.start({ ...h, onEnd: fed });
       return rec;
     },
     tailMs: 0,
@@ -55,8 +59,7 @@ async function dictate(file: string, over: Partial<Parameters<typeof createVoice
     meta = m;
   });
   await session.start();
-  // wait for the file to be fully fed (speed 20: about samples/16000/20 seconds)
-  await new Promise((r) => setTimeout(r, (samples.length / 16000 / 20) * 1000 + 400));
+  await allFed; // every frame of the clip has been delivered
   const text = await session.stop();
   return { text, partials, states, errors, meta: meta as FinalMeta };
 }
@@ -102,11 +105,15 @@ describe.skipIf(!enabled)("local hybrid engine with real models", () => {
       seed = (seed * 1103515245 + 12345) & 0x7fffffff;
       return (seed % 61) - 30;
     });
+    let fed!: () => void;
+    const allFed = new Promise<void>((r) => {
+      fed = r;
+    });
     const session = createVoiceSession({
       modelsDir: root,
       recorderFactory: async (h) => {
         const rec = new FileRecorder({ samples: noise, speed: 20 });
-        await rec.start(h);
+        await rec.start({ ...h, onEnd: fed });
         return rec;
       },
       tailMs: 0,
@@ -115,7 +122,7 @@ describe.skipIf(!enabled)("local hybrid engine with real models", () => {
     const errors: VoiceErrorInfo[] = [];
     session.on("error", (e) => errors.push(e));
     await session.start();
-    await new Promise((r) => setTimeout(r, 500));
+    await allFed;
     expect(await session.stop()).toBe("");
     expect(errors).toEqual([]);
   }, 30_000);
