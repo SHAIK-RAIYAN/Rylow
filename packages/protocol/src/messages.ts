@@ -5,6 +5,8 @@ import { z } from "zod";
 export const textBlockSchema = z.object({
   type: z.literal("text"),
   text: z.string(),
+  /** OpenAI Responses assistant message phase ("commentary" | "final_answer"), replayed as sent. */
+  phase: z.string().optional(),
 });
 export type TextBlock = z.infer<typeof textBlockSchema>;
 

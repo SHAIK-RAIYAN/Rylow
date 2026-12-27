@@ -152,6 +152,8 @@ export interface Usage {
   outputTokens: number;
   cacheReadTokens?: number | undefined;
   cacheWriteTokens?: number | undefined;
+  /** Part of cacheWriteTokens written with the 1 hour TTL (Anthropic; billed at 2x input). */
+  cacheWrite1hTokens?: number | undefined;
   reasoningTokens?: number | undefined;
   costUsd?: number | undefined;
   costSource?: "catalog" | "provider-reported" | "unknown" | "free" | undefined;

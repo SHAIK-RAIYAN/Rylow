@@ -458,6 +458,15 @@ export const settingsSchema = z.object({
     })
     .default({ connectTimeoutMs: 30000, idleTimeoutMs: 120000 }),
 
+  // Prompt caching
+  cache: z
+    .object({
+      // How long Anthropic keeps a cached prompt prefix. "1h" costs 2x input to write (instead of
+      // 1.25x) and pays off in sessions with pauses longer than 5 minutes.
+      anthropicTtl: z.enum(["5m", "1h"]).default("5m"),
+    })
+    .default({ anthropicTtl: "5m" }),
+
   update: z
     .object({
       checkOnStartup: z.boolean().default(true),

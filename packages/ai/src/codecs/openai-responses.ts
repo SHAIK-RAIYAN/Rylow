@@ -34,6 +34,8 @@ export type ResponsesInputItem =
       type: "message";
       role: "system" | "developer" | "user" | "assistant";
       content: string | Array<ResponsesInputPart>;
+      /** Assistant messages on GPT-5.4+: commentary or final_answer. */
+      phase?: string | undefined;
     }
   | {
       type: "function_call";
@@ -111,6 +113,8 @@ export interface OpenAIResponsesRequestPayload {
       }
     | undefined;
   include?: string[] | undefined;
+  /** Stable per session so requests of one session share the prefix cache (OpenAI only). */
+  prompt_cache_key?: string | undefined;
   text?:
     | {
         format: {
@@ -225,6 +229,7 @@ export function encodeResponsesHistory(
             type: "message",
             role: "assistant",
             content: block.text,
+            ...(block.phase ? { phase: block.phase } : {}),
           });
         } else if (block.type === "tool_call") {
           const argsStr =
@@ -483,6 +488,10 @@ export function buildOpenAIResponsesRequest(
     if (effort) payload.reasoning.effort = effort;
   }
 
+  if (req.model.provider === "openai" && req.metadata?.sessionId) {
+    payload.prompt_cache_key = req.metadata.sessionId;
+  }
+
   // Structured output: only for models the catalog says take a JSON schema.
   if (req.responseFormat?.type === "json_schema" && req.model.caps.jsonSchema) {
     payload.text = {
@@ -735,7 +744,11 @@ export async function* parseOpenAIResponsesStream(
           }
         }
         if (text) {
-          emittedBlocks.push({ type: "text", text });
+          emittedBlocks.push({
+            type: "text",
+            text,
+            ...(typeof item.phase === "string" ? { phase: item.phase } : {}),
+          });
           textItemsDone++;
         }
       } else if (itemType === "compaction" || acc?.type === "compaction") {

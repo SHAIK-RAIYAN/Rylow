@@ -126,6 +126,7 @@ Generated from the settings schema (`npm run gen:guide`). Nested keys are writte
 | `network.firstChunkTimeoutMs` | integer |  |
 | `network.idleTimeoutMs` | integer | `120000` |
 | `network.requestTimeoutMs` | integer |  |
+| `cache.anthropicTtl` | "5m" \| "1h" | `"5m"` |
 | `update.checkOnStartup` | boolean | `true` |
 | `telemetry.enabled` | boolean | `false` |
 <!-- END GENERATED:settings -->

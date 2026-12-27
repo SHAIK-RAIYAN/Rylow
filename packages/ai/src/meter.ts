@@ -572,18 +572,23 @@ export function priceUsage(
   }
   const cacheRead = usage.cacheReadTokens ?? 0;
   void family;
+  // 1 hour cache writes cost 2x the input rate; the rest of the writes use the catalog write rate.
+  const write1h = Math.min(usage.cacheWrite1hTokens ?? 0, usage.cacheWriteTokens ?? 0);
   const result = calculateTokenCost(
     model,
     {
       input: usage.inputTokens,
       output: usage.outputTokens,
       cacheRead,
-      cacheWrite: usage.cacheWriteTokens ?? 0,
+      cacheWrite: (usage.cacheWriteTokens ?? 0) - write1h,
     },
     { referenceDate: options?.referenceDate },
   );
+  const inputRate = model?.pricing?.inputPerM;
+  const extra1h =
+    write1h > 0 && typeof inputRate === "number" ? (write1h * 2 * inputRate) / 1e6 : 0;
   return {
-    costUsd: result.costUsd === null ? undefined : result.costUsd,
+    costUsd: result.costUsd === null ? undefined : result.costUsd + extra1h,
     costSource: result.costSource,
   };
 }

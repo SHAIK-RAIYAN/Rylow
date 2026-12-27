@@ -360,6 +360,8 @@ export interface AutoModelClientOptions {
   idleTimeoutMs?: number | undefined;
   /** Optional overall request deadline covering headers + stream. */
   requestTimeoutMs?: number | undefined;
+  /** Prompt cache lifetime for Anthropic requests (settings cache.anthropicTtl; default 5m). */
+  anthropicCacheTtl?: "5m" | "1h" | undefined;
 }
 
 /**
@@ -488,8 +490,13 @@ export function createAutoModelClient(options: AutoModelClientOptions = {}): Mod
         catalogEntry ??
         (isLocal ? normalizeModelInfo({ provider: providerId, id: nativeModelId }) : undefined);
 
+      const wireReq: NormalizedRequest =
+        options.anthropicCacheTtl === "1h" && resolved.def.family === "anthropic-messages"
+          ? { ...req, providerOptions: { ...req.providerOptions, anthropicCacheTtl: "1h" } }
+          : req;
+
       try {
-        for await (const ev of client.stream(req, signal)) {
+        for await (const ev of client.stream(wireReq, signal)) {
           if (ev.type === "usage" && ev.usage.costUsd === undefined) {
             const { costUsd, costSource } = priceUsage(pricedModel, ev.usage, resolved.def.family);
             yield {

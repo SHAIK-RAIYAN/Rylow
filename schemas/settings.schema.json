@@ -613,7 +613,8 @@
       "default": {
         "theme": "auto",
         "maxFps": 30,
-        "paintBackground": false,
+        "paintBackground": "auto",
+        "banner": "big",
         "terminalBackground": "off",
         "hyperlinks": "auto",
         "screenReader": "auto",
@@ -638,8 +639,21 @@
           "maximum": 60
         },
         "paintBackground": {
-          "default": false,
-          "type": "boolean"
+          "default": "auto",
+          "type": "string",
+          "enum": [
+            "auto",
+            "on",
+            "off"
+          ]
+        },
+        "banner": {
+          "default": "big",
+          "type": "string",
+          "enum": [
+            "big",
+            "compact"
+          ]
         },
         "terminalBackground": {
           "default": "off",
@@ -806,6 +820,7 @@
         "theme",
         "maxFps",
         "paintBackground",
+        "banner",
         "terminalBackground",
         "hyperlinks",
         "screenReader",
@@ -1275,8 +1290,18 @@
           "exclusiveMinimum": 0,
           "maximum": 9007199254740991
         },
+        "firstChunkTimeoutMs": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
         "idleTimeoutMs": {
           "default": 120000,
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "requestTimeoutMs": {
           "type": "integer",
           "exclusiveMinimum": 0,
           "maximum": 9007199254740991
@@ -1285,6 +1310,26 @@
       "required": [
         "connectTimeoutMs",
         "idleTimeoutMs"
+      ],
+      "additionalProperties": false
+    },
+    "cache": {
+      "default": {
+        "anthropicTtl": "5m"
+      },
+      "type": "object",
+      "properties": {
+        "anthropicTtl": {
+          "default": "5m",
+          "type": "string",
+          "enum": [
+            "5m",
+            "1h"
+          ]
+        }
+      },
+      "required": [
+        "anthropicTtl"
       ],
       "additionalProperties": false
     },
@@ -1344,6 +1389,7 @@
     "lsp",
     "providers",
     "network",
+    "cache",
     "update",
     "telemetry"
   ],

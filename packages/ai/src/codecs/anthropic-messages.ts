@@ -26,6 +26,8 @@ import { parseToolArgs } from "./openai-chat.js";
 
 export interface AnthropicCacheControl {
   type: "ephemeral";
+  /** "1h" keeps the entry an hour (write costs 2x input); absent means the 5 minute default. */
+  ttl?: "5m" | "1h" | undefined;
 }
 
 export type AnthropicContentBlock =
@@ -388,7 +390,20 @@ export function buildAnthropicRequest(
   }
 
   applyCacheBreakpoints(payload);
+  if (req.providerOptions?.anthropicCacheTtl === "1h") applyCacheTtl(payload, "1h");
   return payload;
+}
+
+/** Sets one TTL on every breakpoint (entries with a longer TTL must come first, so all match). */
+function applyCacheTtl(payload: AnthropicRequestPayload, ttl: "5m" | "1h"): void {
+  for (const s of payload.system ?? []) if (s.cache_control) s.cache_control.ttl = ttl;
+  for (const t of payload.tools ?? []) if (t.cache_control) t.cache_control.ttl = ttl;
+  for (const m of payload.messages) {
+    if (typeof m.content === "string") continue;
+    for (const b of m.content) {
+      if ("cache_control" in b && b.cache_control) b.cache_control.ttl = ttl;
+    }
+  }
 }
 
 /** Thinking token budget for an effort level, clamped to [1024, max_tokens - 1]. */
@@ -546,9 +561,16 @@ export async function* parseAnthropicStream(
             ? usageObj.cache_read_input_tokens
             : undefined;
 
+        const creation = usageObj.cache_creation as Record<string, unknown> | undefined;
+        const write1h =
+          typeof creation?.ephemeral_1h_input_tokens === "number"
+            ? creation.ephemeral_1h_input_tokens
+            : undefined;
+
         finalUsage = {
           inputTokens,
           outputTokens: 0,
+          ...(write1h ? { cacheWrite1hTokens: write1h } : {}),
           ...(cacheCreationTokens !== undefined ? { cacheWriteTokens: cacheCreationTokens } : {}),
           ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
         };
@@ -711,6 +733,9 @@ export async function* parseAnthropicStream(
           typeof usageObj.output_tokens === "number" ? usageObj.output_tokens : 0;
         finalUsage = {
           inputTokens: finalUsage?.inputTokens ?? 0,
+          ...(finalUsage?.cacheWrite1hTokens
+            ? { cacheWrite1hTokens: finalUsage.cacheWrite1hTokens }
+            : {}),
           outputTokens,
           cacheReadTokens: finalUsage?.cacheReadTokens,
           cacheWriteTokens: finalUsage?.cacheWriteTokens,

@@ -473,6 +473,7 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
       registry,
       catalog,
       ...(opts.fetchFn ? { fetchFn: opts.fetchFn } : {}),
+      anthropicCacheTtl: settings.cache.anthropicTtl,
       connectTimeoutMs: settings.network.connectTimeoutMs,
       firstChunkTimeoutMs: settings.network.firstChunkTimeoutMs,
       idleTimeoutMs: settings.network.idleTimeoutMs,
