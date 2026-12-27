@@ -519,7 +519,9 @@ export class Orchestrator {
 
     if (input.mode === "background") {
       // Don't wait for completion; return handles immediately
-      dagPromise.catch(() => {});
+      void dagPromise
+        .catch(() => {})
+        .finally(() => options.signal?.removeEventListener("abort", onCallerAbort));
       return nodes.map((n) => ({
         id: n.id,
         role: n.spec.role,

@@ -69,6 +69,8 @@ export const spawnHook: HookExec = (command, stdin, { cwd, timeoutMs }) =>
     const timer = setTimeout(() => {
       timedOut = true;
       child.kill("SIGKILL");
+      // Grandchildren of the shell can keep the pipes open, so "close" may never come.
+      resolve({ exitCode: null, stdout, stderr, timedOut });
     }, timeoutMs);
     child.stdout?.on("data", (d: Buffer) => {
       if (stdout.length < MAX_CAPTURE) stdout += d.toString();

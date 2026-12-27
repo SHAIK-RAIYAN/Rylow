@@ -4,6 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import process from "node:process";
 import { promisify } from "node:util";
+import { pidAlive } from "../session/lock.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -27,16 +28,6 @@ export interface WorktreeMarker {
 
 /** A worktree older than this with no pid in its marker counts as leaked. */
 const STALE_WORKTREE_MS = 24 * 60 * 60 * 1000;
-
-function pidAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
 
 export interface CreateWorktreeOptions {
   agentId: string;

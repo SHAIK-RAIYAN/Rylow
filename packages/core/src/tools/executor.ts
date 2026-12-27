@@ -209,16 +209,9 @@ export class ToolExecutor {
     const groups = scheduleCalls(calls);
 
     const cancelCall = async (call: ScheduledToolCall, why: string) => {
-      const cancelledResult: ExecutedToolResult = {
-        callId: call.callId,
-        name: call.name,
-        ok: false,
-        content: why,
-        error: why,
-        cancelled: true,
-      };
-      resultsMap.set(call.callId, cancelledResult);
-      await onCallComplete?.(cancelledResult);
+      const result: ExecutedToolResult = { ...cancelledResult(call), content: why, error: why };
+      resultsMap.set(call.callId, result);
+      await onCallComplete?.(result);
     };
 
     for (const group of groups) {
@@ -285,16 +278,7 @@ export class ToolExecutor {
     signal: AbortSignal,
     onCallOutput?: (callId: string, stream: "stdout" | "stderr", text: string) => void,
   ): Promise<ExecutedToolResult> {
-    if (signal.aborted) {
-      return {
-        callId: call.callId,
-        name: call.name,
-        ok: false,
-        content: "Tool execution cancelled",
-        error: "Tool execution cancelled",
-        cancelled: true,
-      };
-    }
+    if (signal.aborted) return cancelledResult(call);
 
     const registered = this.registry.get(call.name);
     if (!registered) {

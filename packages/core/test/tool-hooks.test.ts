@@ -2,7 +2,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
-import { createToolHooks, type HookExec } from "../src/hooks/tool-hooks.js";
+import { createToolHooks, type HookExec, spawnHook } from "../src/hooks/tool-hooks.js";
 import { mergeLayer } from "../src/settings/merge.js";
 
 describe("tool hooks", () => {
@@ -120,4 +120,15 @@ fs.writeFileSync(${JSON.stringify(out)},d)});`,
       expect(warnings.length).toBeGreaterThan(0);
     }
   });
+});
+
+describe("spawnHook", () => {
+  it("reports a timeout for a hook that outlives its limit", async () => {
+    const res = await spawnHook('node -e "setTimeout(() => {}, 20000)"', "{}", {
+      cwd: process.cwd(),
+      timeoutMs: 300,
+    });
+    expect(res.timedOut).toBe(true);
+    expect(res.exitCode).toBeNull();
+  }, 15_000);
 });

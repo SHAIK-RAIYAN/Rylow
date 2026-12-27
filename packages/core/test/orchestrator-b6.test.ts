@@ -167,6 +167,26 @@ describe("scheduling", { timeout: 30000 }, () => {
     await orchestrator.agentCancel({ ids: handles.map((h) => h.id) });
   });
 
+  it("drops its abort listener on the caller's signal once a background run finishes", async () => {
+    const orchestrator = new Orchestrator({ runnerFn: async (node) => okResult(node) });
+    const signal = new AbortController().signal;
+    let live = 0;
+    const add = signal.addEventListener.bind(signal);
+    const remove = signal.removeEventListener.bind(signal);
+    signal.addEventListener = ((...a: Parameters<typeof add>) => {
+      live++;
+      add(...a);
+    }) as typeof add;
+    signal.removeEventListener = ((...a: Parameters<typeof remove>) => {
+      live--;
+      remove(...a);
+    }) as typeof remove;
+    await orchestrator.delegate({ agents: [reader("bg")], mode: "background" }, { signal });
+    await orchestrator.agentWait({ timeoutSec: 5 });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(live).toBe(0);
+  });
+
   it("cancel does not overwrite a finished result", async () => {
     const orchestrator = new Orchestrator({
       runnerFn: async (node) => okResult(node, { status: "partial", summary: "half" }),
