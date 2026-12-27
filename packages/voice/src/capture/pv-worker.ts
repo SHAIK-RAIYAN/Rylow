@@ -2,10 +2,9 @@
 // ready, so it must never run on the app's main thread. Plain Node worker_threads:
 // keep this file free of TypeScript-only runtime syntax (it runs under type stripping).
 
-import { createRequire } from "node:module";
 import { parentPort, workerData } from "node:worker_threads";
+import { loadNative } from "../native.js";
 
-const require = createRequire(import.meta.url);
 const port = parentPort;
 const { deviceIndex, frameLength } = workerData as { deviceIndex: number; frameLength: number };
 let stopping = false;
@@ -20,7 +19,7 @@ function fail(code: string, message: string): void {
 
 let recorder: { start(): void; stop(): void; release(): void; readSync(): Int16Array } | undefined;
 try {
-  const mod = require("@picovoice/pvrecorder-node") as {
+  const mod = loadNative("@picovoice/pvrecorder-node") as {
     PvRecorder: new (
       frame: number,
       device: number,

@@ -9,9 +9,9 @@
 // Keep this file free of TypeScript-only runtime syntax (enums, parameter properties).
 
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import net from "node:net";
 import path from "node:path";
+import { loadNative } from "../native.js";
 import { groupSegments, SAMPLE_RATE } from "./audio-utils.js";
 import { encodeJson, FRAME_AUDIO, FRAME_JSON, FrameDecoder, payloadToInt16 } from "./framing.js";
 import type { FromWorker, ToWorker, WorkerInit } from "./protocol.js";
@@ -19,7 +19,6 @@ import type { FromWorker, ToWorker, WorkerInit } from "./protocol.js";
 // biome-ignore lint/suspicious/noExplicitAny: sherpa-onnx-node ships no types
 type Any = any;
 
-const require = createRequire(import.meta.url);
 const out = new net.Socket({ fd: 3, readable: false, writable: true });
 out.on("error", () => process.exit(1));
 
@@ -33,7 +32,7 @@ const rssMb = () => Math.round(process.memoryUsage().rss / 1048576);
 let sherpa: Any;
 function loadSherpa(): Any {
   if (sherpa) return sherpa;
-  sherpa = require("sherpa-onnx-node");
+  sherpa = loadNative("sherpa-onnx-node");
   return sherpa;
 }
 

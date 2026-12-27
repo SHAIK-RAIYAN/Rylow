@@ -159,7 +159,7 @@ describe("model resolution", () => {
 
   it("maps worker failures to voice errors", () => {
     expect(mapWorkerError("ENGINE_FAILED", "Cannot find module 'sherpa-onnx-node'").hint).toMatch(
-      /optional dependencies/,
+      /voice setup/,
     );
     expect(mapWorkerError("MODEL_MISSING", "x.onnx does not exist").code).toBe("MODEL_MISSING");
     expect(mapWorkerError("ENGINE_FAILED", "boom").code).toBe("ENGINE_FAILED");

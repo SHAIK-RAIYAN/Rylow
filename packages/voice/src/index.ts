@@ -4,13 +4,14 @@
 export { installHint } from "./capture/errors.js";
 export { FileRecorder } from "./capture/file.js";
 export type { RecorderProbe } from "./capture/probe.js";
-export { listInputDevices, probeRecorders } from "./capture/probe.js";
+export { listInputDevices, probeRecorders, resetProbeCache } from "./capture/probe.js";
 export type { AudioDevice, RecorderKind } from "./capture/types.js";
 export type { EnsureModelsOptions, EnsureModelsResult, InstalledModel } from "./download.js";
 export { ensureModels, installedModels, isInstalled, sha256File } from "./download.js";
 export { setIdleUnloadMs } from "./engine/local.js";
 export type { ModelEntry, ModelRole, ProfileSpec } from "./manifest.js";
 export { getModel, MODELS, PROFILES, profileModels } from "./manifest.js";
+export { loadNative, resolveNative, runtimeDir } from "./native.js";
 export { modelsDir } from "./paths.js";
 export type { VoiceSessionOptions } from "./session.js";
 export { createVoiceSession } from "./session.js";

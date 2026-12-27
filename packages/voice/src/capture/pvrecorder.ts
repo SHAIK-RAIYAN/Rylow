@@ -1,5 +1,5 @@
-import { createRequire } from "node:module";
 import { Worker } from "node:worker_threads";
+import { loadNative } from "../native.js";
 import { VoiceError } from "../types.js";
 import { captureWorkerFile } from "../workers.js";
 import { deviceChanged, micBusy, noMic, permissionDenied } from "./errors.js";
@@ -9,7 +9,7 @@ type PvModule = { PvRecorder: { getAvailableDevices(): string[] } };
 
 function loadModule(): PvModule | undefined {
   try {
-    return createRequire(import.meta.url)("@picovoice/pvrecorder-node") as PvModule;
+    return loadNative<PvModule>("@picovoice/pvrecorder-node");
   } catch {
     return undefined;
   }

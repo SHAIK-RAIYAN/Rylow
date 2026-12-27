@@ -1,10 +1,10 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { isInstalled, modelDir } from "../download.js";
 import { getModel, MODELS, type ModelEntry, PROFILES } from "../manifest.js";
+import { resolveNative } from "../native.js";
 import { modelsDir } from "../paths.js";
 import { type Vocabulary, VoiceError, type VoiceProfile } from "../types.js";
 import { sherpaHotwords } from "../vocab/limits.js";
@@ -38,17 +38,12 @@ export interface ResolvedModels {
 }
 
 export function sherpaInstallHint(): string {
-  return "Reinstall Rylow with optional dependencies enabled (do not use --omit=optional); the speech runtime is sherpa-onnx-node.";
+  return "Run /voice setup to install the speech runtime (sherpa-onnx-node, about 25 MB).";
 }
 
 /** Whether sherpa-onnx-node can be resolved from here. Does not load the native code. */
 export function sherpaResolvable(): boolean {
-  try {
-    createRequire(import.meta.url).resolve("sherpa-onnx-node");
-    return true;
-  } catch {
-    return false;
-  }
+  return resolveNative("sherpa-onnx-node") !== undefined;
 }
 
 function pick(dir: string, name: string): string {
