@@ -1699,7 +1699,8 @@ export class InteractiveApp {
 
     try {
       const intentRes = classifyPromptIntent(prompt);
-      if (intentRes.intent !== "greeting") {
+      const fastPath = this.runtime.settings.loop.greetingFastPath;
+      if (!fastPath || intentRes.intent !== "greeting") {
         const stopMcpWait = turnPerf.startTimer("mcp_wait");
         await this.runtime.waitForMcp();
         stopMcpWait();
@@ -1724,6 +1725,10 @@ export class InteractiveApp {
           sandbox: this.runtime.sandboxContext,
           allowYolo: this.runtime.settings.permissions.allowYolo,
           maxTurns: this.runtime.settings.budget.maxTurns,
+          maxWallClockMs: this.runtime.settings.budget.maxMinutes
+            ? this.runtime.settings.budget.maxMinutes * 60_000
+            : null,
+          maxTokens: this.runtime.settings.budget.maxTokens,
           maxCostUsd: this.runtime.settings.budget.maxCostUsd,
           checks: {
             verifyOnFinish: shellOnly ? false : this.runtime.settings.checks.verifyAfterEdit,
@@ -1733,7 +1738,18 @@ export class InteractiveApp {
           systemPrompt: this.runtime.systemPrompt,
           signal: controller.signal,
           perf: turnPerf,
-          greetingFastPath: true,
+          greetingFastPath: fastPath,
+          profile: this.runtime.settings.loop.profile,
+          canAskUser: true,
+          // Plain prompts typed while this turn runs steer it; slash commands wait their turn.
+          pendingUserMessages: () => {
+            const queue = this.state.queuedPrompts;
+            const take = queue.filter((p) => !/^[/!@]/.test(p));
+            if (take.length > 0) this.state.queuedPrompts = queue.filter((p) => /^[/!@]/.test(p));
+            return take;
+          },
+          toolConcurrency: this.runtime.settings.tools.maxConcurrency,
+          toolOutputMaxBytes: this.runtime.settings.tools.maxOutputBytes,
           onEvent: (event: RylowEvent) => this.motion.route(event, applyEvent),
           onApprovalRequest: async (
             promptData: ToolApprovalPrompt,

@@ -267,7 +267,8 @@
     "tools": {
       "default": {
         "maxOutputTokens": 8000,
-        "maxOutputBytes": 30000
+        "maxOutputBytes": 30000,
+        "maxConcurrency": 8
       },
       "type": "object",
       "properties": {
@@ -282,11 +283,18 @@
           "type": "integer",
           "exclusiveMinimum": 0,
           "maximum": 9007199254740991
+        },
+        "maxConcurrency": {
+          "default": 8,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
         }
       },
       "required": [
         "maxOutputTokens",
-        "maxOutputBytes"
+        "maxOutputBytes",
+        "maxConcurrency"
       ],
       "additionalProperties": false
     },
@@ -446,6 +454,33 @@
       ],
       "additionalProperties": false
     },
+    "loop": {
+      "default": {
+        "greetingFastPath": true,
+        "profile": "auto"
+      },
+      "type": "object",
+      "properties": {
+        "greetingFastPath": {
+          "default": true,
+          "type": "boolean"
+        },
+        "profile": {
+          "default": "auto",
+          "type": "string",
+          "enum": [
+            "auto",
+            "small",
+            "full"
+          ]
+        }
+      },
+      "required": [
+        "greetingFastPath",
+        "profile"
+      ],
+      "additionalProperties": false
+    },
     "memory": {
       "default": {
         "autoAccept": false
@@ -534,6 +569,8 @@
       "default": {
         "maxCostUsd": null,
         "maxTurns": 200,
+        "maxMinutes": null,
+        "maxTokens": null,
         "subagentShare": 0.5,
         "hostedApisEnabled": true
       },
@@ -557,6 +594,31 @@
           "exclusiveMinimum": 0,
           "maximum": 9007199254740991
         },
+        "maxMinutes": {
+          "default": null,
+          "anyOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "maxTokens": {
+          "default": null,
+          "anyOf": [
+            {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "subagentShare": {
           "default": 0.5,
           "type": "number",
@@ -571,6 +633,8 @@
       "required": [
         "maxCostUsd",
         "maxTurns",
+        "maxMinutes",
+        "maxTokens",
         "subagentShare",
         "hostedApisEnabled"
       ],
@@ -1355,6 +1419,7 @@
     "context",
     "checkpoints",
     "checks",
+    "loop",
     "memory",
     "agents",
     "budget",

@@ -139,8 +139,10 @@ export const settingsSchema = z.object({
     .object({
       maxOutputTokens: z.number().int().positive().default(8000),
       maxOutputBytes: z.number().int().positive().default(30000),
+      // Calls in flight at once when the model asks for several read-only tools.
+      maxConcurrency: z.number().int().min(1).max(16).default(8),
     })
-    .default({ maxOutputTokens: 8000, maxOutputBytes: 30000 }),
+    .default({ maxOutputTokens: 8000, maxOutputBytes: 30000, maxConcurrency: 8 }),
 
   // Context & Compaction
   context: z
@@ -184,6 +186,16 @@ export const settingsSchema = z.object({
     })
     .default({ verifyAfterEdit: true, verifyKinds: ["typecheck", "test"], maxFixAttempts: 3 }),
 
+  // Agent loop
+  loop: z
+    .object({
+      // Answer a bare "hi" or "thanks" locally, without calling the model.
+      greetingFastPath: z.boolean().default(true),
+      // Small models get fewer tools, a short prompt and one tool call per turn. auto picks by model size.
+      profile: z.enum(["auto", "small", "full"]).default("auto"),
+    })
+    .default({ greetingFastPath: true, profile: "auto" }),
+
   // Memory
   memory: z
     .object({
@@ -219,12 +231,17 @@ export const settingsSchema = z.object({
     .object({
       maxCostUsd: z.number().positive().nullable().default(null),
       maxTurns: z.number().int().positive().default(200),
+      // Stop a run after this many minutes or tokens (null = no limit); Rylow writes a short summary first.
+      maxMinutes: z.number().positive().nullable().default(null),
+      maxTokens: z.number().int().positive().nullable().default(null),
       subagentShare: z.number().min(0.1).max(0.9).default(0.5),
       hostedApisEnabled: z.boolean().default(true),
     })
     .default({
       maxCostUsd: null,
       maxTurns: 200,
+      maxMinutes: null,
+      maxTokens: null,
       subagentShare: 0.5,
       hostedApisEnabled: true,
     }),

@@ -29,6 +29,8 @@ Status: **Real** = implemented and tested, **Partial** = works with a stated gap
 | Runtime bootstrap (settings, credentials, model resolution, system prompt) | Real (fake models) | P03 tests | Keychain is optional via `@napi-rs/keyring`, with an honest file fallback (DEC-0099). Real keychain not exercised. |
 | Headless `rylow run`, background runs, `rylow acp` | Real (fake models) | `headless-contract`, `background-worker-route`, `acp-runner` tests | Signals, time limit, exit codes and the `--json` contract are tested with scripted models (guide/HEADLESS.md). The detached background worker was not run end to end on macOS or Linux, and `rylow acp` was not tried against a real editor. |
 | Agent loop, approvals, sessions | Real (fake models) | P04 tests | No real provider run. |
+
+| Agent loop, approvals, sessions | Real (fake models) | P04 tests, `loop-hardening.test.ts` | No real provider run. Loop hardening in DEC-0122; open items in KI-034. |
 | TUI renderer, input, resize, Ctrl+C | Partial | P05 golden frames on xterm headless | Real terminals not seen. Kitty keyboard and bracketed paste on Windows raw mode not verified (KI-022). |
 | TUI design, themes, markdown, diff view | Partial | P12 golden frames | In-house syntax highlighter (KI-023). Never viewed in Windows Terminal/iTerm (KI-022). |
 | Providers and codecs (19 providers, 4 codecs) | Unverified | P06 tests with recorded/scripted streams | No real provider call. Catalog edge cases in KI-005. |

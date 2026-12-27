@@ -313,6 +313,10 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
         mode,
         systemPrompt: runtime.systemPrompt,
         maxTurns: options.maxTurns ?? runtime.settings.budget.maxTurns,
+        maxWallClockMs: runtime.settings.budget.maxMinutes
+          ? runtime.settings.budget.maxMinutes * 60_000
+          : null,
+        maxTokens: runtime.settings.budget.maxTokens,
         maxCostUsd: options.maxCostUsd ?? runtime.settings.budget.maxCostUsd,
         rules: policyRules,
         routing: { fallback: runtime.settings.routing.fallback },
@@ -329,7 +333,10 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
           maxFixAttempts: runtime.settings.checks.maxFixAttempts,
         },
         perf,
-        greetingFastPath: true,
+        greetingFastPath: runtime.settings.loop.greetingFastPath,
+        profile: runtime.settings.loop.profile,
+        toolConcurrency: runtime.settings.tools.maxConcurrency,
+        toolOutputMaxBytes: runtime.settings.tools.maxOutputBytes,
         onEvent,
         onApprovalRequest,
       },

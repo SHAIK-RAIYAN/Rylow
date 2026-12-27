@@ -337,6 +337,7 @@ describe("Headless Runner & NDJSON Streaming (M1-T20 / Integration Scenario 13)"
           { toolCalls: [{ id: "p2", name: "ping", args: {} }] },
           { toolCalls: [{ id: "p3", name: "ping", args: {} }] },
           { toolCalls: [{ id: "p4", name: "ping", args: {} }] },
+          { toolCalls: [{ id: "p5", name: "ping", args: {} }] },
         ]);
 
         const result = await runHeadless({

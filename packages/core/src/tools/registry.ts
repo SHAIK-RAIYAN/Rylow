@@ -103,8 +103,10 @@ export class ToolRegistry {
    */
   findNearestNames(name: string, limit = 3): string[] {
     const candidates = Array.from(this.tools.keys());
+    // Only close names: an unrelated "Did you mean" pushes the model to the wrong tool.
     return candidates
       .map((c) => ({ name: c, dist: levenshtein(name, c) }))
+      .filter((c) => c.dist <= Math.max(2, Math.floor(name.length / 3)))
       .sort((a, b) => a.dist - b.dist)
       .slice(0, limit)
       .map((c) => c.name);

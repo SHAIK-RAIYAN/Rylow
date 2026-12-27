@@ -17,6 +17,62 @@ function canonicalJson(obj: unknown): string {
 
 const EXEMPT_TOOLS = new Set(["process_wait", "process_status"]);
 
+/** Successful, non-repeating calls after which an earlier warning is forgotten. */
+const CALM_CALLS_TO_FORGIVE = 8;
+
+/** What to tell the model to try instead, per kind of loop. */
+export function loopSuggestion(reason: string | undefined): string {
+  switch (reason) {
+    case "consecutive_failures":
+      return "read the last error and change the approach, or ask the user";
+    case "repeating_cycle":
+      return "stepping back and choosing a different plan";
+    case "failing_check_loop":
+      return "reading the failing output and fixing the code before running the check again";
+    default:
+      return "a different tool or different arguments";
+  }
+}
+
+/** Same assistant text again and again is a chant, not progress. */
+export function normalizeChant(text: string): string {
+  return text.toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+export type CheckOutcome = "passed" | "failed" | "unknown";
+
+/**
+ * Reads a run_check result. The tool answers ok:true even when the check failed, so
+ * the status lives in the JSON. Output cut by the size cap is no longer valid JSON;
+ * the status is then read from the text, and "unknown" is never taken as a pass.
+ */
+export function readCheckOutcome(content: string): {
+  outcome: CheckOutcome;
+  status?: string | undefined;
+  data?: { status: string; failures?: unknown } | undefined;
+} {
+  try {
+    const data = JSON.parse(content) as { status?: unknown; failures?: unknown };
+    if (typeof data.status === "string") {
+      const failed =
+        data.status === "failed" || data.status === "error" || data.status === "timeout";
+      return {
+        outcome: failed ? "failed" : "passed",
+        status: data.status,
+        data: { status: data.status, failures: data.failures },
+      };
+    }
+  } catch {
+    // fall through to the text scan
+  }
+  const m = /"status"\s*:\s*"(\w+)"/.exec(content);
+  if (m?.[1]) {
+    const failed = m[1] === "failed" || m[1] === "error" || m[1] === "timeout";
+    return { outcome: failed ? "failed" : "passed", status: m[1] };
+  }
+  return { outcome: "unknown" };
+}
+
 export interface GuardCheckResult {
   triggered: boolean;
   blocked: boolean;
@@ -68,6 +124,7 @@ export class DoomLoopGuard {
   private failingCheckCount = 0;
   private callHistory: string[] = [];
   private warningInjected = false;
+  private calmCalls = 0;
 
   /**
    * Resets check count when files are modified so verification retry budget applies fairly.
@@ -79,9 +136,10 @@ export class DoomLoopGuard {
   /**
    * Evaluates a completed tool call for repetitive patterns or cascading failures.
    */
-  recordCall(toolName: string, args: unknown, ok: boolean): GuardCheckResult {
+  recordCall(toolName: string, args: unknown, ok: boolean, resultKey?: string): GuardCheckResult {
     const isExempt = EXEMPT_TOOLS.has(toolName);
-    const signature = `${toolName}:${canonicalJson(args)}`;
+    // The result is part of the signature: the same read of a file that changed is progress.
+    const signature = `${toolName}:${canonicalJson(args)}${resultKey ? `#${resultKey}` : ""}`;
 
     if (!isExempt) {
       if (signature === this.lastCallSignature) {
@@ -123,6 +181,7 @@ export class DoomLoopGuard {
             ? "failing_check_loop"
             : "repeating_cycle";
 
+      this.calmCalls = 0;
       if (!this.warningInjected) {
         this.warningInjected = true;
         return {
@@ -140,13 +199,25 @@ export class DoomLoopGuard {
       };
     }
 
+    // A long calm stretch after a warning means the model recovered: warn again, do not stop.
+    if (ok) this.calmCalls += 1;
+    if (this.warningInjected && this.calmCalls >= CALM_CALLS_TO_FORGIVE) {
+      this.warningInjected = false;
+    }
+
     return {
       triggered: false,
       blocked: false,
     };
   }
 
+  /** Successful, non-repeating calls since the last trigger. */
+  get calmStreak(): number {
+    return this.calmCalls;
+  }
+
   reset(): void {
+    this.calmCalls = 0;
     this.lastCallSignature = null;
     this.identicalCallCount = 0;
     this.consecutiveFailures = 0;

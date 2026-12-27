@@ -95,6 +95,25 @@ export interface RunInput {
     | undefined;
   /** Opt-in monotonic latency tracer. */
   perf?: PerfTrace | undefined;
+  /**
+   * Steering: messages the user typed while the run was working. Called after every tool batch;
+   * what it returns is added as user messages in the same run. Return [] when there is nothing.
+   */
+  pendingUserMessages?: (() => string[]) | undefined;
+  /** Wall-clock cap of the run in ms (settings.budget.maxMinutes). */
+  maxWallClockMs?: number | null | undefined;
+  /** Token cap of the run, input + output (settings.budget.maxTokens). */
+  maxTokens?: number | null | undefined;
+  /** Spend of subagents this run started; counted against the cost and token limits. */
+  extraSpend?: (() => { tokens: number; costUsd: number }) | undefined;
+  /** A person is watching and can answer a question (interactive app); headless and SDK runs stop instead. */
+  canAskUser?: boolean | undefined;
+  /** Model profile: auto picks by model size, small = reduced tools and compact prompt, full = off. */
+  profile?: "auto" | "small" | "full" | undefined;
+  /** Tool calls in flight at once in one parallel group (settings.tools.maxConcurrency). */
+  toolConcurrency?: number | undefined;
+  /** Largest tool result kept inline, in bytes (settings.tools.maxOutputBytes). */
+  toolOutputMaxBytes?: number | undefined;
   /** When false, disables the deterministic greeting fast path even for pure greetings. */
   greetingFastPath?: boolean | undefined;
   onEvent?: ((event: RylowEvent) => void) | undefined;
