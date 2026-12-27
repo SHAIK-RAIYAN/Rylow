@@ -73,6 +73,8 @@ export interface ExecuteShellOptions {
   requireSandbox?: boolean | undefined;
   sandboxNetwork?: "off" | "allowlist" | "on" | undefined;
   envPassthrough?: string[] | undefined;
+  /** Cap on captured stdout/stderr bytes (settings.shell.maxOutputBytes). */
+  maxOutputBytes?: number | undefined;
   signal?: AbortSignal | undefined;
   /** Live output callback (decoded, redacted chunks), e.g. for a streaming tool card. */
   onOutput?: ((stream: "stdout" | "stderr", text: string) => void) | undefined;
@@ -90,6 +92,7 @@ export async function executeShell(
     timeoutMs: input.timeoutMs,
     env: input.env,
     envPassthrough: options?.envPassthrough,
+    maxOutputBytes: options?.maxOutputBytes,
     sandboxed: options?.sandboxed ?? false,
     sandboxProvider: options?.sandboxProvider,
     requireSandbox: options?.requireSandbox,

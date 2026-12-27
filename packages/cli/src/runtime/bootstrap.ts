@@ -388,6 +388,9 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
   const trusted = opts.trusted ?? trustStore.isTrusted(workspaceRoot);
   const trustDecided = opts.trusted !== undefined || trustStore.hasDecision(workspaceRoot);
 
+  // A mode on the command line is checked first (a typo is a usage error), then fed to the
+  // loader's flags layer so an administrator's managed settings still override it.
+  if (flags.mode !== undefined) validateMode(flags.mode);
   const readSettings = (asTrusted: boolean) =>
     loadSettings({
       workspaceRoot,
@@ -395,6 +398,7 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
       env,
       managedPath: opts.managedSettingsPath,
       trusted: asTrusted,
+      flags: { mode: flags.mode, effort: flags.effort },
     });
   const stopSettings = perf?.startTimer("settings");
   const { settings, origins, warnings: settingsWarnings } = await readSettings(trusted);
@@ -415,12 +419,12 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
   // The schema defaults permissions.mode to "auto-edit"; only a mode the user
   // actually configured counts, otherwise the safe default is "ask".
   let mode = validateMode(
-    flags.mode ?? (isExplicit(origins, "permissions.mode") ? settings.permissions.mode : "ask"),
+    isExplicit(origins, "permissions.mode") ? settings.permissions.mode : "ask",
   );
   if (mode === "yolo" && !settings.permissions.allowYolo) {
     const message =
       "Mode 'yolo' is disabled. Set permissions.allowYolo=true in ~/.rylow/settings.json to enable it.";
-    if (flags.mode !== undefined) {
+    if (origins.get("permissions.mode")?.scope === "flags") {
       throw createRylowError({
         code: ErrorCode.CONFIG_INVALID,
         class: "config",
@@ -461,10 +465,12 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
   if (modelInfo) applyLocalModelFacts(modelInfo, registry, localDetector);
   stopModelInfo?.();
 
+  // Flag and RYLOW_EFFORT beat a saved model.effort; a saved top-level effort is the weakest.
+  const effortScope = origins.get("effort")?.scope;
   const effort =
-    flags.effort ??
-    settings.model.effort ??
-    (isExplicit(origins, "effort") ? settings.effort : undefined);
+    effortScope === "flags" || effortScope === "env"
+      ? settings.effort
+      : (settings.model.effort ?? (isExplicit(origins, "effort") ? settings.effort : undefined));
   const theme = flags.theme ?? settings.ui.theme;
 
   const modelClient =
@@ -542,7 +548,15 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
     failClosed: sandbox.failClosed,
   };
   let session = openedSession;
-  const checkpoints = opts.checkpoints ?? new CheckpointManager({ workspaceRoot, projectId });
+  const checkpoints =
+    opts.checkpoints ??
+    new CheckpointManager({
+      workspaceRoot,
+      projectId,
+      maxSizeMB: settings.checkpoints.maxSizeMB,
+      maxFileMB: settings.checkpoints.maxFileMB,
+      retentionDays: settings.checkpoints.retentionDays,
+    });
 
   // Tools and subagents hold this stand-in, so they follow the session when /new or
   // /resume swaps it (see replaceSession); everything else reads the `session` variable.

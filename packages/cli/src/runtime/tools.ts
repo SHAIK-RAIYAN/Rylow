@@ -79,6 +79,8 @@ export interface DefaultToolRegistryOptions {
   allowSecretRead?: string[] | undefined;
   /** Resolved OS sandbox (settings.sandbox); shell and run_check run inside it when active. */
   sandbox?: ResolvedSandbox | undefined;
+  /** settings.shell: extra environment variable names the shell may inherit, and its output cap. */
+  shell?: { envAllowlist?: string[] | undefined; maxOutputBytes?: number | undefined } | undefined;
   /** Asks the person about an untrusted skill the model wants to load; absent means deny. */
   confirmSkill?: SkillConfirm | undefined;
   /** Asks the person a question (the ask_user tool); absent means every question is skipped. */
@@ -166,6 +168,8 @@ export function createDefaultToolRegistry(opts: DefaultToolRegistryOptions = {})
       executeShell(input, ctx.projectRoot, {
         signal: ctx.signal,
         onOutput: ctx.onOutput,
+        ...(opts.shell?.envAllowlist?.length ? { envPassthrough: opts.shell.envAllowlist } : {}),
+        ...(opts.shell?.maxOutputBytes ? { maxOutputBytes: opts.shell.maxOutputBytes } : {}),
         ...sandboxRunOptions(opts.sandbox),
       }),
   });
@@ -396,6 +400,7 @@ export async function createToolRegistry(rt: ToolRegistryRuntime): Promise<Built
   const registry = createDefaultToolRegistry({
     allowSecretRead: rt.settings.permissions.allowSecretRead,
     sandbox: rt.sandbox,
+    shell: rt.settings.shell,
     confirmSkill: rt.confirmSkill,
     askUser: rt.askUser,
   });
