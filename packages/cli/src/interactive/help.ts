@@ -136,7 +136,7 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
   ]),
 
   safety: topic("safety", "Safety & Approvals", "Approval modes and what each one asks", [
-    ["ask", `${MODE_DESCRIPTIONS.ask} (default)`],
+    ["ask", MODE_DESCRIPTIONS.ask],
     ["plan", MODE_DESCRIPTIONS.plan],
     ["auto-edit", MODE_DESCRIPTIONS["auto-edit"]],
     ["auto", MODE_DESCRIPTIONS.auto],

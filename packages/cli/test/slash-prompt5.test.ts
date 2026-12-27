@@ -114,7 +114,7 @@ describe("Prompt 5 — Slash Commands, Selectors, and Help", () => {
         await appRich.init();
         const helpPromise = executeSlashCommand("/help", appRich.getState());
         expect(appRich.getState().selector).toBeDefined();
-        expect(appRich.getState().selector?.title).toBe("Rylow Documentation & Help Topics");
+        expect(appRich.getState().selector?.title).toBe("Help");
 
         // Dismiss with escape
         appRich.handleInput({

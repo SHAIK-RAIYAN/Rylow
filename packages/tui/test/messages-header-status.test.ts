@@ -231,3 +231,13 @@ describe("status line (P12-T06)", () => {
     expect(row).toContain("claude-sonnet-5-5 | high | ask");
   });
 });
+
+describe("status line without a model", () => {
+  it("says 'no model' instead of leaving a stray separator before the mode", () => {
+    for (const width of [40, 80]) {
+      const row = linesToString(statusLineComponent.render({ model: "", mode: "ask" }, ctx(width)));
+      expect(row).toContain("no model · ask");
+      expect(row).not.toMatch(/ {2}· ask/);
+    }
+  });
+});

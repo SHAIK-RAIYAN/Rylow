@@ -79,21 +79,17 @@ describe("persisted theme, mode and effort (P03-T07)", () => {
     expect((await boot({ model: undefined })).effort).toBe("high");
   });
 
-  it("/mode <m> is per-session; the selector saves it only on 'remember'", async () => {
+  it("/mode <m> is per-session; the selector never saves; --save does", async () => {
     const rt = await boot();
     await executeSlashCommand("/mode plan", stateFor(rt));
     expect((await boot()).mode).toBe("ask");
 
-    // One list answers both questions: this chat only, or this chat and my default.
+    // The selector is one short list for this chat; it points at --save for the default.
     const s1 = stateFor(rt, ["auto-edit"]);
-    await executeSlashCommand("/mode", s1);
+    const picked = await executeSlashCommand("/mode", s1);
     expect(s1.mode).toBe("auto-edit");
+    expect(picked.message).toContain("/mode auto-edit --save");
     expect((await boot()).mode).toBe("ask");
-
-    const s2 = stateFor(rt, ["save:plan"]);
-    const res = await executeSlashCommand("/mode", s2);
-    expect(res.message).toContain("saved as default");
-    expect((await boot()).mode).toBe("plan");
 
     const s3 = stateFor(rt);
     const flagged = await executeSlashCommand("/mode auto-edit --save", s3);

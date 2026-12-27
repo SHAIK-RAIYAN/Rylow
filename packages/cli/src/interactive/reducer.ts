@@ -1,3 +1,4 @@
+import * as os from "node:os";
 import type { ContentBlock, RylowEvent } from "@rylow/protocol";
 import {
   approvalCardComponent,
@@ -13,6 +14,7 @@ import {
   type RenderCtx,
   reasoningBlockComponent,
   selectorComponent,
+  shortenHome,
   spinnerGlyph,
   statusLineComponent,
   type ToolCardProps,
@@ -633,7 +635,8 @@ export function buildFrame(state: InteractiveState, renderCtx: RenderCtx): Frame
           risk: state.approvalPrompt.risk,
           diff: state.approvalPrompt.diff,
           diffOffset: state.approvalPrompt.diffOffset,
-          cwd: state.workspaceRoot,
+          // Shown as ~/proj: the full home path is noise in a small box.
+          cwd: shortenHome(state.workspaceRoot, os.homedir()),
         },
         renderCtx,
       ),

@@ -11,6 +11,7 @@ import {
   type RenderCtx,
   type SubagentMonitorItem,
   type SubagentStatus,
+  shortenHome,
 } from "@rylow/tui";
 import {
   getHelpAll,
@@ -360,7 +361,7 @@ export async function handleMiscCommand(
 
       if (state.openSelector) {
         const topicItems = getHelpTopicItems();
-        const picked = await state.openSelector("Rylow Documentation & Help Topics", topicItems);
+        const picked = await state.openSelector("Help", topicItems);
         if (picked?.id) {
           if (picked.id === "all") {
             return { handled: true, message: getHelpAll(helpWidth(state)) };
@@ -634,7 +635,7 @@ export async function handleMiscCommand(
           ? `Model: ${state.model}${provider ? ` (${provider})` : ""}`
           : "Model: none yet. Type /setup to choose one.",
         `Mode: ${describeMode(state)}`,
-        `Folder: ${state.workspaceRoot}`,
+        `Folder: ${shortenHome(state.workspaceRoot, os.homedir())}`,
         `Chat: ${shortSessionId(state.sessionId)} · ${turns} turn${turns === 1 ? "" : "s"}`,
         `Context: ${pct === undefined ? "nothing sent yet" : `${pct}% full`}`,
       ];

@@ -516,15 +516,18 @@ describe("/model keeps the status line honest (CLI-INTERACTIVE-23)", () => {
 });
 
 describe("/mode is one selector (UX-COPY-16, UX-COPY-15)", () => {
-  it("one list answers 'which mode' and 'remember it'", async () => {
+  it("one short list, one row per mode, and a hint to save the default", async () => {
     const rt = await h.boot();
-    const st = h.stateFor(rt, ["save:plan"]);
+    const st = h.stateFor(rt, ["plan"]);
     const res = await executeSlashCommand("/mode", st);
     expect(st.opened).toHaveLength(1);
-    const groups = new Set(st.opened[0]?.items.map((i) => (i as { group?: string }).group));
-    expect(groups.size).toBe(2);
-    expect(res.message).toContain("saved as default");
-    expect((await readUserSettings(h.home())).permissions?.mode).toBe("plan");
+    const ids = st.opened[0]?.items.map((i) => i.id) ?? [];
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toContain("plan");
+    expect(st.mode).toBe("plan");
+    expect(res.message).toContain("/mode plan --save");
+    // Picking from the list does not change the saved default.
+    expect((await readUserSettings(h.home())).permissions?.mode).toBeUndefined();
   });
 
   it("applies right away for the chat; --save also remembers; descriptions are shared", async () => {
@@ -631,7 +634,9 @@ describe("/status, /context, /tasks, /recall", () => {
     expect(lines[0]).toMatch(/^Rylow \d+\.\d+\.\d+/);
     expect(res.message).toContain(`Model: ${rt.model}`);
     expect(res.message).toContain("Mode: ask");
-    expect(res.message).toContain(`Folder: ${rt.workspaceRoot}`);
+    const { shortenHome } = await import("@rylow/tui");
+    const os = await import("node:os");
+    expect(res.message).toContain(`Folder: ${shortenHome(rt.workspaceRoot, os.homedir())}`);
     expect(res.message).toContain(shortSessionId(rt.session.sessionId));
     expect(res.message).not.toContain("ses_");
     expect(res.message).toContain("Context: nothing sent yet");

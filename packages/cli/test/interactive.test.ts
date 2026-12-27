@@ -380,7 +380,7 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
 
         // Valid mode change
         const res2 = await executeSlashCommand("/mode plan", app.getState());
-        expect(res2.message).toContain("Approval mode updated to: plan");
+        expect(res2.message).toContain("✓ Mode: plan");
         expect(app.getState().mode).toBe("plan");
 
         // Invalid mode rejection

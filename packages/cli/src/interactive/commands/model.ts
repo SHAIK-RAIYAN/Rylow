@@ -765,7 +765,7 @@ Providers: ${providerList}`,
         }
         return {
           handled: true,
-          message: `✓ Approval mode updated to: ${mode}. ${MODE_DESCRIPTIONS[mode]}${note}`,
+          message: `✓ Mode: ${mode} · ${MODE_DESCRIPTIONS[mode]}${note}`,
         };
       };
 
@@ -779,26 +779,24 @@ Providers: ${providerList}`,
         return apply(modeArg, save);
       }
       if (state.openSelector) {
-        // One list: the top group changes this chat, the bottom group also remembers the choice.
+        // One short list for this chat; "/mode <name> --save" also makes it the default.
         const modes = selectableModes(state);
-        const picked = await state.openSelector("Choose a mode", [
-          ...modes.map((m) => ({
+        const picked = await state.openSelector(
+          "Choose a mode",
+          modes.map((m) => ({
             id: m,
             label: m,
-            group: "For this chat",
             badge: m === state.mode ? "★ current" : undefined,
             description: MODE_DESCRIPTIONS[m],
           })),
-          ...modes.map((m) => ({
-            id: `save:${m}`,
-            label: m,
-            group: "For this chat and as my default",
-            description: MODE_DESCRIPTIONS[m],
-          })),
-        ]);
+        );
         if (!picked?.id) return { handled: true };
-        const remember = picked.id.startsWith("save:");
-        return apply((remember ? picked.id.slice(5) : picked.id) as ApprovalMode, remember);
+        const result = await apply(picked.id as ApprovalMode, false);
+        return {
+          ...result,
+          message: `${result.message ?? ""}
+Make it your default: /mode ${picked.id} --save`,
+        };
       }
       return {
         handled: true,

@@ -100,7 +100,9 @@ export const statusLineComponent: Component<StatusLineProps> = {
       }
       if (!dropped.has("model")) {
         const max = dropped.has("model-short") ? 6 : dropped.has("model-long") ? 14 : 40;
-        add({ text: truncateMiddle(name, max), style: "status.segment.model" });
+        // No model yet: say so (a bare "· ask" would read like a rendering bug).
+        if (name) add({ text: truncateMiddle(name, max), style: "status.segment.model" });
+        else add({ text: "no model", style: "status.segment.ctx.warn" });
         if (!dropped.has("effort") && props.effort) {
           right.push(sep, { text: props.effort, style: "status.text" });
         }
