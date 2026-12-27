@@ -197,7 +197,8 @@ export async function loadSettings(options: LoadSettingsOptions = {}): Promise<R
   const workspaceRoot = path.resolve(options.workspaceRoot ?? process.cwd());
   const homeDir = options.homeDir ?? process.env.RYLOW_HOME ?? path.join(os.homedir(), ".rylow");
   const env = options.env ?? process.env;
-  const isTrusted = options.trusted ?? true;
+  // Fail closed: callers pass the trust-store answer; an omitted value means untrusted.
+  const isTrusted = options.trusted ?? false;
 
   /** Drops schema-invalid keys from a layer, warning once per key. */
   const sanitizeLayer = (layer: Record<string, unknown>, label: string) => {

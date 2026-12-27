@@ -121,7 +121,7 @@ describe("R3 auto-allow by rule scope (P08-T03)", () => {
           },
         }),
       );
-      const { settings } = await loadSettings({ workspaceRoot: ws, homeDir: home });
+      const { settings } = await loadSettings({ trusted: true, workspaceRoot: ws, homeDir: home });
       const rules = settings.permissions.rules as PolicyRule[];
       expect(rules.map((r) => r.scope)).toEqual(["project"]);
       expect(engine.evaluate({ ...base, rules }).effect).toBe("ask");

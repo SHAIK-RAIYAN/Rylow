@@ -58,6 +58,7 @@ describe("Settings Merge & Precedence Matrix (M1-T23)", () => {
     it("follows strict precedence order across all 7 layers", async () => {
       // 1. Defaults only
       let resolved = await loadSettings({
+        trusted: true,
         workspaceRoot,
         homeDir: userHomeDir,
         env: {},
@@ -77,6 +78,7 @@ describe("Settings Merge & Precedence Matrix (M1-T23)", () => {
       );
 
       resolved = await loadSettings({
+        trusted: true,
         workspaceRoot,
         homeDir: userHomeDir,
         env: {},
@@ -97,6 +99,7 @@ describe("Settings Merge & Precedence Matrix (M1-T23)", () => {
       );
 
       resolved = await loadSettings({
+        trusted: true,
         workspaceRoot,
         homeDir: userHomeDir,
         env: {},
@@ -116,6 +119,7 @@ describe("Settings Merge & Precedence Matrix (M1-T23)", () => {
       );
 
       resolved = await loadSettings({
+        trusted: true,
         workspaceRoot,
         homeDir: userHomeDir,
         env: {},
@@ -126,6 +130,7 @@ describe("Settings Merge & Precedence Matrix (M1-T23)", () => {
 
       // 5. Session overrides Local
       resolved = await loadSettings({
+        trusted: true,
         workspaceRoot,
         homeDir: userHomeDir,
         sessionOverrides: {
@@ -139,6 +144,7 @@ describe("Settings Merge & Precedence Matrix (M1-T23)", () => {
 
       // 6. Environment variable overrides Session
       resolved = await loadSettings({
+        trusted: true,
         workspaceRoot,
         homeDir: userHomeDir,
         sessionOverrides: {
@@ -152,6 +158,7 @@ describe("Settings Merge & Precedence Matrix (M1-T23)", () => {
 
       // 7. CLI flag overrides Environment
       resolved = await loadSettings({
+        trusted: true,
         workspaceRoot,
         homeDir: userHomeDir,
         sessionOverrides: {
@@ -182,10 +189,7 @@ describe("Settings Merge & Precedence Matrix (M1-T23)", () => {
         "utf8",
       );
 
-      const resolved = await loadSettings({
-        workspaceRoot,
-        homeDir: userHomeDir,
-      });
+      const resolved = await loadSettings({ trusted: true, workspaceRoot, homeDir: userHomeDir });
 
       expect(resolved.settings.ui.theme).toBe("light");
       expect(resolved.settings.ui.maxFps).toBe(60);
@@ -215,10 +219,7 @@ describe("Settings Merge & Precedence Matrix (M1-T23)", () => {
         "utf8",
       );
 
-      const resolved = await loadSettings({
-        workspaceRoot,
-        homeDir: userHomeDir,
-      });
+      const resolved = await loadSettings({ trusted: true, workspaceRoot, homeDir: userHomeDir });
 
       expect(resolved.settings.permissions.rules).toHaveLength(2);
       expect(resolved.settings.permissions.rules).toContainEqual({
@@ -254,10 +255,7 @@ describe("Settings Merge & Precedence Matrix (M1-T23)", () => {
         "utf8",
       );
 
-      const resolved = await loadSettings({
-        workspaceRoot,
-        homeDir: userHomeDir,
-      });
+      const resolved = await loadSettings({ trusted: true, workspaceRoot, homeDir: userHomeDir });
 
       expect(resolved.settings.permissions.mode).toBe("ask");
     });
@@ -278,10 +276,7 @@ describe("Settings Merge & Precedence Matrix (M1-T23)", () => {
         "utf8",
       );
 
-      const resolved = await loadSettings({
-        workspaceRoot,
-        homeDir: userHomeDir,
-      });
+      const resolved = await loadSettings({ trusted: true, workspaceRoot, homeDir: userHomeDir });
 
       // User's tighter mode is preserved
       expect(resolved.settings.permissions.mode).toBe("ask");
@@ -342,10 +337,7 @@ describe("Settings Merge & Precedence Matrix (M1-T23)", () => {
         "utf8",
       );
 
-      const resolved = await loadSettings({
-        workspaceRoot,
-        homeDir: userHomeDir,
-      });
+      const resolved = await loadSettings({ trusted: true, workspaceRoot, homeDir: userHomeDir });
 
       // All forbidden keys are rejected
       expect(resolved.warnings.some((w) => w.includes("providers.openai.baseUrl"))).toBe(true);

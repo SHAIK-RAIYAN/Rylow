@@ -34,7 +34,7 @@ Status: **Real** = implemented and tested, **Partial** = works with a stated gap
 | Local providers (Ollama, LM Studio, llama.cpp, vLLM) | Unverified | Unit tests only | No Ollama or local server was run. |
 | Tools (23 always-registered built-ins) | Real | P07 tests | `grep` uses `rg` from PATH or a JS engine; no bundled ripgrep (KI-007). `repo_map` is regex-based, not AST (DEC-0097). |
 | Path jail, classifier, redaction, SSRF | Real | P08 tests | `web_fetch` pins connections with `node:http(s)` (DEC-0100). |
-| OS sandbox | Partial | P08-T07 unit tests, B5 classifier/env/policy tests | Windows has no OS sandbox: approval-gated. macOS/Linux tests are skipped on Windows (KI-009). `sandbox.network: "allowlist"` runs open (KI-008). |
+| OS sandbox | Partial (egress proxy on macOS, WSL/docker opt-in) | P08-T07 unit tests, B5 classifier/env/policy tests | Windows has no OS sandbox: approval-gated. macOS/Linux tests are skipped on Windows (KI-009). `sandbox.network: "allowlist"` runs open (KI-008). |
 | MCP (stdio, HTTP, OAuth) | Unverified | P09 with a scripted stdio server | No real MCP server run (KI-012). Preset npm package names were not checked against the registry. |
 | LSP, semantic search | Unverified | Scripted transports, fake embeddings | No real language server run (KI-012). |
 | web_search / web_fetch | Partial | Fixtures | Live DuckDuckGo parser never run (KI-010). |
