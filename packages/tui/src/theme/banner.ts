@@ -1,7 +1,8 @@
 import { RYLOW_VERSION } from "@rylow/protocol";
 import type { RenderCtx } from "../components/types.js";
-import { truncateLine, truncateMiddle } from "../components/utils.js";
+import { lineWidth, truncateLine, truncateMiddle } from "../components/utils.js";
 import type { Line } from "../renderer/interface.js";
+import { lineToAscii } from "./ascii.js";
 
 export interface BannerOptions {
   model?: string | undefined;
@@ -34,11 +35,88 @@ const RYLOW_WORDMARK_ASCII = [
   "  #   #    #   #####  ####  #   #",
 ];
 
+/** Rows of a rounded box, each padded to one inner width so the corners and sides line up. */
+function boxLines(rows: Line[], outer: number, ascii: boolean): Line[] {
+  const inner = Math.max(0, outer - 4);
+  const h = ascii ? "-" : "─";
+  const v = ascii ? "|" : "│";
+  const top: Line = [
+    { text: `${ascii ? "+" : "╭"}${h.repeat(outer - 2)}${ascii ? "+" : "╮"}`, style: "border" },
+  ];
+  const bottom: Line = [
+    { text: `${ascii ? "+" : "╰"}${h.repeat(outer - 2)}${ascii ? "+" : "╯"}`, style: "border" },
+  ];
+  const body = rows.map((row): Line => {
+    const fitted = truncateLine(row, inner);
+    const pad = Math.max(0, inner - lineWidth(fitted));
+    return [
+      { text: `${v} `, style: "border" },
+      ...fitted,
+      { text: `${" ".repeat(pad)} ${v}`, style: "border" },
+    ];
+  });
+  const box = [top, ...body, bottom];
+  return ascii ? box.map((l) => lineToAscii(l)) : box;
+}
+
+export interface WelcomeBoxOptions {
+  /** Working directory, already shortened with ~ if wanted; cut in the middle when too long. */
+  cwd: string;
+  /** The active model; only decides which hint shows. */
+  model?: string | undefined;
+  /** Replaces the default hint line. */
+  hint?: string | undefined;
+  /** Terminal width in columns. */
+  cols: number;
+  /** Draw the box with + - | and plain glyphs. */
+  ascii?: boolean | undefined;
+}
+
+/** The widest the welcome box gets. */
+export const WELCOME_BOX_MAX_COLUMNS = 56;
+
 /**
- * Renders the Rylow startup banner with ASCII wordmark, version, tagline,
- * and safety disclaimer.
+ * The compact startup box: a rounded frame with "Welcome to Rylow", one hint
+ * line and the working directory. Never wider than `cols - 1` (so it fits 40
+ * columns); the path is cut in the middle with an ellipsis.
  */
-export function renderBanner(options: BannerOptions = {}, ctx?: RenderCtx): Line[] {
+export function renderWelcomeBox(options: WelcomeBoxOptions): Line[] {
+  const ascii = options.ascii === true;
+  const outer = Math.max(8, Math.min(options.cols - 1, WELCOME_BOX_MAX_COLUMNS));
+  const inner = outer - 4;
+  const dot = ascii ? "-" : "·";
+  const hints = options.hint
+    ? [options.hint]
+    : options.model
+      ? [`/help for help ${dot} /model to switch model`, `/help ${dot} /model`]
+      : [`No model yet ${dot} type /setup to choose one`, "No model - /setup"];
+  const hint = hints.find((h) => stringLen(h) <= inner) ?? (hints[hints.length - 1] as string);
+  const label = "cwd: ";
+  const cwd = truncateMiddle(options.cwd, Math.max(1, inner - label.length));
+  const rows: Line[] = [
+    [
+      { text: ascii ? "*" : "✻", style: "accent" },
+      { text: " Welcome to Rylow", style: "text" },
+    ],
+    [],
+    [{ text: hint, style: "text.muted" }],
+    [
+      { text: label, style: "text.subtle" },
+      { text: cwd, style: "text.muted" },
+    ],
+  ];
+  return boxLines(rows, outer, ascii);
+}
+
+function stringLen(text: string): number {
+  return lineWidth([{ text }]);
+}
+
+/**
+ * Renders the big Rylow logo screen (wordmark, version, tagline, safety note).
+ * Only the first-run wizard shows it; the normal startup uses `renderWelcomeBox`.
+ */
+export function renderLogo(options: BannerOptions = {}, ctx?: RenderCtx): Line[] {
   const version = options.version ?? RYLOW_VERSION;
   // No model configured yet: say so instead of naming one that may not exist.
   const model = options.model || "none (run /setup)";
@@ -50,33 +128,29 @@ export function renderBanner(options: BannerOptions = {}, ctx?: RenderCtx): Line
     width === undefined ? lines : lines.map((l) => truncateLine(l, Math.max(10, width - 1)));
 
   if (options.compact) {
-    return clip([
+    // One inner width for all three rows, so the corners meet.
+    const outer = Math.max(12, Math.min(width === undefined ? 64 : width - 1, 64));
+    const sep = isAscii ? " - " : " · ";
+    return boxLines(
       [
-        { text: isAscii ? "+- Rylow Coding Agent " : "╭─ Rylow Coding Agent ", style: "border" },
-        { text: `v${version}`, style: "text.subtle" },
-        { text: " · model: ", style: "border" },
-        { text: model, style: "accent" },
-        { text: " · mode: ", style: "border" },
-        { text: mode, style: "status.segment.mode" },
-        { text: isAscii ? " -+" : " ─╮", style: "border" },
+        [
+          { text: "Rylow Coding Agent ", style: "accent" },
+          { text: `v${version}`, style: "text.subtle" },
+          { text: `${sep}model: `, style: "text.subtle" },
+          { text: model, style: "accent" },
+          { text: `${sep}mode: `, style: "text.subtle" },
+          { text: mode, style: "status.segment.mode" },
+        ],
+        [
+          {
+            text: "Type /help to see available commands or ask a question below.",
+            style: "text.subtle",
+          },
+        ],
       ],
-      [
-        {
-          text: isAscii
-            ? "| Type /help to see available commands or ask a question below."
-            : "│ Type /help to see available commands or ask a question below.",
-          style: "text.subtle",
-        },
-      ],
-      [
-        {
-          text: isAscii
-            ? "+--------------------------------------------------------------+"
-            : "╰──────────────────────────────────────────────────────────────╯",
-          style: "border",
-        },
-      ],
-    ]);
+      outer,
+      isAscii,
+    );
   }
 
   const wordmark = isAscii ? RYLOW_WORDMARK_ASCII : RYLOW_WORDMARK;
@@ -85,7 +159,17 @@ export function renderBanner(options: BannerOptions = {}, ctx?: RenderCtx): Line
   const narrow = options.narrow ?? (width !== undefined && width < BANNER_NARROW_BELOW);
   if (narrow) {
     const cap = Math.min(BANNER_NARROW_COLUMNS, Math.max(20, (width ?? BANNER_NARROW_COLUMNS) - 1));
-    const rows: Line[] = wordmark.map((row): Line => [{ text: row, style: "accent" }]);
+    // Below the wordmark width a cut-off logo is garbage: show a one-line title instead.
+    const wordmarkWidth = Math.max(...wordmark.map((row) => lineWidth([{ text: row }])));
+    const rows: Line[] =
+      cap >= wordmarkWidth
+        ? wordmark.map((row): Line => [{ text: row, style: "accent" }])
+        : [
+            [
+              { text: isAscii ? "* " : "✻ ", style: "accent" },
+              { text: "RYLOW", style: "accent" },
+            ],
+          ];
     rows.push([
       { text: "  Terminal AI Coding Agent", style: "text" },
       { text: ` v${version}`, style: "text.subtle" },
@@ -142,3 +226,6 @@ export function renderBanner(options: BannerOptions = {}, ctx?: RenderCtx): Line
   // No row runs past the edge (the hint row is the longest, about 110 columns).
   return clip(lines);
 }
+
+/** Kept for older callers: the logo screen. New code uses `renderWelcomeBox` (startup) or `renderLogo` (wizard). */
+export const renderBanner = renderLogo;
