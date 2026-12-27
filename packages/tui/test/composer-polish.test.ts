@@ -175,10 +175,10 @@ describe("pasted text (P12-T07)", () => {
     const big = Array.from({ length: 120 }, (_, i) => `line ${i}`).join("\n");
     typeText(s, "see: ");
     send(s, { type: "paste", text: big });
-    expect(s.buffer).toBe("see: [Pasted 120 lines]");
+    expect(s.buffer).toBe("see: [Pasted text #1 · 120 lines]");
     const rendered = composerComponent.render(s, ctx());
-    expect(linesToString(rendered)).toContain("[Pasted 120 lines]");
-    const chip = rendered.flat().find((span) => span.text === "[Pasted 120 lines]");
+    expect(linesToString(rendered)).toContain("[Pasted text #1 · 120 lines]");
+    const chip = rendered.flat().find((span) => span.text === "[Pasted text #1 · 120 lines]");
     expect(chip?.style).toBe("prompt.chip");
     expect(expandPastes(s)).toBe(`see: ${big}`);
     const sent = send(s, key("enter"));
@@ -189,14 +189,14 @@ describe("pasted text (P12-T07)", () => {
     expect(s.buffer).toBe("");
   });
 
-  it("10 lines stay as typed; 11 collapse", () => {
-    const ten = Array.from({ length: 10 }, (_, i) => `l${i}`).join("\n");
+  it("3 lines stay as typed; 4 collapse", () => {
+    const three = Array.from({ length: 3 }, (_, i) => `l${i}`).join("\n");
     const a = createComposerState();
-    send(a, { type: "paste", text: ten });
-    expect(a.buffer).toBe(ten);
+    send(a, { type: "paste", text: three });
+    expect(a.buffer).toBe(three);
     const b = createComposerState();
-    send(b, { type: "paste", text: `${ten}\nl10` });
-    expect(b.buffer).toBe("[Pasted 11 lines]");
+    send(b, { type: "paste", text: `${three}\nl3` });
+    expect(b.buffer).toBe("[Pasted text #1 · 4 lines]");
   });
 
   it("two pastes of the same size get distinct chips and each expands to its own text", () => {
@@ -205,7 +205,7 @@ describe("pasted text (P12-T07)", () => {
     send(s, { type: "paste", text: mk("a") });
     typeText(s, " and ");
     send(s, { type: "paste", text: mk("b") });
-    expect(s.buffer).toBe("[Pasted 12 lines] and [Pasted 12 lines #2]");
+    expect(s.buffer).toBe("[Pasted text #1 · 12 lines] and [Pasted text #2 · 12 lines]");
     expect(expandPastes(s)).toBe(`${mk("a")} and ${mk("b")}`);
   });
 
@@ -228,7 +228,7 @@ describe("pasted text (P12-T07)", () => {
     send(s, { type: "paste", text });
     s.cursor = 3;
     send(s, ch("X"));
-    expect(expandPastes(s)).toBe("[PaXsted 12 lines]");
+    expect(expandPastes(s)).toBe("[PaXsted text #1 · 12 lines]");
   });
 });
 

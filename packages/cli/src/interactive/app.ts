@@ -16,6 +16,7 @@ import {
   type ToolRegistry,
 } from "@rylow/core";
 import type { ApprovalMode, RylowEvent } from "@rylow/protocol";
+import type { AskUserHandler } from "@rylow/tools";
 import { DIFF_PREVIEW_TOOLS, previewChange, previewWriteDiff } from "@rylow/tools";
 import {
   APPROVAL_DIFF_ROWS,
@@ -25,20 +26,25 @@ import {
   type BackgroundColor,
   backgroundFromEnv,
   buildTheme,
+  clearDraft,
   composerComponent,
   createComposerState,
   createInputModalState,
+  createQuestionState,
   createRenderer,
   createSelectorState,
   detectCaps,
   diffRowCount,
+  expandPastes,
   getFilteredItems,
   getFilteredSuggestions,
+  handleQuestionInput,
   type InputEvent,
   inputModalComponent,
   isKnownCommand,
   type Line,
   lineWidth,
+  loadComposerText,
   type MotionProfile,
   type RenderCtx,
   type Renderer,
@@ -65,6 +71,8 @@ import {
   formatStopReason,
   isLocalServerDown,
 } from "./errors.js";
+import { editInExternalEditor } from "./external-editor.js";
+import { FileIndex } from "./file-index.js";
 import {
   appendHistory,
   type HistoryFile,
@@ -72,6 +80,7 @@ import {
   loadHistory,
   sanitizeHistoryText,
 } from "./history.js";
+import { insertMention, mentionAt, mentionPopup, withMentionNote } from "./mentions.js";
 import { MotionDriver } from "./motion.js";
 import { runOnboardingWizard, shouldRunOnboarding } from "./onboarding.js";
 import {
@@ -147,6 +156,10 @@ export class InteractiveApp {
   private animate = false;
   /** Terminal background, probed once at startup when the theme depends on it. */
   private terminalBackground: BackgroundColor | undefined;
+  /** Workspace files for @mentions; built in the background the first time "@" is typed. */
+  private fileIndex: FileIndex | undefined;
+  /** The terminal is handed to an external editor (Ctrl+G): nothing is drawn meanwhile. */
+  private editorOpen = false;
 
   constructor(options: InteractiveAppOptions = {}) {
     this.options = options;
@@ -171,6 +184,7 @@ export class InteractiveApp {
       checkpoints: this.options.checkpointManager,
       trusted: this.options.trusted,
       confirmSkill: (skill) => confirmSkillViaSelector(this.state, skill),
+      askUser: (question, signal) => this.askUser(question, signal),
     });
     this.workspaceRoot = this.runtime.workspaceRoot;
     this.checkpointManager = this.runtime.checkpoints;
@@ -359,6 +373,7 @@ export class InteractiveApp {
     // Prompt history: the last 500 prompts typed in this workspace.
     this.history = historyFile(this.runtime.rylowHome, this.workspaceRoot);
     this.state.composer.history = loadHistory(this.history);
+    this.state.composer.clock = () => this.now();
 
     this.renderCtx = {
       width: this.renderer.size.cols,
@@ -534,7 +549,7 @@ export class InteractiveApp {
   }
 
   render(): void {
-    if (this.isExiting) return;
+    if (this.isExiting || this.editorOpen) return;
     // Live count for the status line ("agents: 2 running").
     this.state.status.subagents = this.orchestrator()?.getRunningCount() ?? 0;
     // While a turn runs the ticker redraws (and so recounts) anyway; background agents
@@ -620,6 +635,12 @@ export class InteractiveApp {
 
     // Handle Ctrl+C
     if (ev.type === "key" && ev.key === "char" && ev.ctrl && ev.text === "c") {
+      // Ctrl+C in a history search only ends the search.
+      if (this.state.composer.search) {
+        composerComponent.handleInput?.(ev, this.state.composer, this.renderCtx);
+        this.scheduleRender();
+        return;
+      }
       this.handleCtrlC();
       return;
     }
@@ -637,6 +658,11 @@ export class InteractiveApp {
       !this.state.selector &&
       !this.state.inputModal
     ) {
+      // A question handles Esc itself (close the Other field, then skip).
+      if (this.state.questionPrompt) {
+        this.handleQuestionEvent(ev);
+        return;
+      }
       if (this.state.approvalPrompt) {
         void this.resolveApproval("deny").catch((err) => this.showError(err));
         return;
@@ -647,7 +673,12 @@ export class InteractiveApp {
         return;
       }
       const popupOpen = (this.state.autocomplete?.items.length ?? 0) > 0;
-      if (!popupOpen && this.state.isRunning) {
+      // With prompts waiting in the queue and nothing typed, Esc takes the last one back to edit.
+      if (!popupOpen && !this.state.composer.search && this.takeLastQueued()) {
+        this.scheduleRender();
+        return;
+      }
+      if (!popupOpen && !this.state.composer.search && this.state.isRunning) {
         this.interrupt();
         this.scheduleRender();
         return;
@@ -674,6 +705,12 @@ export class InteractiveApp {
         return;
       }
       this.scheduleRender();
+      return;
+    }
+
+    // 0b. A question from the model (ask_user)
+    if (this.state.questionPrompt) {
+      this.handleQuestionEvent(ev);
       return;
     }
 
@@ -741,6 +778,17 @@ export class InteractiveApp {
         this.cycleMode();
         return;
       }
+      // Ctrl+G edits the prompt in $VISUAL / $EDITOR.
+      if (
+        ev.key === "char" &&
+        ev.text === "g" &&
+        ev.ctrl &&
+        !ev.alt &&
+        !this.state.composer.search
+      ) {
+        void this.editInExternalEditor().catch((err) => this.showError(err));
+        return;
+      }
       // ctrl+o expands (or collapses) the latest tool output; alt+o does it for all.
       if (ev.key === "char" && ev.text === "o" && (ev.ctrl || ev.alt) && !this.options.plain) {
         if (!toggleToolOutput(this.state, this.renderCtx, ev.alt && !ev.ctrl)) {
@@ -756,6 +804,7 @@ export class InteractiveApp {
         !ev.ctrl &&
         !ev.alt &&
         this.state.composer.buffer === "" &&
+        !this.state.composer.shellMode &&
         !this.options.plain
       ) {
         this.state.shortcutsOpen = !this.state.shortcutsOpen;
@@ -764,8 +813,17 @@ export class InteractiveApp {
       }
     }
 
+    // 3a. @file popup: Tab or Enter puts the path in the prompt.
+    if (this.state.autocomplete?.kind === "file" && this.state.autocomplete.items.length > 0) {
+      if (this.handleFilePopupKey(ev)) return;
+    }
+
     // 3. Autocomplete popup interaction
-    if (this.state.autocomplete && this.state.autocomplete.items.length > 0) {
+    if (
+      this.state.autocomplete &&
+      this.state.autocomplete.kind !== "file" &&
+      this.state.autocomplete.items.length > 0
+    ) {
       if (ev.type === "key" && (ev.key === "up" || ev.key === "down")) {
         autocompleteComponent.handleInput?.(ev, this.state.autocomplete);
         this.scheduleRender();
@@ -852,6 +910,19 @@ export class InteractiveApp {
       }
     }
 
+    // Up on an empty prompt with prompts waiting takes the last one back to edit.
+    if (
+      ev.type === "key" &&
+      ev.key === "up" &&
+      ev.kind !== "release" &&
+      !ev.ctrl &&
+      !ev.alt &&
+      this.takeLastQueued()
+    ) {
+      this.scheduleRender();
+      return;
+    }
+
     // 4. Normal composer mode
     const submitted = composerComponent.handleInput?.(ev, this.state.composer, this.renderCtx) as
       | string
@@ -863,23 +934,157 @@ export class InteractiveApp {
       return;
     }
 
-    // 5. Update autocomplete state based on buffer prefix. Text recalled from the
-    // history is not a command being typed: Up/Down keep walking the history.
-    if (this.state.composer.buffer !== "") this.state.shortcutsOpen = false;
-    const buf = this.state.composer.buffer.trimStart();
-    if (buf.startsWith("/") && this.state.composer.historyIndex === -1) {
-      const suggestions = getFilteredSuggestions(buf);
-      this.state.autocomplete = {
-        prefix: buf,
-        items: suggestions,
-        selectedIndex: 0,
-      };
-    } else {
-      this.state.autocomplete = null;
-    }
+    // 5. Update the popups (commands for "/", files for "@") from what is typed.
+    this.updateAutocomplete();
 
     // Re-render composer cursor/typing changes
     this.scheduleRender();
+  }
+
+  /** Esc or Up on an empty prompt: the newest queued prompt comes back into the composer to edit. */
+  private takeLastQueued(): boolean {
+    const c = this.state.composer;
+    if (this.state.queuedPrompts.length === 0 || c.buffer !== "" || c.search) return false;
+    const last = this.state.queuedPrompts.pop() as string;
+    loadComposerText(c, last);
+    this.showNotice("Queued prompt back in the editor", 1500);
+    return true;
+  }
+
+  /** Recomputes the "/" command popup and the "@" file popup for the text and cursor now. */
+  private updateAutocomplete(): void {
+    const c = this.state.composer;
+    // Text recalled from the history is not a command being typed: Up/Down keep walking the history.
+    if (c.buffer !== "") this.state.shortcutsOpen = false;
+    const buf = c.buffer.trimStart();
+    if (!c.shellMode && !c.search && buf.startsWith("/") && c.historyIndex === -1) {
+      this.state.autocomplete = {
+        prefix: buf,
+        items: getFilteredSuggestions(buf),
+        selectedIndex: 0,
+      };
+      return;
+    }
+    if (!c.shellMode && !this.options.plain && mentionAt(c.buffer, c.cursor)) {
+      if (!this.fileIndex) {
+        this.fileIndex = new FileIndex(this.workspaceRoot);
+        void this.fileIndex.start().then(() => {
+          if (!this.isExiting && this.state.autocomplete?.kind === "file") {
+            this.updateAutocomplete();
+            this.scheduleRender();
+          }
+        });
+      }
+      this.state.autocomplete = mentionPopup(c, this.fileIndex);
+      return;
+    }
+    this.state.autocomplete = null;
+  }
+
+  /** Keys while the @file popup is open. True when the key was used. */
+  private handleFilePopupKey(ev: InputEvent): boolean {
+    const popup = this.state.autocomplete;
+    if (!popup || ev.type !== "key" || ev.kind === "release") return false;
+    if (ev.key === "up" || ev.key === "down") {
+      autocompleteComponent.handleInput?.(ev, popup);
+      this.scheduleRender();
+      return true;
+    }
+    if (ev.key === "escape") {
+      this.state.autocomplete = null;
+      this.scheduleRender();
+      return true;
+    }
+    const plainEnter = ev.key === "enter" && !ev.shift && !ev.alt;
+    if (ev.key === "tab" || plainEnter) {
+      const chosen = popup.items[popup.selectedIndex];
+      // While the index is still being built there is nothing to insert yet: Enter sends as typed.
+      if (!chosen || !this.fileIndex?.ready) return ev.key === "tab";
+      insertMention(this.state.composer, chosen.command);
+      this.state.autocomplete = null;
+      this.scheduleRender();
+      return true;
+    }
+    return false;
+  }
+
+  /** Ctrl+G: the prompt goes to $VISUAL/$EDITOR on a temp file; what is saved comes back. */
+  private async editInExternalEditor(): Promise<void> {
+    if (this.editorOpen) return;
+    if (this.state.isRunning) {
+      this.showNotice("Wait for the turn to finish, then press Ctrl+G", 2500);
+      return;
+    }
+    const c = this.state.composer;
+    const text = (c.shellMode ? "!" : "") + expandPastes(c);
+    const env = this.options.io?.env ?? process.env;
+    // A live terminal is handed over (alt screen left, raw mode off) and taken back afterwards.
+    const suspend = !this.options.plain;
+    this.editorOpen = true;
+    try {
+      if (suspend) await this.renderer.stop("suspend");
+      const result = await editInExternalEditor(text, { env });
+      if (suspend) await this.renderer.start({ mode: "fullscreen" });
+      this.editorOpen = false;
+      if (result.ok) {
+        c.pastes = undefined;
+        c.chipSeq = undefined;
+        loadComposerText(c, result.text);
+        c.historyIndex = -1;
+        this.updateAutocomplete();
+      } else {
+        this.showNotice(result.error, 5000);
+      }
+    } finally {
+      this.editorOpen = false;
+      this.render();
+    }
+  }
+
+  /** The ask_user tool: shows the question card and resolves with the answer (null: skipped). */
+  private askUser(
+    input: Parameters<AskUserHandler>[0],
+    signal?: AbortSignal,
+  ): Promise<{ answers: string[] } | null> {
+    if (this.isExiting || signal?.aborted) return Promise.resolve(null);
+    this.state.questionPrompt?.resolve(null);
+    pauseTimer(this.state);
+    return new Promise((resolve) => {
+      const onAbort = () => entry.resolve(null);
+      const entry: NonNullable<InteractiveState["questionPrompt"]> = {
+        state: createQuestionState(input),
+        plain: Boolean(this.options.plain),
+        resolve: (answer) => {
+          signal?.removeEventListener("abort", onAbort);
+          if (this.state.questionPrompt === entry) {
+            this.state.questionPrompt = null;
+            resumeTimer(this.state);
+          }
+          resolve(answer);
+          this.scheduleRender();
+        },
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      this.state.questionPrompt = entry;
+      this.renderer.notify?.("Rylow needs your answer");
+      this.scheduleRender();
+    });
+  }
+
+  private handleQuestionEvent(ev: InputEvent): void {
+    const q = this.state.questionPrompt;
+    if (!q) return;
+    const result = handleQuestionInput(ev, q.state, { plain: q.plain });
+    if (result) q.resolve(result.type === "answer" ? { answers: result.answers } : null);
+    else this.scheduleRender();
+  }
+
+  /** A turn that ends with a question still open (aborted, failed) must not leave the card up. */
+  private dropQuestion(): void {
+    const q = this.state.questionPrompt;
+    if (!q) return;
+    this.state.questionPrompt = null;
+    q.resolve(null);
   }
 
   /**
@@ -986,8 +1191,8 @@ export class InteractiveApp {
     }
     if (this.state.composer.buffer.length > 0) {
       this.lastSigintTime = Number.NEGATIVE_INFINITY;
-      this.state.composer.buffer = "";
-      this.state.composer.cursor = 0;
+      // Kept: Up or Ctrl+Z brings the cleared draft back.
+      clearDraft(this.state.composer);
       this.state.autocomplete = null;
       this.scheduleRender();
       return;
@@ -1012,6 +1217,13 @@ export class InteractiveApp {
       this.state.approvalPrompt = null;
       resumeTimer(this.state);
       approval.resolve({ decision: "deny", reason: "Interrupted" });
+      handled = true;
+    }
+    const question = this.state.questionPrompt;
+    if (question) {
+      this.state.questionPrompt = null;
+      resumeTimer(this.state);
+      question.resolve(null);
       handled = true;
     }
     if (this.state.selector) {
@@ -1209,8 +1421,8 @@ export class InteractiveApp {
       return;
     }
 
-    // Run agent turn
-    await this.runTurn(text);
+    // Run agent turn; files named with @ are listed for the model
+    await this.runTurn(withMentionNote(text, this.workspaceRoot));
   }
 
   /** `!command`: one shell call, approved and classified like any other. */
@@ -1239,10 +1451,8 @@ export class InteractiveApp {
     }
     // One runAgent per session at a time: a prompt sent mid-turn waits its turn.
     if (this.state.isRunning) {
+      // Shown above the composer as "Queued: ..." until its turn comes.
       this.state.queuedPrompts.push(prompt);
-      this.state.committedLines.push([
-        { text: `queued: ${prompt.slice(0, 60)}`, style: "text.subtle" },
-      ]);
       this.scheduleRender();
       return;
     }
@@ -1327,6 +1537,7 @@ export class InteractiveApp {
               return { decision: "deny", reason: "Interrupted" };
             }
             pauseTimer(this.state);
+            this.renderer.notify?.("Rylow needs approval");
             return new Promise((resolve) => {
               this.state.approvalPrompt = {
                 ...promptData,
@@ -1392,6 +1603,7 @@ export class InteractiveApp {
       this.settleLiveRegion(controller.signal.aborted);
       resumeTimer(this.state);
       this.state.approvalPrompt = null;
+      this.dropQuestion();
       if (this.activeAbortController === controller) this.activeAbortController = null;
       this.state.isRunning = false;
       this.state.interrupting = false;

@@ -13,11 +13,14 @@ import {
 import type { Settings } from "@rylow/protocol";
 import type { ResolvedSandbox } from "@rylow/sandbox";
 import {
+  type AskUserHandler,
   applyPatchContract,
+  askUserContract,
   batchContract,
   deletePathContract,
   editFileContract,
   executeApplyPatch,
+  executeAskUser,
   executeBatch,
   executeDeletePath,
   executeEditFile,
@@ -78,6 +81,8 @@ export interface DefaultToolRegistryOptions {
   sandbox?: ResolvedSandbox | undefined;
   /** Asks the person about an untrusted skill the model wants to load; absent means deny. */
   confirmSkill?: SkillConfirm | undefined;
+  /** Asks the person a question (the ask_user tool); absent means every question is skipped. */
+  askUser?: AskUserHandler | undefined;
   /** Workspace root, for the skills trust lockfile. */
   workspaceRoot?: string | undefined;
 }
@@ -209,6 +214,11 @@ export function createDefaultToolRegistry(opts: DefaultToolRegistryOptions = {})
   registry.register({
     contract: todoWriteContract,
     execute: (input) => executeTodoWrite(input),
+  });
+
+  registry.register({
+    contract: askUserContract,
+    execute: (input, ctx) => executeAskUser(input, { ask: opts.askUser, signal: ctx.signal }),
   });
 
   registry.register({
@@ -348,6 +358,7 @@ export interface ToolRegistryRuntime {
   /** Injected fetch for web tools (tests); real network otherwise. */
   fetchFn?: typeof fetch | undefined;
   confirmSkill?: SkillConfirm | undefined;
+  askUser?: AskUserHandler | undefined;
   lookupFn?: ((hostname: string) => Promise<{ address: string; family: number }[]>) | undefined;
   /** Test seam: scripted language-server spawn (no real process). */
   lspSpawnClientFn?: LspToolsOptions["spawnClientFn"];
@@ -380,6 +391,7 @@ export async function createToolRegistry(rt: ToolRegistryRuntime): Promise<Built
     allowSecretRead: rt.settings.permissions.allowSecretRead,
     sandbox: rt.sandbox,
     confirmSkill: rt.confirmSkill,
+    askUser: rt.askUser,
   });
   const disposers: Array<() => Promise<void>> = [];
   let disposed = false;

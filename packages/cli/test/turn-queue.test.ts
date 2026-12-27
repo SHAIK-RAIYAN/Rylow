@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { ToolRegistry } from "@rylow/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { InteractiveApp } from "../src/interactive/app.js";
+import { buildFrame } from "../src/interactive/reducer.js";
 import { createMockIo, ScriptedClient } from "./helpers/app-harness.js";
 
 describe("one turn at a time (P04-T05)", () => {
@@ -46,11 +47,16 @@ describe("one turn at a time (P04-T05)", () => {
     const first = a.runTurn("first prompt");
     const second = a.runTurn("second prompt");
     expect(a.getState().queuedPrompts).toEqual(["second prompt"]);
-    const text = a
+    // The queue is shown above the composer, not written into the scrollback.
+    const committed = a
       .getState()
       .committedLines.map((l) => l.map((s) => s.text).join(""))
       .join("\n");
-    expect(text).toContain("queued: second prompt");
+    expect(committed).not.toContain("second prompt");
+    const live = buildFrame(a.getState(), a.renderContext())
+      .live.map((l) => l.map((s) => s.text).join(""))
+      .join("\n");
+    expect(live).toContain("Queued: second prompt");
 
     await Promise.all([first, second]);
     expect(client.maxActive).toBe(1);

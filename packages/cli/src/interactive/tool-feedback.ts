@@ -119,6 +119,14 @@ export function describeToolResult(name: string, content: unknown): ToolResultCa
         return { summary: `signal ${d.signal}`, summaryIsError: true };
       return {};
     }
+    case "ask_user": {
+      // What the person chose, or that they skipped: the question itself is already on the card.
+      if (d.status === "skipped") return { summary: "skipped" };
+      const answers = Array.isArray(d.answers) ? d.answers.map(String) : [];
+      if (answers.length === 0) return {};
+      const joined = answers.join(", ").replace(/\s+/g, " ");
+      return { summary: joined.length > 40 ? `${joined.slice(0, 39)}…` : joined };
+    }
     case "run_check": {
       const s = d.summary as { passed?: number; failed?: number; errors?: number } | undefined;
       if (typeof s?.failed === "number" && s.failed > 0) {

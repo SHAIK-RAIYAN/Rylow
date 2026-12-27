@@ -104,6 +104,14 @@ export interface PendingApproval {
   }) => void;
 }
 
+/** A question the model asked with ask_user, waiting for the person. */
+export interface PendingQuestion {
+  state: import("@rylow/tui").QuestionState;
+  /** Plain output: numbered lines, answered by a typed line. */
+  plain: boolean;
+  resolve: (answer: { answers: string[] } | null) => void;
+}
+
 /** A finished tool card's output block under it in scrollback (ctrl+o expands it). */
 export interface ToolOutputRegion {
   lines: string[];
@@ -169,6 +177,8 @@ export interface InteractiveState {
   streamHeaderCommitted?: boolean | undefined;
   composer: ComposerState;
   approvalPrompt: PendingApproval | null;
+  /** An ask_user question waiting for an answer (the working timer is frozen meanwhile). */
+  questionPrompt?: PendingQuestion | null | undefined;
   status: StatusLineProps;
   /** Local servers found in the background; /model and /connect re-probe it. */
   localDetector?: import("@rylow/ai").LocalDetector | undefined;

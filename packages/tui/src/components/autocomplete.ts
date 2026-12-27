@@ -12,6 +12,8 @@ export interface AutocompleteState {
   prefix: string;
   items: AutocompleteItem[];
   selectedIndex: number;
+  /** What the list holds: slash commands (default) or workspace files for an @mention. */
+  kind?: "command" | "file" | undefined;
 }
 
 /**
@@ -112,13 +114,15 @@ export const autocompleteComponent: Component<AutocompleteState> = {
 
     if (filtered.length === 0) return [];
 
+    const isFile = state.kind === "file";
+    const heading = isFile ? "╭─ Files " : "╭─ Suggestions ";
     const topBar = "─".repeat(boxWidth - 2);
     const bottomBar = "─".repeat(boxWidth - 2);
 
     const result: Line[] = [
       [
-        { text: "╭─ Suggestions ", style: "border" },
-        { text: topBar.slice(14), style: "border" },
+        { text: heading, style: "border" },
+        { text: topBar.slice(heading.length - 1), style: "border" },
         { text: "╮", style: "border" },
       ],
     ];
@@ -141,8 +145,8 @@ export const autocompleteComponent: Component<AutocompleteState> = {
         { text: isSelected ? "▶ " : "  ", style: isSelected ? "accent" : "text.subtle" },
         { text: item.command, style: isSelected ? "accent" : "text" },
       ];
-      if (item.args) content.push({ text: ` ${item.args}`, style: "text.subtle" });
-      content.push({ text: `  ${item.description}`, style: "text.subtle" });
+      if (item.args && !isFile) content.push({ text: ` ${item.args}`, style: "text.subtle" });
+      if (item.description) content.push({ text: `  ${item.description}`, style: "text.subtle" });
       result.push(boxRow(content, innerWidth, "│", isSelected ? "bg.selection" : undefined));
     }
 
@@ -156,7 +160,9 @@ export const autocompleteComponent: Component<AutocompleteState> = {
       truncateLine(
         [
           {
-            text: "   ↑ ↓ Navigate   Tab Complete   Enter Run   Esc Dismiss",
+            text: isFile
+              ? "   ↑ ↓ Navigate   Tab Insert   Enter Insert   Esc Dismiss"
+              : "   ↑ ↓ Navigate   Tab Complete   Enter Run   Esc Dismiss",
             style: "text.subtle",
           },
         ],

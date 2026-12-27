@@ -81,6 +81,8 @@ export interface CreateRuntimeOptions {
   sessionsBaseDir?: string | undefined;
   /** Asks the person about an untrusted skill the model wants to load (interactive only). */
   confirmSkill?: import("./tools.js").SkillConfirm | undefined;
+  /** Asks the person a question for the ask_user tool (interactive only). */
+  askUser?: import("@rylow/tools").AskUserHandler | undefined;
   /** Throw MODEL_UNRESOLVED (before creating a session) when no model resolves. */
   requireModel?: boolean | undefined;
   /** Environment used for RYLOW_* overrides (defaults to process.env). */
@@ -518,6 +520,7 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
             })
           : undefined,
         confirmSkill: opts.confirmSkill,
+        askUser: opts.askUser,
         onWarning: (msg) => settingsWarnings.push(msg),
       });
   const toolRegistry = opts.toolRegistry ?? (built as NonNullable<typeof built>).registry;

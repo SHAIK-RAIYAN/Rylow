@@ -264,7 +264,7 @@ describe("composer layout (TUI-COMPONENTS-06/07/08, tabs)", () => {
     expect(s.buffer).toBe("a\tb");
     const big = Array.from({ length: 30 }, (_, i) => `\tline ${i}`).join("\n");
     composerComponent.handleInput?.({ type: "paste", text: big }, s, ctx());
-    expect(s.buffer).toContain("[Pasted 30 lines]");
+    expect(s.buffer).toContain("[Pasted text #1 · 30 lines]");
     expect(expandPastes(s)).toBe(`a\tb${big}`);
     expect(composerComponent.handleInput?.(key("enter"), s, ctx())).toBe(`a\tb${big}`);
   });
@@ -273,7 +273,7 @@ describe("composer layout (TUI-COMPONENTS-06/07/08, tabs)", () => {
     const s = createComposerState();
     const long = "z".repeat(PASTE_COLLAPSE_CHARS + 1);
     composerComponent.handleInput?.({ type: "paste", text: long }, s, ctx());
-    expect(s.buffer).toBe(`[Pasted ${long.length} chars]`);
+    expect(s.buffer).toBe(`[Pasted text #1 · ${long.length} chars]`);
     expect(expandPastes(s)).toBe(long);
     // Backspace removes the whole chip.
     composerComponent.handleInput?.(key("backspace"), s, ctx());

@@ -83,12 +83,25 @@ function topic(id: string, title: string, summary: string, rows: HelpRow[]): Hel
 export const KEY_ROWS: readonly HelpRow[] = [
   ["Enter", "Send the prompt, or confirm a menu item."],
   ["Shift+Enter", "New line (also Alt+Enter, Ctrl+J, or end the line with \\)."],
-  ["Tab", "Complete the highlighted command."],
+  ["Tab", "Complete the highlighted command, or insert the highlighted file."],
   ["Shift+Tab", "Cycle the approval mode: ask, auto-edit, auto, plan."],
   ["?", "On an empty prompt: show or hide the shortcuts."],
-  ["!", "At the start of the prompt: run a shell command (it still asks first)."],
-  ["Esc", "Close suggestions; deny an approval; interrupt a running turn."],
-  ["Up / Down", "Prompt history; move in menus; scroll a long diff in an approval."],
+  ["!", "On an empty prompt: shell mode, run a command (it still asks first)."],
+  ["@", "Mention a file: type @ and a few letters, Tab or Enter inserts the path."],
+  ["Esc", "Close suggestions; deny an approval; skip a question; interrupt a running turn."],
+  ["Esc Esc", "Clear what you typed; Up or Ctrl+Z brings it back."],
+  ["Up / Down", "Move between lines of the prompt, then through prompt history."],
+  ["Ctrl+R", "Search prompt history: type, Ctrl+R for older, Enter to use, Esc to cancel."],
+  ["Ctrl+G", "Edit the prompt in $VISUAL or $EDITOR (Notepad on Windows)."],
+  ["Ctrl+A / Ctrl+E", "Start / end of the line (Home / End: start / end of the row)."],
+  [
+    "Ctrl+K / U / W",
+    "Cut to the end of the line / to its start / the word before; Ctrl+Y pastes it back.",
+  ],
+  [
+    "Alt+B / Alt+F",
+    "Move one word left / right (Ctrl+Left and Ctrl+Right too); Alt+D deletes the next word.",
+  ],
   ["PgUp / PgDn", "Scroll the conversation (the mouse wheel does too)."],
   ["End / Ctrl+End", "Jump to the latest message (End: only on an empty prompt)."],
   ["Ctrl+O", "Expand or collapse the latest tool output (Alt+O: all of it)."],
@@ -109,6 +122,12 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
     ["Send a prompt", "Type your instruction and press Enter."],
     ["New line", "Shift+Enter, Alt+Enter or Ctrl+J, or end the line with \\ and press Enter."],
     ["Slash commands", "Type / and a command name; Tab completes it."],
+    ["Files", "Type @ and a few letters to point at a file; Tab inserts the path."],
+    ["Earlier prompts", "Up walks the history; Ctrl+R searches it."],
+    [
+      "Long prompts",
+      "Ctrl+G edits the prompt in your editor; big pastes show as [Pasted text #1].",
+    ],
     ["A path as prompt", "Start with // (e.g. //usr/bin/node) to send text that begins with a /."],
     ["Check costs", "/cost shows token use and the budget."],
     ["Stop a turn", "Esc or Ctrl+C while a turn is running."],
@@ -319,18 +338,24 @@ export function getHelpAll(width = 80): string {
  * of two columns when there is room, one column otherwise.
  */
 export function shortcutsPanelRows(width: number): string[] {
+  // Most useful first: a narrow terminal shows only the first eight.
   const items: Array<[string, string]> = [
     ["/", "commands"],
+    ["@", "mention a file"],
     ["!", "run a shell command"],
+    ["Shift+Enter", "new line"],
+    ["Ctrl+R", "search history"],
+    ["Ctrl+G", "edit in $EDITOR"],
     ["Shift+Tab", "change approval mode"],
-    ["Esc", "interrupt / deny"],
+    ["Shift+drag", "select text"],
+    ["Enter", "send"],
+    ["Esc", "interrupt / deny / skip"],
+    ["Esc Esc", "clear prompt (Up undoes)"],
+    ["Ctrl+K/U/W", "cut; Ctrl+Y pastes"],
+    ["Alt+B/F", "word left / right"],
     ["PgUp/PgDn", "scroll"],
     ["Ctrl+O", "expand tool output"],
     ["Ctrl+C", "clear, then exit"],
-    ["Shift+drag", "select text"],
-    ["Enter", "send"],
-    ["Shift+Enter", "new line"],
-    ["End", "jump to latest"],
   ];
   const cell = ([k, d]: [string, string]) => `${k.padEnd(11)} ${d}`;
   const half = Math.ceil(items.length / 2);
