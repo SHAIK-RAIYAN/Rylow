@@ -1,0 +1,42 @@
+import * as fs from "node:fs/promises";
+import * as path from "node:path";
+
+/** Remembers the hash of every MCP tool the user has seen (rug pull defense). */
+export interface McpToolPinStore {
+  load(): Promise<Record<string, string>>;
+  save(pins: Record<string, string>): Promise<void>;
+}
+
+export class MemoryMcpToolPinStore implements McpToolPinStore {
+  private pins: Record<string, string> = {};
+  async load(): Promise<Record<string, string>> {
+    return { ...this.pins };
+  }
+  async save(pins: Record<string, string>): Promise<void> {
+    this.pins = { ...pins };
+  }
+}
+
+/** Pins kept in one JSON file (for example ~/.rylow/mcp-tool-pins.json). */
+export class FileMcpToolPinStore implements McpToolPinStore {
+  constructor(private readonly file: string) {}
+
+  async load(): Promise<Record<string, string>> {
+    try {
+      const parsed: unknown = JSON.parse(await fs.readFile(this.file, "utf8"));
+      if (typeof parsed !== "object" || parsed === null) return {};
+      const out: Record<string, string> = {};
+      for (const [k, v] of Object.entries(parsed)) if (typeof v === "string") out[k] = v;
+      return out;
+    } catch {
+      return {};
+    }
+  }
+
+  async save(pins: Record<string, string>): Promise<void> {
+    await fs.mkdir(path.dirname(this.file), { recursive: true });
+    const tmp = `${this.file}.${process.pid}.tmp`;
+    await fs.writeFile(tmp, `${JSON.stringify(pins, null, 2)}\n`, { mode: 0o600 });
+    await fs.rename(tmp, this.file);
+  }
+}
