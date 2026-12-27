@@ -598,8 +598,8 @@ function handleKeyEvent(ev: InputEvent, state: ComposerState, ctx?: RenderCtx): 
   }
 
   if (ev.key === "backspace") {
-    if (ev.alt) {
-      // Alt+Backspace: delete the word before the cursor.
+    if (ev.alt || ev.ctrl) {
+      // Alt+Backspace and Ctrl+Backspace: delete the word before the cursor.
       deleteRange(state, previousWordOffset(state.buffer, state.cursor), state.cursor);
       return null;
     }

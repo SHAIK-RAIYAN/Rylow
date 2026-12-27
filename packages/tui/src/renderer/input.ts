@@ -1,3 +1,4 @@
+import { StringDecoder } from "node:string_decoder";
 import { getGraphemes } from "../components/utils.js";
 import type { InputEvent, KeyName } from "./interface.js";
 
@@ -5,7 +6,19 @@ const PASTE_START = "\x1b[200~";
 const PASTE_END = "\x1b[201~";
 
 /** How long an incomplete escape sequence may wait for the rest of its bytes. */
-export const ESCAPE_TIMEOUT_MS = 30;
+export const ESCAPE_TIMEOUT_MS = 50;
+/** Same, over SSH or another slow link where one sequence can arrive in two packets. */
+export const REMOTE_ESCAPE_TIMEOUT_MS = 100;
+/** A bracketed paste that has not ended this long after its last chunk is flushed as a paste. */
+export const PASTE_TIMEOUT_MS = 1500;
+/** A bracketed paste larger than this is flushed in pieces. */
+export const PASTE_MAX_CHARS = 16 * 1024 * 1024;
+/** A LF this soon after a CR-terminated chunk is the second half of a CRLF. */
+const CRLF_WINDOW_MS = 10;
+/** Chunks this soon after an unbracketed paste are more of the same paste. */
+const PASTE_COALESCE_MS = 25;
+/** An OSC/DCS reply longer than this without a terminator is dropped. */
+const MAX_STRING_SEQUENCE = 4096;
 
 type KeyEvent = Extract<InputEvent, { type: "key" }>;
 
@@ -54,6 +67,27 @@ export interface InputDecoderOptions {
    */
   onTimeout?: ((events: InputEvent[]) => void) | undefined;
   escapeTimeoutMs?: number | undefined;
+  /** Idle time after which an unfinished bracketed paste is flushed (default 1500 ms). */
+  pasteTimeoutMs?: number | undefined;
+  /** Clock for the CRLF and paste-coalescing windows (default Date.now). */
+  now?: (() => number) | undefined;
+  /**
+   * Treat 0x08 as Ctrl+Backspace. Only Windows Terminal and VS Code send it
+   * that way; other terminals send 0x08 for plain Backspace.
+   */
+  ctrlBackspace?: boolean | undefined;
+  /**
+   * Cooked-mode input (line-based fallback): the terminal already did line
+   * editing and echo and ends lines with LF, so every LF is Enter.
+   */
+  lineMode?: boolean | undefined;
+}
+
+interface PasteBuffer {
+  parts: string[];
+  length: number;
+  /** Last PASTE_END.length - 1 characters of the buffer, in case the marker is split. */
+  tail: string;
 }
 
 /**
@@ -67,41 +101,90 @@ export interface InputDecoderOptions {
  */
 export class InputDecoder {
   private pending = "";
-  private paste: string | null = null;
-  private endedWithCR = false;
+  private paste: PasteBuffer | null = null;
+  private endedWithCRAt = Number.NEGATIVE_INFINITY;
+  private lastPasteAt = Number.NEGATIVE_INFINITY;
+  /** Set once the terminal has sent a bracketed paste: the line-count heuristic is then off. */
+  private sawBracketedPaste = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private utf8: StringDecoder | undefined;
   private readonly onTimeout: InputDecoderOptions["onTimeout"];
   private readonly escapeTimeoutMs: number;
+  private readonly pasteTimeoutMs: number;
+  private readonly now: () => number;
+  private readonly ctrlBackspace: boolean;
+  private readonly lineMode: boolean;
 
   constructor(options: InputDecoderOptions = {}) {
     this.onTimeout = options.onTimeout;
     this.escapeTimeoutMs = options.escapeTimeoutMs ?? ESCAPE_TIMEOUT_MS;
+    this.pasteTimeoutMs = options.pasteTimeoutMs ?? PASTE_TIMEOUT_MS;
+    this.now = options.now ?? Date.now;
+    this.ctrlBackspace = options.ctrlBackspace ?? false;
+    this.lineMode = options.lineMode ?? false;
   }
 
   feed(chunk: string | Buffer): InputEvent[] {
-    let data = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+    // Buffers may end inside a multi-byte character: keep the tail for the next chunk.
+    let data: string;
+    if (typeof chunk === "string") {
+      data = chunk;
+    } else {
+      this.utf8 ??= new StringDecoder("utf8");
+      data = this.utf8.write(chunk);
+    }
     this.clearTimer();
-    // A CRLF split across chunks is still one Enter, not Enter + Ctrl+J.
-    if (this.endedWithCR && this.paste === null && data.startsWith("\n")) data = data.slice(1);
-    this.endedWithCR = data.endsWith("\r");
+    if (this.lineMode) data = data.replace(/\r\n?|\n/g, "\r");
+    const now = this.now();
+    // A CRLF split across chunks is still one Enter, not Enter + Ctrl+J. A LF
+    // that comes later is a deliberate Ctrl+J.
+    if (
+      this.paste === null &&
+      data.startsWith("\n") &&
+      now - this.endedWithCRAt <= CRLF_WINDOW_MS
+    ) {
+      data = data.slice(1);
+      this.endedWithCRAt = Number.NEGATIVE_INFINITY;
+    }
+    if (data.endsWith("\r")) this.endedWithCRAt = now;
 
-    // Fallback paste detection when bracketed paste is unavailable: several
-    // printable characters plus an Enter that is not the last character can
-    // only come from a paste, and must not submit half of it.
-    if (this.paste === null && this.pending === "" && isUnbracketedPaste(data)) {
-      return [{ type: "paste", text: data }];
+    if (this.paste === null && this.pending === "" && !data.includes("\x1b")) {
+      // Fallback paste detection when bracketed paste is unavailable: several
+      // printable characters plus an Enter that is not the last character can
+      // only come from a paste, and must not submit half of it. Later chunks of
+      // the same paste arrive within a few ms and join it instead of typing.
+      // The heuristic is off once the terminal has proven it brackets pastes.
+      const continuing = now - this.lastPasteAt <= PASTE_COALESCE_MS && hasPrintable(data);
+      if (!this.sawBracketedPaste && (continuing || isUnbracketedPaste(data))) {
+        this.lastPasteAt = now;
+        return [{ type: "paste", text: data }];
+      }
     }
 
-    const events = this.decode(this.pending + data, false);
-    if (this.pending !== "" && this.onTimeout) {
+    const events = this.decode(this.takePending() + data, false);
+    this.armTimer();
+    return events;
+  }
+
+  private armTimer(): void {
+    if (!this.onTimeout) return;
+    if (this.pending !== "") {
       this.timer = setTimeout(() => {
         this.timer = undefined;
         const released = this.decode(this.takePending(), true);
         if (released.length > 0) this.onTimeout?.(released);
       }, this.escapeTimeoutMs);
-      this.timer.unref?.();
+    } else if (this.paste !== null) {
+      // The end marker never came (lost, or the program that was pasting died).
+      this.timer = setTimeout(() => {
+        this.timer = undefined;
+        const released = this.flush();
+        if (released.length > 0) this.onTimeout?.(released);
+      }, this.pasteTimeoutMs);
+    } else {
+      return;
     }
-    return events;
+    this.timer.unref?.();
   }
 
   /** Releases everything buffered: pending escapes as keys, an unfinished paste as a paste. */
@@ -109,7 +192,7 @@ export class InputDecoder {
     this.clearTimer();
     const events = this.decode(this.takePending(), true);
     if (this.paste !== null) {
-      events.push({ type: "paste", text: this.paste });
+      events.push({ type: "paste", text: this.paste.parts.join("") });
       this.paste = null;
     }
     return events;
@@ -137,24 +220,37 @@ export class InputDecoder {
     const events: InputEvent[] = [];
     let i = 0;
     while (i < str.length) {
-      // Inside a bracketed paste: buffer until the end marker.
+      // Inside a bracketed paste: buffer until the end marker. Only the new
+      // chunk plus the last bytes of the buffer can hold the marker.
       if (this.paste !== null) {
-        const buffered = this.paste + str.slice(i);
-        const end = buffered.indexOf(PASTE_END);
-        if (end === -1) {
-          this.paste = buffered;
+        const paste = this.paste;
+        const chunk = str.slice(i);
+        const window = paste.tail + chunk;
+        const at = window.indexOf(PASTE_END);
+        if (at === -1) {
+          paste.parts.push(chunk);
+          paste.length += chunk.length;
+          paste.tail = window.slice(-(PASTE_END.length - 1));
+          if (paste.length > PASTE_MAX_CHARS) {
+            // Flush in pieces rather than holding unbounded memory.
+            events.push({ type: "paste", text: paste.parts.join("") });
+            this.paste = { parts: [], length: 0, tail: "" };
+          }
           return events;
         }
-        events.push({ type: "paste", text: buffered.slice(0, end) });
+        const joined = paste.parts.join("") + chunk;
+        const cut = paste.length - paste.tail.length + at;
+        events.push({ type: "paste", text: joined.slice(0, cut) });
         this.paste = null;
         // Continue with what followed the end marker.
-        str = buffered.slice(end + PASTE_END.length);
+        str = joined.slice(cut + PASTE_END.length);
         i = 0;
         continue;
       }
 
       if (str.startsWith(PASTE_START, i)) {
-        this.paste = "";
+        this.sawBracketedPaste = true;
+        this.paste = { parts: [], length: 0, tail: "" };
         i += PASTE_START.length;
         continue;
       }
@@ -162,7 +258,7 @@ export class InputDecoder {
       const code = str.charCodeAt(i);
 
       if (code === 0x1b) {
-        const parsed = parseEscape(str, i, final);
+        const parsed = parseEscape(str, i, final, this.ctrlBackspace);
         if (parsed === "incomplete") {
           this.pending = str.slice(i);
           return events;
@@ -189,7 +285,7 @@ export class InputDecoder {
       }
 
       if (code === 127 || code === 8) {
-        events.push(key("backspace"));
+        events.push(key("backspace", code === 8 && this.ctrlBackspace ? { ctrl: true } : {}));
         i++;
         continue;
       }
@@ -229,6 +325,11 @@ export class InputDecoder {
   }
 }
 
+function hasPrintable(data: string): boolean {
+  for (const ch of data) if ((ch.codePointAt(0) ?? 0) >= 32) return true;
+  return false;
+}
+
 function isUnbracketedPaste(data: string): boolean {
   if (data.includes("\x1b")) return false;
   const cr = data.indexOf("\r");
@@ -242,11 +343,28 @@ function isUnbracketedPaste(data: string): boolean {
 }
 
 /**
+ * Length of a string-type sequence (OSC ESC ], DCS ESC P, SOS ESC X, PM ESC ^,
+ * APC ESC _) starting at str[i], ended by BEL (OSC only) or ST (ESC \ or the
+ * C1 byte 0x9c). Returns -1 when the terminator has not arrived yet.
+ */
+function stringSequenceLength(str: string, i: number): number {
+  const isOsc = str[i + 1] === "]";
+  for (let j = i + 2; j < str.length; j++) {
+    const c = str.charCodeAt(j);
+    if ((isOsc && c === 7) || c === 0x9c) return j + 1 - i;
+    if (c === 0x1b && str[j + 1] === "\\") return j + 2 - i;
+    if (c === 0x1b && j + 1 >= str.length) return -1;
+    if (j - i > MAX_STRING_SEQUENCE) return j - i;
+  }
+  return -1;
+}
+
+/**
  * Parses the escape sequence starting at str[i] (an ESC). Returns
  * "incomplete" when the chunk ends mid-sequence, unless `final` is set, in
  * which case a lone ESC is the Esc key and ESC + char is Alt+char.
  */
-function parseEscape(str: string, i: number, final: boolean): Parsed {
+function parseEscape(str: string, i: number, final: boolean, ctrlBackspace = false): Parsed {
   if (i + 1 >= str.length) {
     return final ? { event: key("escape"), length: 1 } : "incomplete";
   }
@@ -258,14 +376,35 @@ function parseEscape(str: string, i: number, final: boolean): Parsed {
     while (j < str.length && str.charCodeAt(j) >= 0x20 && str.charCodeAt(j) <= 0x3f) j++;
     const finalCode = str.charCodeAt(j);
     if (j >= str.length) {
-      return final ? altChar(next) : "incomplete";
+      if (!final) return "incomplete";
+      // Timed out mid-sequence: ESC [ alone is Alt+[, but a cut sequence with
+      // parameters must not leak its digits into the composer as text.
+      return j > i + 2 ? { event: null, length: j - i } : altChar(next);
     }
     if (finalCode < 0x40 || finalCode > 0x7e) {
       // Malformed: drop the ESC [ prefix and carry on.
       return { event: null, length: 2 };
     }
     const params = str.slice(i + 2, j);
+    if (finalCode === 0x4d && params === "") {
+      // Legacy X10 mouse report: ESC [ M followed by button, x and y bytes.
+      if (j + 3 >= str.length) {
+        return final ? { event: null, length: str.length - i } : "incomplete";
+      }
+      return { event: x10Mouse(str, j + 1), length: j + 4 - i };
+    }
     return { event: csiEvent(params, str[j] ?? ""), length: j + 1 - i };
+  }
+
+  if (next === "]" || next === "P" || next === "X" || next === "^" || next === "_") {
+    // OSC / DCS / SOS / PM / APC: terminal replies (colors, device attributes)
+    // that are not typing. Consume them whole. A bare Alt+P or Alt+] only
+    // reaches this branch with a terminator or a long run behind it.
+    const len = stringSequenceLength(str, i);
+    if (len === -1) {
+      return final ? { event: key("char", { alt: true, text: next }), length: 2 } : "incomplete";
+    }
+    return { event: null, length: len };
   }
 
   if (next === "O") {
@@ -278,7 +417,7 @@ function parseEscape(str: string, i: number, final: boolean): Parsed {
   // ESC followed by a whole escape sequence: Alt + that key (e.g. ESC ESC [ A
   // is Alt+Up). A second ESC alone is Alt+Esc.
   if (next === "\x1b") {
-    const inner = parseEscape(str, i + 1, final);
+    const inner = parseEscape(str, i + 1, final, ctrlBackspace);
     if (inner === "incomplete") return "incomplete";
     const event = inner.event?.type === "key" ? { ...inner.event, alt: true } : inner.event;
     return { event, length: inner.length + 1 };
@@ -289,6 +428,25 @@ function parseEscape(str: string, i: number, final: boolean): Parsed {
     return { event: key("enter", { alt: true, text: "\n" }), length: 2 };
   }
 
+  // Alt+Backspace (ESC DEL, or ESC BS on terminals that send 0x08).
+  if (next === "\x7f" || next === "\b") {
+    return {
+      event: key("backspace", { alt: true, ctrl: next === "\b" && ctrlBackspace }),
+      length: 2,
+    };
+  }
+  if (next === "\t") return { event: key("tab", { alt: true }), length: 2 };
+
+  // Alt+Ctrl+letter: ESC followed by a C0 control byte.
+  const nextCode = next.charCodeAt(0);
+  if (nextCode >= 1 && nextCode <= 26) {
+    return {
+      event: key("char", { alt: true, ctrl: true, text: String.fromCharCode(96 + nextCode) }),
+      length: 2,
+    };
+  }
+  if (nextCode < 32) return { event: null, length: 2 };
+
   // Alt + character: ESC <char> (one code point).
   const cp = str.codePointAt(i + 1) ?? 0;
   const ch = String.fromCodePoint(cp);
@@ -297,6 +455,20 @@ function parseEscape(str: string, i: number, final: boolean): Parsed {
 
 function altChar(ch: string): { event: InputEvent; length: number } {
   return { event: key("char", { alt: true, text: ch }), length: 2 };
+}
+
+/** Decodes the three bytes after ESC [ M (button + 32, x + 32, y + 32). */
+function x10Mouse(str: string, at: number): InputEvent | null {
+  const byte = (k: number) => {
+    const c = str.charCodeAt(at + k);
+    return c > 0xff ? 0 : c;
+  };
+  const cb = byte(0) - 32;
+  const x = byte(1) - 32;
+  const y = byte(2) - 32;
+  if (cb < 0) return null;
+  if ((cb & 64) !== 0) return { type: "mouse", x, y, button: cb, action: "wheel" };
+  return { type: "mouse", x, y, button: cb, action: (cb & 3) === 3 ? "up" : "down" };
 }
 
 /** Maps a complete CSI sequence (parameters + final byte) to a key event. */
