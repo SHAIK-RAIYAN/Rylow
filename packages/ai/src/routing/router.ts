@@ -80,7 +80,8 @@ export function classifyTaskComplexity(prompt: string): RoutingTaskComplexity {
   const lower = prompt.toLowerCase();
 
   for (const kw of REASONING_KEYWORDS) {
-    if (lower.includes(kw)) {
+    // Whole words only: "improve" must not match "prove".
+    if (new RegExp(`(^|[^a-z])${kw}([^a-z]|$)`).test(lower)) {
       return "reasoning";
     }
   }
@@ -107,7 +108,8 @@ export function classifyTaskComplexity(prompt: string): RoutingTaskComplexity {
 }
 
 /** Name parts that mark a provider's small, fast tier. */
-const LIGHT_TIER = /(mini|flash|haiku|lite|nano|small)/i;
+// Whole name parts: "gemini" must not count as "mini".
+const LIGHT_TIER = /(^|[^a-z])(mini|flash|haiku|lite|nano|small)([^a-z]|$)/i;
 
 /** Output price per million tokens from the catalog, when it knows it. */
 function outputPrice(ref: string, catalog: ModelCatalog | undefined): number | undefined {
