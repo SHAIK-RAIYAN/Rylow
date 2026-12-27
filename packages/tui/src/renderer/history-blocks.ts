@@ -77,9 +77,3 @@ export function renderBlockLines(block: HistoryBlock, ctx: RenderCtx): Line[] {
   for (const line of lines) owners.set(line, block);
   return lines;
 }
-
-/** Re-tags `lines` (for example the rows that replace an edited block in the history). */
-export function tagLines(block: HistoryBlock, lines: Line[]): Line[] {
-  for (const line of lines) owners.set(line, block);
-  return lines;
-}

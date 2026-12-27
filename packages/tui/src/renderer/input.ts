@@ -236,9 +236,12 @@ export class InputDecoder {
           paste.length += chunk.length;
           paste.tail = window.slice(-(PASTE_END.length - 1));
           if (paste.length > PASTE_MAX_CHARS) {
-            // Flush in pieces rather than holding unbounded memory.
-            events.push({ type: "paste", text: paste.parts.join("") });
-            this.paste = { parts: [], length: 0, tail: "" };
+            // Flush in pieces rather than holding unbounded memory. The tail
+            // stays buffered: it may be the first half of a split end marker.
+            const all = paste.parts.join("");
+            const keep = paste.tail;
+            events.push({ type: "paste", text: all.slice(0, all.length - keep.length) });
+            this.paste = { parts: [keep], length: keep.length, tail: keep };
           }
           return events;
         }
@@ -427,6 +430,9 @@ function parseEscape(
   // ESC followed by a whole escape sequence: Alt + that key (e.g. ESC ESC [ A
   // is Alt+Up). A second ESC alone is Alt+Esc.
   if (next === "\x1b") {
+    // A run of three or more ESCs: Alt+Esc for the first two, the rest is
+    // parsed on its own (no recursion as deep as the run).
+    if (str.charCodeAt(i + 2) === 0x1b) return { event: key("escape", { alt: true }), length: 2 };
     const inner = parseEscape(str, i + 1, final, ctrlBackspace, focusEvents);
     if (inner === "incomplete") return "incomplete";
     const event = inner.event?.type === "key" ? { ...inner.event, alt: true } : inner.event;
@@ -632,6 +638,8 @@ function codepointEvent(
   if (name !== "char") return key(name, mods);
   // Unmapped functional keys live in the Unicode private use area: never insert them.
   if (cp >= 0xe000 && cp <= 0xf8ff) return null;
+  // Garbage (beyond Unicode, or a lone surrogate) is not a key; fromCodePoint would throw.
+  if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return null;
   const text = String.fromCodePoint(cp);
   // Ctrl+letter is reported lower-case, like the legacy control bytes.
   return key("char", { ...mods, text: mods.ctrl ? text.toLowerCase() : text });
