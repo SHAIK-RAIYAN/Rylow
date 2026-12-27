@@ -574,6 +574,8 @@ export function buildOpenAIChatRequest(
 
 interface ToolAccumulator {
   id: string;
+  /** Id the server sent for this call ("" when none); decides whether a chunk starts a new call. */
+  wireId: string;
   name: string;
   argsRaw: string;
 }
@@ -597,6 +599,9 @@ export async function* parseOpenAIChatStream(
   const toolCalls = new Map<number, ToolAccumulator>();
   // Tool call id -> accumulator index, for providers that omit `index`.
   const callIndexById = new Map<string, number>();
+  // Wire index -> accumulator index, for servers that give several parallel calls the same
+  // index and tell them apart only by id (Ollama /v1 sends every call at index 0).
+  const wireIndexRedirect = new Map<number, number>();
 
   for await (const sse of parseSSEStream(byteStream)) {
     if (sse.data === "[DONE]") {
@@ -721,7 +726,14 @@ export async function* parseOpenAIChatStream(
           // else continues the most recent one.
           let index: number;
           if (typeof tc.index === "number") {
-            index = tc.index;
+            index = wireIndexRedirect.get(tc.index) ?? tc.index;
+            const known = toolCalls.get(index);
+            if (known?.wireId && typeof tc.id === "string" && tc.id && tc.id !== known.wireId) {
+              // A different id on a used index is a new call, not more arguments.
+              const fresh = Math.max(...toolCalls.keys()) + 1;
+              wireIndexRedirect.set(tc.index, fresh);
+              index = fresh;
+            }
           } else if (typeof tc.id === "string" && tc.id && !callIndexById.has(tc.id)) {
             index = toolCalls.size === 0 ? 0 : Math.max(...toolCalls.keys()) + 1;
           } else if (typeof tc.id === "string" && callIndexById.has(tc.id)) {
@@ -740,7 +752,7 @@ export async function* parseOpenAIChatStream(
                 : generateId("call");
             const fn = tc.function as Record<string, unknown> | undefined;
             const name = typeof fn?.name === "string" ? fn.name : "";
-            acc = { id, name, argsRaw: "" };
+            acc = { id, wireId: typeof tc.id === "string" ? tc.id : "", name, argsRaw: "" };
             toolCalls.set(index, acc);
 
             yield {
@@ -752,6 +764,7 @@ export async function* parseOpenAIChatStream(
           } else if (typeof tc.id === "string" && !acc.id) {
             acc.id = tc.id;
           }
+          if (typeof tc.id === "string" && tc.id && !acc.wireId) acc.wireId = tc.id;
 
           const fn = tc.function as Record<string, unknown> | undefined;
           if (fn) {
@@ -871,7 +884,7 @@ function isContextOverflowMessage(message: string, bodyText: string): boolean {
 }
 
 /** Message text from the error shapes chat servers use: OpenAI, Ollama, Mistral, gateways. */
-function chatErrorMessage(parsed: unknown): { message?: string; code?: string } {
+export function chatErrorMessage(parsed: unknown): { message?: string; code?: string } {
   if (!parsed || typeof parsed !== "object") return {};
   const obj = parsed as Record<string, unknown>;
   const err = obj.error;
