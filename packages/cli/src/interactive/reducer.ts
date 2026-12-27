@@ -53,12 +53,7 @@ const ANSI_AND_CONTROLS = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|[\x00-\x
  * newline inside one span).
  */
 export function toolOutputPreviewLines(output: string | undefined): string[] {
-  return (output ?? "")
-    .replace(/\r\n?/g, "\n")
-    .replace(ANSI_AND_CONTROLS, "")
-    .split("\n")
-    .filter((l) => l.trim())
-    .slice(-3);
+  return toolOutputAllLines(output).slice(-3);
 }
 
 /** Lines of tool output shown under a finished card before "ctrl+o to expand". */
