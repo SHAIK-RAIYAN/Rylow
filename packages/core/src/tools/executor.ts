@@ -1,4 +1,4 @@
-import type { RiskLevel, ToolContract, ToolExecutionResult } from "@rylow/protocol";
+import type { RiskLevel, ToolContract, ToolExecutionResult, ToolImagePart } from "@rylow/protocol";
 import type { Orchestrator } from "../orchestrator/orchestrator.js";
 import type { SqliteSessionIndex } from "../session/index-sqlite.js";
 import type { SessionStore } from "../session/store.js";
@@ -21,6 +21,8 @@ export interface ExecutedToolResult {
   code?: string | undefined;
   artifactId?: string | undefined;
   cancelled?: boolean | undefined;
+  /** Images from the tool (read_file). Attach as image parts only for vision models. */
+  images?: ToolImagePart[] | undefined;
   /** One-line summary from the tool's render(), for the UI card. */
   summary?: string | undefined;
 }
@@ -294,6 +296,7 @@ export class ToolExecutor {
         code: res.code,
         artifactId: capped.artifactId ?? res.artifactId,
         ...(rendered?.summary ? { summary: rendered.summary } : {}),
+        ...(res.images && res.images.length > 0 ? { images: res.images } : {}),
       };
     } catch (err: unknown) {
       const errorMsg = (err as Error).message || String(err);

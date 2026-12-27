@@ -30,12 +30,12 @@ describe("read_file budget and paging (TOOLS-READ-02/04)", () => {
       (_, i) => `const value${i} = ${i}; // padding padding`,
     );
     await write("big.ts", `${lines.join("\n")}\n`);
-    const res = await executeReadFile({ path: "big.ts" }, root);
+    const res = await executeReadFile({ path: "big.ts", limit: 1500 }, root);
     expect(res.ok).toBe(true);
     const bytes = Buffer.byteLength(res.data?.content ?? "", "utf8");
     expect(bytes).toBeLessThan(26_000);
     expect(res.data?.endLine).toBeLessThan(1500);
-    expect(res.data?.content).toContain(`continue with offset ${(res.data?.endLine ?? 0) + 1}`);
+    expect(res.data?.content).toContain(`more: offset=${(res.data?.endLine ?? 0) + 1}`);
     const rendered = readFileContract.render?.(res.data as never, { ok: true });
     expect(rendered?.modelText).toContain("big.ts lines 1-");
     expect(rendered?.modelText).not.toContain("{");

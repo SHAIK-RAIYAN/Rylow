@@ -53,9 +53,20 @@ export const toolExecutionResultSchema = z.object({
   code: z.string().optional(),
   artifactId: z.string().optional(),
 });
+/** An image a tool hands to the model (read_file on a small png/jpg/gif/webp). */
+export interface ToolImagePart {
+  mediaType: string;
+  base64: string;
+}
+
 export type ToolExecutionResult<T = unknown> = {
   ok: boolean;
   data?: T;
+  /**
+   * Images for the model. The loop turns them into image content parts only when the active
+   * model supports vision; otherwise they are dropped and the text result stands alone.
+   */
+  images?: ToolImagePart[];
   error?: string;
   code?: string;
   artifactId?: string;

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
@@ -35,6 +36,8 @@ export const movePathContract: ToolContract<MovePathInput, MovePathOutput> = def
 
 export interface ExecuteMovePathOptions {
   readTracker?: ReadTracker | undefined;
+  /** Skip the "destination must have been read" check (previews, tests). */
+  bypassReadCheck?: boolean | undefined;
 }
 
 const RETRY_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
@@ -119,6 +122,33 @@ export async function executeMovePath(
         "' already exists. Use overwrite: true to replace.",
       code: "ALREADY_EXISTS",
     };
+  }
+
+  // Replacing an existing file needs the same proof as editing it: it was read, and has not
+  // changed since. (A directory destination cannot be read; R3 approval and the trash cover it.)
+  if (destinationExists && input.overwrite && !options?.bypassReadCheck) {
+    const destStat = await fs.stat(to.path).catch(() => undefined);
+    if (destStat?.isFile()) {
+      const tracker = options?.readTracker ?? trackerForRoot(workspaceRoot);
+      const recorded = tracker.get(to.rel);
+      if (!recorded) {
+        return {
+          ok: false,
+          error: `NOT_READ: '${to.rel}' already exists and has not been read in this session. Call read_file on it first, or move to a new name.`,
+          code: "NOT_READ",
+        };
+      }
+      const sha = createHash("sha256")
+        .update(await fs.readFile(to.path))
+        .digest("hex");
+      if (sha !== recorded.sha256) {
+        return {
+          ok: false,
+          error: `STALE_READ: '${to.rel}' has been modified since it was last read.`,
+          code: "STALE_READ",
+        };
+      }
+    }
   }
 
   // Ensure target parent directory exists

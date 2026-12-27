@@ -21,7 +21,13 @@ export const readFileInputSchema = z.object({
     .min(1)
     .max(4000)
     .optional()
-    .describe("Maximum number of lines to return (max 4000)."),
+    .describe("Maximum number of lines to return (default 400, max 4000)."),
+  refresh: z
+    .boolean()
+    .optional()
+    .describe(
+      "Read again even if the file is unchanged since your last identical read (normally that returns a short note instead of the same text).",
+    ),
 });
 export type ReadFileInput = z.infer<typeof readFileInputSchema>;
 
@@ -39,13 +45,17 @@ export const readFileOutputSchema = z.object({
       base64: z.string(),
     })
     .optional(),
+  /** Set when the file and range are the same as your last read and content was not repeated. */
+  unchanged: z.boolean().optional(),
+  /** Instructions that apply to this file's directory (AGENTS.md in a sub-folder), added once. */
+  instructions: z.string().optional(),
 });
 export type ReadFileOutput = z.infer<typeof readFileOutputSchema>;
 
 export const readFileContract: ToolContract<ReadFileInput, ReadFileOutput> = defineToolContract({
   name: "read_file",
   description:
-    "Reads a text file with each line prefixed by its number and a tab (leave these prefixes out when editing). Returns the first 2000 lines unless offset/limit are given; files over 10 MB are streamed. Output is capped at about 25 KB and ends with a note telling you which offset to continue from. Secret files (.env, private keys, credential files) are blocked. Image files return their size only (the model cannot see pixels through this tool).",
+    "Reads a text file with each line prefixed by its number and a tab (leave these prefixes out when editing). Returns the first 400 lines unless offset/limit are given (the end of the output names the offset to continue from); files over 10 MB are streamed. Output is capped at about 25 KB and ends with a note telling you which offset to continue from. Secret files (.env, private keys, credential files) are blocked. Image files return their size only (the model cannot see pixels through this tool).",
   inputSchema: readFileInputSchema,
   outputSchema: readFileOutputSchema,
   risk: "R0",
@@ -60,7 +70,9 @@ export function renderReadFile(data: ReadFileOutput): { modelText: string; summa
     : `${data.path} lines ${data.startLine}-${data.endLine} of ${data.totalLines}`;
   const enc = data.encoding === "utf8" ? "" : ` | ${data.encoding} (read only; edits are refused)`;
   return {
-    modelText: data.image ? data.content : `${range}${enc}\n${data.content}`,
+    modelText: data.image
+      ? data.content
+      : `${range}${enc}\n${data.content}${data.instructions ? `\n\n${data.instructions}` : ""}`,
     summary: range,
   };
 }
@@ -76,11 +88,24 @@ export interface ExecuteReadFileOptions {
   allowSecretRead?: string[] | undefined;
   /** Byte budget for this read's text (default 25 KB); read_many shares one budget. */
   maxBytes?: number | undefined;
+  /**
+   * False when the active model cannot take images (settings or capability flag): the result
+   * then carries size and type only. Undefined behaves like true.
+   */
+  allowImages?: boolean | undefined;
+  /**
+   * Returns instructions that apply to the directory of a file the tool just touched (nested
+   * AGENTS.md / CLAUDE.md), or undefined. It owns the once-per-directory bookkeeping; the tool
+   * appends whatever it returns. Injected by the CLI so tools never import core.
+   */
+  nestedInstructions?: ((absTarget: string) => Promise<string | undefined>) | undefined;
 }
 
 /** Files above this size are streamed line by line instead of loaded into memory. */
 export const LARGE_FILE_BYTES = 10 * 1024 * 1024;
-const DEFAULT_LINE_LIMIT = 2000;
+const DEFAULT_LINE_LIMIT = 400;
+/** Images up to this size can be attached for a vision model. */
+export const IMAGE_PART_MAX_BYTES = 4 * 1024 * 1024;
 const MAX_LINE_CHARS = 2000;
 /** One read returns at most this many bytes of text, so the executor never cuts its middle. */
 const MAX_READ_BYTES = 25_000;
@@ -249,6 +274,14 @@ export async function executeReadFile(
       };
     }
     const buf = await fs.readFile(effectivePath);
+    // Small images go to the model as an image part when it can see; otherwise the text
+    // says what the file is and nothing else (never base64 in the text).
+    const attach = options?.allowImages !== false && buf.length <= IMAGE_PART_MAX_BYTES;
+    const why =
+      options?.allowImages === false
+        ? "this model cannot view images"
+        : `over ${IMAGE_PART_MAX_BYTES / (1024 * 1024)} MB`;
+    const image = { mediaType: mimeType, base64: buf.toString("base64") };
     return {
       ok: true,
       data: {
@@ -256,14 +289,14 @@ export async function executeReadFile(
         totalLines: 1,
         startLine: 1,
         endLine: 1,
-        content: `[Image file: ${mimeType}, ${buf.length} bytes]`,
+        content: attach
+          ? `[Image file: ${mimeType}, ${buf.length} bytes. Attached as an image.]`
+          : `[Image file: ${mimeType}, ${buf.length} bytes. Not attached: ${why}.]`,
         encoding: "utf8",
         sha256: createHash("sha256").update(buf).digest("hex"),
-        image: {
-          mediaType: mimeType,
-          base64: buf.toString("base64"),
-        },
+        ...(attach ? { image } : {}),
       },
+      ...(attach ? { images: [image] } : {}),
     };
   }
 
@@ -309,16 +342,43 @@ export async function executeReadFile(
     };
   }
 
+  const tracker = options?.readTracker ?? trackerForRoot(workspaceRoot);
+  const last = tracker.getLastRead(relPath);
+  if (
+    !input.refresh &&
+    last &&
+    last.sha256 === sha256 &&
+    last.offset === startLine &&
+    last.limit === limit
+  ) {
+    const end = Math.min(startLine + limit - 1, totalLines);
+    return {
+      ok: true,
+      data: {
+        path: input.path,
+        totalLines,
+        startLine,
+        endLine: end,
+        content: `[unchanged since your last read (read #${last.seq}): ${relPath} lines ${startLine}-${end} of ${totalLines} are the same. Use the text you already have, or pass refresh: true to read it again.]`,
+        encoding: headText.encoding,
+        sha256,
+        unchanged: true,
+      },
+    };
+  }
+
   // One byte budget per read, so the executor never has to cut the middle out of a file.
   const kept = fitLines(selectedLines, options?.maxBytes ?? MAX_READ_BYTES);
   const endLine = Math.min(startLine + kept.length - 1, totalLines);
   let content = redactSecrets(kept.join("\n"));
   if (endLine < totalLines) {
     const big = isLarge ? `large file: ${sizeMb} MB, ` : "";
-    content += `\n[${big}showing lines ${startLine}-${endLine} of ${totalLines}; continue with offset ${endLine + 1}]`;
+    content += `\n[${big}showing lines ${startLine}-${endLine} of ${totalLines}; more: offset=${endLine + 1}]`;
   }
 
-  (options?.readTracker ?? trackerForRoot(workspaceRoot)).record(relPath, sha256, stat.mtimeMs);
+  tracker.record(relPath, sha256, stat.mtimeMs);
+  tracker.recordRead(relPath, startLine, limit, sha256);
+  const instructions = await options?.nestedInstructions?.(effectivePath);
 
   return {
     ok: true,
@@ -330,6 +390,7 @@ export async function executeReadFile(
       content,
       encoding: headText.encoding,
       sha256,
+      ...(instructions ? { instructions } : {}),
     },
   };
 }

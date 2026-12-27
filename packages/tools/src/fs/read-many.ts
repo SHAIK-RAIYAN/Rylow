@@ -105,7 +105,7 @@ export async function executeReadMany(
         limit: itemLimit,
       },
       workspaceRoot,
-      { ...options, maxBytes: bytesRemaining },
+      { ...options, maxBytes: bytesRemaining, allowImages: false },
     );
 
     if (fileRes.ok && fileRes.data) {

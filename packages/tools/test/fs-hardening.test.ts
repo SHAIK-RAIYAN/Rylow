@@ -53,8 +53,24 @@ describe("move_path hardening", () => {
     expect(movePathContract.riskOf?.({ from: "a", to: "b", overwrite: false })).toBe("R1");
     await write("a.txt", "new");
     await write("b.txt", "old");
+    const tracker = new ReadTracker();
+    // an unread destination is refused
+    const unread = await executeMovePath({ from: "a.txt", to: "b.txt", overwrite: true }, root, {
+      readTracker: tracker,
+    });
+    expect(unread.ok).toBe(false);
+    expect(unread.code).toBe("NOT_READ");
+    await executeReadFile({ path: "b.txt" }, root, { readTracker: tracker });
+    // a destination that changed after the read is refused
+    await fs.writeFile(path.join(root, "b.txt"), "changed");
+    const stale = await executeMovePath({ from: "a.txt", to: "b.txt", overwrite: true }, root, {
+      readTracker: tracker,
+    });
+    expect(stale.code).toBe("STALE_READ");
+    await fs.writeFile(path.join(root, "b.txt"), "old");
+    await executeReadFile({ path: "b.txt" }, root, { readTracker: tracker });
     const res = await executeMovePath({ from: "a.txt", to: "b.txt", overwrite: true }, root, {
-      readTracker: new ReadTracker(),
+      readTracker: tracker,
     });
     expect(res.ok).toBe(true);
     expect(res.data?.replacedTrashedTo).toBeDefined();

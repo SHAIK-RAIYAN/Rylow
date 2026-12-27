@@ -86,6 +86,15 @@ import { registerWebTools } from "./web-tools.js";
 export interface DefaultToolRegistryOptions {
   /** settings.permissions.allowSecretRead: secret-file globs read_file may return. */
   allowSecretRead?: string[] | undefined;
+  /**
+   * Nested instructions injection point. Called with the absolute path of a file read_file or
+   * edit_file just touched; return the instructions of that directory's AGENTS.md / CLAUDE.md
+   * (once per directory) or undefined. Build it from core's loadNestedInstructionsFor so the
+   * tools package never imports core.
+   */
+  nestedInstructions?: ((absTarget: string) => Promise<string | undefined>) | undefined;
+  /** True when the active model accepts images (capability flag); read_file then attaches small images. */
+  supportsVision?: (() => boolean) | undefined;
   /** settings.permissions.additionalDirectories: extra roots read_file and read_many may read. */
   additionalDirectories?: string[] | undefined;
   /** Resolved OS sandbox (settings.sandbox); shell and run_check run inside it when active. */
@@ -131,7 +140,12 @@ export function createDefaultToolRegistry(opts: DefaultToolRegistryOptions = {})
 
   registry.register({
     contract: readFileContract,
-    execute: (input, ctx) => executeReadFile(input, ctx.projectRoot, readOptions),
+    execute: (input, ctx) =>
+      executeReadFile(input, ctx.projectRoot, {
+        ...readOptions,
+        allowImages: opts.supportsVision?.() ?? false,
+        nestedInstructions: opts.nestedInstructions,
+      }),
   });
 
   registry.register({
@@ -161,7 +175,8 @@ export function createDefaultToolRegistry(opts: DefaultToolRegistryOptions = {})
 
   registry.register({
     contract: editFileContract,
-    execute: (input, ctx) => executeEditFile(input, ctx.projectRoot),
+    execute: (input, ctx) =>
+      executeEditFile(input, ctx.projectRoot, { nestedInstructions: opts.nestedInstructions }),
   });
 
   registry.register({

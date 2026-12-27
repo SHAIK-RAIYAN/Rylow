@@ -111,3 +111,25 @@ describe("capToolOutput budget (B4)", () => {
     expect(res.content).not.toContain("�");
   });
 });
+
+describe("tool images", () => {
+  it("passes a tool's images on next to the text result", async () => {
+    const registry = new ToolRegistry();
+    registry.register({
+      contract: defineToolContract({
+        ...baseContract,
+        name: "pic",
+        outputSchema: z.object({ note: z.string() }),
+        render: (d) => ({ modelText: d.note }),
+      }),
+      execute: async () => ({
+        ok: true,
+        data: { note: "image attached" },
+        images: [{ mediaType: "image/png", base64: "AAAA" }],
+      }),
+    });
+    const { res } = await run(registry, "pic");
+    expect(res?.content).toBe("image attached");
+    expect(res?.images).toEqual([{ mediaType: "image/png", base64: "AAAA" }]);
+  });
+});

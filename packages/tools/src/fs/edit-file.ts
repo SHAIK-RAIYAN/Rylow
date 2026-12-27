@@ -53,6 +53,8 @@ export const editFileOutputSchema = z.object({
   sha256: z.string(),
   diff: z.string(),
   note: z.string().optional(),
+  /** Instructions that apply to this file's directory (nested AGENTS.md), added once. */
+  instructions: z.string().optional(),
 });
 export type EditFileOutput = z.infer<typeof editFileOutputSchema>;
 
@@ -76,6 +78,8 @@ export interface ExecuteEditFileOptions {
    * tracker is not touched. Used for the approval preview.
    */
   dryRun?: boolean | undefined;
+  /** Same injection point as read_file: instructions for the edited file's directory. */
+  nestedInstructions?: ((absTarget: string) => Promise<string | undefined>) | undefined;
 }
 
 const LINE_NUMBER_PREFIX = /^\s*\d+(\t|→)/m;
@@ -301,6 +305,7 @@ export async function executeEditFile(
   tracker.record(relPath, finalSha, stat.mtimeMs);
 
   const diff = redactSecrets(generateUnifiedDiff(relPath, originalContent, workingBuffer));
+  const instructions = await options?.nestedInstructions?.(targetPath);
 
   return {
     ok: true,
@@ -309,6 +314,7 @@ export async function executeEditFile(
       applied: input.edits.length,
       sha256: finalSha,
       diff,
+      ...(instructions ? { instructions } : {}),
       ...(notes.length > 0 ? { note: notes.join("; ") } : {}),
     },
   };
