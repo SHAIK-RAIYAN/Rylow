@@ -205,6 +205,7 @@ async function mergeInner(options: SubagentMergeOptions): Promise<SubagentMergeR
     // Plain apply first (it works on files with unstaged edits and never stages anything);
     // --3way only as the fallback, because it needs the working files to match the index.
     let applyFlags: string[] = [];
+    let alreadyApplied = false;
     try {
       await execFileAsync(
         "git",
@@ -212,23 +213,37 @@ async function mergeInner(options: SubagentMergeOptions): Promise<SubagentMergeR
         gitOptions,
       );
     } catch {
+      // A patch that reverses cleanly is already in the tree (merged earlier): nothing to do.
+      alreadyApplied = await execFileAsync(
+        "git",
+        ["apply", "--check", "--reverse", "--whitespace=nowarn", tempPatchFile],
+        gitOptions,
+      ).then(
+        () => true,
+        () => false,
+      );
       applyFlags = ["--3way"];
       try {
+        if (alreadyApplied) throw new Error("already applied");
         await execFileAsync(
           "git",
           ["apply", "--3way", "--check", "--whitespace=nowarn", tempPatchFile],
           gitOptions,
         );
       } catch (checkErr: unknown) {
-        dryRunRefused = true;
-        throw checkErr;
+        if (!alreadyApplied) {
+          dryRunRefused = true;
+          throw checkErr;
+        }
       }
     }
-    const { stdout, stderr } = await execFileAsync(
-      "git",
-      ["apply", ...applyFlags, "--whitespace=nowarn", tempPatchFile],
-      gitOptions,
-    );
+    const { stdout, stderr } = alreadyApplied
+      ? { stdout: "", stderr: "" }
+      : await execFileAsync(
+          "git",
+          ["apply", ...applyFlags, "--whitespace=nowarn", tempPatchFile],
+          gitOptions,
+        );
     // Even if git apply exit code is 0, check if git output reports conflicts
     const outputCombined = `${stdout || ""}\n${stderr || ""}`;
     if (outputCombined.includes("with conflicts")) {
