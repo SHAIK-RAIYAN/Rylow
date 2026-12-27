@@ -25,3 +25,13 @@ describe("verifyApiKey", () => {
     expect(urls[0]).toMatch(/\/models$/);
   });
 });
+
+describe("sameModelId with providers", () => {
+  it("the same model name on another provider is not the same model", async () => {
+    const { sameModelId } = await import("../src/model-id.js");
+    expect(sameModelId("gpt-x", "openai/gpt-x", "openai", "openai")).toBe(true);
+    expect(sameModelId("gpt-x", "openai/gpt-x", "openai", "openrouter")).toBe(false);
+    expect(sameModelId("gpt-x", "gpt-x")).toBe(true);
+    expect(sameModelId("gpt-x", "gpt-x", undefined, "openrouter")).toBe(true);
+  });
+});

@@ -242,7 +242,7 @@ export function encodeGeminiHistory(
         (c) =>
           c.type === "reasoning" &&
           (c.model
-            ? sameModelId(c.model, currentModel)
+            ? sameModelId(c.model, currentModel, c.provider, "google")
             : c.provider === undefined || c.provider === "google"),
       );
       const hasCallSignatures = msg.content.some((c) => c.type === "tool_call" && c.signature);
@@ -255,7 +255,7 @@ export function encodeGeminiHistory(
           // Replay a thought signature and thought text only from the same model
           // (Invariant 2). A legacy block with no model counts as Gemini's.
           const ownThought = b.model
-            ? sameModelId(b.model, currentModel)
+            ? sameModelId(b.model, currentModel, b.provider, "google")
             : b.provider === undefined || b.provider === "google";
           if (ownThought && b.opaque && !hasCallSignatures) {
             pendingThoughtSig = b.opaque;

@@ -189,6 +189,7 @@ export function encodeHistory(
   currentModel?: string,
   toolsPresent?: boolean | undefined,
   vision?: boolean | undefined,
+  provider?: string | undefined,
 ): OpenAIChatWireMessage[] {
   const wireMessages: OpenAIChatWireMessage[] = [];
 
@@ -263,7 +264,9 @@ export function encodeHistory(
         } else if (block.type === "reasoning") {
           // Invariant 2: Only consider reasoning from the same model
           const isSameModel =
-            !currentModel || !block.model || sameModelId(block.model, currentModel);
+            !currentModel ||
+            !block.model ||
+            sameModelId(block.model, currentModel, block.provider, provider);
           if (isSameModel) {
             if (block.opaque) {
               reasoningContent = block.opaque;
@@ -469,6 +472,7 @@ export function buildOpenAIChatRequest(
     req.model.id,
     toolsPresent,
     req.model.caps.vision === true,
+    req.model.provider,
   );
 
   // Prepend system prompt if provided in req.system
@@ -800,7 +804,7 @@ export async function* parseOpenAIChatStream(
         type: "reasoning",
         text: accumulatedReasoning,
         opaque: accumulatedReasoning,
-        provider: "openai",
+        provider: options.provider ?? "openai",
         model,
       },
     };
@@ -813,7 +817,7 @@ export async function* parseOpenAIChatStream(
       type: "reasoning",
       text: accumulatedReasoning,
       opaque: accumulatedReasoning,
-      provider: "openai",
+      provider: options.provider ?? "openai",
       model,
     });
   }

@@ -209,7 +209,8 @@ export function encodeResponsesHistory(
         if (block.type === "reasoning") {
           // Replay encrypted reasoning ONLY to the exact same model
           const isSameModel =
-            block.model !== undefined && sameModelId(block.model, currentModel.id);
+            block.model !== undefined &&
+            sameModelId(block.model, currentModel.id, block.provider, currentModel.provider);
           const kind = (block as { kind?: string }).kind;
           const isCompatibleKind =
             kind === undefined || kind === "openai-encrypted" || kind === "xai-encrypted";
