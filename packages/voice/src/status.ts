@@ -1,5 +1,11 @@
 import { installHint, isSshSession, isWsl, type Os, osOf } from "./capture/errors.js";
-import { listInputDevices, probeRecorders, type RecorderProbe } from "./capture/probe.js";
+import {
+  listInputDevices,
+  listInputDevicesAsync,
+  probeRecorders,
+  probeRecordersAsync,
+  type RecorderProbe,
+} from "./capture/probe.js";
 import type { AudioDevice, RecorderKind } from "./capture/types.js";
 import { type InstalledModel, installedModels } from "./download.js";
 import { IMPLEMENTED_CLOUD } from "./engine/cloud/index.js";
@@ -55,26 +61,49 @@ export interface VoiceStatus {
   reasons: string[];
 }
 
-/** Availability report for /settings and doctor. Makes no network call and opens no microphone. */
+/**
+ * Availability report for /settings and doctor. Makes no network call and opens no microphone.
+ * Probes block the event loop.
+ * @deprecated Use voiceStatusAsync wherever the UI is running.
+ */
 export async function voiceStatus(opts: VoiceStatusOptions = {}): Promise<VoiceStatus> {
   const os = osOf();
+  const probes = probeRecorders({ os });
+  const devices =
+    opts.devices && probes.some((p) => p.available) ? listInputDevices({ os }) : undefined;
+  return assembleStatus(opts, os, probes, devices?.devices);
+}
+
+/** Same report as voiceStatus, probing without blocking the event loop. */
+export async function voiceStatusAsync(opts: VoiceStatusOptions = {}): Promise<VoiceStatus> {
+  const os = osOf();
+  const probes = await probeRecordersAsync({ os });
+  const devices =
+    opts.devices && probes.some((p) => p.available)
+      ? await listInputDevicesAsync({ os })
+      : undefined;
+  return assembleStatus(opts, os, probes, devices?.devices);
+}
+
+async function assembleStatus(
+  opts: VoiceStatusOptions,
+  os: Os,
+  probes: RecorderProbe[],
+  devices: AudioDevice[] | undefined,
+): Promise<VoiceStatus> {
   const wsl = isWsl(opts.env);
   const ssh = isSshSession(opts.env ?? process.env);
   const profile = opts.profile ?? "standard";
   const dir = opts.modelsDir ?? modelsDir();
   const manifest = opts.manifest ?? MODELS;
 
-  const probes = probeRecorders({ os });
   const first = probes.find((p) => p.available);
   const recorder: VoiceStatus["recorder"] = {
     found: !!first,
     candidates: probes,
     ...(first ? { kind: first.kind } : { hint: installHint(os, wsl) }),
   };
-  if (opts.devices && first) {
-    const d = listInputDevices({ os });
-    if (d) recorder.devices = d.devices;
-  }
+  if (devices) recorder.devices = devices;
 
   const sherpa = sherpaResolvable();
   const installed = installedModels(profile, { dir, manifest });

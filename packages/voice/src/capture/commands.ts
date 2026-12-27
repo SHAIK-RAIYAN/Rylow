@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import type { Os } from "./errors.js";
 import { osOf } from "./errors.js";
 import type { ProcessSpec } from "./process-recorder.js";
@@ -143,7 +143,11 @@ export function arecordSpec(deviceId: string | undefined): ProcessSpec {
   };
 }
 
-/** Is `cmd` runnable? `args` should be a harmless flag such as `-version`. */
+/**
+ * Is `cmd` runnable? `args` should be a harmless flag such as `-version`.
+ * Blocks the event loop (up to 4 s).
+ * @deprecated Use commandWorksAsync; nothing on the interactive path may block.
+ */
 export function commandWorks(cmd: string, args: string[]): boolean {
   try {
     const r = spawnSync(cmd, args, { stdio: "ignore", timeout: 4000, windowsHide: true });
@@ -153,6 +157,10 @@ export function commandWorks(cmd: string, args: string[]): boolean {
   }
 }
 
+/**
+ * Blocks the event loop (up to 6 s).
+ * @deprecated Use listProcessDevicesAsync.
+ */
 export function listProcessDevices(kind: RecorderKind, os: Os = osOf()): AudioDevice[] {
   try {
     if (kind === "ffmpeg") {
@@ -184,6 +192,85 @@ export function listProcessDevices(kind: RecorderKind, os: Os = osOf()): AudioDe
     if (kind === "arecord") {
       const r = spawnSync("arecord", ["-l"], { encoding: "utf8", timeout: 4000 });
       return parseArecordDevices(`${r.stdout ?? ""}`);
+    }
+  } catch {
+    /* fall through */
+  }
+  return [];
+}
+
+interface RunResult {
+  error: boolean;
+  status: number | undefined;
+  stdout: string;
+  stderr: string;
+}
+
+/** Runs a command without blocking the event loop. Never rejects. */
+function run(
+  cmd: string,
+  args: string[],
+  timeout: number,
+  windowsHide: boolean,
+): Promise<RunResult> {
+  return new Promise((resolve) => {
+    try {
+      execFile(
+        cmd,
+        args,
+        { encoding: "utf8", timeout, windowsHide, maxBuffer: 4 * 1024 * 1024 },
+        (err, stdout, stderr) => {
+          const out = `${stdout ?? ""}`;
+          const errText = `${stderr ?? ""}`;
+          if (!err) return resolve({ error: false, status: 0, stdout: out, stderr: errText });
+          const code = (err as NodeJS.ErrnoException).code;
+          if (typeof code === "number" && !(err as { killed?: boolean }).killed)
+            return resolve({ error: false, status: code, stdout: out, stderr: errText });
+          resolve({ error: true, status: undefined, stdout: out, stderr: errText });
+        },
+      );
+    } catch {
+      resolve({ error: true, status: undefined, stdout: "", stderr: "" });
+    }
+  });
+}
+
+/** Async twin of commandWorks: same timeout and verdict, never blocks the UI. */
+export async function commandWorksAsync(cmd: string, args: string[]): Promise<boolean> {
+  const r = await run(cmd, args, 4000, true);
+  return !r.error && (r.status === 0 || r.status === 1);
+}
+
+/** Async twin of listProcessDevices: same commands, timeouts and parsing. */
+export async function listProcessDevicesAsync(
+  kind: RecorderKind,
+  os: Os = osOf(),
+): Promise<AudioDevice[]> {
+  try {
+    if (kind === "ffmpeg") {
+      if (os === "win32") {
+        const r = await run(
+          "ffmpeg",
+          ["-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"],
+          6000,
+          true,
+        );
+        return parseDshowDevices(r.stderr);
+      }
+      if (os === "darwin") {
+        const r = await run(
+          "ffmpeg",
+          ["-hide_banner", "-f", "avfoundation", "-list_devices", "true", "-i", ""],
+          6000,
+          false,
+        );
+        return parseAvfoundationDevices(r.stderr);
+      }
+      return [{ id: "default", name: "default (PulseAudio/PipeWire)", isDefault: true }];
+    }
+    if (kind === "arecord") {
+      const r = await run("arecord", ["-l"], 4000, false);
+      return parseArecordDevices(r.stdout);
     }
   } catch {
     /* fall through */

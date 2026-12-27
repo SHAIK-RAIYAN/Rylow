@@ -22,7 +22,7 @@ describe("voice loader", () => {
     expect(a.ok).toBe(true);
     if (a.ok) {
       expect(typeof a.voice.createVoiceSession).toBe("function");
-      expect(typeof a.voice.voiceStatus).toBe("function");
+      expect(typeof a.voice.voiceStatusAsync).toBe("function");
       expect(typeof a.voice.ensureModels).toBe("function");
     }
     expect(await loadVoice()).toBe(a);
@@ -31,7 +31,7 @@ describe("voice loader", () => {
   it("voiceStatus reports (not throws) when native pieces are missing", async () => {
     const r = await loadVoice();
     if (!r.ok) throw new Error("voice should load");
-    const st = await r.voice.voiceStatus({ modelsDir: "Z:/definitely/not/here" });
+    const st = await r.voice.voiceStatusAsync({ modelsDir: "Z:/definitely/not/here" });
     expect(st.models.allInstalled).toBe(false);
     expect(st.ready).toBe(false);
     expect(st.reasons.length).toBeGreaterThan(0);

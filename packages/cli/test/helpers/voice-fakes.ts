@@ -120,7 +120,7 @@ export function fakeVoice(initial: FakeStatus = readyStatus()): FakeVoice {
     module: undefined as never,
   };
   const m = {
-    voiceStatus: async () => {
+    voiceStatusAsync: async () => {
       fv.calls.push("voiceStatus");
       return fv.status;
     },

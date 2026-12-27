@@ -4,7 +4,13 @@
 export { installHint } from "./capture/errors.js";
 export { FileRecorder } from "./capture/file.js";
 export type { RecorderProbe } from "./capture/probe.js";
-export { listInputDevices, probeRecorders, resetProbeCache } from "./capture/probe.js";
+export {
+  listInputDevices,
+  listInputDevicesAsync,
+  probeRecorders,
+  probeRecordersAsync,
+  resetProbeCache,
+} from "./capture/probe.js";
 export type { AudioDevice, RecorderKind } from "./capture/types.js";
 export type { EnsureModelsOptions, EnsureModelsResult, InstalledModel } from "./download.js";
 export { ensureModels, installedModels, isInstalled, sha256File } from "./download.js";
@@ -16,7 +22,7 @@ export { modelsDir } from "./paths.js";
 export type { VoiceSessionOptions } from "./session.js";
 export { createVoiceSession } from "./session.js";
 export type { PrepareOptions, VoiceStatus, VoiceStatusOptions } from "./status.js";
-export { prepareVoice, shutdownVoice, voiceStatus } from "./status.js";
+export { prepareVoice, shutdownVoice, voiceStatus, voiceStatusAsync } from "./status.js";
 export * from "./types.js";
 export type { BuildVocabularyExtras } from "./vocab/build.js";
 export { buildVocabulary, splitIdentifier, vocabularyFromTerms } from "./vocab/build.js";

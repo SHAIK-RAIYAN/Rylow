@@ -18,7 +18,7 @@ export async function voiceDoctorLine(
 ): Promise<{ level: "ok" | "warn"; text: string }> {
   const loaded = await (input.load ?? loadVoice)();
   if (!loaded.ok) return { level: "warn", text: `not available. ${loaded.reason}` };
-  const st = await loaded.voice.voiceStatus({ profile: input.profile });
+  const st = await loaded.voice.voiceStatusAsync({ profile: input.profile });
   const off = input.enabled ? "" : " (off)";
 
   if (st.ssh)

@@ -7,7 +7,7 @@ import { installVoiceRuntime } from "./runtime-installer.js";
 
 type Voice = VoiceModule;
 type VoiceSession = ReturnType<Voice["createVoiceSession"]>;
-type VoiceStatus = Awaited<ReturnType<Voice["voiceStatus"]>>;
+type VoiceStatus = Awaited<ReturnType<Voice["voiceStatusAsync"]>>;
 type Vocabulary = Awaited<ReturnType<Voice["buildVocabulary"]>>;
 type FinalMeta = import("@rylow/voice").FinalMeta;
 
@@ -193,7 +193,7 @@ export class VoiceController {
     try {
       const r = await this.load();
       if (!r.ok) return;
-      const status = await r.voice.voiceStatus({ profile: this.s.profile });
+      const status = await r.voice.voiceStatusAsync({ profile: this.s.profile });
       this.lastStatus = status;
       if (!status.engines.local.ready) return;
       await this.buildVocabularyNow(r.voice);
@@ -368,7 +368,7 @@ export class VoiceController {
     const voice = r.voice;
     // First use, or something went missing since: set up instead of failing at the mic.
     if (s.engine === "local") {
-      const status = await voice.voiceStatus({ profile: s.profile });
+      const status = await voice.voiceStatusAsync({ profile: s.profile });
       if (epoch !== this.epoch) return;
       this.lastStatus = status;
       if (!status.engines.local.ready && !status.ssh) {
@@ -643,7 +643,7 @@ export class VoiceController {
     };
 
     try {
-      let status = await voice.voiceStatus({
+      let status = await voice.voiceStatusAsync({
         profile: s.profile,
         credentials: (e) => this.host.credentials(e),
       });
@@ -692,7 +692,7 @@ export class VoiceController {
           return done(res.reason, { title: "Install failed", hint: res.reason });
         }
         voice.resetProbeCache();
-        status = await voice.voiceStatus({ profile: s.profile });
+        status = await voice.voiceStatusAsync({ profile: s.profile });
         this.lastStatus = status;
       }
 
@@ -723,7 +723,7 @@ export class VoiceController {
           },
           { signal: abort.signal },
         );
-        status = await voice.voiceStatus({ profile: s.profile });
+        status = await voice.voiceStatusAsync({ profile: s.profile });
         this.lastStatus = status;
       }
 
@@ -798,7 +798,7 @@ export class VoiceController {
         return;
       }
       const s = this.s;
-      this.lastStatus = await r.voice.voiceStatus({
+      this.lastStatus = await r.voice.voiceStatusAsync({
         profile: s.profile,
         credentials: (e) => this.host.credentials(e),
         devices: true,
