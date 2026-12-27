@@ -412,6 +412,8 @@ export class CheckpointManager {
    * checkpoints that stay do not change.
    */
   async prune(): Promise<void> {
+    // Nothing to prune before the first checkpoint: do not create the shadow repository just for this.
+    if (!(await fs.stat(this.shadowGitDir).catch(() => null))) return;
     await this.init();
     try {
       const out = await this.execGit(["--git-dir", this.shadowGitDir, "log", "--format=%H %ct"]);

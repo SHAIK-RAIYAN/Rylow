@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { NormalizedRequest, StreamEvent } from "@rylow/ai";
+import { isVolatileContextText, type NormalizedRequest, type StreamEvent } from "@rylow/ai";
 import { redactSecrets } from "@rylow/core";
 import type { ContentBlock } from "@rylow/protocol";
 
@@ -87,7 +87,8 @@ export function keyOfRequest(req: NormalizedRequest, roots: string[]): Omit<Trac
   const firstUser = req.messages.find((m) => m.role === "user");
   const firstText = firstUser
     ? firstUser.content
-        .filter((b) => b.type === "text")
+        // The per-turn context block (date, branch, ledger) changes every run: not part of the task.
+        .filter((b) => b.type === "text" && !isVolatileContextText(blockText(b)))
         .map(blockText)
         .join("\n")
     : "";
@@ -96,6 +97,7 @@ export function keyOfRequest(req: NormalizedRequest, roots: string[]): Omit<Trac
   for (const message of req.messages) {
     for (const block of message.content) {
       if (block.type === "tool_result") resultsOk.push(block.ok);
+      if (block.type === "text" && isVolatileContextText(blockText(block))) continue;
       if (block.type !== "reasoning") all.push(`${message.role}|${blockText(block)}`);
     }
   }

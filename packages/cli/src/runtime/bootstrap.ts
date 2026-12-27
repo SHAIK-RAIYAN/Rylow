@@ -612,17 +612,20 @@ async function createRuntimeInner(
       retentionDays: settings.checkpoints.retentionDays,
     });
   // Old sessions (and checkpoint history) are pruned in the background; never the current one.
-  void pruneSessions({
+  // dispose() waits for it, so no git process outlives the runtime.
+  const sessionPrunePromise = pruneSessions({
     baseDir: opts.sessionsBaseDir,
     retentionDays: settings.sessions.retentionDays,
     maxTotalMb: settings.sessions.maxTotalMb,
     keepSessionIds: [session.sessionId],
     checkpointManager: checkpoints,
-  }).catch((err) =>
-    settingsWarnings.push(
-      `Could not prune old sessions: ${err instanceof Error ? err.message : String(err)}`,
-    ),
-  );
+  })
+    .catch((err) =>
+      settingsWarnings.push(
+        `Could not prune old sessions: ${err instanceof Error ? err.message : String(err)}`,
+      ),
+    )
+    .then(() => undefined);
 
   // Tools and subagents hold this stand-in, so they follow the session when /new or
   // /resume swaps it (see replaceSession); everything else reads the `session` variable.
@@ -1056,6 +1059,7 @@ ${data?.rawTail ?? ""}`.trim(),
     },
     async dispose() {
       await trashPrunePromise;
+      await sessionPrunePromise;
       // Stop subagents first: they use the session and tools closed below.
       if (orchestrator) {
         const live = orchestrator
