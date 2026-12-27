@@ -1,4 +1,5 @@
 import {
+  attachRequestPerf,
   buildRetryStatus,
   classifyProviderError,
   convertHistory,
@@ -49,6 +50,7 @@ import {
   type ScheduledToolCall,
   ToolExecutor,
 } from "../tools/executor.js";
+import { classifyPromptIntent } from "./conversational.js";
 import { DoomLoopGuard } from "./guards.js";
 import type { RunInput, RunnerDeps, RunOutcome } from "./types.js";
 
@@ -178,6 +180,10 @@ function fallbackModelInfo(ref: string): ModelInfo {
  * Runs the single-agent turn loop according to CANONICAL_SPEC §8 and AGENT_LOOP.md.
  */
 export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOutcome> {
+  const perf = input.perf;
+  const stopTurn = perf?.startTimer("turn_total");
+  perf?.mark("agent_enter");
+
   const session =
     input.session ??
     (await SessionStore.create({
@@ -193,6 +199,8 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
   // Resolve the model once per run, before anything is recorded.
   const requestedModel = input.model || session.getState().model.main || "";
   const modelInfo: ModelInfo = input.modelInfo ?? fallbackModelInfo(requestedModel);
+  perf?.setMeta("provider", modelInfo.provider);
+  perf?.setMeta("model", modelInfo.id);
   const maxOutputTokens = input.maxOutputTokens ?? Math.min(modelInfo.maxOutput ?? 16384, 64000);
   const effort =
     input.effort &&
@@ -257,10 +265,12 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
     await closeOpenCalls({ cancelled: true });
     await emitEvent("turn.completed", { turnId: `turn_${turn}`, status: "cancelled" });
     await session.fsync();
+    stopTurn?.();
     return { status: "cancelled", exitCode: 130, turns: turn, events: collectedEvents };
   };
 
   // P0 / P1: Emit initial user message
+  const stopUserPersist = perf?.startTimer("user_persist");
   const userEvent: RylowEvent = {
     v: 1,
     id: generateEventId(),
@@ -271,6 +281,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
     data: { text: input.prompt },
   };
   await emit(userEvent);
+  stopUserPersist?.();
 
   let turn = 1;
   let fixAttempts = 0;
@@ -281,6 +292,35 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
   let continuations = 0;
   // Provider-reported cost of this run so far (settings.budget.maxCostUsd).
   let runCostUsd = 0;
+
+  // Classify conversational intent before building repo map or calling the provider.
+  const intentResult = classifyPromptIntent(input.prompt);
+  const fastPathEnabled = input.greetingFastPath === true;
+  if (fastPathEnabled && intentResult.intent === "greeting" && intentResult.reply) {
+    perf?.setMeta("fastPath", "greeting");
+    perf?.setMeta("repoMapSkipped", true);
+    const reply = intentResult.reply;
+    await emitEvent("turn.started", { turnId: "turn_1" });
+    await emit(
+      {
+        v: 1,
+        id: generateEventId(),
+        ts: new Date().toISOString(),
+        session: sessionId,
+        agent: "main",
+        type: "assistant.delta",
+        data: { textDelta: reply },
+      },
+      false,
+    );
+    perf?.mark("first_text_delta");
+    await emitEvent("assistant.message", { content: [{ type: "text", text: reply }] });
+    await emitEvent("agent.completed", { agentId: "main", status: "success", summary: reply });
+    await emitEvent("turn.completed", { turnId: "turn_1", status: "success" });
+    await session.fsync();
+    stopTurn?.();
+    return { status: "done", exitCode: 0, finalAnswer: reply, turns: 1, events: collectedEvents };
+  }
 
   // ---- Context management (P10-T03) ----
   const systemText = input.systemPrompt ?? DEFAULT_SYSTEM_PROMPT;
@@ -297,7 +337,16 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
   let compactionRetryAt = 0;
   let overflowRecoveries = 0;
   let forceCompaction = false;
-  const repoMapText = await deps.repoMap?.();
+  let repoMapText: string | undefined;
+  const shouldBuildRepoMap = !fastPathEnabled || intentResult.intent === "coding";
+  if (shouldBuildRepoMap && deps.repoMap) {
+    const stopRepoMap = perf?.startTimer("repo_map");
+    repoMapText = await deps.repoMap();
+    stopRepoMap?.();
+    perf?.setMeta("repoMapSkipped", false);
+  } else {
+    perf?.setMeta("repoMapSkipped", true);
+  }
   const repoMapBlock = repoMapText
     ? `## Repository map (top symbols by importance; may be slightly stale)\n${repoMapText}`
     : "";
@@ -783,7 +832,16 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
       const toolsJson = JSON.stringify(toolSpecs);
       const forced = forceCompaction;
       forceCompaction = false;
+      const stopCtxPrep = perf?.startTimer("context_prepare");
       const prepared = await prepareContext(toolsJson, forced);
+      stopCtxPrep?.();
+      if (perf?.enabled) {
+        perf.setCounter("systemTokens", estimateTokens(systemText));
+        perf.setCounter("toolTokens", estimateTokens(toolsJson));
+        perf.setCounter("toolBytes", Buffer.byteLength(toolsJson));
+        perf.setCounter("toolCount", toolSpecs.length);
+        perf.setCounter("inputTokens", prepared.estimate);
+      }
       const fatal =
         prepared.fatal ??
         (forced && !prepared.compacted && prepared.estimate > effective
@@ -876,6 +934,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
           role: "main",
         },
       };
+      attachRequestPerf(normalizedReq, perf);
 
       let assistantContent: ContentBlock[] = [];
       let stopReason: string | undefined;
@@ -888,12 +947,14 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
           retryCapMs: 30000,
         };
 
+        const stopStream = perf?.startTimer("provider_stream");
         const stream = streamWithRetryAndFallback({
           modelClient: deps.modelClient,
           getModelClient: deps.getModelClient,
           request: normalizedReq,
           signal: input.signal,
           routing: routingConfig,
+          perf,
           onRetry: (attempt, delayMs, error) => {
             const status = buildRetryStatus(attempt, routingConfig.maxRetries ?? 5, delayMs, error);
             void emitEvent("provider.retry", {
@@ -1023,6 +1084,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
             sawEnd = true;
           }
         }
+        stopStream?.();
 
         // A stream that stops without an `end` event was cut off (dropped
         // connection): that is an error, not an empty final answer.

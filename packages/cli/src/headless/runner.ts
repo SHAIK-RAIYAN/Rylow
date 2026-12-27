@@ -1,8 +1,15 @@
 import process from "node:process";
-import { runAgent, type ToolApprovalPrompt, type ToolApprovalResponse } from "@rylow/core";
+import {
+  classifyPromptIntent,
+  runAgent,
+  type ToolApprovalPrompt,
+  type ToolApprovalResponse,
+} from "@rylow/core";
 import {
   generateEventId,
+  isPerfDebugEnabled,
   isRylowError,
+  PerfTrace,
   type RunResultEvent,
   type RylowEvent,
 } from "@rylow/protocol";
@@ -33,6 +40,8 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
   }
 
   const debugPrompt = process.env.RYLOW_DEBUG_PROMPT === "1";
+  const perf = new PerfTrace(isPerfDebugEnabled(options.io?.env ?? process.env));
+  const intentRes = classifyPromptIntent(options.prompt);
   let runtime: Runtime;
   try {
     runtime = await createRuntime({
@@ -44,6 +53,8 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
       toolRegistry: options.toolRegistry,
       session: options.sessionStore,
       checkpoints: options.checkpointManager,
+      perf,
+      skipMcpStartup: intentRes.intent === "greeting",
     });
   } catch (err) {
     const message = isRylowError(err) ? err.userMessage : (err as Error).message;
@@ -201,6 +212,8 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
           kinds: runtime.settings.checks.verifyKinds,
           maxFixAttempts: runtime.settings.checks.maxFixAttempts,
         },
+        perf,
+        greetingFastPath: true,
         onEvent,
         onApprovalRequest,
       },
@@ -252,6 +265,9 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
     return { exitCode: 1, status: "error", summary, turns: 0, eventsEmitted };
   } finally {
     await runtime.dispose();
+    if (perf.enabled) {
+      stderr.write(perf.formatReport("headless"));
+    }
   }
 
   // Map exit codes according to CANONICAL_SPEC §4 and AGENT_LOOP §8

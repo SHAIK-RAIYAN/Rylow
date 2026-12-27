@@ -27,6 +27,7 @@ import {
   createLoopSubagentRunner,
   createModelSummarizer,
   createOrchestratorTools,
+  currentGitBranch,
   gatherSystemPromptInput,
   loadSettings,
   Orchestrator,
@@ -43,7 +44,13 @@ import {
   type ToolRegistry,
   WorkspaceTrustStore,
 } from "@rylow/core";
-import { type ApprovalMode, createRylowError, ErrorCode, type Settings } from "@rylow/protocol";
+import {
+  type ApprovalMode,
+  createRylowError,
+  ErrorCode,
+  type PerfTrace,
+  type Settings,
+} from "@rylow/protocol";
 import {
   canonicalWorkspaceRoot,
   defaultRedactor,
@@ -102,6 +109,12 @@ export interface CreateRuntimeOptions {
   checkpoints?: CheckpointManager | undefined;
   /** Overrides the stored workspace-trust answer (tests and embedders). */
   trusted?: boolean | undefined;
+  /** Opt-in monotonic performance tracer. */
+  perf?: PerfTrace | undefined;
+  /** Defers MCP server startup so interactive UI can render its first frame immediately. */
+  deferMcpStart?: boolean | undefined;
+  /** Skips MCP server startup altogether (e.g. headless greeting fast path). */
+  skipMcpStartup?: boolean | undefined;
 }
 
 /** Live values the interactive app (or headless run) feeds to subagents so they follow the parent. */
@@ -141,6 +154,8 @@ export interface Runtime {
   theme: string;
   /** Custom themes from `<rylowHome>/themes/*.json` (invalid files are skipped with a warning). */
   customThemes: Theme[];
+  /** Current git branch resolved at startup (undefined outside a git repo). */
+  gitBranch?: string | undefined;
   rylowHome: string;
   modelClient: ModelClient;
   registry: ProviderRegistry;
@@ -148,6 +163,10 @@ export interface Runtime {
   toolRegistry: ToolRegistry;
   /** MCP lifecycle/status; undefined when a custom toolRegistry was injected. */
   mcp: McpController | undefined;
+  /** Waits for any deferred MCP server startup to finish (immediate if eager/skipped). */
+  waitForMcp(): Promise<void>;
+  /** Opt-in monotonic latency tracer attached to this runtime. */
+  perf?: PerfTrace | undefined;
   /** OS sandbox decision for this session (settings.sandbox.enabled). */
   sandbox: ResolvedSandbox;
   /** Sandbox facts for the approval policy (auto mode runs R2 unprompted only when active). */
@@ -261,18 +280,22 @@ export async function resolveStartup(input: {
   registry: ProviderRegistry;
   catalog: ModelCatalog;
   detector: LocalDetector;
+  perf?: PerfTrace | undefined;
 }): Promise<StartupResolution> {
-  const { flags, env, settings, origins, registry, catalog, detector } = input;
+  const { flags, env, settings, origins, registry, catalog, detector, perf } = input;
   if (flags.model) return { model: flags.model };
   if (env.RYLOW_MODEL) return { model: env.RYLOW_MODEL };
 
   const lastUsed =
     isExplicit(origins, "model.main") && settings.model.main ? settings.model.main : undefined;
-  const ready: string[] = [];
-  for (const def of registry.list()) {
-    if (def.authType === "none" || def.id === "gemini") continue;
-    if (await registry.resolveApiKeyAsync(def.id, flags.apiKey)) ready.push(def.id);
-  }
+  // Credentials are checked concurrently; `ready` still follows registry order.
+  const candidates = registry
+    .list()
+    .filter((def) => def.authType !== "none" && def.id !== "gemini");
+  const resolvedKeys = await Promise.all(
+    candidates.map((def) => registry.resolveApiKeyAsync(def.id, flags.apiKey)),
+  );
+  const ready = candidates.filter((_, i) => resolvedKeys[i]).map((def) => def.id);
   const lastProvider = lastUsed ? providerOfRef(lastUsed, registry) : undefined;
   const lastUsable =
     lastProvider !== undefined &&
@@ -282,10 +305,12 @@ export async function resolveStartup(input: {
   if (lastUsable) {
     detector.start();
   } else {
+    const stopLocal = perf?.startTimer("local_detection");
     await Promise.race([
       detector.refresh(),
       new Promise((resolve) => setTimeout(resolve, STARTUP_LOCAL_WAIT_MS).unref()),
     ]);
+    stopLocal?.();
   }
   const choice = chooseStartupModel({
     lastUsed,
@@ -318,6 +343,7 @@ export async function resolveModel(input: {
   catalog: ModelCatalog;
   fetchFn: typeof fetch;
   detector?: LocalDetector | undefined;
+  perf?: PerfTrace | undefined;
 }): Promise<string> {
   const detector = input.detector ?? new LocalDetector({ fetchFn: input.fetchFn });
   return (await resolveStartup({ ...input, detector })).model;
@@ -344,14 +370,21 @@ export function wireCredentialRedaction(): void {
 }
 
 export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime> {
+  const perf = opts.perf;
+  const stopRuntimeTotal = perf?.startTimer("runtime_total");
   wireCredentialRedaction();
   const flags = opts.flags ?? {};
   const env = opts.env ?? process.env;
+
+  const stopCanon = perf?.startTimer("canonicalize");
   const workspaceRoot = canonicalWorkspaceRoot(path.resolve(opts.cwd));
+  stopCanon?.();
   const rylowHome = opts.rylowHome ?? process.env.RYLOW_HOME ?? path.join(os.homedir(), ".rylow");
 
+  const stopTrust = perf?.startTimer("trust_store");
   const trustStore = new WorkspaceTrustStore({ trustFilePath: path.join(rylowHome, "trust.json") });
   await trustStore.load();
+  stopTrust?.();
   const trusted = opts.trusted ?? trustStore.isTrusted(workspaceRoot);
   const trustDecided = opts.trusted !== undefined || trustStore.hasDecision(workspaceRoot);
 
@@ -363,16 +396,20 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
       managedPath: opts.managedSettingsPath,
       trusted: asTrusted,
     });
+  const stopSettings = perf?.startTimer("settings");
   const { settings, origins, warnings: settingsWarnings } = await readSettings(trusted);
+  stopSettings?.();
 
   const registry = opts.registry ?? defaultRegistry;
   // settings.providers: base-URL overrides for built-ins and custom providers
   // (`rylow provider add`). Insecure URLs are skipped with a warning.
   settingsWarnings.push(...applyProviderSettings(registry, settings));
-  // Trash hygiene: deleted files are kept 7 days in .rylow/trash, then pruned.
-  await pruneTrash(workspaceRoot).catch((err: Error) => {
+
+  // Prune old trash asynchronously so startup never waits on filesystem housekeeping.
+  const trashPrunePromise = pruneTrash(workspaceRoot).catch((err: Error) => {
     settingsWarnings.push(`Could not prune .rylow/trash: ${err.message}`);
   });
+
   const catalog = opts.catalog ?? new ModelCatalog({ registry, loadCache: true });
 
   // The schema defaults permissions.mode to "auto-edit"; only a mode the user
@@ -396,6 +433,7 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
   }
 
   const localDetector = new LocalDetector({ fetchFn: opts.fetchFn ?? globalThis.fetch, env });
+  const stopModelResolve = perf?.startTimer("model_resolve");
   const startup = await resolveStartup({
     flags,
     env,
@@ -404,26 +442,30 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
     registry,
     catalog,
     detector: localDetector,
+    perf,
   });
+  stopModelResolve?.();
   const model = startup.model;
   if (startup.note) settingsWarnings.push(startup.note);
   if (!model && opts.requireModel) {
+    await trashPrunePromise;
+    stopRuntimeTotal?.();
     throw createRylowError({
       code: ErrorCode.MODEL_UNRESOLVED,
       class: "config",
       userMessage: NO_MODEL_MESSAGE,
     });
   }
+  const stopModelInfo = perf?.startTimer("model_info");
   const modelInfo = model ? resolveModelInfo(model, catalog, registry) : undefined;
   if (modelInfo) applyLocalModelFacts(modelInfo, registry, localDetector);
+  stopModelInfo?.();
 
   const effort =
     flags.effort ??
     settings.model.effort ??
     (isExplicit(origins, "effort") ? settings.effort : undefined);
   const theme = flags.theme ?? settings.ui.theme;
-  const userThemes = loadUserThemes(rylowHome);
-  settingsWarnings.push(...userThemes.warnings);
 
   const modelClient =
     opts.modelClient ??
@@ -432,13 +474,64 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
       catalog,
       ...(opts.fetchFn ? { fetchFn: opts.fetchFn } : {}),
       connectTimeoutMs: settings.network.connectTimeoutMs,
+      firstChunkTimeoutMs: settings.network.firstChunkTimeoutMs,
       idleTimeoutMs: settings.network.idleTimeoutMs,
+      requestTimeoutMs: settings.network.requestTimeoutMs,
     });
-  // OS sandbox: "auto" turns it on where bwrap / sandbox-exec work (never on Windows).
-  const sandbox = await resolveSandbox({
-    setting: settings.sandbox.enabled,
-    network: settings.sandbox.network,
-  });
+
+  const projectId = computeProjectId(workspaceRoot);
+
+  // Run independent startup operations in parallel: theme loading, sandbox probe,
+  // session store opening/creation, and git branch detection.
+  const [userThemes, sandbox, openedSession, gitBranch] = await Promise.all([
+    perf?.measure("themes", () => loadUserThemes(rylowHome)) ??
+      Promise.resolve(loadUserThemes(rylowHome)),
+    perf?.measure("sandbox_probe", () =>
+      resolveSandbox({
+        setting: settings.sandbox.enabled,
+        network: settings.sandbox.network,
+      }),
+    ) ??
+      resolveSandbox({
+        setting: settings.sandbox.enabled,
+        network: settings.sandbox.network,
+      }),
+    perf
+      ? perf.measure("session_store", () =>
+          opts.session
+            ? Promise.resolve(opts.session)
+            : opts.resumeSessionId
+              ? SessionStore.open({
+                  projectId,
+                  sessionId: opts.resumeSessionId,
+                  baseDir: opts.sessionsBaseDir,
+                })
+              : SessionStore.create({
+                  projectRoot: workspaceRoot,
+                  model,
+                  mode,
+                  baseDir: opts.sessionsBaseDir,
+                }),
+        )
+      : opts.session
+        ? Promise.resolve(opts.session)
+        : opts.resumeSessionId
+          ? SessionStore.open({
+              projectId,
+              sessionId: opts.resumeSessionId,
+              baseDir: opts.sessionsBaseDir,
+            })
+          : SessionStore.create({
+              projectRoot: workspaceRoot,
+              model,
+              mode,
+              baseDir: opts.sessionsBaseDir,
+            }),
+    perf?.measure("git_branch", () => currentGitBranch(workspaceRoot)) ??
+      currentGitBranch(workspaceRoot),
+  ]);
+
+  settingsWarnings.push(...userThemes.warnings);
   for (const note of sandbox.notes) {
     if (sandbox.setting === "on" || sandbox.active) settingsWarnings.push(note);
   }
@@ -448,21 +541,7 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
     network: sandbox.effectiveNetwork,
     failClosed: sandbox.failClosed,
   };
-  const projectId = computeProjectId(workspaceRoot);
-  let session =
-    opts.session ??
-    (opts.resumeSessionId
-      ? await SessionStore.open({
-          projectId,
-          sessionId: opts.resumeSessionId,
-          baseDir: opts.sessionsBaseDir,
-        })
-      : await SessionStore.create({
-          projectRoot: workspaceRoot,
-          model,
-          mode,
-          baseDir: opts.sessionsBaseDir,
-        }));
+  let session = openedSession;
   const checkpoints = opts.checkpoints ?? new CheckpointManager({ workspaceRoot, projectId });
 
   // Tools and subagents hold this stand-in, so they follow the session when /new or
@@ -478,6 +557,7 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
   });
 
   // Recall index: one persistent DB shared by sessions, kept live by the session store.
+  const stopSqlite = perf?.startTimer("sqlite_index");
   let sessionIndex: SqliteSessionIndex | undefined;
   let indexerWarn: ((msg: string) => void) | undefined;
   try {
@@ -497,8 +577,10 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
       `Recall index could not be opened: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
+  stopSqlite?.();
 
   // Built-in tools plus every configured integration (MCP, web, LSP, ...).
+  const stopToolReg = perf?.startTimer("tool_registry");
   const built = opts.toolRegistry
     ? undefined
     : await createToolRegistry({
@@ -511,6 +593,8 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
         projectId,
         rylowHome,
         env,
+        deferMcpStart: opts.deferMcpStart,
+        skipMcpStartup: opts.skipMcpStartup,
         embedFn: settings.context.semanticIndex.provider
           ? createEmbedFn({
               registry,
@@ -523,6 +607,7 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
         askUser: opts.askUser,
         onWarning: (msg) => settingsWarnings.push(msg),
       });
+  stopToolReg?.();
   const toolRegistry = opts.toolRegistry ?? (built as NonNullable<typeof built>).registry;
 
   // Subagents: a real orchestrator whose runner is a runAgent loop on the same model
@@ -617,13 +702,14 @@ ${data?.rawTail ?? ""}`.trim(),
     for (const tool of createOrchestratorTools(orchestrator)) toolRegistry.register(tool);
   }
 
-  const promptFor = async (m: ApprovalMode, ref: string) =>
+  const promptFor = async (m: ApprovalMode, ref: string, useStartupBranch = false) =>
     buildSystemPrompt(
       await gatherSystemPromptInput(
         workspaceRoot,
         m,
         ref,
         toolRegistry.listVisible().map((t) => t.contract.name),
+        useStartupBranch ? { hasGitBranch: true, gitBranch } : undefined,
       ),
     );
   // Ranked repo map for the prompt: built once per session, skipped for $HOME/root,
@@ -643,6 +729,7 @@ ${data?.rawTail ?? ""}`.trim(),
       });
       const timer = setTimeout(() => {
         ac.abort();
+        perf?.setMeta("repoMapTimedOut", true);
         timeoutResolve?.(undefined);
       }, 1000);
       timer.unref();
@@ -654,7 +741,11 @@ ${data?.rawTail ?? ""}`.trim(),
             codeOnly: true,
             signal: ac.signal,
           })
-          .then((r) => (!r.stale && r.files > 20 && r.map ? r.map : undefined))
+          .then((r) => {
+            perf?.setCounter("repoMapFiles", r.files);
+            perf?.setMeta("repoMapStale", r.stale);
+            return !r.stale && r.files > 20 && r.map ? r.map : undefined;
+          })
           .catch((err: unknown) => {
             if (!ac.signal.aborted) {
               settingsWarnings.push(
@@ -671,6 +762,10 @@ ${data?.rawTail ?? ""}`.trim(),
   };
   let promptMode = mode;
   let promptModel = model;
+
+  const stopSysPrompt = perf?.startTimer("system_prompt");
+  const initialSystemPrompt = await promptFor(mode, model, true);
+  stopSysPrompt?.();
 
   const runtime: Runtime = {
     workspaceRoot,
@@ -709,12 +804,15 @@ ${data?.rawTail ?? ""}`.trim(),
     effort,
     theme,
     customThemes: userThemes.themes,
+    gitBranch,
     rylowHome,
     modelClient,
     registry,
     catalog,
     toolRegistry,
     mcp: built?.mcp,
+    waitForMcp: () => built?.mcpReady ?? Promise.resolve(),
+    perf,
     sandbox,
     sandboxContext,
     session,
@@ -772,7 +870,7 @@ ${data?.rawTail ?? ""}`.trim(),
         : "";
       return `Context compacted: ${res.beforeTokens.toLocaleString("en-US")} → ${res.afterTokens.toLocaleString("en-US")} tokens (${res.turns} turns summarized).${note}`;
     },
-    systemPrompt: await promptFor(mode, model),
+    systemPrompt: initialSystemPrompt,
     async refreshSystemPrompt(update = {}) {
       promptMode = update.mode ?? promptMode;
       promptModel = update.model ?? promptModel;
@@ -806,6 +904,7 @@ ${data?.rawTail ?? ""}`.trim(),
       if (previous !== opts.session) await previous.close();
     },
     async dispose() {
+      await trashPrunePromise;
       // Stop subagents first: they use the session and tools closed below.
       if (orchestrator) {
         const live = orchestrator
@@ -825,5 +924,6 @@ ${data?.rawTail ?? ""}`.trim(),
       if (session !== opts.session) await session.close();
     },
   };
+  stopRuntimeTotal?.();
   return runtime;
 }

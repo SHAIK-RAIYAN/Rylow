@@ -7,6 +7,7 @@ import type { ModelClient } from "@rylow/ai";
 import {
   ApprovalRuleManager,
   type CheckpointManager,
+  classifyPromptIntent,
   createModelReviewer,
   currentGitBranch,
   type Orchestrator,
@@ -16,7 +17,7 @@ import {
   type ToolApprovalResponse,
   type ToolRegistry,
 } from "@rylow/core";
-import type { ApprovalMode, RylowEvent } from "@rylow/protocol";
+import { type ApprovalMode, isPerfDebugEnabled, PerfTrace, type RylowEvent } from "@rylow/protocol";
 import type { AskUserHandler } from "@rylow/tools";
 import { DIFF_PREVIEW_TOOLS, previewChange, previewWriteDiff } from "@rylow/tools";
 import {
@@ -179,6 +180,10 @@ export class InteractiveApp {
   private fullscreenChat = false;
   /** Terminal background, probed once at startup when the theme depends on it. */
   private terminalBackground: BackgroundColor | undefined;
+  /** Opt-in startup and per-turn latency diagnostics (RYLOW_DEBUG_PERF=1). */
+  private startupPerf: PerfTrace | undefined;
+  private activeTurnPerf: PerfTrace | undefined;
+  private awaitingFirstDeltaRender = false;
   /** Workspace files for @mentions; built in the background the first time "@" is typed. */
   private fileIndex: FileIndex | undefined;
   /** The terminal is handed to an external editor (Ctrl+G): nothing is drawn meanwhile. */
@@ -193,6 +198,10 @@ export class InteractiveApp {
   }
 
   async init(): Promise<void> {
+    const env = this.options.io?.env ?? process.env;
+    const perf = new PerfTrace(isPerfDebugEnabled(env));
+    this.startupPerf = perf;
+
     // Settings, model, mode, effort, theme, model client, tools, session and
     // checkpoints all come from the shared runtime bootstrap.
     this.runtime = await createRuntime({
@@ -209,6 +218,8 @@ export class InteractiveApp {
       checkpoints: this.options.checkpointManager,
       trusted: this.options.trusted,
       confirmSkill: (skill) => confirmSkillViaSelector(this.state, skill),
+      perf,
+      deferMcpStart: true,
       askUser: (question, signal) => this.askUser(question, signal),
     });
     this.workspaceRoot = this.runtime.workspaceRoot;
@@ -216,16 +227,13 @@ export class InteractiveApp {
     this.toolRegistry = this.runtime.toolRegistry;
     this.modelClient = this.runtime.modelClient;
 
-    // The branch for the header and status line (git has a 1 s limit; none outside a
-    // repo). Awaited before the renderer exists, so nothing async sits between creating
-    // the renderer and starting it.
-    const gitBranch = await currentGitBranch(this.workspaceRoot);
-
-    const env = this.options.io?.env ?? process.env;
+    // Reuse branch resolved during bootstrap (falls back only when a custom runtime omits it).
+    const gitBranch = this.runtime.gitBranch;
     const stdout = (this.options.io?.stdout ?? process.stdout) as NodeJS.WritableStream;
     const stdin = (this.options.io?.stdin ?? process.stdin) as NodeJS.ReadableStream;
     const isTTY = Boolean(
-      process.env.RYLOW_TEST_TTY === "1" || (stdout as unknown as { isTTY?: boolean }).isTTY,
+      (env.RYLOW_TEST_TTY ?? process.env.RYLOW_TEST_TTY) === "1" ||
+        (stdout as unknown as { isTTY?: boolean }).isTTY,
     );
 
     const ui = this.runtime.settings.ui;
@@ -242,11 +250,13 @@ export class InteractiveApp {
     // The terminal itself is asked (OSC 11) by the renderer probe after the first paint;
     // when it answers, an auto theme switches over (see themeForBackground below).
     this.terminalBackground = backgroundFromEnv(env);
+    const stopThemeBuild = perf.startTimer("theme_build");
     const built = buildTheme(this.runtime.theme, {
       custom: this.runtime.customThemes,
       colors: ui.colors,
       background: this.terminalBackground,
     });
+    stopThemeBuild();
     if (built.warning) this.runtime.settingsWarnings.push(built.warning);
 
     const screenMode = resolveScreenMode({
@@ -260,6 +270,7 @@ export class InteractiveApp {
     // Screen readers get linear output with no animation (RYLOW_SCREEN_READER=1 is
     // also honored by createRenderer).
     const screenReader = ui.screenReader === "on" || env.RYLOW_SCREEN_READER === "1";
+    const stopRendererCreate = perf.startTimer("renderer_create");
     this.renderer = createRenderer(caps, {
       kind: rendererKind,
       stdout,
@@ -281,6 +292,7 @@ export class InteractiveApp {
       // TERM=dumb (and other env-driven choices) are read from the app environment.
       env,
     });
+    stopRendererCreate();
     // stdin closed (pipe ended, terminal gone): leave cleanly instead of hanging.
     this.renderer.onEof?.(() => this.exit(0));
     this.animate = rendererKind === "pi-tui" && !screenReader;
@@ -412,8 +424,10 @@ export class InteractiveApp {
     const resolvedTheme = (resolverObj?.getTheme() ?? rylowDarkTheme) as RenderCtx["theme"];
 
     // Prompt history: the last 500 prompts typed in this workspace.
+    const stopHistLoad = perf.startTimer("history_load");
     this.history = historyFile(this.runtime.rylowHome, this.workspaceRoot);
     this.state.composer.history = loadHistory(this.history);
+    stopHistLoad();
     this.state.composer.clock = () => this.now();
 
     this.renderCtx = {
@@ -507,7 +521,9 @@ export class InteractiveApp {
       this.state.committedLines.push([{ text: `⚠ ${warning}`, style: "status.segment.ctx.warn" }]);
     }
 
+    const stopRendererStart = perf.startTimer("renderer_start");
     await this.renderer.start({ mode: this.options.plain ? "inline" : "fullscreen" });
+    stopRendererStart();
     this.startVoice();
   }
 
@@ -748,6 +764,11 @@ export class InteractiveApp {
     if (this.voice && this.state.voice?.wave && this.modalOpen()) this.voice.dropForModal();
     const frame = buildFrame(this.state, this.renderCtx);
     this.renderer.render(frame);
+    if (this.awaitingFirstDeltaRender && this.activeTurnPerf?.enabled) {
+      this.awaitingFirstDeltaRender = false;
+      const offset = this.activeTurnPerf.mark("first_render");
+      this.activeTurnPerf.setCounter("firstRenderMs", offset);
+    }
     // While scrolled up the renderer keeps the same content on screen as the history
     // grows or reflows; mirror the offset it used so the next frame asks for the same view.
     const used = this.renderer.getScrollOffset?.();
@@ -1554,8 +1575,14 @@ export class InteractiveApp {
 
   /** Runs a submission without letting a failure become an unhandled rejection. */
   private submit(text: string): void {
+    const env = this.options.io?.env ?? process.env;
+    const turnPerf = new PerfTrace(isPerfDebugEnabled(env));
+    this.activeTurnPerf = turnPerf;
+    turnPerf.mark("enter_received");
     this.state.chatScrollOffset = 0;
+    const stopHistory = turnPerf.startTimer("history_persist");
     this.recordHistory(text);
+    stopHistory();
     void this.handleSubmission(text).catch((err) => this.showError(err));
   }
 
@@ -1741,6 +1768,15 @@ export class InteractiveApp {
       this.scheduleRender();
       return;
     }
+    const env = this.options.io?.env ?? process.env;
+    const turnPerf =
+      this.activeTurnPerf && !this.activeTurnPerf.summary().marks.turn_started
+        ? this.activeTurnPerf
+        : new PerfTrace(isPerfDebugEnabled(env));
+    this.activeTurnPerf = turnPerf;
+    this.awaitingFirstDeltaRender = false;
+    turnPerf.mark("turn_started");
+
     this.state.isRunning = true;
     this.promptsSent += 1;
     this.state.lifecycleStatus = undefined;
@@ -1756,6 +1792,9 @@ export class InteractiveApp {
     // Applies one agent event to the state. Text deltas arrive through the motion driver,
     // which may delay them (pacing) but never reorders them.
     const applyEvent = (event: RylowEvent): void => {
+      if (event.type === "assistant.delta" && event.data.textDelta) {
+        this.awaitingFirstDeltaRender = true;
+      }
       reduceEvent(this.state, event, this.renderCtx);
       if (event.type === "tool.started" && event.data.name === "shell") {
         this.branchMayHaveChanged = true;
@@ -1774,6 +1813,12 @@ export class InteractiveApp {
     this.scheduleRender();
 
     try {
+      const intentRes = classifyPromptIntent(prompt);
+      if (intentRes.intent !== "greeting") {
+        const stopMcpWait = turnPerf.startTimer("mcp_wait");
+        await this.runtime.waitForMcp();
+        stopMcpWait();
+      }
       const outcome = await runAgent(
         {
           prompt,
@@ -1801,6 +1846,8 @@ export class InteractiveApp {
           },
           systemPrompt: this.runtime.systemPrompt,
           signal: controller.signal,
+          perf: turnPerf,
+          greetingFastPath: true,
           onEvent: (event: RylowEvent) => this.motion.route(event, applyEvent),
           onApprovalRequest: async (
             promptData: ToolApprovalPrompt,
@@ -1924,6 +1971,13 @@ export class InteractiveApp {
           .refreshSystemPrompt({ mode: this.state.mode, model: this.state.model })
           .catch((err) => this.showError(err));
       }
+      if (turnPerf.enabled) {
+        const stderr = (this.options.io?.stderr ?? process.stderr) as {
+          write: (s: string) => unknown;
+        };
+        stderr.write(turnPerf.formatReport("turn"));
+      }
+      this.activeTurnPerf = undefined;
     }
 
     // After an interrupt the queue was emptied; otherwise the next prompt runs now.
@@ -2005,7 +2059,15 @@ export class InteractiveApp {
     });
     await this.init();
     this.installProcessHandlers();
+    const stopFirstFrame = this.startupPerf?.startTimer("first_frame");
     this.render();
+    stopFirstFrame?.();
+    if (this.startupPerf?.enabled) {
+      const stderr = (this.options.io?.stderr ?? process.stderr) as {
+        write: (s: string) => unknown;
+      };
+      stderr.write(this.startupPerf.formatReport("startup"));
+    }
     await this.confirmWorkspaceTrust();
 
     let wizardRan = false;

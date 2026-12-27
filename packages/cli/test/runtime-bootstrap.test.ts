@@ -285,7 +285,7 @@ describe("rylow run with a model but no API key (P03-T02)", () => {
         stderr: { write: (s: string) => (stderr += s) },
       };
       const json = await runHeadless({
-        prompt: "hello",
+        prompt: "Inspect workspace status.",
         model: "openai/gpt-5.3-codex",
         workspaceRoot: ws,
         json: true,
@@ -301,7 +301,7 @@ describe("rylow run with a model but no API key (P03-T02)", () => {
 
       stdout = "";
       const plain = await runHeadless({
-        prompt: "hello",
+        prompt: "Inspect workspace status.",
         model: "openai/gpt-5.3-codex",
         workspaceRoot: ws,
         io,

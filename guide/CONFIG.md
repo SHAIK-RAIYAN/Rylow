@@ -131,7 +131,9 @@ Generated from the settings schema (`npm run gen:guide`). Nested keys are writte
 | `lsp.idleShutdownMs` | integer | `600000` |
 | `providers` | object | `{}` |
 | `network.connectTimeoutMs` | integer | `30000` |
+| `network.firstChunkTimeoutMs` | integer |  |
 | `network.idleTimeoutMs` | integer | `120000` |
+| `network.requestTimeoutMs` | integer |  |
 | `update.checkOnStartup` | boolean | `true` |
 | `telemetry.enabled` | boolean | `false` |
 <!-- END GENERATED:settings -->
