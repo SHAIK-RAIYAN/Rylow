@@ -1734,6 +1734,8 @@ export class InteractiveApp {
           signal: controller.signal,
           perf: turnPerf,
           greetingFastPath: fastPath,
+          toolConcurrency: this.runtime.settings.tools.maxConcurrency,
+          toolOutputMaxBytes: this.runtime.settings.tools.maxOutputBytes,
           onEvent: (event: RylowEvent) => this.motion.route(event, applyEvent),
           onApprovalRequest: async (
             promptData: ToolApprovalPrompt,

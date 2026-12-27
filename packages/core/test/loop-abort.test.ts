@@ -76,8 +76,11 @@ describe("abort cleanup (P04-T09)", () => {
     );
     expect(outcome.status).toBe("cancelled");
     expect(toolPairErrors(session)).toEqual([]);
-    const w1 = session.getEvents().find((e) => e.type === "tool.cancelled");
-    expect(w1?.type === "tool.cancelled" && w1.data.callId).toBe("w1");
+    // The call that was running and the one that never started are both recorded as cancelled.
+    const cancelled = session
+      .getEvents()
+      .flatMap((e) => (e.type === "tool.cancelled" ? [e.data.callId] : []));
+    expect(cancelled).toEqual(["s1", "w1"]);
     const last = outcome.events.at(-1);
     expect(last?.type === "turn.completed" && last.data.status).toBe("cancelled");
     await session.close();

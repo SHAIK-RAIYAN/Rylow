@@ -95,6 +95,10 @@ export interface RunInput {
     | undefined;
   /** Opt-in monotonic latency tracer. */
   perf?: PerfTrace | undefined;
+  /** Tool calls in flight at once in one parallel group (settings.tools.maxConcurrency). */
+  toolConcurrency?: number | undefined;
+  /** Largest tool result kept inline, in bytes (settings.tools.maxOutputBytes). */
+  toolOutputMaxBytes?: number | undefined;
   /** When false, disables the deterministic greeting fast path even for pure greetings. */
   greetingFastPath?: boolean | undefined;
   onEvent?: ((event: RylowEvent) => void) | undefined;

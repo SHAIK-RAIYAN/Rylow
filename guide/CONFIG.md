@@ -49,6 +49,7 @@ Generated from the settings schema (`npm run gen:guide`). Nested keys are writte
 | `shell.envAllowlist` | string[] | `[]` |
 | `tools.maxOutputTokens` | integer | `8000` |
 | `tools.maxOutputBytes` | integer | `30000` |
+| `tools.maxConcurrency` | integer | `8` |
 | `context.maxTokens` | integer \| null | `200000` |
 | `context.compactAt` | number | `0.8` |
 | `context.repoMapInPrompt` | boolean | `true` |
@@ -61,6 +62,7 @@ Generated from the settings schema (`npm run gen:guide`). Nested keys are writte
 | `checks.verifyAfterEdit` | boolean | `true` |
 | `checks.verifyKinds` | "test" \| "lint" \| "typecheck" \| "build" \| "format"[] | `["typecheck","test"]` |
 | `checks.maxFixAttempts` | integer | `3` |
+| `loop.greetingFastPath` | boolean | `true` |
 | `memory.autoAccept` | boolean | `false` |
 | `agents.enabled` | boolean | `true` |
 | `agents.maxConcurrent` | integer | `3` |

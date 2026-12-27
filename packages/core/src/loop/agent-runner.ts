@@ -1,3 +1,4 @@
+import * as crypto from "node:crypto";
 import {
   attachRequestPerf,
   buildRetryStatus,
@@ -51,7 +52,7 @@ import {
   ToolExecutor,
 } from "../tools/executor.js";
 import { canFastPathReply, classifyPromptIntent } from "./conversational.js";
-import { DoomLoopGuard } from "./guards.js";
+import { DoomLoopGuard, readCheckOutcome } from "./guards.js";
 import type { RunInput, RunnerDeps, RunOutcome } from "./types.js";
 
 /** Model turns per run unless settings.budget.maxTurns says otherwise. */
@@ -83,6 +84,34 @@ interface FailingCheck {
   kind: string;
   failures?: CheckFailure[] | undefined;
   message: string;
+}
+
+/** Short digest of a tool result, so the guard tells "same call, same answer" from progress. */
+function resultKey(result: { content: string }): string {
+  return crypto.createHash("sha1").update(result.content).digest("hex").slice(0, 12);
+}
+
+/**
+ * Risk of one call. riskOf sees the model's raw arguments, so it can throw on a
+ * missing field; the tool's own validation then reports the problem. A throwing
+ * riskOf falls back to the static risk, or to the strictest-but-one level.
+ */
+function safeRisk(
+  reg: { contract: { riskOf?: unknown; risk?: RiskLevel } } | undefined,
+  args: unknown,
+  workspaceRoot: string,
+): RiskLevel {
+  const contract = reg?.contract as
+    | {
+        riskOf?: (a: unknown, ctx: { workspaceRoot: string }) => RiskLevel | undefined;
+        risk?: RiskLevel;
+      }
+    | undefined;
+  try {
+    return contract?.riskOf?.(args, { workspaceRoot }) ?? contract?.risk ?? "R1";
+  } catch {
+    return contract?.risk ?? "R2";
+  }
 }
 
 const DEFAULT_SYSTEM_PROMPT = "You are Rylow, an expert autonomous terminal AI coding agent.";
@@ -210,6 +239,8 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
   const executor = new ToolExecutor(deps.toolRegistry, {
     sessionIndex: deps.sessionIndex,
     orchestrator: deps.orchestrator,
+    maxConcurrency: input.toolConcurrency,
+    maxOutputBytes: input.toolOutputMaxBytes,
   });
   const policyEngine = deps.policyEngine ?? new PolicyEngine();
   const guard = new DoomLoopGuard();
@@ -232,7 +263,11 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
     if (persist) {
       await session.append(event);
     }
-    input.onEvent?.(event);
+    try {
+      input.onEvent?.(event);
+    } catch {
+      // A failing display sink must not abort the run or a parallel tool group.
+    }
   };
 
   const emitEvent = <T extends RylowEvent["type"]>(
@@ -337,6 +372,20 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
     return { status: "done", exitCode: 0, finalAnswer: reply, turns: 1, events: collectedEvents };
   }
 
+  if (input.effort && !effort) {
+    const why = validateEffortLevel(modelInfo as unknown as CatalogModelInfo, input.effort).error;
+    await emitEvent("error.raised", {
+      severity: "warning",
+      error: {
+        code: ErrorCode.PROVIDER_REQUEST_PARAM,
+        class: "provider",
+        retryable: false,
+        audience: "user",
+        userMessage: `Effort "${input.effort}" was not applied. ${why ?? "The model does not support it."}`,
+      },
+    });
+  }
+
   // ---- Context management (P10-T03) ----
   const systemText = input.systemPrompt ?? DEFAULT_SYSTEM_PROMPT;
   const ctxSettings = deps.contextSettings;
@@ -407,12 +456,35 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
     const scheduledCalls: ScheduledToolCall[] = [];
     let stoppedForDenials = false;
 
+    // Results enter the history in call order, whatever order they finish in
+    // (Gemini pairs responses to calls by position).
+    const order: string[] = [];
+    const ready = new Map<string, () => Promise<void>>();
+    let released = 0;
+    const settle = async (callId: string, emitResult: () => Promise<void>) => {
+      ready.set(callId, emitResult);
+      while (released < order.length) {
+        const next = ready.get(order[released] as string);
+        if (!next) break;
+        ready.delete(order[released] as string);
+        released += 1;
+        await next();
+      }
+    };
+    /** Emits every result that is already known, in call order (used when the batch ends early). */
+    const settleRest = async () => {
+      for (; released < order.length; released += 1) {
+        const next = ready.get(order[released] as string);
+        if (next) {
+          ready.delete(order[released] as string);
+          await next();
+        }
+      }
+    };
+
     for (const call of calls) {
       const reg = deps.toolRegistry.get(call.name);
-      const risk: RiskLevel =
-        reg?.contract.riskOf?.(call.args, { workspaceRoot: input.projectRoot }) ??
-        reg?.contract.risk ??
-        "R1";
+      const risk: RiskLevel = safeRisk(reg, call.args, input.projectRoot);
       const concurrencySafe = reg?.contract.concurrencySafe ?? false;
 
       // Mode and rules are read per call so a /mode change or an
@@ -438,10 +510,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
       // and the strictest decision (deny > ask > allow) applies to the whole batch.
       for (const sub of batchSubCalls(call)) {
         const subReg = deps.toolRegistry.get(sub.tool);
-        const subRisk =
-          subReg?.contract.riskOf?.(sub.input, { workspaceRoot: input.projectRoot }) ??
-          subReg?.contract.risk ??
-          "R1";
+        const subRisk = safeRisk(subReg, sub.input, input.projectRoot);
         // batch itself refuses anything above R0, so don't prompt for those calls.
         if (subRisk !== "R0") continue;
         const subDecision = evaluate(sub.tool, sub.input, subRisk);
@@ -460,16 +529,20 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
         args: (call.args as Record<string, unknown>) ?? {},
         risk,
       });
+      order.push(call.id);
 
       if (policyDecision.effect === "deny") {
         // Tell the model why and let it adapt; only repeated denials stop the run.
         consecutiveDenials += 1;
-        await emitEvent("tool.failed", {
-          callId: call.id,
-          name: call.name,
-          error: policyDenialMessage(call.name, effectiveMode, policyDecision),
-          code: policyDecision.code ?? "POLICY_DENIED",
-        });
+        const denial = policyDenialMessage(call.name, effectiveMode, policyDecision);
+        await settle(call.id, () =>
+          emitEvent("tool.failed", {
+            callId: call.id,
+            name: call.name,
+            error: denial,
+            code: policyDecision.code ?? "POLICY_DENIED",
+          }),
+        );
         if (consecutiveDenials >= MAX_CONSECUTIVE_DENIALS) {
           stoppedForDenials = true;
           break;
@@ -481,12 +554,14 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
         // Fail closed: with nobody to ask (subagents, SDK callers), never run it.
         if (!input.onApprovalRequest) {
           consecutiveDenials += 1;
-          await emitEvent("tool.failed", {
-            callId: call.id,
-            name: call.name,
-            error: `NEEDS_APPROVAL: "${call.name}" needs approval in ${effectiveMode} mode, but there is no approval handler; run in a mode that allows this action.`,
-            code: "NEEDS_APPROVAL",
-          });
+          await settle(call.id, () =>
+            emitEvent("tool.failed", {
+              callId: call.id,
+              name: call.name,
+              error: `NEEDS_APPROVAL: "${call.name}" needs approval in ${effectiveMode} mode, but there is no approval handler; run in a mode that allows this action.`,
+              code: "NEEDS_APPROVAL",
+            }),
+          );
           if (consecutiveDenials >= MAX_CONSECUTIVE_DENIALS) {
             stoppedForDenials = true;
             break;
@@ -499,7 +574,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
           name: call.name,
           args: (call.args as Record<string, unknown>) ?? {},
           risk,
-          promptOptions: ["approve_once", "deny"],
+          promptOptions: ["approve_once", "approve_session", "approve_always", "deny"],
         });
 
         const decision = await untilAborted(
@@ -526,12 +601,14 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
             decision.decision === "edit"
               ? EDIT_DECISION_REASON
               : (decision.reason ?? "Denied by user");
-          await emitEvent("tool.failed", {
-            callId: call.id,
-            name: call.name,
-            error: `POLICY_DENIED: ${reason}`,
-            code: "POLICY_DENIED",
-          });
+          await settle(call.id, () =>
+            emitEvent("tool.failed", {
+              callId: call.id,
+              name: call.name,
+              error: `POLICY_DENIED: ${reason}`,
+              code: "POLICY_DENIED",
+            }),
+          );
           continue;
         }
       }
@@ -546,6 +623,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
     }
 
     if (stoppedForDenials) {
+      await settleRest();
       return { results: [], stoppedForDenials, blockedByGuard: false };
     }
 
@@ -608,41 +686,52 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
             guard.recordFileModified();
           }
 
-          const guardCheck = guard.recordCall(
-            result.name,
-            scheduledCalls.find((c) => c.callId === result.callId)?.args,
-            result.ok,
-          );
-          if (guardCheck.systemNotice) {
+          // run_check answers ok:true even when the check failed; the guard must see the failure.
+          const checkFailed =
+            result.ok &&
+            result.name === "run_check" &&
+            readCheckOutcome(result.content).outcome !== "passed";
+          const guardCheck = result.cancelled
+            ? undefined
+            : guard.recordCall(
+                result.name,
+                scheduledCalls.find((c) => c.callId === result.callId)?.args,
+                result.ok && !checkFailed,
+                resultKey(result),
+              );
+          if (guardCheck?.systemNotice) {
             notices.push(guardCheck.systemNotice);
           }
-          if (guardCheck.blocked) {
+          // The model sees the notice first: a block in the same batch waits for the next trigger.
+          if (guardCheck?.blocked && notices.length === 0) {
             blockedByGuard = true;
           }
         }
 
-        if (result.cancelled) {
-          await emitEvent("tool.cancelled", {
-            callId: result.callId,
-            name: result.name,
-            partialOutput: result.content,
-          });
-        } else if (result.ok) {
-          await emitEvent("tool.completed", {
-            callId: result.callId,
-            name: result.name,
-            content: result.content,
-            ok: true,
-            artifactId: result.artifactId,
-          });
-        } else {
-          await emitEvent("tool.failed", {
-            callId: result.callId,
-            name: result.name,
-            error: result.error ?? result.content,
-            code: result.code,
-          });
-        }
+        await settle(result.callId, async () => {
+          if (result.cancelled) {
+            await emitEvent("tool.cancelled", {
+              callId: result.callId,
+              name: result.name,
+              partialOutput: result.content,
+            });
+          } else if (result.ok) {
+            await emitEvent("tool.completed", {
+              callId: result.callId,
+              name: result.name,
+              content: result.content,
+              ok: true,
+              artifactId: result.artifactId,
+            });
+          } else {
+            await emitEvent("tool.failed", {
+              callId: result.callId,
+              name: result.name,
+              error: result.error ?? result.content,
+              code: result.code,
+            });
+          }
+        });
       },
       (callId, stream, text) => {
         // Live output is for the UI only: not persisted, not sent to the model
@@ -662,7 +751,10 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
           // A failing display sink must not fail the running tool.
         }
       },
+      // Once the guard blocks the run, later calls in the batch (writes too) do not start.
+      () => blockedByGuard,
     );
+    await settleRest();
 
     if (notices.length > 0) {
       await emitEvent("user.message", { text: notices.join("\n\n"), origin: "loop" });
@@ -676,7 +768,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
    * first failing check, or null when everything passed, was skipped, is not
    * configured, or could not run (reported as a warning, never a crash).
    */
-  const runVerification = async (): Promise<FailingCheck | null> => {
+  const runVerification = async (): Promise<FailingCheck | "cancelled" | null> => {
     const kinds = input.checks?.kinds ?? DEFAULT_VERIFY_KINDS;
     for (const kind of kinds) {
       const ledger = session.getState().ledger;
@@ -701,7 +793,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
         continue;
       }
       if (!result) continue; // refused by policy
-      if (result.cancelled) return null;
+      if (result.cancelled) return "cancelled";
       if (!result.ok) {
         // The check tool itself failed or was declined: nothing for the model to fix.
         await emitWarning(
@@ -710,17 +802,20 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
         continue;
       }
 
-      let data: CheckData | undefined;
-      try {
-        data = JSON.parse(result.content) as CheckData;
-      } catch {
-        data = undefined;
-      }
-      if (data?.status === "failed" || data?.status === "error" || data?.status === "timeout") {
+      const read = readCheckOutcome(result.content);
+      if (read.outcome === "failed") {
+        const data = read.data as CheckData | undefined;
         return {
           kind,
-          failures: data.failures,
-          message: data.failures?.[0]?.message ?? `${kind} failed with status ${data.status}`,
+          failures: data?.failures,
+          message: data?.failures?.[0]?.message ?? `${kind} failed with status ${read.status}`,
+        };
+      }
+      if (read.outcome === "unknown") {
+        // Never count output we cannot read as a pass.
+        return {
+          kind,
+          message: `${kind} check output could not be read; treat it as failed and run it again`,
         };
       }
     }
@@ -1188,6 +1283,34 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
         .join("\n");
       const hitOutputLimit = stopReason === "max_tokens" || stopReason === "length";
 
+      // The provider refused: this is not an answer, and its tool calls must not run.
+      if (stopReason === "refusal") {
+        const userMessage = `${modelInfo.id} refused this request.${responseText ? ` ${responseText.slice(0, 300)}` : ""}`;
+        await closeOpenCalls({
+          code: ErrorCode.PROVIDER_REFUSAL,
+          error: "NOT_EXECUTED: the model refused this request",
+        });
+        await emitEvent("error.raised", {
+          error: {
+            code: ErrorCode.PROVIDER_REFUSAL,
+            class: "provider",
+            userMessage,
+            retryable: false,
+            audience: "user",
+          },
+        });
+        await emitEvent("turn.completed", { turnId: `turn_${turn}`, status: "error" });
+        await session.fsync();
+        stopTurn?.();
+        return {
+          status: "error",
+          exitCode: 1,
+          finalAnswer: userMessage,
+          turns: turn,
+          events: collectedEvents,
+        };
+      }
+
       // Cost budget: once exceeded, do no further work (a finished answer still counts).
       if (
         maxCostUsd !== null &&
@@ -1283,6 +1406,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
         const verifyOnFinish = input.checks?.verifyOnFinish ?? true;
         if (verifyOnFinish && runChangedFiles() && deps.toolRegistry.has("run_check")) {
           const failingCheck = await runVerification();
+          if (failingCheck === "cancelled" || input.signal?.aborted) return await cancelRun();
 
           if (failingCheck) {
             const maxFixAttempts = input.checks?.maxFixAttempts ?? 3;

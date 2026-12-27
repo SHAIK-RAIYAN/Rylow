@@ -141,8 +141,10 @@ export const settingsSchema = z.object({
     .object({
       maxOutputTokens: z.number().int().positive().default(8000),
       maxOutputBytes: z.number().int().positive().default(30000),
+      // Calls in flight at once when the model asks for several read-only tools.
+      maxConcurrency: z.number().int().min(1).max(16).default(8),
     })
-    .default({ maxOutputTokens: 8000, maxOutputBytes: 30000 }),
+    .default({ maxOutputTokens: 8000, maxOutputBytes: 30000, maxConcurrency: 8 }),
 
   // Context & Compaction
   context: z
