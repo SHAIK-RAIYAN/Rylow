@@ -1,6 +1,6 @@
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { RYLOW_VERSION } from "@rylow/protocol";
-import { parseMcpContent, toResourceContents } from "./content.js";
+import { parseMcpContent, toResourceContents, toToolDefs } from "./content.js";
 import {
   discoverAuthorizationServerMetadata,
   discoverProtectedResourceMetadata,
@@ -11,6 +11,7 @@ import {
   refreshOAuthTokens,
 } from "./oauth.js";
 import {
+  connectWithTimeout,
   isConnectionClosedError,
   isSessionExpiredError,
   ReconnectBackoff,
@@ -275,23 +276,11 @@ export class HttpMcpConnection implements McpConnection {
         if (this._state === "ready") this._state = "error";
       };
 
-      const connectPromise = client.connect(transport);
-      let timer: NodeJS.Timeout | undefined;
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () =>
-            reject(
-              new Error(`MCP HTTP server '${this.name}' failed to connect within ${timeoutMs}ms`),
-            ),
-          timeoutMs,
-        );
-      });
-
-      try {
-        await Promise.race([connectPromise, timeoutPromise]);
-      } finally {
-        if (timer) clearTimeout(timer);
-      }
+      await connectWithTimeout(
+        client.connect(transport),
+        timeoutMs,
+        `MCP HTTP server '${this.name}' failed to connect within ${timeoutMs}ms`,
+      );
 
       this._revision = "2025-11-25";
       this._state = "ready";
@@ -420,14 +409,7 @@ export class HttpMcpConnection implements McpConnection {
           signal: o.signal,
           timeout: o.timeout,
         });
-        return (res.tools ?? []).map((t) => ({
-          name: t.name,
-          description: t.description,
-          inputSchema: (t.inputSchema as Record<string, unknown>) ?? {
-            type: "object",
-          },
-          annotations: t.annotations as McpToolDef["annotations"],
-        }));
+        return toToolDefs(res.tools ?? []);
       },
     });
   }

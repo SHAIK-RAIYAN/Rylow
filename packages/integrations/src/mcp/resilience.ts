@@ -116,3 +116,20 @@ export async function runRecoverable<T>(call: RecoverableCall<T>): Promise<T> {
     }
   }
 }
+
+/** Connects a client and gives up after `message`'s deadline; the timer is always cleared. */
+export async function connectWithTimeout(
+  connect: Promise<unknown>,
+  timeoutMs: number,
+  message: string,
+): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+  });
+  try {
+    await Promise.race([connect, deadline]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}

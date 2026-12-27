@@ -24,9 +24,9 @@ import type {
 
 const REPO_RE = /^[\w.-]+\/[\w.-]+$/;
 
-/** skipped and neutral runs do not fail a build. */
 const execFileAsync = promisify(execFile);
 
+/** skipped and neutral runs do not fail a build. */
 export function isPassing(conclusion: string | null): boolean {
   return conclusion === "success" || conclusion === "skipped" || conclusion === "neutral";
 }

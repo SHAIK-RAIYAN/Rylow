@@ -115,6 +115,10 @@ export class LspManager {
   private dropWhenDead(serverName: string, client: LspClient): void {
     client.onDead = () => {
       if (this.clients.get(serverName) === client) this.clients.delete(serverName);
+      clearTimeout(this.idleTimers.get(serverName));
+      this.idleTimers.delete(serverName);
+      // Its pipes are gone but the process may not be: make sure it is stopped.
+      void client.shutdown().catch(() => {});
     };
   }
 
@@ -628,9 +632,8 @@ export class LspManager {
   async shutdownAll(): Promise<void> {
     for (const timer of this.idleTimers.values()) clearTimeout(timer);
     this.idleTimers.clear();
-    for (const [, client] of this.clients) {
-      await client.shutdown();
-    }
+    const clients = [...this.clients.values()];
     this.clients.clear();
+    await Promise.all(clients.map((c) => c.shutdown().catch(() => {})));
   }
 }

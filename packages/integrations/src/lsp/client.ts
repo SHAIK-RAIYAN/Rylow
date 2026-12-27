@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import * as path from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { pathToFileURL } from "node:url";
@@ -61,7 +62,8 @@ export class LspClient {
   private readonly diagnostics = new Map<string, LspDiagnostic[]>();
   private readonly diagnosticListeners = new Map<string, Array<(diags: LspDiagnostic[]) => void>>();
   private readonly documentVersions = new Map<string, number>();
-  private readonly documentText = new Map<string, string>();
+  /** Hash of the text last sent per file (not the text, so big files are not kept in memory). */
+  private readonly documentHash = new Map<string, string>();
   private nextId = 1;
   private isInitialized = false;
   private isShuttingDown = false;
@@ -277,9 +279,10 @@ export class LspClient {
   syncDocument(filePath: string, text: string, languageId = "plaintext"): boolean {
     const key = pathKey(filePath);
     const abs = path.resolve(filePath);
-    const last = this.documentText.get(key);
-    if (last === text) return false;
-    this.documentText.set(key, text);
+    const hash = createHash("sha1").update(text).digest("hex");
+    const last = this.documentHash.get(key);
+    if (last === hash) return false;
+    this.documentHash.set(key, hash);
     // Diagnostics from before this version are stale; fresh ones will be published.
     this.diagnostics.delete(key);
     if (last === undefined) this.didOpen(abs, text, languageId);
@@ -308,6 +311,11 @@ export class LspClient {
 
   didClose(filePath: string): void {
     const uri = pathToFileUri(filePath);
+    const key = pathKey(filePath);
+    // Forget the file, so a later syncDocument opens it again.
+    this.documentHash.delete(key);
+    this.documentVersions.delete(key);
+    this.diagnostics.delete(key);
     this.sendNotification("textDocument/didClose", {
       textDocument: { uri },
     });

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 
@@ -35,8 +36,14 @@ export class FileMcpToolPinStore implements McpToolPinStore {
 
   async save(pins: Record<string, string>): Promise<void> {
     await fs.mkdir(path.dirname(this.file), { recursive: true });
-    const tmp = `${this.file}.${process.pid}.tmp`;
-    await fs.writeFile(tmp, `${JSON.stringify(pins, null, 2)}\n`, { mode: 0o600 });
-    await fs.rename(tmp, this.file);
+    // Unique per call: two saves in flight must not write the same temp file.
+    const tmp = `${this.file}.${process.pid}.${randomUUID()}.tmp`;
+    try {
+      await fs.writeFile(tmp, `${JSON.stringify(pins, null, 2)}\n`, { mode: 0o600 });
+      await fs.rename(tmp, this.file);
+    } catch (err) {
+      await fs.rm(tmp, { force: true }).catch(() => {});
+      throw err;
+    }
   }
 }

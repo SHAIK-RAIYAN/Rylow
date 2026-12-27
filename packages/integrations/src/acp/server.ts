@@ -351,22 +351,15 @@ export class AcpAgentServer {
               { optionId: "reject_once", name: "Reject", kind: "reject_once" as const },
             ],
           };
-          // The user may take a long time to answer; only a cancel ends the wait.
+          // The user may take a long time to answer; only a cancel ends the wait
+          // (and it frees the 24h timer).
           const ask = this.connection.sendRequest<unknown>(
             ACP_METHODS.REQUEST_PERMISSION,
             wireParams,
             24 * 60 * 60 * 1000,
+            controller.signal,
           );
-          ask.catch(() => {});
-          const cancelled = new Promise<never>((_, reject) => {
-            const onAbort = () => reject(new Error("OPERATION_ABORTED: turn cancelled"));
-            if (controller.signal.aborted) onAbort();
-            else controller.signal.addEventListener("abort", onAbort, { once: true });
-          });
-          cancelled.catch(() => {});
-          const answer = acpWireRequestPermissionResultSchema.parse(
-            await Promise.race([ask, cancelled]),
-          );
+          const answer = acpWireRequestPermissionResultSchema.parse(await ask);
           if (answer.outcome.outcome !== "selected") return { outcome: "rejected" };
           const id = answer.outcome.optionId;
           if (id === "allow_once") return { outcome: "approved", grantScope: "once" };
