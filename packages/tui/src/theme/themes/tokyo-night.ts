@@ -1,11 +1,12 @@
 import type { Theme } from "../tokens.js";
-import { ANSI16_BASE } from "./ansi16.js";
+import { ANSI16_BASE, ANSI256_DARK } from "./ansi16.js";
 
 export const tokyoNightTheme: Theme = {
   name: "tokyo-night",
   displayName: "Tokyo Night",
   version: 1,
   ansi16: ANSI16_BASE,
+  ansi256: ANSI256_DARK,
   appearance: "dark",
   palette: {
     ink: "#c0caf5",

@@ -1,11 +1,12 @@
 import type { Theme } from "../tokens.js";
-import { ANSI16_LIGHT } from "./ansi16.js";
+import { ANSI16_LIGHT, ANSI256_LIGHT } from "./ansi16.js";
 
 export const rylowLightTheme: Theme = {
   name: "rylow-light",
   displayName: "Rylow Light",
   version: 1,
   ansi16: ANSI16_LIGHT,
+  ansi256: ANSI256_LIGHT,
   appearance: "light",
   palette: {
     ink: "#1A1D24",

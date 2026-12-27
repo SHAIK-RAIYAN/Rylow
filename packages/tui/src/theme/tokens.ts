@@ -118,4 +118,9 @@ export interface Theme {
   tokens: Partial<Record<TokenName, TokenStyle>>;
   extends?: string | null | undefined;
   ansi16?: Partial<Record<TokenName, TokenStyle>> | undefined;
+  /**
+   * Overrides used at exactly 256 colors, for tokens whose near-gray tints would
+   * collapse into one gray step (the diff row backgrounds).
+   */
+  ansi256?: Partial<Record<TokenName, TokenStyle>> | undefined;
 }

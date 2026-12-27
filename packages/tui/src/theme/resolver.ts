@@ -86,6 +86,11 @@ export class ThemeResolver {
       if (a16) return a16;
     }
 
+    if (this.colorDepth === 8 && this.theme.ansi256) {
+      const a256 = this.theme.ansi256[styleRef as TokenName];
+      if (a256) return a256;
+    }
+
     const token = this.theme.tokens[styleRef as TokenName];
     if (token) return token;
 

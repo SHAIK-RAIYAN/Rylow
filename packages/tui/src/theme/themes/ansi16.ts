@@ -31,8 +31,17 @@ export const ANSI16_BASE: NonNullable<Theme["ansi16"]> = {
   "status.mode.plan": { fg: "brightBlue", bold: true },
   "status.mode.ask": { dim: true },
   "status.mode.auto-edit": { fg: "yellow", bold: true },
-  "status.mode.auto": { fg: "yellow", bold: true },
-  "status.mode.yolo": { fg: "red", bold: true },
+  "status.mode.auto": { fg: "magenta", bold: true },
+  "status.mode.yolo": { fg: "red", bold: true, inverse: true },
+  "risk.r0": { fg: "green" },
+  "risk.r1": { fg: "cyan" },
+  "risk.r2": { fg: "yellow", bold: true },
+  "risk.r3": { fg: "red", bold: true, inverse: true },
+  "status.segment.ctx.ok": { fg: "green" },
+  "status.segment.ctx.warn": { fg: "yellow", bold: true },
+  "status.segment.ctx.crit": { fg: "red", bold: true, inverse: true },
+  "diff.add.bg": {},
+  "diff.del.bg": {},
   "diff.add": { fg: "green" },
   "diff.del": { fg: "red" },
   "md.heading": { fg: "magenta", bold: true },
@@ -76,9 +85,18 @@ export const ANSI16_LIGHT: NonNullable<Theme["ansi16"]> = {
   "tool.approval": { fg: "red", bold: true },
   "status.mode.plan": { fg: "blue", bold: true },
   "status.mode.ask": { dim: true },
-  "status.mode.auto-edit": { fg: "red", bold: true },
-  "status.mode.auto": { fg: "red", bold: true },
-  "status.mode.yolo": { fg: "red", bold: true, underline: true },
+  "status.mode.auto-edit": { fg: "blue", bold: true },
+  "status.mode.auto": { fg: "magenta", bold: true },
+  "status.mode.yolo": { fg: "red", bold: true, inverse: true },
+  "risk.r0": { fg: "green" },
+  "risk.r1": { fg: "blue" },
+  "risk.r2": { fg: "magenta", bold: true },
+  "risk.r3": { fg: "red", bold: true, inverse: true },
+  "status.segment.ctx.ok": { fg: "green" },
+  "status.segment.ctx.warn": { fg: "magenta", bold: true },
+  "status.segment.ctx.crit": { fg: "red", bold: true, inverse: true },
+  "diff.add.bg": {},
+  "diff.del.bg": {},
   "diff.add": { fg: "green", bold: true },
   "diff.del": { fg: "red", bold: true },
   "md.heading": { fg: "magenta", bold: true },
@@ -92,4 +110,20 @@ export const ANSI16_LIGHT: NonNullable<Theme["ansi16"]> = {
   "syntax.type": { fg: "magenta" },
   "syntax.variable": {},
   "syntax.punctuation": { dim: true },
+};
+
+/**
+ * 256-color overrides for the diff row backgrounds of dark themes. The tints are
+ * so close to gray that they would both quantize to the same gray step; the
+ * dark green and dark red cube colors keep added and removed rows apart.
+ */
+export const ANSI256_DARK: NonNullable<Theme["ansi256"]> = {
+  "diff.add.bg": { bg: "#005f00" },
+  "diff.del.bg": { bg: "#5f0000" },
+};
+
+/** The same for light themes: pale green and pale red, apart from the near-white panels. */
+export const ANSI256_LIGHT: NonNullable<Theme["ansi256"]> = {
+  "diff.add.bg": { bg: "#d7ffd7" },
+  "diff.del.bg": { bg: "#ffd7d7" },
 };

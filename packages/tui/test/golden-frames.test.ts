@@ -50,7 +50,7 @@ describe("TUI Themes & Golden Frames (M1-T16)", () => {
     it("converts box drawing characters, spinners, bullets, and checks to standard ASCII", () => {
       const input = "╭─ diff ─╮ ● ✓ ✗ ◐ → … │";
       const ascii = toAscii(input);
-      expect(ascii).toBe("+- diff -+ * [v] [x] [.] -> ... |");
+      expect(ascii).toBe("+- diff -+ * + x ~ > . |");
       expect(toAscii("┌─┐│└─┘")).toBe("+-+|+-+");
     });
   });
@@ -112,8 +112,8 @@ describe("TUI Themes & Golden Frames (M1-T16)", () => {
       // Zero color codes
       expect(rendered).not.toContain("38;");
       expect(rendered).not.toContain("48;");
-      // Preserves text and bold attribute
-      expect(rendered).toContain("\x1b[1m");
+      // Preserves the text; no SGR at all, not even bold
+      expect(rendered).not.toContain("\x1b");
       expect(rendered).toContain("User: ");
     });
   });
@@ -216,8 +216,9 @@ describe("TUI Themes & Golden Frames (M1-T16)", () => {
       renderer.render(sampleFrame);
 
       // Box and symbols replaced by ascii
-      expect(output).toContain("[v]");
-      expect(output).toContain("[.] ");
+      expect(output).toContain("m+ ");
+      expect(output).not.toContain("✓");
+      expect(output).toContain("~ ");
       expect(output).toContain("Generating tests...");
       expect(output).toContain("+--------------------------------------+");
     });
