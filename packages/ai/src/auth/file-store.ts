@@ -31,6 +31,19 @@ export function getRylowHome(): string {
   return path.join(os.homedir(), ".rylow");
 }
 
+async function renameWithRetry(from: string, to: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await fs.promises.rename(from, to);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (attempt >= 4 || (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES")) throw err;
+      await new Promise((r) => setTimeout(r, 40 * (attempt + 1)));
+    }
+  }
+}
+
 export class CredentialsFileStore {
   private readonly filePath: string;
   private readonly dirPath: string;
@@ -80,7 +93,8 @@ export class CredentialsFileStore {
     }
 
     try {
-      const content = await fs.promises.readFile(this.filePath, "utf8");
+      // A UTF-8 BOM (Notepad adds one) must not make the file look corrupt.
+      const content = (await fs.promises.readFile(this.filePath, "utf8")).replace(/^\uFEFF/, "");
       const parsed = JSON.parse(content) as CredentialsFile;
       if (parsed && parsed.v === 1 && typeof parsed.entries === "object") {
         return parsed;
@@ -106,23 +120,50 @@ export class CredentialsFileStore {
 
     const json = JSON.stringify(data, null, 2);
 
-    // Write temp file with restricted mode
-    const fd = await fs.promises.open(tmpPath, "w", 0o600);
-    try {
-      await fd.writeFile(json, "utf8");
-      await fd.sync();
-    } finally {
-      await fd.close();
-    }
+    // An existing file that does not parse is kept as a backup, never silently overwritten:
+    // the new content only has the entries we managed to read.
+    await this.backupIfCorrupt();
 
-    // Atomically rename over destination
-    await fs.promises.rename(tmpPath, this.filePath);
+    try {
+      // Write temp file with restricted mode
+      const fd = await fs.promises.open(tmpPath, "w", 0o600);
+      try {
+        await fd.writeFile(json, "utf8");
+        await fd.sync();
+      } finally {
+        await fd.close();
+      }
+
+      // Atomically rename over destination (Windows may briefly lock it: retry)
+      await renameWithRetry(tmpPath, this.filePath);
+    } catch (err) {
+      // Never leave a plaintext copy of the keys behind.
+      await fs.promises.unlink(tmpPath).catch(() => undefined);
+      throw err;
+    }
 
     // Apply strict permissions
     if (process.platform !== "win32") {
       await fs.promises.chmod(this.filePath, 0o600);
     } else {
       await this.restrictWindowsAcl(this.filePath);
+    }
+  }
+
+  private async backupIfCorrupt(): Promise<void> {
+    if (!fs.existsSync(this.filePath)) return;
+    try {
+      const raw = (await fs.promises.readFile(this.filePath, "utf8")).replace(/^\uFEFF/, "");
+      JSON.parse(raw);
+    } catch {
+      const backup = `${this.filePath}.corrupt-${Date.now()}`;
+      try {
+        await fs.promises.copyFile(this.filePath, backup);
+        await fs.promises.chmod(backup, 0o600).catch(() => undefined);
+        this.onWarning?.(`credentials file could not be read; the old file was kept as ${backup}`);
+      } catch {
+        // Backup is best effort.
+      }
     }
   }
 

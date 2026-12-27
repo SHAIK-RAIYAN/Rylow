@@ -1,3 +1,4 @@
+import * as path from "node:path";
 import { CredentialsFileStore } from "./file-store.js";
 import { DefaultKeyringAdapter, type KeyringAdapter } from "./keyring.js";
 import type {
@@ -96,7 +97,10 @@ export class CredentialManager {
   constructor(options?: CredentialManagerOptions) {
     this.onWarning = options?.onWarning;
     this.keyring = options?.keyring ?? new DefaultKeyringAdapter({ onWarning: this.onWarning });
-    this.fileStore = new CredentialsFileStore(options?.credentialsPath, {
+    const credentialsPath =
+      options?.credentialsPath ??
+      (options?.rylowHome ? path.join(options.rylowHome, "credentials.json") : undefined);
+    this.fileStore = new CredentialsFileStore(credentialsPath, {
       onWarning: this.onWarning,
     });
   }
@@ -113,7 +117,9 @@ export class CredentialManager {
    * Builds canonical account identifier: "provider:<id>:<profile>"
    */
   accountFor(providerId: string, profile = "default"): string {
-    return `provider:${providerId.toLowerCase()}:${profile}`;
+    // "gemini" is an alias of "google": both must share one stored key.
+    const id = providerId.toLowerCase() === "gemini" ? "google" : providerId.toLowerCase();
+    return `provider:${id}:${profile}`;
   }
 
   /**
@@ -292,6 +298,8 @@ export class CredentialManager {
       try {
         if (await this.keyring.isAvailable()) {
           await this.keyring.setPassword("rylow", account, trimmed);
+          // A stale file copy would come back whenever the keychain is unavailable.
+          await this.fileStore.deleteEntry(account).catch(() => false);
           return {
             source: "keychain",
             fingerprint: formatFingerprint(trimmed),
@@ -311,6 +319,12 @@ export class CredentialManager {
       createdAt: new Date().toISOString(),
       profile,
     });
+    // The keychain is checked before the file: an older key there would keep winning.
+    try {
+      await this.keyring.deletePassword("rylow", account);
+    } catch {
+      // Keychain unavailable or locked: nothing stale to remove.
+    }
 
     return {
       source: "file",
