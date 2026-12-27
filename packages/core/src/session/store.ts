@@ -125,6 +125,8 @@ export class SessionStore {
   private onAppended: ((event: RylowEvent) => void) | undefined;
   private readonly fsyncPolicy: "boundary" | "always";
   private releaseLock: (() => Promise<void>) | null = null;
+  /** Call ids whose tool result line was skipped on open as unreadable (see findInterruptedToolCalls). */
+  skippedSettledCallIds: ReadonlySet<string> = new Set();
 
   private constructor(
     sessionDir: string,
@@ -225,6 +227,7 @@ export class SessionStore {
     const rawLines = rawBytes.toString("utf8").split(/\r?\n/);
     const endsMidLine = rawBytes.length > 0 && rawBytes[rawBytes.length - 1] !== 0x0a;
     let tailJsonOk = false;
+    const settledCallIds = new Set<string>();
 
     const validEvents: RylowEvent[] = [];
 
@@ -249,6 +252,16 @@ export class SessionStore {
       if (isLastLine) tailJsonOk = true;
       const parseResult = rylowEventSchema.safeParse(parsedJson);
       if (!parseResult.success) {
+        // A tool result this version cannot read still means the call ran: resume must not
+        // report it as interrupted.
+        const o = parsedJson as { type?: unknown; data?: { callId?: unknown } } | null;
+        if (
+          typeof o?.type === "string" &&
+          /^tool.(completed|failed|cancelled)$/.test(o.type) &&
+          typeof o.data?.callId === "string"
+        ) {
+          settledCallIds.add(o.data.callId);
+        }
         onWarning(`Skipping schema-invalid event at line ${i + 1}: ${parseResult.error.message}`);
         continue;
       }
@@ -298,6 +311,7 @@ export class SessionStore {
 
     const store = new SessionStore(sessionDir, foldedState, validEvents, options);
     store.releaseLock = releaseLock;
+    store.skippedSettledCallIds = settledCallIds;
     await store.openHandle();
     if (tornBytes > 0) {
       const message = `Removed a torn ${tornBytes}-byte tail line from events.jsonl (interrupted write).`;

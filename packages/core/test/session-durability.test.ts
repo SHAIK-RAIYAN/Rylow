@@ -149,3 +149,42 @@ describe("session picker and latest session", () => {
     expect(await resolveLatestSessionId(dir, dir)).toBe(b);
   });
 });
+
+describe("resume correctness", () => {
+  it("does not report a call as interrupted when its result line is unreadable, and restores the latest mode", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-res-"));
+    try {
+      const { resumeSession } = await import("../src/session/resume.js");
+      const store = await SessionStore.create({ baseDir: dir, projectRoot: dir, mode: "yolo" });
+      const sid = store.sessionId;
+      const ev = (type: string, data: unknown) =>
+        ({
+          v: 1,
+          id: generateEventId(),
+          ts: new Date().toISOString(),
+          session: sid,
+          agent: "main",
+          type,
+          data,
+        }) as RylowEvent;
+      await store.append(
+        ev("assistant.message", {
+          content: [{ type: "tool_call", id: "call_1", name: "read_file", input: {} }],
+        }),
+      );
+      await store.append(ev("mode.changed", { previousMode: "yolo", newMode: "ask" }));
+      await store.close();
+      // A result written by a newer Rylow: valid JSON, unknown shape.
+      await fs.appendFile(
+        store.eventsPath,
+        `${JSON.stringify({ ...ev("tool.completed", {}), v: 1, data: { callId: "call_1", surprise: 1 } })}\n`,
+      );
+      const res = await resumeSession({ projectRoot: dir, baseDir: dir, sessionId: sid });
+      expect(res.interruptedToolCalls).toEqual([]);
+      expect(res.session.getState().mode).toBe("ask");
+      await res.session.close();
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});

@@ -193,6 +193,14 @@ export const settingsSchema = z.object({
     })
     .default({ autoAccept: false }),
 
+  // Session storage: old sessions are pruned at startup
+  sessions: z
+    .object({
+      retentionDays: z.number().int().positive().default(30),
+      maxTotalMb: z.number().int().positive().default(2048),
+    })
+    .default({ retentionDays: 30, maxTotalMb: 2048 }),
+
   // Agents & Orchestration
   agents: z
     .object({
@@ -203,6 +211,8 @@ export const settingsSchema = z.object({
       maxPerSession: z.number().int().min(1).max(200).default(30),
       asyncDelegate: z.boolean().default(true),
       keepWorktrees: z.boolean().default(false),
+      /** When a writer's changes cannot be merged even after a rebase, run it once more on the current code. */
+      rerunOnConflict: z.boolean().default(true),
       background: z.boolean().default(false),
       backgroundTimeoutSec: z.number().int().positive().default(7200),
     })
@@ -214,6 +224,7 @@ export const settingsSchema = z.object({
       maxPerSession: 30,
       asyncDelegate: true,
       keepWorktrees: false,
+      rerunOnConflict: true,
       background: false,
       backgroundTimeoutSec: 7200,
     }),

@@ -139,7 +139,9 @@ export async function resumeSession(options: ResumeSessionOptions): Promise<Resu
   const lastEventId = lastEvent?.id ?? generateEventId();
 
   // Find any dangling tool calls from a previous crash (e.g. kill -9 during tool.started)
-  const interrupted = findInterruptedToolCalls(events);
+  const interrupted = findInterruptedToolCalls(events).filter(
+    (c) => !session.skippedSettledCallIds.has(c.callId),
+  );
 
   for (const call of interrupted) {
     const failEvent: RylowEvent = {

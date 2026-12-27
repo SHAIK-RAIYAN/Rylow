@@ -9,7 +9,10 @@ export const subagentSpecSchema = z.object({
     .string()
     .regex(/^[a-z0-9-]{1,32}$/)
     .optional(),
-  role: z.string(),
+  /** Name of an agent definition (built-in explore/review/test/write or .rylow/agents/<name>.md). */
+  agent: z.string().optional(),
+  /** Free-form role label; defaults to the agent name. */
+  role: z.string().default(""),
   task: z.string().min(10).max(4000),
   inputs: z
     .object({
