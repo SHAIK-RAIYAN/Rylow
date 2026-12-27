@@ -17,7 +17,7 @@ type Row = [command: string | string[], risk: "R0" | "R2" | "R3", dialect?: Shel
 const TABLE: Row[] = [
   // SANDBOX-CLS-01: parenthesised arguments run commands in pwsh (and zsh/fish)
   ["echo (Remove-Item -Recurse -Force C:\\x)", "R3", "pwsh"],
-  ["echo @(Remove-Item x)", "R3", "pwsh"],
+  ["echo @(Remove-Item x)", "R2", "pwsh"],
   ["echo =(rm -rf ~)", "R3"],
   ["echo (rm -rf ~)", "R3"],
   ["echo hello", "R0"],
@@ -236,5 +236,26 @@ describe("misc classifier and jail hardening", () => {
     expect(isProtectedPath(path.join(ws, ".rylow", "skills-lock.json"), ws)).toBe(true);
     expect(isSecretPath(path.join(os.homedir(), ".git-credentials"))).toBe(true);
     expect(isSecretPath(path.join(os.homedir(), ".kube", "config"))).toBe(true);
+  });
+});
+
+describe("substitution and pattern tuning (B5-08)", () => {
+  const c = (cmd: string, dialect?: ShellDialect) =>
+    classifyCommand(cmd, { workspaceRoot, ...(dialect ? { dialect } : {}) }).risk;
+  it("a harmless substitution asks; a dangerous or redirecting one is R3", () => {
+    expect(c("echo $(date)")).toBe("R2");
+    expect(c("echo (Get-Date)", "pwsh")).toBe("R2");
+    expect(c("echo $(rm -rf x)")).toBe("R3");
+    expect(c("echo $(cat a > b)")).toBe("R3");
+    expect(c("echo $(eval x)")).toBe("R3");
+    expect(c("echo $(unbalanced")).toBe("R3");
+    expect(c("{ ls; }")).toBe("R3");
+  });
+  it("grep patterns are not paths", () => {
+    expect(c('grep "^/usr" file.txt')).toBe("R0");
+    expect(c("grep -e /etc/passwd file.txt")).toBe("R0");
+    expect(c('rg "foo$" src')).toBe("R0");
+    expect(c("grep foo /etc/passwd")).toBe("R2");
+    expect(c("cat /etc/passwd")).toBe("R2");
   });
 });

@@ -728,10 +728,27 @@ function globMatchesSecretName(pattern: string): boolean {
  * True when a read-only file command points outside the workspace or at a secret file
  * (including home shortcuts, variables and secret-name globs).
  */
+const PATTERN_FIRST_COMMANDS = new Set(["grep", "rg", "select-string", "sls"]);
+
 function readsOutsideOrSecret(argv: string[], workspaceRoot: string): boolean {
-  for (const a of argv.slice(1)) {
+  const cmd = normalizeCommandName(argv[0] ?? "");
+  // grep/rg/Select-String: the first positional is a pattern, not a path, unless -e/--regexp
+  // supplies it; the value after -e/--regexp is a pattern too.
+  let patternPending = PATTERN_FIRST_COMMANDS.has(cmd);
+  const args = argv.slice(1);
+  for (let idx = 0; idx < args.length; idx++) {
+    const a = args[idx] ?? "";
+    if (/^(-e|--regexp|-pattern)$/i.test(a)) {
+      patternPending = false;
+      idx++; // skip the pattern value
+      continue;
+    }
     if (a.startsWith("-") && a.length > 1) continue;
     if (a === "-" || a === "") continue;
+    if (patternPending) {
+      patternPending = false;
+      continue;
+    }
     if (a.includes("$") || /%[^%]+%/.test(a) || a.startsWith("~")) return true;
     if (process.platform !== "win32" && isWindowsDriveOrUncPath(a)) return true;
     if (globMatchesSecretName(a)) return true;
@@ -1288,8 +1305,30 @@ function classifyInternal(
   // Command / process substitution and subshells hide commands from the tokenizer.
   if (tokenizeRes.hasSubshellOrSubstitution) {
     allFlags.add("interpreter");
-    overallRisk = "R3";
-    explanations.push("Command substitution, subshell or script block hides executed commands");
+    const bodies = tokenizeRes.substitutionBodies ?? [];
+    if (tokenizeRes.opaqueBlock || tokenizeRes.substitutionsOk === false || bodies.length === 0) {
+      overallRisk = "R3";
+      explanations.push("Command substitution, subshell or script block hides executed commands");
+    } else {
+      // The inner commands are classified: the substitution itself asks (R2); it is R3 when an
+      // inner command is R3 or writes through a redirection.
+      overallRisk = "R2";
+      for (const body of bodies) {
+        const inner = classifyInternal(body, options, depth + 1);
+        if (
+          !inner.parseOk ||
+          inner.risk === "R3" ||
+          inner.commands.some((c) => c.redirects.length > 0)
+        ) {
+          overallRisk = "R3";
+          explanations.push("A command substitution runs a dangerous or redirecting command");
+        } else {
+          overallRisk = maxRisk(overallRisk, inner.risk);
+        }
+        for (const f of inner.flags) allFlags.add(f);
+      }
+      if (overallRisk !== "R3") explanations.push("Command substitution runs another command");
+    }
   }
 
   // Check if pipeline feeds an interpreter (e.g. curl ... | sh, also via env/xargs wrappers)
