@@ -102,6 +102,7 @@ function init(m: WorkerInit): Record<string, number> {
         fs.mkdirSync(m.scratchDir, { recursive: true });
         const hf = path.join(m.scratchDir, `hotwords-${process.pid}.txt`);
         fs.writeFileSync(hf, hot);
+        process.once("exit", () => fs.rmSync(hf, { force: true }));
         cfg.decodingMethod = "modified_beam_search";
         cfg.maxActivePaths = 4;
         cfg.hotwordsFile = hf;
