@@ -5,7 +5,7 @@ import { lineWidth, splitLineOnNewlines, truncateLine } from "../components/util
 import { lineToAscii } from "../theme/ascii.js";
 import { ThemeResolver } from "../theme/resolver.js";
 import type { Theme } from "../theme/tokens.js";
-import { InputDecoder } from "./input.js";
+import { ESCAPE_TIMEOUT_MS, InputDecoder, REMOTE_ESCAPE_TIMEOUT_MS } from "./input.js";
 import type {
   Frame,
   InputEvent,
@@ -18,10 +18,36 @@ import type {
 /** Resize events closer together than this produce one redraw. */
 const RESIZE_DEBOUNCE_MS = 30;
 
-/** Kitty keyboard protocol push (flag 1) + xterm modifyOtherKeys level 2. */
-const KEYBOARD_ENHANCE = "\x1b[>1u\x1b[>4;2m";
-/** Kitty keyboard protocol pop + modifyOtherKeys off. */
-const KEYBOARD_RESTORE = "\x1b[<u\x1b[>4;0m";
+/** Kitty keyboard protocol push (flag 1) and pop. */
+const KITTY_PUSH = "\x1b[>1u";
+const KITTY_POP = "\x1b[<u";
+/** xterm modifyOtherKeys level 2 on and off (what makes Shift+Enter distinguishable in most terminals). */
+const MODIFY_OTHER_KEYS_ON = "\x1b[>4;2m";
+const MODIFY_OTHER_KEYS_OFF = "\x1b[>4;0m";
+/** Mouse reporting: press/release/wheel (1000) with SGR coordinates (1006). */
+const MOUSE_ON = "\x1b[?1000h\x1b[?1006h";
+const MOUSE_OFF = "\x1b[?1006l\x1b[?1000l";
+/** Most rows of transcript printed to scrollback when fullscreen is left. */
+const MAX_TRANSCRIPT_ROWS = 50_000;
+
+/** Glyphs the legacy Windows console font may lack: square corners, plain spinner. */
+function toBasic(text: string): string {
+  return text
+    .replace(/[╭]/g, "┌")
+    .replace(/[╮]/g, "┐")
+    .replace(/[╰]/g, "└")
+    .replace(/[╯]/g, "┘")
+    .replace(/[\u2800-\u28ff]/g, "*");
+}
+
+/** Wrapped chat rows built so far for one width (append-only while the history grows). */
+interface WrapState {
+  width: number;
+  unicode: RendererCaps["unicode"];
+  /** The committed lines already wrapped, by identity. */
+  refs: Line[];
+  rows: Line[];
+}
 
 /**
  * PiTuiRenderer: High-performance inline differential terminal renderer
@@ -53,8 +79,23 @@ export class PiTuiRenderer implements Renderer {
   private inputListeners = new Set<(ev: InputEvent) => void>();
   private resizeHandler?: (() => void) | undefined;
   private sigwinchHandler?: (() => void) | undefined;
+  private readonly termCaps: TerminalCaps;
+  private readonly mouse: boolean;
+  private mouseOn = false;
+  private kittyPushed = false;
+  private modifyOtherKeysOn = false;
+  private wrapState?: WrapState | undefined;
+  /** Committed lines of the last fullscreen frame, printed to scrollback on exit. */
+  private lastCommitted: Line[] = [];
+  private lastMaxScroll = 0;
+  private finalLine: string | null = null;
+  private stopReason: "exit" | "crash" | "suspend" = "exit";
+  private eofListeners = new Set<() => void>();
+  private endHandler?: (() => void) | undefined;
 
   constructor(caps: TerminalCaps, options: RendererOptions = {}) {
+    this.termCaps = caps;
+    this.mouse = options.mouse !== false;
     this.caps = {
       synchronizedOutput: caps.synchronizedOutput,
       kittyKeyboard: caps.kittyKeyboard,
@@ -74,6 +115,19 @@ export class PiTuiRenderer implements Renderer {
       cols: options.cols ?? (process.stdout?.columns || 80),
       rows: options.rows ?? (process.stdout?.rows || 24),
     };
+  }
+
+  getMaxScroll(): number {
+    return this.lastMaxScroll;
+  }
+
+  setFinalLine(text: string | null): void {
+    this.finalLine = text;
+  }
+
+  onEof(cb: () => void): () => void {
+    this.eofListeners.add(cb);
+    return () => this.eofListeners.delete(cb);
   }
 
   getResolver(): ThemeResolver {
@@ -104,19 +158,27 @@ export class PiTuiRenderer implements Renderer {
     this.lastCursorCol = -1;
     this.cursorVisible = false;
     this.committedRenderedCount = 0;
+    this.lastCommitted = [];
+    this.lastMaxScroll = 0;
+    this.wrapState = undefined;
+    this.stopReason = "exit";
 
     // Terminal mode setups
-    let setupSeq =
-      this.mode === "fullscreen"
-        ? "\x1b[?1049h\x1b[H\x1b[2J\x1b[?25l\x1b[?1000h\x1b[?1006h"
-        : "\x1b[?25l";
+    this.mouseOn = this.mode === "fullscreen" && this.mouse;
+    let setupSeq = this.mode === "fullscreen" ? "\x1b[?1049h\x1b[H\x1b[2J\x1b[?25l" : "\x1b[?25l";
+    if (this.mouseOn) setupSeq += MOUSE_ON;
     if (this.caps.bracketedPaste) {
       setupSeq += "\x1b[?2004h"; // Enable bracketed paste
     }
-    // Ask for distinguishable modified keys (Shift+Enter, Ctrl+letters) on
-    // every TTY: kitty keyboard protocol flag 1 (push) and xterm
-    // modifyOtherKeys 2. Terminals without support ignore both.
-    setupSeq += KEYBOARD_ENHANCE;
+    // Ask for distinguishable modified keys (Shift+Enter, Ctrl+letters).
+    // xterm modifyOtherKeys 2 goes to every TTY except GNU screen (terminals
+    // without support ignore it, and it is what keeps Shift+Enter working in
+    // Windows Terminal); the kitty keyboard protocol only where it is known
+    // or probed to be supported.
+    this.modifyOtherKeysOn = this.termCaps.isTTY && this.termCaps.multiplexer !== "screen";
+    this.kittyPushed = this.caps.kittyKeyboard && this.termCaps.multiplexer !== "screen";
+    if (this.kittyPushed) setupSeq += KITTY_PUSH;
+    if (this.modifyOtherKeysOn) setupSeq += MODIFY_OTHER_KEYS_ON;
     this.write(setupSeq);
 
     // Wire stdin if available with raw mode
@@ -153,6 +215,12 @@ export class PiTuiRenderer implements Renderer {
         onTimeout: (events) => {
           for (const ev of events) this.dispatchInput(ev);
         },
+        escapeTimeoutMs: this.termCaps.remote ? REMOTE_ESCAPE_TIMEOUT_MS : ESCAPE_TIMEOUT_MS,
+        // Windows Terminal and VS Code send 0x08 for Ctrl+Backspace (and 0x7f for Backspace).
+        ctrlBackspace:
+          this.termCaps.windowsConsole === "windows-terminal" ||
+          this.termCaps.windowsConsole === "vscode" ||
+          this.termCaps.terminal.name === "vscode",
       });
       this.decoder = decoder;
       this.inputHandler = (chunk: Buffer | string) => {
@@ -161,6 +229,18 @@ export class PiTuiRenderer implements Renderer {
         }
       };
       this.stdin.on("data", this.inputHandler);
+      // EOF: hand over whatever input was still buffered, then tell the app.
+      this.endHandler = () => {
+        for (const ev of decoder.flush()) this.dispatchInput(ev);
+        for (const listener of [...this.eofListeners]) {
+          try {
+            listener();
+          } catch {
+            // ignore listener errors
+          }
+        }
+      };
+      this.stdin.once("end", this.endHandler);
     }
 
     // Attach resize listeners
@@ -295,35 +375,28 @@ export class PiTuiRenderer implements Renderer {
     const liveStartRow = rows - liveCount;
     const chatBudget = liveStartRow;
 
-    // Wrap committed chat lines cleanly to maxWidth so no line wraps at terminal edge.
-    const chatPhysical: Line[] = [];
-    for (const line of frame.committed) {
-      for (const row of splitLineOnNewlines(this.asciiLine(line))) {
-        if (row.length === 0 || lineWidth(row) <= maxWidth) {
-          chatPhysical.push(row);
-        } else {
-          chatPhysical.push(...wrapRuns(row, maxWidth));
-        }
-      }
-    }
+    // Wrapped rows are cached per width: only newly committed lines are wrapped.
+    this.lastCommitted = frame.committed;
+    const chatPhysical = this.wrappedHistory(frame.committed, maxWidth);
 
     const maxScroll = Math.max(0, chatPhysical.length - chatBudget);
+    this.lastMaxScroll = maxScroll;
     const scroll = Math.max(0, Math.min(frame.scrollOffset ?? 0, maxScroll));
     const end = chatPhysical.length - scroll;
     const start = Math.max(0, end - chatBudget);
     const visibleChat = chatPhysical.slice(start, end);
 
     if (scroll > 0 && chatBudget >= 2 && visibleChat.length > 0) {
+      const noun = `new line${scroll === 1 ? "" : "s"}`;
       const hint =
         this.caps.unicode === "ascii"
-          ? `  v ${scroll} line${scroll === 1 ? "" : "s"} below (PgDn / End)`
-          : `  ↓ ${scroll} line${scroll === 1 ? "" : "s"} below (PgDn / End)`;
-      visibleChat[visibleChat.length - 1] = [
-        {
-          text: hint.slice(0, maxWidth),
-          style: "text.subtle",
-        },
-      ];
+          ? `  v ${scroll} ${noun} - End to jump to latest`
+          : `  ↓ ${scroll} ${noun} · End to jump to latest`;
+      visibleChat[visibleChat.length - 1] = truncateLine(
+        [{ text: hint, style: "text.subtle" }],
+        maxWidth,
+        this.caps.unicode === "ascii" ? "..." : "…",
+      );
     }
 
     const screenLines: string[] = new Array<string>(rows).fill("");
@@ -377,9 +450,59 @@ export class PiTuiRenderer implements Renderer {
     this.write(this.wrapSync(buffer));
   }
 
+  /**
+   * Committed lines as wrapped physical rows at `width`. The result is kept
+   * between frames and extended with the lines committed since, so a frame does
+   * not re-wrap the whole history; a different width or a replaced history
+   * rebuilds it.
+   */
+  private wrappedHistory(committed: Line[], width: number): Line[] {
+    let st = this.wrapState;
+    let from = 0;
+    if (
+      st &&
+      st.width === width &&
+      st.unicode === this.caps.unicode &&
+      committed.length >= st.refs.length &&
+      st.refs.every((ref, i) => ref === committed[i])
+    ) {
+      from = st.refs.length;
+    } else {
+      st = { width, unicode: this.caps.unicode, refs: [], rows: [] };
+      this.wrapState = st;
+    }
+    for (let i = from; i < committed.length; i++) {
+      const line = committed[i] as Line;
+      st.refs.push(line);
+      for (const row of splitLineOnNewlines(this.displayLine(line))) {
+        if (row.length === 0 || lineWidth(row) <= width) st.rows.push(row);
+        else st.rows.push(...wrapRuns(row, width));
+      }
+    }
+    return st.rows;
+  }
+
+  /** The conversation as it was on screen, plus the final line, for normal scrollback. */
+  private transcript(): string {
+    const maxWidth = Math.max(1, this.size.cols - 1);
+    const rows = this.wrappedHistory(this.lastCommitted, maxWidth);
+    let out = "";
+    for (const row of rows.slice(-MAX_TRANSCRIPT_ROWS)) out += `${this.formatRow(row)}\r\n`;
+    out += this.finalLineRows(rows.length > 0);
+    return out;
+  }
+
+  private finalLineRows(blankBefore: boolean): string {
+    if (!this.finalLine) return "";
+    const text = this.displayLine([{ text: this.finalLine, style: "text.subtle" }]);
+    let out = blankBefore ? "\r\n" : "";
+    for (const row of splitLineOnNewlines(text)) out += `${this.formatRow(row)}\r\n`;
+    return out;
+  }
+
   /** One committed line as terminal output: sanitized rows, each ending in CRLF. */
   private committedRows(line: Line): string {
-    return splitLineOnNewlines(this.asciiLine(line))
+    return splitLineOnNewlines(this.displayLine(line))
       .map((row) => `${this.formatRow(row)}\r\n`)
       .join("");
   }
@@ -391,7 +514,7 @@ export class PiTuiRenderer implements Renderer {
     let used = 0;
     for (let i = committed.length - 1; i >= 0 && used < budget; i--) {
       const line = committed[i] as Line;
-      for (const row of splitLineOnNewlines(this.asciiLine(line))) {
+      for (const row of splitLineOnNewlines(this.displayLine(line))) {
         used += Math.max(1, Math.ceil(lineWidth(row) / cols));
       }
       if (used > budget) break;
@@ -418,7 +541,7 @@ export class PiTuiRenderer implements Renderer {
       if (frame.cursor && frame.cursor.row === i) {
         cursor = { row: lines.length, col: Math.min(Math.max(0, frame.cursor.col), maxWidth - 1) };
       }
-      for (const row of splitLineOnNewlines(this.asciiLine(line))) {
+      for (const row of splitLineOnNewlines(this.displayLine(line))) {
         lines.push(truncateLine(row, maxWidth, this.caps.unicode === "ascii" ? "..." : "…"));
       }
     });
@@ -435,9 +558,17 @@ export class PiTuiRenderer implements Renderer {
     return { lines, cursor };
   }
 
-  /** In ASCII mode, converts a line to ASCII before layout so clipping measures the final text. */
-  private asciiLine(line: Line): Line {
-    return this.caps.unicode === "ascii" ? lineToAscii(line) : line;
+  /**
+   * Converts a line for the terminal's Unicode level before layout, so
+   * clipping measures the final text: ASCII for "ascii", square corners and a
+   * plain spinner for "basic" (legacy console fonts).
+   */
+  private displayLine(line: Line): Line {
+    if (this.caps.unicode === "ascii") return lineToAscii(line);
+    if (this.caps.unicode === "basic") {
+      return line.map((span) => ({ ...span, text: toBasic(span.text) }));
+    }
+    return line;
   }
 
   /** Formats one row; resets attributes if span text carried its own SGR codes. */
@@ -452,12 +583,12 @@ export class PiTuiRenderer implements Renderer {
   }
 
   /**
-   * Wraps a frame in DEC 2026 synchronized output on every TTY, so the
-   * terminal shows it all at once (no flicker from clear-then-redraw).
-   * Terminals without support ignore the mode.
+   * Wraps a frame in DEC 2026 synchronized output where the terminal supports
+   * it (detected or probed), so it shows the frame all at once (no flicker
+   * from clear-then-redraw).
    */
   private wrapSync(payload: string): string {
-    return `\x1b[?2026h${payload}\x1b[?2026l`;
+    return this.caps.synchronizedOutput ? `\x1b[?2026h${payload}\x1b[?2026l` : payload;
   }
 
   private write(data: string): void {
@@ -468,12 +599,18 @@ export class PiTuiRenderer implements Renderer {
     }
   }
 
+  // Fullscreen already owns the alternate screen: leaving it here would drop
+  // the app to the normal screen and never repaint. Overlays only make sense
+  // inline, where they borrow the alternate screen.
   enterOverlay(_id: string): void {
+    if (this.mode === "fullscreen") return;
     this.write("\x1b[?1049h\x1b[H"); // Alt screen
   }
 
   exitOverlay(_id: string): void {
+    if (this.mode === "fullscreen") return;
     this.write("\x1b[?1049l"); // Normal screen
+    this.lastScreenLines = [];
   }
 
   onResize(cb: (size: { cols: number; rows: number }) => void): () => void {
@@ -486,11 +623,16 @@ export class PiTuiRenderer implements Renderer {
     return () => this.inputListeners.delete(cb);
   }
 
-  async stop(_reason?: "exit" | "crash" | "suspend"): Promise<void> {
+  async stop(reason?: "exit" | "crash" | "suspend"): Promise<void> {
+    this.stopReason = reason ?? "exit";
     // Detach input (every step is safe to repeat)
     if (this.stdin && this.inputHandler) {
       this.stdin.off("data", this.inputHandler);
       this.inputHandler = undefined;
+    }
+    if (this.stdin && this.endHandler) {
+      this.stdin.off("end", this.endHandler);
+      this.endHandler = undefined;
     }
     this.decoder?.dispose();
     this.decoder = undefined;
@@ -532,12 +674,18 @@ export class PiTuiRenderer implements Renderer {
     this.isStarted = false;
 
     let seq = "";
+    const keyboardRestore =
+      (this.kittyPushed ? KITTY_POP : "") + (this.modifyOtherKeysOn ? MODIFY_OTHER_KEYS_OFF : "");
     if (this.mode === "fullscreen") {
-      seq += `\x1b[?1006l\x1b[?1000l${KEYBOARD_RESTORE}\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[0m\x1b[?1049l`;
+      seq += `${this.mouseOn ? MOUSE_OFF : ""}${keyboardRestore}\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[0m\x1b[?1049l`;
+      // The alternate screen vanishes with its content: put the conversation
+      // into normal scrollback so it is not lost (and the resume hint after it).
+      if (this.stopReason !== "suspend") seq += this.transcript();
     } else {
       const rowsBelow = this.lastLiveLines.length - 1 - this.lastCursorRow;
       if (this.lastCursorRow >= 0 && rowsBelow > 0) seq += `\x1b[${rowsBelow}B`;
-      seq += `${KEYBOARD_RESTORE}\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[0m\r\n`;
+      seq += `${keyboardRestore}\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[0m\r\n`;
+      seq += this.finalLineRows(false);
     }
     this.write(seq);
 

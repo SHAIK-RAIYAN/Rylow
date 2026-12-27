@@ -56,20 +56,23 @@ describe("newline keys (P05-T07)", () => {
     expect(press(state, decodeInput("\r")[0] as InputEvent)).toBe("abc\ndef");
   });
 
-  it("the renderer enables kitty flags and modifyOtherKeys on every TTY and restores them", async () => {
-    let out = "";
-    const stdout = {
-      write: (s: string) => {
-        out += s;
-        return true;
-      },
-    } as unknown as NodeJS.WritableStream;
-    const r = new PiTuiRenderer(ttyCaps({ kittyKeyboard: false }), { stdout });
-    await r.start();
-    expect(out).toContain("\x1b[>1u");
-    expect(out).toContain("\x1b[>4;2m");
-    await r.stop();
-    expect(out).toContain("\x1b[<u");
-    expect(out).toContain("\x1b[>4;0m");
+  it("the renderer enables modifyOtherKeys on every TTY, kitty flags where supported, and restores them", async () => {
+    for (const kittyKeyboard of [true, false]) {
+      let out = "";
+      const stdout = {
+        write: (s: string) => {
+          out += s;
+          return true;
+        },
+      } as unknown as NodeJS.WritableStream;
+      const r = new PiTuiRenderer(ttyCaps({ kittyKeyboard }), { stdout });
+      await r.start();
+      // modifyOtherKeys keeps Shift+Enter working (Windows Terminal, xterm, ...).
+      expect(out).toContain("\x1b[>4;2m");
+      expect(out.includes("\x1b[>1u")).toBe(kittyKeyboard);
+      await r.stop();
+      expect(out).toContain("\x1b[>4;0m");
+      expect(out.includes("\x1b[<u")).toBe(kittyKeyboard);
+    }
   });
 });
