@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { findForbiddenEnvKeys } from "./env-policy.js";
 import { createSandboxProvider } from "./index.js";
 import { resolveInJail } from "./path-jail.js";
-import { redactSecrets } from "./redact.js";
+import { redactSecrets, StreamRedactor } from "./redact.js";
 import {
   buildDefaultSandboxPolicy,
   DEFAULT_ALLOW_DOMAINS,
@@ -798,16 +798,20 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
     let forceCloseTimer: NodeJS.Timeout | null = null;
     let onAbort: (() => void) | null = null;
 
+    const streamRedactors = { stdout: new StreamRedactor(), stderr: new StreamRedactor() };
+    const notify = (stream: "stdout" | "stderr", text: string): void => {
+      if (!text || !options.onOutput) return;
+      try {
+        options.onOutput(stream, text);
+      } catch {
+        // A failing UI callback must not break command execution.
+      }
+    };
     const emit = (stream: "stdout" | "stderr", text: string): void => {
       if (!text) return;
       (stream === "stdout" ? stdoutBuf : stderrBuf).push(text);
-      if (options.onOutput) {
-        try {
-          options.onOutput(stream, redactSecrets(text));
-        } catch {
-          // A failing UI callback must not break command execution.
-        }
-      }
+      // Live output is redacted across chunk boundaries; the tail is held until more arrives.
+      if (options.onOutput) notify(stream, streamRedactors[stream].push(text));
     };
 
     const finish = async (result: ProcessRunResult): Promise<void> => {
@@ -890,6 +894,8 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
     child.on("close", (exitCode, signal) => {
       emit("stdout", stdoutDecoder.end());
       emit("stderr", stderrDecoder.end());
+      notify("stdout", streamRedactors.stdout.flush());
+      notify("stderr", streamRedactors.stderr.flush());
       const durationMs = Date.now() - start;
 
       // ANSI stripping and redaction run on the bounded text only.

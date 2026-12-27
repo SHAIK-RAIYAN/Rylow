@@ -11,6 +11,16 @@ function hostDialect(): ShellDialect {
   return process.platform === "win32" ? "pwsh" : "bash";
 }
 
+/** Host match: exact, trailing wildcard, or a leading wildcard (*.example.com, also the bare domain). */
+function matchesDomain(pattern: string, host: string): boolean {
+  if (pattern === "*" || pattern === host) return true;
+  if (pattern.startsWith("*.")) {
+    const suffix = pattern.slice(1); // ".example.com"
+    return host.endsWith(suffix) || host === pattern.slice(2);
+  }
+  return matchesWildcard(pattern, host);
+}
+
 /**
  * Checks if a string pattern with simple trailing wildcard matches a value.
  */
@@ -80,7 +90,12 @@ function matchesCommandPattern(
     if (redirects && !/[<>]/.test(pattern)) return false;
     return segments.every((seg) => matchesWildcard(pattern, seg));
   }
-  return matchesWildcard(pattern, trimmed) || segments.some((seg) => matchesWildcard(pattern, seg));
+  // Deny and ask are case-insensitive: `CURL x` and `Curl x` must not slip past `curl*`.
+  const lowerPattern = pattern.toLowerCase();
+  return (
+    matchesWildcard(lowerPattern, trimmed.toLowerCase()) ||
+    segments.some((seg) => matchesWildcard(lowerPattern, seg.toLowerCase()))
+  );
 }
 
 /**
@@ -127,7 +142,7 @@ export function matchesRule(
   if (rule.domain) {
     const urlStr = typeof argsObj?.url === "string" ? argsObj.url : "";
     const host = urlHostOf(argsObj) || urlStr;
-    if (!matchesWildcard(rule.domain.toLowerCase(), host.toLowerCase())) {
+    if (!matchesDomain(rule.domain.toLowerCase(), host.toLowerCase())) {
       return false;
     }
   }
@@ -341,7 +356,19 @@ export class PolicyEngine {
       };
     }
 
-    // 6. Baseline is ask (e.g. ask mode or R2/R3 in auto-edit): check for matching allow rules
+    // 6. Baseline is ask (e.g. ask mode or R2/R3 in auto-edit): check for matching allow rules.
+    // An ask rule that also matches wins over the allow rule.
+    const matchingAskRule = rules.find(
+      (r) => r.effect === "ask" && matchesRule(r, input.tool, input.args),
+    );
+    if (matchingAskRule) {
+      return {
+        effect: "ask",
+        risk: input.risk,
+        reason: `Action requires approval per policy rule '${matchingAskRule.tool}'`,
+        matchedRule: matchingAskRule,
+      };
+    }
     const matchingAllow = rules.find(
       (r) => r.effect === "allow" && matchesRule(r, input.tool, input.args),
     );

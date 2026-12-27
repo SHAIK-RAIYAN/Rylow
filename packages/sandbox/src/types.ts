@@ -82,6 +82,19 @@ export function buildDefaultSandboxPolicy(
     path.join(home, ".aws"),
     path.join(home, ".gnupg"),
     path.join(home, ".rylow"),
+    // Credential preset: cloud, container, registry and git credentials stay unreadable.
+    path.join(home, ".kube"),
+    path.join(home, ".azure"),
+    path.join(home, ".docker", "config.json"),
+    path.join(home, ".config", "gcloud"),
+    path.join(home, ".config", "gh"),
+    path.join(home, ".config", "op"),
+    path.join(home, ".git-credentials"),
+    path.join(home, ".netrc"),
+    path.join(home, ".npmrc"),
+    path.join(home, ".pypirc"),
+    path.join(home, ".cargo", "credentials.toml"),
+    path.join(home, ".cargo", "credentials"),
   ];
   const defaultDenyWrite = [
     path.join(workspaceRoot, ".git"),

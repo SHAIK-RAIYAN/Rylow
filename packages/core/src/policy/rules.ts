@@ -40,7 +40,11 @@ export function generalizeCommandPattern(command: string): string {
     parts.length >= 2 &&
     (parts[0] === "npm" || parts[0] === "pnpm" || parts[0] === "yarn" || parts[0] === "cargo")
   ) {
-    return `${parts[0]} ${parts[1]}*`;
+    // `npm run <script>` and `npx`-like subcommands run arbitrary scripts: keep the full command.
+    const sub = parts[1] ?? "";
+    if (!["run", "exec", "x", "dlx", "create", "init", "install", "i", "add"].includes(sub)) {
+      return `${parts[0]} ${sub}*`;
+    }
   }
   return trimmed;
 }

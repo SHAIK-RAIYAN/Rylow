@@ -184,3 +184,57 @@ describe("provider hardening (SANDBOX-SBX-01/02)", () => {
     expect(profile).toContain("com.apple.coreservices.appleevents");
   });
 });
+
+describe("redaction across chunks and new patterns (SANDBOX-RUN-06, SANDBOX-RED-02)", () => {
+  it("does not leak a key split over two chunks", async () => {
+    const { StreamRedactor } = await import("../src/index.js");
+    const sr = new StreamRedactor();
+    const key = "sk-ant-abcdefghijklmnopqrstuvwxyz123456";
+    const out =
+      sr.push(`token=${key.slice(0, 12)}`) + sr.push(`${key.slice(12)} done\n`) + sr.flush();
+    expect(out).not.toContain("abcdefghijkl");
+    expect(out).toContain("[REDACTED:ANTHROPIC_KEY]");
+    expect(out).toContain("done");
+  });
+
+  it("holds an unfinished private key block", async () => {
+    const { StreamRedactor } = await import("../src/index.js");
+    const sr = new StreamRedactor();
+    const out =
+      sr.push("start\n-----BEGIN PRIVATE KEY-----\nMIIabc\n") +
+      sr.push("def\n-----END PRIVATE KEY-----\nend\n") +
+      sr.flush();
+    expect(out).not.toContain("MIIabc");
+    expect(out).toContain("[REDACTED:PRIVATE_KEY]");
+  });
+
+  it("redacts ASIA, npm, Slack and Stripe tokens and truncated PEM", async () => {
+    const { redactSecrets } = await import("../src/index.js");
+    expect(redactSecrets("ASIAABCDEFGHIJKLMNOP")).toContain("[REDACTED:AWS_KEY]");
+    expect(redactSecrets(`npm_${"a".repeat(36)}`)).toContain("[REDACTED:NPM_TOKEN]");
+    expect(redactSecrets("xoxb-1234567890-abcdefghij")).toContain("[REDACTED:SLACK_TOKEN]");
+    expect(redactSecrets("sk_live_abcdefghijklmnop1234")).toContain("[REDACTED:STRIPE_KEY]");
+    expect(redactSecrets("-----BEGIN RSA PRIVATE KEY-----\nMIIsecret")).not.toContain("MIIsecret");
+  });
+});
+
+describe("misc classifier and jail hardening", () => {
+  it("rates recursive chmod flag clusters R3 and wider container escapes R3", () => {
+    expect(classifyCommand("chmod -Rf 000 /", { workspaceRoot }).risk).toBe("R3");
+    expect(classifyCommand("docker run --network host alpine ls", { workspaceRoot }).risk).toBe(
+      "R3",
+    );
+    expect(
+      classifyCommand("docker run --cap-add SYS_ADMIN alpine ls", { workspaceRoot }).risk,
+    ).toBe("R3");
+  });
+
+  it("protects nested .git and the skills trust files", async () => {
+    const { isProtectedPath, isSecretPath } = await import("../src/index.js");
+    const ws = path.join(os.tmpdir(), "rylow-b5-jail");
+    expect(isProtectedPath(path.join(ws, "vendor", "lib", ".git", "config"), ws)).toBe(true);
+    expect(isProtectedPath(path.join(ws, ".rylow", "skills-lock.json"), ws)).toBe(true);
+    expect(isSecretPath(path.join(os.homedir(), ".git-credentials"))).toBe(true);
+    expect(isSecretPath(path.join(os.homedir(), ".kube", "config"))).toBe(true);
+  });
+});

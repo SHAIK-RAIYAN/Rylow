@@ -388,6 +388,9 @@ export async function removeSkill(
   const userHome = options.userHome ?? os.homedir();
   const workspaceRoot = options.workspaceRoot ?? process.cwd();
 
+  if (!isValidSkillName(options.name)) {
+    throw new Error(`Invalid skill name '${options.name}'`);
+  }
   const skillsDir = getSkillsDirectory({ scope, workspaceRoot, userHome });
   const lockfilePath = getLockfilePath({ scope, workspaceRoot, userHome });
   const targetDir = path.join(skillsDir, options.name);

@@ -245,7 +245,23 @@ function containerEscapesWorkspace(cmd: string, argv: string[], workspaceRoot: s
       lower === "--privileged" ||
       lower === "--pid=host" ||
       lower === "--net=host" ||
-      lower === "--network=host"
+      lower === "--network=host" ||
+      lower === "--cap-add" ||
+      lower.startsWith("--cap-add=") ||
+      lower === "--device" ||
+      lower.startsWith("--device=") ||
+      lower === "--security-opt" ||
+      lower.startsWith("--security-opt=") ||
+      lower === "--userns=host" ||
+      lower === "--ipc=host" ||
+      lower === "--uts=host"
+    ) {
+      return true;
+    }
+    // Space form: --network host, --net host, --pid host, --ipc host
+    if (
+      (lower === "--network" || lower === "--net" || lower === "--pid" || lower === "--ipc") &&
+      (argv[i + 1] ?? "").toLowerCase() === "host"
     ) {
       return true;
     }
@@ -254,8 +270,8 @@ function containerEscapesWorkspace(cmd: string, argv: string[], workspaceRoot: s
       spec = argv[i + 1];
     } else if (lower.startsWith("--volume=") || lower.startsWith("--mount=")) {
       spec = a.slice(a.indexOf("=") + 1);
-    } else if (/^-v./.test(a)) {
-      spec = a.slice(2);
+    } else if (/^-v=?./.test(a)) {
+      spec = a.slice(a.startsWith("-v=") ? 3 : 2);
     }
     if (spec === undefined) continue;
     const m = /(?:^|,)(?:source|src)=([^,]+)/.exec(spec);
@@ -349,7 +365,7 @@ function isDestructiveCommand(cmd: string, argv: string[], depth: number): boole
   // dd, mkfs, format, diskpart
   if (DANGEROUS_SYSTEM_COMMANDS.has(c)) {
     if (c === "chmod" || c === "chown") {
-      return lowerArgs.some((a) => a === "-r" || a === "--recursive");
+      return argv.slice(1).some((a) => a === "--recursive" || /^-[a-zA-Z]*[rR]/.test(a));
     }
     return true;
   }

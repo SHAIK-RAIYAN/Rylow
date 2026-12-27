@@ -109,7 +109,7 @@ export async function validateSkill(options: {
     }
   }
 
-  const normalizedContent = content.replace(/\r\n/g, "\n");
+  const normalizedContent = content.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
   const lines = normalizedContent.split("\n");
 
   // 1. Line limits check

@@ -152,3 +152,33 @@ describe("approve-for-session narrowing (CORE-POLICY-01)", () => {
     expect(call("write_file", { path: ".env" }, rules, { risk: "R3" }).effect).toBe("ask");
   });
 });
+
+describe("rule matching details (CORE-POLICY-05/08/09/10)", () => {
+  it("an ask rule beats a matching allow rule", () => {
+    const rules: PolicyRule[] = [
+      { effect: "allow", tool: "shell", pattern: "git*", scope: "user" },
+      { effect: "ask", tool: "shell", pattern: "git push*", scope: "user" },
+    ];
+    expect(call("shell", { command: "git push origin" }, rules).effect).toBe("ask");
+    expect(call("shell", { command: "git status" }, rules).effect).toBe("allow");
+  });
+
+  it("deny rules ignore command case", () => {
+    const deny: PolicyRule[] = [{ effect: "deny", tool: "shell", pattern: "curl*", scope: "user" }];
+    expect(call("shell", { command: "CURL http://x" }, deny).effect).toBe("deny");
+  });
+
+  it("domain rules support *.example.com", () => {
+    const rules: PolicyRule[] = [
+      { effect: "allow", tool: "web_fetch", domain: "*.example.com", scope: "user" },
+    ];
+    expect(call("web_fetch", { url: "https://docs.example.com/x" }, rules).effect).toBe("allow");
+    expect(call("web_fetch", { url: "https://example.org/x" }, rules).effect).toBe("ask");
+  });
+
+  it("always-allow does not generalise npm run", async () => {
+    const { generalizeCommandPattern } = await import("../src/policy/rules.js");
+    expect(generalizeCommandPattern("npm run deploy --prod")).toBe("npm run deploy --prod");
+    expect(generalizeCommandPattern("npm test --watch")).toBe("npm test*");
+  });
+});
