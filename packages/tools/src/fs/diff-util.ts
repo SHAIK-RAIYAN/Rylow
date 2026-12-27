@@ -4,7 +4,7 @@
 
 export function detectEol(content: string): "\r\n" | "\n" {
   const crlfCount = (content.match(/\r\n/g) || []).length;
-  const lfCount = (content.match(/[^\r]\n/g) || []).length;
+  const lfCount = (content.match(/\n/g) || []).length - crlfCount;
   return crlfCount > lfCount ? "\r\n" : "\n";
 }
 
@@ -281,4 +281,86 @@ export function findClosestLine(lines: string[], target: string): number {
     }
   }
   return best;
+}
+
+/**
+ * Decodes a file for editing. Only UTF-8 (with or without BOM) round-trips safely here:
+ * UTF-16 and invalid UTF-8 would be corrupted by a decode, edit and re-encode cycle.
+ */
+export function decodeForEdit(
+  buf: Buffer,
+): { ok: true; hasBom: boolean; content: string } | { ok: false; encoding: string } {
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe)
+    return { ok: false, encoding: "UTF-16LE" };
+  if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff)
+    return { ok: false, encoding: "UTF-16BE" };
+  const hasBom = hasUtf8Bom(buf);
+  try {
+    const content = new TextDecoder("utf-8", { fatal: true }).decode(
+      hasBom ? buf.subarray(3) : buf,
+    );
+    return { ok: true, hasBom, content };
+  } catch {
+    return { ok: false, encoding: "non-UTF-8 (for example Latin-1)" };
+  }
+}
+
+export function encodingError(relPath: string, encoding: string): string {
+  return `ENCODING_UNSUPPORTED: '${relPath}' is ${encoding}. Rylow edits UTF-8 files only; re-encoding it would corrupt it. Convert it to UTF-8 first.`;
+}
+
+const REDACTION_MARK = "[REDACTED:";
+
+function countMarks(s: string): number {
+  let n = 0;
+  for (let i = s.indexOf(REDACTION_MARK); i !== -1; i = s.indexOf(REDACTION_MARK, i + 1)) n++;
+  return n;
+}
+
+/**
+ * read_file shows secrets as [REDACTED:...]. Writing that placeholder back would replace the
+ * real value. True when `after` holds more placeholders than `before`.
+ */
+export function introducesRedactionPlaceholder(before: string, after: string): boolean {
+  return countMarks(after) > countMarks(before);
+}
+
+export const REDACTED_WRITE_ERROR =
+  "REDACTED_PLACEHOLDER: the new content contains a [REDACTED:...] placeholder shown by read_file. The real value is hidden from you; writing it would destroy the secret. Edit only lines that have no placeholder (edit_file), or ask the user to change the value.";
+
+/**
+ * Re-applies line endings after an edit so untouched lines keep their own ending:
+ * lines before and after the changed region keep the original EOL, changed lines take
+ * `dominant`. `newLF` is the edited text with LF only.
+ */
+export function restoreRegionEols(
+  originalRaw: string,
+  newLF: string,
+  dominant: "\r\n" | "\n",
+): string {
+  const origParts = originalRaw.split("\n");
+  const eols = origParts.map((p) => (p.endsWith("\r") ? "\r\n" : "\n"));
+  const origText = origParts.map((p) => (p.endsWith("\r") ? p.slice(0, -1) : p));
+  const newParts = newLF.split("\n");
+  const m = origParts.length;
+  const n = newParts.length;
+
+  let prefix = 0;
+  while (prefix < Math.min(m, n) - 1 && origText[prefix] === newParts[prefix]) prefix++;
+  let suffix = 0;
+  while (
+    suffix < Math.min(m, n) - prefix - 1 &&
+    origText[m - 1 - suffix] === newParts[n - 1 - suffix]
+  )
+    suffix++;
+
+  let out = "";
+  for (let k = 0; k < n; k++) {
+    out += newParts[k];
+    if (k === n - 1) break;
+    if (k < prefix) out += eols[k];
+    else if (k >= n - 1 - suffix) out += eols[m - (n - k)] ?? dominant;
+    else out += dominant;
+  }
+  return out;
 }

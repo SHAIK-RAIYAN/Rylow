@@ -24,6 +24,7 @@ import {
   executeBatch,
   executeDeletePath,
   executeEditFile,
+  executeGitCommit,
   executeGitDiff,
   executeGitLog,
   executeGitStatus,
@@ -40,8 +41,12 @@ import {
   executeRepoMap,
   executeRunCheck,
   executeShell,
+  executeShellKill,
+  executeShellOutput,
+  executeShellStatus,
   executeTodoWrite,
   executeWriteFile,
+  gitCommitContract,
   gitDiffContract,
   gitLogContract,
   gitStatusContract,
@@ -57,7 +62,11 @@ import {
   recallContract,
   repoMapContract,
   runCheckContract,
+  setShellClassifierOptions,
   shellContract,
+  shellKillContract,
+  shellOutputContract,
+  shellStatusContract,
   todoWriteContract,
   writeFileContract,
 } from "@rylow/tools";
@@ -77,6 +86,17 @@ import { registerWebTools } from "./web-tools.js";
 export interface DefaultToolRegistryOptions {
   /** settings.permissions.allowSecretRead: secret-file globs read_file may return. */
   allowSecretRead?: string[] | undefined;
+  /**
+   * Nested instructions injection point. Called with the absolute path of a file read_file or
+   * edit_file just touched; return the instructions of that directory's AGENTS.md / CLAUDE.md
+   * (once per directory) or undefined. Build it from core's loadNestedInstructionsFor so the
+   * tools package never imports core.
+   */
+  nestedInstructions?: ((absTarget: string) => Promise<string | undefined>) | undefined;
+  /** True when the active model accepts images (capability flag); read_file then attaches small images. */
+  supportsVision?: (() => boolean) | undefined;
+  /** settings.permissions.additionalDirectories: extra roots read_file and read_many may read. */
+  additionalDirectories?: string[] | undefined;
   /** Resolved OS sandbox (settings.sandbox); shell and run_check run inside it when active. */
   sandbox?: ResolvedSandbox | undefined;
   /** settings.shell: extra environment variable names the shell may inherit, and its output cap. */
@@ -85,6 +105,10 @@ export interface DefaultToolRegistryOptions {
   confirmSkill?: SkillConfirm | undefined;
   /** Asks the person a question (the ask_user tool); absent means every question is skipped. */
   askUser?: AskUserHandler | undefined;
+  /** settings.shell.safeCommands / dangerousCommands: command-name overrides for the shell risk classifier. */
+  shellCommands?:
+    | { safeCommands?: string[] | undefined; dangerousCommands?: string[] | undefined }
+    | undefined;
   /** Workspace root, for the skills trust lockfile. */
   workspaceRoot?: string | undefined;
 }
@@ -109,12 +133,21 @@ function sandboxRunOptions(sandbox: ResolvedSandbox | undefined) {
 }
 
 export function createDefaultToolRegistry(opts: DefaultToolRegistryOptions = {}): ToolRegistry {
-  const readOptions = { allowSecretRead: opts.allowSecretRead };
+  const readOptions = {
+    allowSecretRead: opts.allowSecretRead,
+    additionalDirectories: opts.additionalDirectories,
+  };
+  if (opts.shellCommands) setShellClassifierOptions(opts.shellCommands);
   const registry = new ToolRegistry();
 
   registry.register({
     contract: readFileContract,
-    execute: (input, ctx) => executeReadFile(input, ctx.projectRoot, readOptions),
+    execute: (input, ctx) =>
+      executeReadFile(input, ctx.projectRoot, {
+        ...readOptions,
+        allowImages: opts.supportsVision?.() ?? false,
+        nestedInstructions: opts.nestedInstructions,
+      }),
   });
 
   registry.register({
@@ -129,12 +162,12 @@ export function createDefaultToolRegistry(opts: DefaultToolRegistryOptions = {})
 
   registry.register({
     contract: globContract,
-    execute: (input, ctx) => executeGlob(input, ctx.projectRoot),
+    execute: (input, ctx) => executeGlob(input, ctx.projectRoot, { signal: ctx.signal }),
   });
 
   registry.register({
     contract: grepContract,
-    execute: (input, ctx) => executeGrep(input, ctx.projectRoot),
+    execute: (input, ctx) => executeGrep(input, ctx.projectRoot, { signal: ctx.signal }),
   });
 
   registry.register({
@@ -144,7 +177,8 @@ export function createDefaultToolRegistry(opts: DefaultToolRegistryOptions = {})
 
   registry.register({
     contract: editFileContract,
-    execute: (input, ctx) => executeEditFile(input, ctx.projectRoot),
+    execute: (input, ctx) =>
+      executeEditFile(input, ctx.projectRoot, { nestedInstructions: opts.nestedInstructions }),
   });
 
   registry.register({
@@ -166,12 +200,34 @@ export function createDefaultToolRegistry(opts: DefaultToolRegistryOptions = {})
     contract: shellContract,
     execute: (input, ctx) =>
       executeShell(input, ctx.projectRoot, {
+        sessionId: ctx.session?.sessionId,
         signal: ctx.signal,
         onOutput: ctx.onOutput,
         ...(opts.shell?.envAllowlist?.length ? { envPassthrough: opts.shell.envAllowlist } : {}),
         ...(opts.shell?.maxOutputBytes ? { maxOutputBytes: opts.shell.maxOutputBytes } : {}),
         ...sandboxRunOptions(opts.sandbox),
       }),
+  });
+
+  registry.register({
+    contract: shellStatusContract,
+    execute: async (input) => executeShellStatus(input),
+  });
+
+  registry.register({
+    contract: shellOutputContract,
+    execute: async (input) => executeShellOutput(input),
+  });
+
+  registry.register({
+    contract: shellKillContract,
+    execute: (input) => executeShellKill(input),
+  });
+
+  // Commits run outside the sandbox (it keeps .git read-only), hooks off, secret scan on.
+  registry.register({
+    contract: gitCommitContract,
+    execute: (input, ctx) => executeGitCommit(input, ctx.projectRoot),
   });
 
   registry.register({
@@ -311,7 +367,7 @@ export function createDefaultToolRegistry(opts: DefaultToolRegistryOptions = {})
             }) => {
               const res = ctx.sessionIndex?.searchRecall({
                 ...opts,
-                sessionId: ctx.session.sessionId,
+                sessionId: ctx.session?.sessionId,
               });
               return res ?? { hits: [] };
             },
@@ -418,6 +474,11 @@ export interface BuiltToolRegistry {
 export async function createToolRegistry(rt: ToolRegistryRuntime): Promise<BuiltToolRegistry> {
   const registry = createDefaultToolRegistry({
     allowSecretRead: rt.settings.permissions.allowSecretRead,
+    additionalDirectories: rt.settings.permissions.additionalDirectories,
+    shellCommands: {
+      safeCommands: rt.settings.shell.safeCommands,
+      dangerousCommands: rt.settings.shell.dangerousCommands,
+    },
     sandbox: rt.sandbox,
     shell: rt.settings.shell,
     confirmSkill: rt.confirmSkill,

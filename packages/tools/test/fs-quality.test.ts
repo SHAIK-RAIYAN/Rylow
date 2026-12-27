@@ -326,12 +326,19 @@ describe("fs tool quality (Phase 07)", () => {
       expect(res.error).toContain("3\tconst total = sum(xs);");
     });
 
-    it("applies a unique quote-style-only mismatch", async () => {
-      await fs.writeFile(path.join(tmpDir, "q.ts"), "import x from 'x';\n");
+    it("applies a unique curly-quote mismatch", async () => {
+      await fs.writeFile(path.join(tmpDir, "q.ts"), "const s = “hi”;\n");
       await read("q.ts");
-      const res = await edit("q.ts", 'import x from "x";', 'import y from "y";');
+      const res = await edit("q.ts", 'const s = "hi";', 'const s = "yo";');
       expect(res.ok).toBe(true);
-      expect(await fs.readFile(path.join(tmpDir, "q.ts"), "utf8")).toBe('import y from "y";\n');
+      expect(await fs.readFile(path.join(tmpDir, "q.ts"), "utf8")).toBe('const s = "yo";\n');
+    });
+
+    it("does not swap ASCII quote styles (that is a different string literal)", async () => {
+      await fs.writeFile(path.join(tmpDir, "q2.ts"), "import x from 'x';\n");
+      await read("q2.ts");
+      const res = await edit("q2.ts", 'import x from "x";', 'import y from "y";');
+      expect(res.ok).toBe(false);
     });
 
     it("ambiguity lists every matching line and suggests replaceAll", async () => {

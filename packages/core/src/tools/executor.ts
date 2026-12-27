@@ -1,4 +1,4 @@
-import type { RiskLevel, ToolExecutionResult } from "@rylow/protocol";
+import type { RiskLevel, ToolContract, ToolExecutionResult, ToolImagePart } from "@rylow/protocol";
 import type { Orchestrator } from "../orchestrator/orchestrator.js";
 import type { SqliteSessionIndex } from "../session/index-sqlite.js";
 import type { SessionStore } from "../session/store.js";
@@ -22,6 +22,10 @@ export interface ExecutedToolResult {
   code?: string | undefined;
   artifactId?: string | undefined;
   cancelled?: boolean | undefined;
+  /** Images from the tool (read_file). Attach as image parts only for vision models. */
+  images?: ToolImagePart[] | undefined;
+  /** One-line summary from the tool's render(), for the UI card. */
+  summary?: string | undefined;
 }
 
 /**
@@ -53,9 +57,8 @@ export function scheduleCalls<T extends { risk: RiskLevel; concurrencySafe: bool
   return groups;
 }
 
-/** Tool output above this many bytes is saved as an artifact and shown head + tail. */
+/** The single budget for one tool result: output above this many bytes is spilled. */
 export const TOOL_OUTPUT_INLINE_LIMIT = 32 * 1024;
-const TOOL_OUTPUT_KEEP_BYTES = 8 * 1024;
 /** Calls in flight at once inside one parallel group. */
 export const DEFAULT_TOOL_CONCURRENCY = 8;
 
@@ -75,33 +78,58 @@ function abortRace(signal: AbortSignal): { promise: Promise<undefined>; stop: ()
   };
 }
 
+/** How much of a spilled result stays in context (the rest is paged with read_artifact). */
+export const TOOL_OUTPUT_SHOWN_BYTES = 16 * 1024;
+/** Share of the budget kept from the start; the rest is kept from the end (errors land last). */
+const TOOL_OUTPUT_HEAD_SHARE = 0.3;
+/** Room for the omission marker so head + marker + tail stays inside the budget. */
+const TOOL_OUTPUT_MARKER_BYTES = 400;
+
+/** Largest prefix of `buf` that is at most `n` bytes and ends on a whole UTF-8 character. */
+function safeHead(buf: Buffer, n: number): string {
+  let end = Math.min(n, buf.length);
+  while (end > 0 && end < buf.length && ((buf[end] as number) & 0xc0) === 0x80) end--;
+  return buf.subarray(0, end).toString("utf8");
+}
+
+/** Largest suffix of `buf` that is at most `n` bytes and starts on a whole UTF-8 character. */
+function safeTail(buf: Buffer, n: number): string {
+  let start = Math.max(0, buf.length - n);
+  while (start < buf.length && ((buf[start] as number) & 0xc0) === 0x80) start++;
+  return buf.subarray(start).toString("utf8");
+}
+
 /**
- * Caps one tool result for the model: output over 32 KB is saved in full as a session
- * artifact and replaced by its first and last 8 KB plus a pointer to the artifact.
+ * Caps one tool result for the model with one budget: output over 32 KB is saved in full as a
+ * session artifact and replaced by 16 KB: the first 30% and last 70% (cut at line
+ * boundaries) plus a pointer that says how to page the rest.
  */
 export async function capToolOutput(
   content: string,
   session: Pick<SessionStore, "saveArtifact">,
   maxBytes: number = TOOL_OUTPUT_INLINE_LIMIT,
 ): Promise<{ content: string; artifactId?: string | undefined }> {
-  const bytes = Buffer.byteLength(content, "utf8");
-  if (bytes <= maxBytes) return { content };
-  // Cut by bytes, never inside a character, so head + tail stay within the cap.
-  const keep = Math.max(1, Math.floor(Math.min(TOOL_OUTPUT_KEEP_BYTES, maxBytes / 4)));
   const buf = Buffer.from(content, "utf8");
-  const head = buf
-    .subarray(0, keep)
-    .toString("utf8")
-    .replace(/\uFFFD+$/u, "");
-  const tail = buf
-    .subarray(buf.length - keep)
-    .toString("utf8")
-    .replace(/^\uFFFD+/u, "");
+  const bytes = buf.length;
+  if (bytes <= maxBytes) return { content };
+  // Shown part: 16 KB, or half the cap when the cap is set lower (settings.tools.maxOutputBytes).
+  const room =
+    Math.max(1024, Math.min(TOOL_OUTPUT_SHOWN_BYTES, Math.floor(maxBytes / 2))) -
+    TOOL_OUTPUT_MARKER_BYTES;
+  let head = safeHead(buf, Math.floor(room * TOOL_OUTPUT_HEAD_SHARE));
+  let tail = safeTail(buf, Math.floor(room * (1 - TOOL_OUTPUT_HEAD_SHARE)));
+  const headNl = head.lastIndexOf("\n");
+  if (headNl > head.length / 2) head = head.slice(0, headNl);
+  const tailNl = tail.indexOf("\n");
+  if (tailNl !== -1 && tailNl < tail.length / 2) tail = tail.slice(tailNl + 1);
+  const totalLines = content.split("\n").length;
+  const headLines = head.split("\n").length;
+  const tailLines = tail.split("\n").length;
   let artifactId: string | undefined;
   let where: string;
   try {
     artifactId = await session.saveArtifact(content);
-    where = `Full output saved as artifact ${artifactId}; use read_artifact to view it`;
+    where = `Full output (${totalLines} lines) saved as artifact ${artifactId}; read_artifact with offset ${headLines + 1} pages the omitted part (lines ${headLines + 1}-${totalLines - tailLines})`;
   } catch (err) {
     where = `The full output could not be saved (${(err as Error).message})`;
   }
@@ -109,6 +137,19 @@ export async function capToolOutput(
     artifactId,
     content: `${head}\n…[${bytes} bytes total; middle omitted. ${where}]…\n${tail}`,
   };
+}
+
+/** Runs the tool's render(); a render bug falls back to the JSON form instead of failing the call. */
+function renderResult(
+  contract: ToolContract,
+  res: ToolExecutionResult,
+): { modelText: string; summary?: string | undefined } | undefined {
+  if (!contract.render || res.data === undefined || typeof res.data === "string") return undefined;
+  try {
+    return contract.render(res.data, { ok: res.ok, error: res.error });
+  } catch {
+    return undefined;
+  }
 }
 
 export interface ToolExecutorOptions {
@@ -303,12 +344,14 @@ export class ToolExecutor {
       const res = await Promise.race([run, raced.promise]);
       if (res === undefined) return cancelledResult(call);
 
+      const rendered = renderResult(registered.contract, res);
       const contentStr =
-        typeof res.data === "string"
+        rendered?.modelText ??
+        (typeof res.data === "string"
           ? res.data
           : res.data !== undefined
             ? JSON.stringify(res.data)
-            : (res.error ?? "");
+            : (res.error ?? ""));
       let capped = await capToolOutput(contentStr, session, this.maxOutputBytes);
       if (res.ok && SYNTAX_CHECKED_TOOLS.has(call.name)) {
         // A broken file is reported in the same result, so the model fixes it in its next step.
@@ -334,6 +377,8 @@ export class ToolExecutor {
         error: res.error,
         code: res.code,
         artifactId: capped.artifactId ?? res.artifactId,
+        ...(rendered?.summary ? { summary: rendered.summary } : {}),
+        ...(res.images && res.images.length > 0 ? { images: res.images } : {}),
       };
     } catch (err: unknown) {
       if (signal.aborted) return cancelledResult(call);

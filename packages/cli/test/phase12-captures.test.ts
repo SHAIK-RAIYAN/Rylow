@@ -126,7 +126,7 @@ describe("exit gate 1: a full turn with tools, a diff and a code block", () => {
     expect(text).toContain("Welcome to Rylow");
     expect(text).toContain("> fix the failing boundary check");
     expect(text).toMatch(/● Read a\.ts/);
-    expect(text).toContain("⎿ 5 lines");
+    expect(text).toContain("⎿ 4 lines");
     expect(text).toMatch(/● Edit a\.ts/);
     expect(text).toContain("⎿ +1 −1");
     expect(text).toContain("-   if (exp < now) return false;");

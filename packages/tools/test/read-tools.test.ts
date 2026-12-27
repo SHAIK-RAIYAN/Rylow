@@ -41,7 +41,7 @@ describe("Read Tools (M1-T08)", () => {
       const res = await executeReadFile({ path: "file1.txt" }, tempDir);
       expect(res.ok).toBe(true);
       expect(res.data).toBeDefined();
-      expect(res.data?.totalLines).toBe(6);
+      expect(res.data?.totalLines).toBe(5);
       expect(res.data?.content).toContain("1\tline 1");
       expect(res.data?.content).toContain("5\tline 5");
       expect(res.data?.sha256).toHaveLength(64);

@@ -197,14 +197,15 @@ describe("Edit Tools (write_file, edit_file, apply_patch, move_path, delete_path
         readTracker: tracker,
       });
 
-      // Pass pattern with spacing before () that doesn't match verbatim
+      // Same text, but the model indented it differently than the file: the trim tier
+      // applies it and re-indents the replacement to the file's indentation.
       const res = await executeEditFile(
         {
           path: "greet.ts",
           edits: [
             {
-              old: "function greet () {",
-              new: "function greetNew() {",
+              old: '    console.log("hello");',
+              new: '    console.log("hi");\n    console.log("there");',
             },
           ],
         },
@@ -213,10 +214,22 @@ describe("Edit Tools (write_file, edit_file, apply_patch, move_path, delete_path
       );
 
       expect(res.ok).toBe(true);
-      if (res.ok) expect(res.data.note).toContain("lines 3-3 ignoring whitespace");
+      if (res.ok) expect(res.data.note).toContain("lines 4-4 ignoring whitespace");
       expect(await fs.readFile(path.join(tmpDir, "greet.ts"), "utf8")).toContain(
-        "function greetNew() {\n",
+        '  console.log("hi");\n  console.log("there");\n}',
       );
+    });
+
+    it("refuses a mismatch inside a line (spacing is content, not indentation)", async () => {
+      await fs.writeFile(path.join(tmpDir, "greet.ts"), "function greet() {\n}\n");
+      await executeReadFile({ path: "greet.ts" }, tmpDir, { readTracker: tracker });
+      const res = await executeEditFile(
+        { path: "greet.ts", edits: [{ old: "function greet () {", new: "x" }] },
+        tmpDir,
+        { readTracker: tracker },
+      );
+      expect(res.ok).toBe(false);
+      expect(res.code).toBe("EDIT_NO_MATCH");
     });
 
     it("reports EDIT_AMBIGUOUS when pattern matches multiple times without replaceAll", async () => {

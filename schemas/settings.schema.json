@@ -229,7 +229,9 @@
       "default": {
         "windowsShell": "pwsh",
         "maxOutputBytes": 30000,
-        "envAllowlist": []
+        "envAllowlist": [],
+        "safeCommands": [],
+        "dangerousCommands": []
       },
       "type": "object",
       "properties": {
@@ -255,12 +257,28 @@
           "items": {
             "type": "string"
           }
+        },
+        "safeCommands": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dangerousCommands": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [
         "windowsShell",
         "maxOutputBytes",
-        "envAllowlist"
+        "envAllowlist",
+        "safeCommands",
+        "dangerousCommands"
       ],
       "additionalProperties": false
     },

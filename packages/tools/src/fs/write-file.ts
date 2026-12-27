@@ -6,8 +6,15 @@ import { defineToolContract, type ToolContract, type ToolExecutionResult } from 
 import { canonicalWorkspaceRoot, isSecretPath, resolveInJail } from "@rylow/sandbox";
 import { z } from "zod";
 import { atomicWriteFile } from "./atomic-write.js";
-import { computeDiffStat, detectEol, stripUtf8Bom } from "./diff-util.js";
-import { defaultReadTracker, type ReadTracker } from "./read-tracker.js";
+import {
+  computeDiffStat,
+  decodeForEdit,
+  detectEol,
+  encodingError,
+  introducesRedactionPlaceholder,
+  REDACTED_WRITE_ERROR,
+} from "./diff-util.js";
+import { type ReadTracker, trackerForRoot } from "./read-tracker.js";
 
 export const writeFileInputSchema = z.object({
   path: z
@@ -74,7 +81,7 @@ export async function executeWriteFile(
     };
   }
 
-  const tracker = options?.readTracker ?? defaultReadTracker;
+  const tracker = options?.readTracker ?? trackerForRoot(workspaceRoot);
   const targetPath = check.resolvedPath;
   const relPath = path
     .relative(canonicalWorkspaceRoot(workspaceRoot), targetPath)
@@ -110,8 +117,22 @@ export async function executeWriteFile(
     }
 
     const buf = await fs.readFile(targetPath);
-    ({ hasBom: existingBom, content: oldContent } = stripUtf8Bom(buf));
+    const decoded = decodeForEdit(buf);
+    if (!decoded.ok) {
+      return {
+        ok: false,
+        error: encodingError(relPath, decoded.encoding),
+        code: "ENCODING_UNSUPPORTED",
+      };
+    }
+    ({ hasBom: existingBom, content: oldContent } = decoded);
     existingEol = detectEol(oldContent);
+  } else if (input.createDirs === false && !existsSync(path.dirname(targetPath))) {
+    return {
+      ok: false,
+      error: `NOT_FOUND: Parent directory of '${relPath}' does not exist and createDirs is false.`,
+      code: "NOT_FOUND",
+    };
   }
 
   // A BOM is file metadata, not content: strip it from the model's text and
@@ -119,9 +140,17 @@ export async function executeWriteFile(
   const contentHasBom = input.content.startsWith("\uFEFF");
   const content = contentHasBom ? input.content.slice(1) : input.content;
 
+  if (introducesRedactionPlaceholder(oldContent, content)) {
+    return { ok: false, error: REDACTED_WRITE_ERROR, code: "REDACTED_PLACEHOLDER" };
+  }
+
+  // New files keep the line endings the model wrote; Windows scripts default to CRLF
+  // because cmd.exe mis-parses labels in LF batch files.
+  const newEol = /\.(bat|cmd|ps1)$/i.test(targetPath) ? "\r\n" : detectEol(content);
+
   // Atomically write file
   const { bytes } = await atomicWriteFile(targetPath, content, {
-    eol: exists ? existingEol : "\n",
+    eol: exists ? existingEol : newEol,
     bom: existingBom || contentHasBom,
   });
 

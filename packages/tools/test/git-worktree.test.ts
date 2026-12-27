@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { executeGitWorktree, gitWorktreeContract } from "../src/git/worktree.js";
 
 describe("git_worktree Tool & Worktree Isolation (M4-T04)", () => {
-  it("contract specifies R1 risk with dynamic R0 for list and diff", () => {
+  it("contract specifies R1 risk with dynamic R0 for list/diff and R3 for remove", () => {
     expect(gitWorktreeContract.name).toBe("git_worktree");
     expect(gitWorktreeContract.risk).toBe("R1");
     expect(gitWorktreeContract.concurrencySafe).toBe(false);
@@ -15,7 +15,7 @@ describe("git_worktree Tool & Worktree Isolation (M4-T04)", () => {
     expect(gitWorktreeContract.riskOf?.({ action: "list" })).toBe("R0");
     expect(gitWorktreeContract.riskOf?.({ action: "diff" })).toBe("R0");
     expect(gitWorktreeContract.riskOf?.({ action: "add" })).toBe("R1");
-    expect(gitWorktreeContract.riskOf?.({ action: "remove" })).toBe("R1");
+    expect(gitWorktreeContract.riskOf?.({ action: "remove" })).toBe("R3");
     expect(gitWorktreeContract.riskOf?.({ action: "prune" })).toBe("R1");
   });
 

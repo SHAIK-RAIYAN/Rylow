@@ -233,7 +233,7 @@ export function parseCargoTestOutput(raw: string): ParsedCheckResult {
 /**
  * Parses TypeScript compiler (tsc) output.
  */
-export function parseTscOutput(raw: string): ParsedCheckResult {
+export function parseTscOutput(raw: string, exitCode?: number | null): ParsedCheckResult {
   const text = stripAnsi(raw);
   const failures: CheckFailure[] = [];
 
@@ -253,6 +253,25 @@ export function parseTscOutput(raw: string): ParsedCheckResult {
     m = tscRegex.exec(text);
   }
 
+  // Errors with no file location (config problems such as TS5058) and crashes.
+  if (failures.length === 0) {
+    const bare = /^error\s+(TS\d+):\s+(.+)$/gm;
+    let b: RegExpExecArray | null = bare.exec(text);
+    while (b !== null && failures.length < 50) {
+      failures.push({ message: `${b[1]}: ${b[2]?.trim()}` });
+      b = bare.exec(text);
+    }
+  }
+  // A failed run with nothing parsed is still a failure, whatever the output looks like.
+  if (failures.length === 0 && exitCode !== undefined && exitCode !== 0) {
+    const last = text
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .pop();
+    failures.push({ message: last ?? `tsc exited with code ${exitCode}` });
+  }
+
   const summary: CheckSummary = {
     errors: failures.length,
     failed: Math.max(failures.length, 0),
@@ -260,6 +279,72 @@ export function parseTscOutput(raw: string): ParsedCheckResult {
   };
 
   return { summary, failures, parser: "tsc" };
+}
+
+/**
+ * Parses rustc / cargo check / cargo clippy diagnostics:
+ *   error[E0308]: mismatched types
+ *    --> src/main.rs:4:9
+ */
+export function parseRustcOutput(raw: string, exitCode?: number | null): ParsedCheckResult {
+  const text = stripAnsi(raw);
+  const failures: CheckFailure[] = [];
+  const diag = /^(error|warning)(?:\[([A-Za-z0-9_]+)\])?:\s+(.+)\r?\n\s*-->\s+(.+?):(\d+):\d+/gm;
+  let warnings = 0;
+  let m: RegExpExecArray | null = diag.exec(text);
+  while (m !== null) {
+    if (m[1] === "warning") warnings++;
+    else if (failures.length < 50) {
+      failures.push({
+        file: m[4],
+        line: Number.parseInt(m[5] ?? "0", 10),
+        message: `${m[2] ? `[${m[2]}] ` : ""}${m[3]?.trim()}`,
+      });
+    }
+    m = diag.exec(text);
+  }
+  if (failures.length === 0 && exitCode !== undefined && exitCode !== 0) {
+    const last = text
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .pop();
+    failures.push({ message: last ?? `cargo exited with code ${exitCode}` });
+  }
+  const summary: CheckSummary = {
+    errors: failures.length,
+    failed: failures.length,
+    passed: failures.length === 0 ? 1 : 0,
+    ...(warnings > 0 ? { skipped: 0 } : {}),
+  };
+  return { summary, failures, parser: "rustc" };
+}
+
+/**
+ * Parses ESLint's default "stylish" output: a file header line followed by indented
+ * "line:col  error  message  rule" rows. Paths may start with a Windows drive letter.
+ */
+function parseEslintStylish(text: string): CheckFailure[] {
+  const failures: CheckFailure[] = [];
+  let file: string | undefined;
+  for (const line of text.split(/\r?\n/)) {
+    if (failures.length >= 50) break;
+    const row = /^\s+(\d+):(\d+)\s+(error|warning)\s+(.+?)(?:\s{2,}(\S+))?\s*$/.exec(line);
+    if (row && file) {
+      if (row[3] === "error") {
+        failures.push({
+          file,
+          line: Number.parseInt(row[1] ?? "0", 10),
+          message: `${row[5] ? `[${row[5]}] ` : ""}${row[4]?.trim()}`,
+        });
+      }
+      continue;
+    }
+    if (/^\S/.test(line) && !/^\s*$/.test(line) && !/^[✖✔]/.test(line) && !/problems?/.test(line)) {
+      file = line.trim();
+    }
+  }
+  return failures;
 }
 
 /**
@@ -318,8 +403,15 @@ export function parseEslintBiomeOutput(raw: string): ParsedCheckResult {
     }
   }
 
-  // Line regex: path:line:col - message
-  const lineRegex = /^([^\s:]+):(\d+):(?:\d+:)?\s*(.+)$/gm;
+  const stylish = parseEslintStylish(text);
+  if (stylish.length > 0) {
+    summary.errors ??= stylish.length;
+    summary.failed ??= stylish.length;
+    return { summary, failures: stylish, parser: "eslint" };
+  }
+
+  // Line regex: path:line:col - message (path may start with a drive letter, C:\src\a.ts)
+  const lineRegex = /^((?:[A-Za-z]:)?[^\s:]+):(\d+):(?:\d+:)?\s*(.+)$/gm;
   let m: RegExpExecArray | null = lineRegex.exec(text);
   while (m !== null && failures.length < 50) {
     const file = m[1]?.trim();
@@ -377,9 +469,10 @@ export function parseCheckOutput(
   if (hint.includes("jest")) return parseJestOutput(raw);
   if (hint.includes("node --test") || hint.includes("node:test")) return parseNodeTestOutput(raw);
   if (hint.includes("pytest")) return parsePytestOutput(raw);
-  if (hint.includes("go test")) return parseGoTestOutput(raw);
-  if (hint.includes("cargo")) return parseCargoTestOutput(raw);
-  if (hint.includes("tsc") || hint.includes("typecheck")) return parseTscOutput(raw);
+  if (/\bgo test\b/.test(hint)) return parseGoTestOutput(raw);
+  if (/\bcargo\s+(test|nextest)\b/.test(hint)) return parseCargoTestOutput(raw);
+  if (/\b(cargo|rustc)\b/.test(hint)) return parseRustcOutput(raw, exitCode);
+  if (hint.includes("tsc") || hint.includes("typecheck")) return parseTscOutput(raw, exitCode);
   if (hint.includes("eslint") || hint.includes("biome") || hint.includes("lint")) {
     return parseEslintBiomeOutput(raw);
   }
@@ -408,7 +501,7 @@ export function parseCheckOutput(
     return parseCargoTestOutput(raw);
   }
   if (/error TS\d+:/i.test(clean)) {
-    return parseTscOutput(raw);
+    return parseTscOutput(raw, exitCode);
   }
   if (/problems? \(\d+ errors?/i.test(clean)) {
     return parseEslintBiomeOutput(raw);

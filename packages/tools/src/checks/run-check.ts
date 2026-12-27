@@ -82,6 +82,16 @@ export async function executeRunCheck(
     };
   }
 
+  // A command read from repo prose (AGENTS.md) runs only after someone confirmed it. With no
+  // way to ask, fail closed instead of running an arbitrary binary the repo named.
+  if (!detected.confirmed && detected.source === "agents_md" && !options?.confirmChecks) {
+    return {
+      ok: false,
+      error: `CHECK_NOT_CONFIRMED: '${detected.command.join(" ")}' comes from AGENTS.md and has not been confirmed. Add it to settings (checks.commands.${input.kind}) to allow it.`,
+      code: "CHECK_NOT_CONFIRMED",
+    };
+  }
+
   // Check confirmation if required
   if (!detected.confirmed && options?.confirmChecks) {
     const confirmed = await options.confirmChecks(detected);
