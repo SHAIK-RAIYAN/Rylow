@@ -488,6 +488,16 @@ function x10Mouse(str: string, at: number): InputEvent | null {
   return { type: "mouse", x, y, button: cb, action: (cb & 3) === 3 ? "up" : "down" };
 }
 
+/**
+ * The kitty event type of a "modifiers:event" parameter (CSI 1;5:3 A is a Ctrl+Up release).
+ * Nothing for a plain modifier parameter, so legacy sequences keep their shape.
+ */
+function eventOf(param: string | undefined): Partial<KeyEvent> {
+  const event = (param ?? "").split(":")[1];
+  if (event === undefined) return {};
+  return { kind: event === "3" ? "release" : event === "2" ? "repeat" : "press", kitty: true };
+}
+
 /** Maps a complete CSI sequence (parameters + final byte) to a key event. */
 function csiEvent(params: string, finalByte: string, focusEvents = false): InputEvent | null {
   // SGR mouse tracking: CSI < button ; x ; y M (press/wheel) or m (release)
@@ -538,7 +548,7 @@ function csiEvent(params: string, finalByte: string, focusEvents = false): Input
       return codepointEvent(cp, modifiers(parts[1]));
     }
     if (first === "13" && parts[1] === "2") return key("enter", { shift: true, text: "\n" });
-    const mods = modifiers(parts[1]);
+    const mods = { ...modifiers(parts[1]), ...eventOf(parts[1]) };
     const name: KeyName | null =
       first === "1" || first === "7"
         ? "home"
@@ -556,7 +566,8 @@ function csiEvent(params: string, finalByte: string, focusEvents = false): Input
     return name ? key(name, mods) : null;
   }
 
-  const mods = modifiers(parts.length > 1 ? parts[parts.length - 1] : "1");
+  const last = parts.length > 1 ? parts[parts.length - 1] : "1";
+  const mods = { ...modifiers(last), ...eventOf(last) };
   switch (finalByte) {
     case "A":
       return key("up", mods);

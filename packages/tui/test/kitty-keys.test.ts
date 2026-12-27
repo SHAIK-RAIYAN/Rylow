@@ -182,3 +182,41 @@ describe("renderer key reports (setKeyReports)", () => {
     await screen.stop();
   });
 });
+
+describe("kitty event types on non-CSI-u keys", () => {
+  it("arrow, Home, Delete and Page keys report repeat and release with the right modifiers", () => {
+    expect(decodeInput(`${ESC}[1;1:3A`)[0]).toMatchObject({
+      key: "up",
+      kind: "release",
+      kitty: true,
+    });
+    expect(decodeInput(`${ESC}[1;5:2C`)[0]).toMatchObject({
+      key: "right",
+      kind: "repeat",
+      ctrl: true,
+    });
+    expect(decodeInput(`${ESC}[1;1:3H`)[0]).toMatchObject({ key: "home", kind: "release" });
+    expect(decodeInput(`${ESC}[3;1:3~`)[0]).toMatchObject({ key: "delete", kind: "release" });
+    expect(decodeInput(`${ESC}[5;2:2~`)[0]).toMatchObject({
+      key: "pageup",
+      kind: "repeat",
+      shift: true,
+    });
+  });
+
+  it("legacy sequences are unchanged: a plain press without the kitty mark", () => {
+    const up = decodeInput(`${ESC}[A`)[0];
+    expect(up).toMatchObject({ key: "up", kind: "press" });
+    expect(up).not.toHaveProperty("kitty");
+    expect(decodeInput(`${ESC}[1;5A`)[0]).toMatchObject({ key: "up", kind: "press", ctrl: true });
+  });
+
+  it("the composer ignores a release of an arrow instead of moving twice", () => {
+    const state = createComposerState();
+    state.buffer = "abc";
+    state.cursor = 3;
+    const stream = `${ESC}[1;1A${ESC}[1;1:3A${ESC}[1;1D${ESC}[1;1:3D`;
+    for (const ev of decodeInput(stream)) composerComponent.handleInput?.(ev, state);
+    expect(state.cursor).toBe(2);
+  });
+});
