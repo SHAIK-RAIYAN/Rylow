@@ -9,15 +9,10 @@ export function parseOsc11(response: string): BackgroundColor | undefined {
   const match = response.match(/\]11;rgb:([0-9a-fA-F]+)\/([0-9a-fA-F]+)\/([0-9a-fA-F]+)/);
   if (!match) return undefined;
 
+  // X11 colors give 1 to 4 hex digits per channel; scale each to 0-255.
   const parseComponent = (hex: string): number => {
-    if (hex.length === 4) {
-      // 16-bit per channel -> 8-bit
-      return Math.floor(Number.parseInt(hex, 16) / 257);
-    }
-    if (hex.length === 2) {
-      return Number.parseInt(hex, 16);
-    }
-    return 0;
+    if (hex.length > 4) return 0;
+    return Math.round((Number.parseInt(hex, 16) / (16 ** hex.length - 1)) * 255);
   };
 
   const r = parseComponent(match[1] ?? "00");
@@ -59,6 +54,25 @@ export async function probeTerminal(
   }
 
   const timeoutMs = options.timeoutMs ?? 150;
+  // Replies must not be echoed to the screen (raw mode) and the probe must
+  // leave stdin as it found it: a flowing stdin keeps the process alive, so a
+  // command like `rylow doctor` would never exit.
+  const stream = input as NodeJS.ReadableStream & {
+    setRawMode?: (mode: boolean) => unknown;
+    isRaw?: boolean;
+    readableFlowing?: boolean | null;
+  };
+  const wasFlowing = stream.readableFlowing === true;
+  const wasRaw = stream.isRaw === true;
+  let rawChanged = false;
+  if (typeof stream.setRawMode === "function" && !wasRaw) {
+    try {
+      stream.setRawMode(true);
+      rawChanged = true;
+    } catch {
+      // not a real TTY
+    }
+  }
 
   return new Promise<TerminalCaps>((resolve) => {
     let resolved = false;
@@ -108,9 +122,30 @@ export async function probeTerminal(
     const cleanup = () => {
       clearTimeout(timer);
       input.removeListener("data", onData);
+      if (rawChanged) {
+        try {
+          stream.setRawMode?.(false);
+        } catch {
+          // stream closed
+        }
+      }
+      if (!wasFlowing) {
+        try {
+          input.pause();
+        } catch {
+          // stream closed
+        }
+      }
     };
 
     input.on("data", onData);
+    if (!wasFlowing) {
+      try {
+        input.resume();
+      } catch {
+        // stream closed
+      }
+    }
 
     try {
       // Batched probe sequences with DA1 last

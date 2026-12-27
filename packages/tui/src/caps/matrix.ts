@@ -81,8 +81,9 @@ export const TERMINAL_COMPATIBILITY_MATRIX: readonly TerminalMatrixEntry[] = [
     synchronizedOutput: false,
     osc11Query: false,
     osc8Links: false,
-    unicode: "basic",
-    notes: "Conservative 256-color fallback, legacy keyboard encoding, no sync output.",
+    unicode: "full",
+    notes:
+      "Conservative 256-color fallback, legacy keyboard encoding, no sync output. Draws rounded boxes and braille fine, so Unicode stays full.",
   },
   {
     id: "ghostty",
@@ -221,9 +222,43 @@ export function validateTerminalCapsAgainstMatrix(
   if (expected.kittyKeyboard && !caps.kittyKeyboard) {
     differences.push("Kitty keyboard protocol support not detected");
   }
+  if (expected.osc8Links && !caps.hyperlinks) {
+    differences.push("OSC 8 hyperlinks not detected");
+  }
+  if (expected.unicode !== caps.unicode) {
+    differences.push(`Unicode level differs: expected ${expected.unicode}, got ${caps.unicode}`);
+  }
 
   return {
     valid: differences.length === 0,
     differences,
   };
+}
+
+/**
+ * Names the matrix profile that best describes the terminal the caps were
+ * detected for (undefined when nothing fits), so tools like `rylow doctor`
+ * can say "Windows Terminal" instead of listing flags.
+ */
+export function identifyTerminal(
+  caps: TerminalCaps,
+  env: NodeJS.ProcessEnv = process.env,
+): TerminalMatrixEntry | undefined {
+  const program = env.TERM_PROGRAM ?? caps.terminal.name;
+  const term = env.TERM;
+  let id: string | undefined;
+  if (!caps.isTTY || term === "dumb") id = "dumb-ci";
+  else if (caps.multiplexer) id = "tmux";
+  else if (env.WT_SESSION || caps.windowsConsole === "windows-terminal") id = "windows-terminal";
+  else if (program === "vscode") id = "vscode";
+  else if (program === "iTerm.app") id = "iterm2";
+  else if (program === "Apple_Terminal") id = "terminal-app";
+  else if (program === "ghostty" || term === "xterm-ghostty") id = "ghostty";
+  else if (term === "xterm-kitty") id = "kitty";
+  else if (program === "WezTerm") id = "wezterm";
+  else if (term === "alacritty") id = "alacritty";
+  else if (env.VTE_VERSION || env.KONSOLE_VERSION) id = "gnome-terminal";
+  else if (caps.windowsConsole === "conhost") id = "conhost";
+  else if (term?.startsWith("xterm")) id = "xterm";
+  return id ? getTerminalMatrixEntry(id) : undefined;
 }
