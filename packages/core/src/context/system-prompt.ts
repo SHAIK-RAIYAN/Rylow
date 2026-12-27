@@ -6,6 +6,7 @@ import { getShellInfo } from "@rylow/sandbox";
 import { ProjectMemoryManager } from "../memory/manager.js";
 import { discoverSkills } from "../skills/discovery.js";
 import { buildSkillIndex } from "../skills/index-injection.js";
+import { estimateTokens } from "./estimator.js";
 import { assembleInstructionChain, discoverInstructionFiles } from "./instructions.js";
 
 export interface SystemPromptInput {
@@ -20,15 +21,19 @@ export interface SystemPromptInput {
   /** Skill index lines ("- name: description"). */
   skillIndexText?: string | undefined;
   memoryFacts?: string[] | undefined;
+  /** Not part of the static prompt (it would bust the prompt cache on a branch switch); sent in the per-turn block. */
   gitBranch?: string | undefined;
   isGitRepo: boolean;
-  /** YYYY-MM-DD; defaults to today (local time). */
+  /** Not part of the static prompt (midnight would bust the cache); sent in the per-turn block. */
   date?: string | undefined;
 }
 
-/** Project instructions are capped at ~8k tokens. */
-const MAX_INSTRUCTIONS_CHARS = 32 * 1024;
+/** Project instructions: default budget, and the most any window may give them. */
+const DEFAULT_INSTRUCTION_TOKENS = 6000;
+const MAX_INSTRUCTION_TOKENS = 8000;
+/** Remembered facts are capped by count and by tokens (newest first). */
 const MAX_MEMORY_FACTS = 50;
+const MAX_MEMORY_TOKENS = 1500;
 
 const MODE_RULES: Record<ApprovalMode, string> = {
   plan: "You are in PLAN mode: you may only read and search. Do not attempt edits or commands that modify anything; instead, produce a concrete step-by-step plan for the user to approve.",
@@ -51,7 +56,7 @@ function shellLabel(shell: SystemPromptInput["shell"]): string {
   return shell.name;
 }
 
-function localDate(): string {
+export function localDateString(): string {
   const d = new Date();
   const mm = String(d.getMonth() + 1).padStart(2, "0");
   const dd = String(d.getDate()).padStart(2, "0");
@@ -77,8 +82,7 @@ export function buildSystemPrompt(i: SystemPromptInput): string {
     `- Working directory (workspace root): ${i.workspaceRoot}`,
     `- Platform: ${platformLabel(i.platform)}`,
     `- Shell used by the \`shell\` tool: ${shellLabel(i.shell)}`,
-    `- Git repository: ${i.isGitRepo ? `yes, branch "${i.gitBranch ?? "unknown"}"` : "no"}`,
-    `- Date: ${i.date ?? localDate()}`,
+    `- Git repository: ${i.isGitRepo ? "yes" : "no"}`,
     `- Approval mode: ${i.mode}`,
   ];
   if (i.toolNames.length > 0) {
@@ -189,13 +193,15 @@ function stripLeadingHeading(text: string): string {
   return text.replace(/^#{1,6} [^\n]*\n+/, "");
 }
 
-async function loadInstructionsText(workspaceRoot: string): Promise<string | undefined> {
-  const files = await discoverInstructionFiles(workspaceRoot);
-  const { text } = assembleInstructionChain(files, MAX_INSTRUCTIONS_CHARS / 4);
+async function loadInstructionsText(
+  workspaceRoot: string,
+  trusted: boolean,
+  tokenBudget: number,
+): Promise<string | undefined> {
+  const files = await discoverInstructionFiles(workspaceRoot, workspaceRoot, { trusted });
+  const { text } = assembleInstructionChain(files, tokenBudget);
   if (!text) return undefined;
-  const body = stripLeadingHeading(text);
-  if (body.length <= MAX_INSTRUCTIONS_CHARS) return body;
-  return `${body.slice(0, MAX_INSTRUCTIONS_CHARS)}\n[... project instructions truncated at 32 KB ...]`;
+  return stripLeadingHeading(text);
 }
 
 async function loadSkillIndexText(workspaceRoot: string): Promise<string | undefined> {
@@ -204,12 +210,28 @@ async function loadSkillIndexText(workspaceRoot: string): Promise<string | undef
   return indexText ? stripLeadingHeading(indexText) : undefined;
 }
 
-async function loadMemoryFacts(workspaceRoot: string): Promise<string[]> {
-  const facts = await ProjectMemoryManager.loadFacts(workspaceRoot);
-  return facts
-    .filter((f) => f.status === "active" && !f.source.untrusted)
-    .slice(0, MAX_MEMORY_FACTS)
-    .map((f) => f.text);
+/**
+ * Active facts for the prompt. Facts live in the repository, so an untrusted
+ * folder contributes none. Anchored facts whose file changed are left out.
+ * The newest facts win when there are too many; the note says how many were cut.
+ */
+async function loadMemoryFacts(workspaceRoot: string, trusted: boolean): Promise<string[]> {
+  if (!trusted) return [];
+  const all = await ProjectMemoryManager.loadFacts(workspaceRoot);
+  const active = all.filter((f) => f.status === "active" && !f.source.untrusted);
+  const fresh = await ProjectMemoryManager.filterFreshFacts(workspaceRoot, active);
+  const newestFirst = [...fresh].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const kept: string[] = [];
+  let tokens = 0;
+  for (const f of newestFirst) {
+    const cost = estimateTokens(f.text) + 2;
+    if (kept.length >= MAX_MEMORY_FACTS || tokens + cost > MAX_MEMORY_TOKENS) break;
+    kept.push(f.text);
+    tokens += cost;
+  }
+  const left = fresh.length - kept.length;
+  if (left > 0) kept.push(`(+${left} more facts; see /memory)`);
+  return kept;
 }
 
 /**
@@ -221,16 +243,30 @@ export async function gatherSystemPromptInput(
   mode: ApprovalMode,
   model: string,
   toolNames: string[],
-  precomputed?: { gitBranch?: string | undefined; hasGitBranch?: boolean | undefined },
+  precomputed?: {
+    gitBranch?: string | undefined;
+    hasGitBranch?: boolean | undefined;
+    /**
+     * Whether the user trusts this folder. Untrusted (the default when not
+     * given) loads no repository instructions and no repository memory facts.
+     */
+    trusted?: boolean | undefined;
+    /** Model window, to size the instruction budget (5% of it, at most 8k tokens). */
+    contextWindow?: number | undefined;
+  },
 ): Promise<SystemPromptInput> {
+  const trusted = precomputed?.trusted === true;
+  const instructionBudget = precomputed?.contextWindow
+    ? Math.max(1000, Math.min(MAX_INSTRUCTION_TOKENS, Math.floor(precomputed.contextWindow * 0.05)))
+    : DEFAULT_INSTRUCTION_TOKENS;
   const shell = getShellInfo();
   const [branch, instructionsText, skillIndexText, memoryFacts] = await Promise.all([
     precomputed?.hasGitBranch
       ? Promise.resolve(precomputed.gitBranch)
       : currentGitBranch(workspaceRoot),
-    loadInstructionsText(workspaceRoot),
+    loadInstructionsText(workspaceRoot, trusted, instructionBudget),
     loadSkillIndexText(workspaceRoot),
-    loadMemoryFacts(workspaceRoot),
+    loadMemoryFacts(workspaceRoot, trusted),
   ]);
   return {
     workspaceRoot,
@@ -244,6 +280,6 @@ export async function gatherSystemPromptInput(
     memoryFacts,
     gitBranch: branch,
     isGitRepo: branch !== undefined,
-    date: localDate(),
+    date: localDateString(),
   };
 }

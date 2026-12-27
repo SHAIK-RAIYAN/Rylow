@@ -251,6 +251,17 @@ export const contextCompactedEventSchema = z.object({
   }),
 });
 
+/**
+ * Tool results this session replaced with a stub (tool call id -> stub text), recorded as a
+ * delta. Replaying them on resume keeps the request prefix byte-identical, so prompt caching
+ * survives a restart.
+ */
+export const contextMasksEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("context.masks"),
+  data: z.object({ masks: z.record(z.string(), z.string()) }),
+});
+
 export const contextRecalledEventSchema = z.object({
   ...eventEnvelopeBase,
   type: z.literal("context.recalled"),
@@ -401,6 +412,10 @@ export const usageRecordedEventSchema = z.object({
     outputTokens: z.number(),
     cachedInputTokens: z.number().optional(),
     cacheWriteTokens: z.number().optional(),
+    /** Share of this request's input served from the prompt cache (0 to 1); absent when unknown. */
+    cacheHitRate: z.number().min(0).max(1).optional(),
+    /** True when the cache read was far below the previous request's prefix without a known reason. */
+    cacheMiss: z.boolean().optional(),
     reasoningTokens: z.number().optional(),
     costUsd: z.number().optional(),
     costSource: z.enum(["catalog", "provider-reported", "unknown", "free"]).optional(),
@@ -521,6 +536,7 @@ export const rylowEventSchema = z.discriminatedUnion("type", [
   taskUpdatedEventSchema,
   contextManifestEventSchema,
   contextCompactedEventSchema,
+  contextMasksEventSchema,
   contextRecalledEventSchema,
   checkpointCreatedEventSchema,
   checkpointRestoredEventSchema,

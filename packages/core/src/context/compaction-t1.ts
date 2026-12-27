@@ -4,9 +4,16 @@ import {
   generateCompactionId,
   type RylowEvent,
   renderSummaryMarkdown,
+  summaryRefSchema,
   type TaskLedger,
 } from "@rylow/protocol";
 import { estimateTokens } from "./estimator.js";
+
+/** Keeps only refs the summary schema accepts (event ids or path:line). */
+function validRefs(refs: readonly string[] | undefined): string[] {
+  return (refs ?? []).filter((r) => summaryRefSchema.safeParse(r).success);
+}
+
 import { SummarizerTransportError } from "./summarizer.js";
 
 export interface CompactionSpan {
@@ -38,6 +45,8 @@ export type SummarizerFn = (input: {
   focus?: string | undefined;
   previousSummaries?: CompactionSummary[] | undefined;
   validationError?: string | undefined;
+  /** Aborts the model call (Ctrl+C during /compact or auto-compaction). */
+  signal?: AbortSignal | undefined;
 }) => Promise<string>;
 
 /** A summarizer that throws did not produce an answer to validate: fail, never fall back. */
@@ -62,6 +71,7 @@ export interface ExecuteCompactionT1Options {
   summarizer: SummarizerFn;
   previousSummaries?: CompactionSummary[] | undefined;
   config?: CompactionT1Config | undefined;
+  signal?: AbortSignal | undefined;
 }
 
 export interface CompactionT1Result {
@@ -195,8 +205,9 @@ export function selectT1Span(
 
   // Calculate tokens of all events in the span
   let totalChars = 0;
+  const spanIdSet = new Set(spanEventIds);
   for (const evt of events) {
-    if (spanEventIds.includes(evt.id)) {
+    if (spanIdSet.has(evt.id)) {
       totalChars += JSON.stringify(evt).length;
     }
   }
@@ -275,7 +286,7 @@ export function validateAndCrossCheckSummary(
   const parsed = compactionSummarySchema.parse(rawCandidate);
 
   // 2. Reference validation (§6.1)
-  const sanitizeRefs = (refs: string[], fieldDesc: string): string[] => {
+  const sanitizeRefs = (refs: string[], fieldDesc: string, required = true): string[] => {
     const clean: string[] = [];
     for (const ref of refs) {
       if (ref.startsWith("evt_")) {
@@ -286,17 +297,22 @@ export function validateAndCrossCheckSummary(
           continue;
         }
       }
+      if (!summaryRefSchema.safeParse(ref).success) {
+        warnings.push(`Removed malformed reference '${ref.slice(0, 40)}' in ${fieldDesc}`);
+        continue;
+      }
       clean.push(ref);
     }
-    // Required refs arrays must have at least one ref; fallback to span.from
-    if (clean.length === 0) {
+    // Only fields whose schema needs a ref get the span start as a stand-in;
+    // optional ones stay empty rather than inventing provenance.
+    if (clean.length === 0 && required) {
       clean.push(options.span.from);
     }
     return clean;
   };
 
   for (const c of parsed.constraints) {
-    c.refs = sanitizeRefs(c.refs, "constraints");
+    c.refs = sanitizeRefs(c.refs, "constraints", false);
   }
   for (const comp of parsed.completed) {
     comp.refs = sanitizeRefs(comp.refs, `completed work '${comp.text}'`);
@@ -308,13 +324,13 @@ export function validateAndCrossCheckSummary(
     cmd.refs = sanitizeRefs(cmd.refs, `command '${cmd.cmd}'`);
   }
   for (const t of parsed.tests) {
-    t.refs = sanitizeRefs(t.refs, `test '${t.what}'`);
+    t.refs = sanitizeRefs(t.refs, `test '${t.what}'`, false);
   }
   for (const pref of parsed.userPreferencesStated) {
     pref.refs = sanitizeRefs(pref.refs, `user preference '${pref.text}'`);
   }
   for (const err of parsed.errorsSeen) {
-    err.refs = sanitizeRefs(err.refs, `error '${err.message}'`);
+    err.refs = sanitizeRefs(err.refs, `error '${err.message}'`, false);
   }
 
   // 3. Cross-check against deterministic Task Ledger (§6.2)
@@ -381,12 +397,6 @@ export function validateAndCrossCheckSummary(
       verifiedCompleted.push(item);
     }
   }
-  if (verifiedCompleted.length === 0) {
-    verifiedCompleted.push({
-      text: "Execution steps completed in span",
-      refs: [options.span.from],
-    });
-  }
   parsed.completed = verifiedCompleted;
 
   // 4. Contradiction detection (§6.3)
@@ -442,42 +452,32 @@ export function buildDeterministicFallbackSummary(options: {
   const commands = ledger.commands.slice(-10).map((cmd) => ({
     cmd: cmd.cmd,
     outcome: cmd.exitCode === 0 ? "exit code 0 (pass)" : `exit code ${cmd.exitCode ?? "unknown"}`,
-    refs: [cmd.event || spanRef],
+    refs: validRefs([cmd.event]).length > 0 ? validRefs([cmd.event]) : [spanRef],
   }));
 
   const tests = ledger.checks.map((chk) => ({
     what: chk.command,
     status: chk.status,
-    refs: [chk.event || spanRef],
+    refs: validRefs([chk.event]),
   }));
 
   const completed = ledger.plan
     .filter((p) => p.status === "done")
     .map((p) => ({
       text: p.title,
-      refs: p.evidence && p.evidence.length > 0 ? p.evidence : [spanRef],
+      // Plan evidence is free text: only well-formed refs may be carried over.
+      refs: validRefs(p.evidence).length > 0 ? validRefs(p.evidence) : [spanRef],
     }));
-
-  if (completed.length === 0) {
-    completed.push({ text: "Initial tasks processed in span", refs: [spanRef] });
-  }
 
   const decisions = ledger.decisions.map((d) => ({
     text: d.text,
     rationale: d.rationale,
-    refs: d.source && d.source.length > 0 ? d.source : [spanRef],
+    refs: validRefs(d.source).length > 0 ? validRefs(d.source) : [spanRef],
   }));
-  if (decisions.length === 0) {
-    decisions.push({
-      text: "Maintain architecture standards",
-      rationale: "Deterministic baseline",
-      refs: [spanRef],
-    });
-  }
 
   const constraints = ledger.constraints.map((c) => ({
     text: c.text,
-    refs: [spanRef],
+    refs: [] as string[],
   }));
 
   return {
@@ -499,13 +499,15 @@ export function buildDeterministicFallbackSummary(options: {
     remaining: ledger.plan.filter((p) => p.status !== "done").map((p) => p.title),
     blockers: ledger.blockers.map((b) => b.text),
     assumptions: ledger.assumptions.map((a) => a.text),
-    userPreferencesStated: [{ text: "Preserve deterministic facts from ledger", refs: [spanRef] }],
+    userPreferencesStated: [],
     errorsSeen: [],
     nextActions: ledger.plan
       .filter((p) => p.status === "pending" || p.status === "in_progress")
       .slice(0, 5)
       .map((p) => p.title),
-    uncertain: ["Deterministic fallback summary generated without LLM call."],
+    uncertain: [
+      "Deterministic fallback summary generated without LLM call: decisions, preferences and completed work are listed only when the task ledger recorded them.",
+    ],
     trust: "project",
     model: "deterministic",
     createdAt: new Date().toISOString(),
@@ -583,7 +585,11 @@ export function mergeEpochSummaries(
     objective: secondOldest.objective || oldest.objective,
     constraints: Array.from(constraintMap.values()),
     completed: Array.from(completedMap.values()),
-    currentState: `Epoch summary merged across ${combinedSpan.turns} turns. ${secondOldest.currentState}`,
+    currentState:
+      `Epoch summary merged across ${combinedSpan.turns} turns. ${secondOldest.currentState}`.slice(
+        0,
+        3000,
+      ),
     decisions: Array.from(decisionMap.values()),
     filesAndSymbols: Array.from(fileMap.values()),
     commands: [...oldest.commands.slice(-5), ...secondOldest.commands.slice(-5)],
@@ -658,6 +664,7 @@ export async function executeCompactionT1(
       events: options.events,
       focus: options.config?.focus,
       previousSummaries,
+      signal: options.signal,
     });
 
     const parsedJson = JSON.parse(rawResponse);
@@ -693,6 +700,7 @@ export async function executeCompactionT1(
         focus: options.config?.focus,
         previousSummaries,
         validationError: errorMsg,
+        signal: options.signal,
       });
 
       const parsedJson2 = JSON.parse(rawResponse2);
@@ -708,11 +716,13 @@ export async function executeCompactionT1(
       if (err2 instanceof SummarizerTransportError) throw err2;
       // Both attempts failed: resort to deterministic fallback
       fallbackUsed = true;
-      summary = buildDeterministicFallbackSummary({
-        span,
-        ledger: options.ledger,
-        events: options.events,
-      });
+      summary = compactionSummarySchema.parse(
+        buildDeterministicFallbackSummary({
+          span,
+          ledger: options.ledger,
+          events: options.events,
+        }),
+      );
       allWarnings.push("LLM summarization failed twice; deterministic fallback summary generated.");
     }
   }
@@ -736,8 +746,13 @@ export async function executeCompactionT1(
     const secondOldest = previousSummaries[1];
     if (oldest && secondOldest) {
       const mergedEpoch = mergeEpochSummaries(oldest, secondOldest);
-      // Replace oldest two with mergedEpoch
-      previousSummaries.splice(0, 2, mergedEpoch);
+      // A merge the schema rejects would make the context.compacted event
+      // unloadable on resume: keep the two summaries instead.
+      if (compactionSummarySchema.safeParse(mergedEpoch).success) {
+        previousSummaries.splice(0, 2, mergedEpoch);
+      } else {
+        allWarnings.push("Epoch merge skipped: the merged summary did not fit the schema.");
+      }
     }
   }
 

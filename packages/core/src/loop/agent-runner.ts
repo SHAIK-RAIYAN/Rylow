@@ -27,22 +27,23 @@ import {
   type ToolCallBlock,
 } from "@rylow/protocol";
 import { buildContextPacket } from "../context/budgeter.js";
-import {
-  compactToolResultsT0,
-  projectNextTurnTokens,
-  shouldTriggerT0,
-} from "../context/compaction-t0.js";
 import { estimateMessagesTokens, estimateTokens, updateCalibration } from "../context/estimator.js";
 import { computeFilesVersion, isCheckStale } from "../context/ledger.js";
+import { compactSession, DEFAULT_T1_SHARE, effectiveWindow, T0_SHARE } from "../context/manager.js";
 import {
-  compactSession,
-  DEFAULT_T1_SHARE,
-  effectiveWindow,
-  ledgerSystemText,
-  recentToolOutputTokens,
-  T0_SHARE,
-} from "../context/manager.js";
+  attachVolatileTail,
+  buildRequestContext,
+  buildVolatileText,
+  cacheStats,
+  compactionThresholds,
+  maskStateFor,
+  recentTurnsForTail,
+  repoMapTokenBudget,
+  restoreMaskState,
+  sessionFilePaths,
+} from "../context/request-context.js";
 import { createModelSummarizer } from "../context/summarizer.js";
+import { currentGitBranch, localDateString } from "../context/system-prompt.js";
 import { PolicyEngine } from "../policy/engine.js";
 import { SessionStore } from "../session/store.js";
 import {
@@ -341,18 +342,47 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
   const shouldBuildRepoMap = !fastPathEnabled || intentResult.intent === "coding";
   if (shouldBuildRepoMap && deps.repoMap) {
     const stopRepoMap = perf?.startTimer("repo_map");
-    repoMapText = await deps.repoMap();
+    repoMapText = await deps.repoMap({
+      workingSet: sessionFilePaths(session.getState().messages, session.getState().ledger),
+      query: input.prompt,
+      maxTokens: repoMapTokenBudget(effective, false),
+    });
     stopRepoMap?.();
     perf?.setMeta("repoMapSkipped", false);
   } else {
     perf?.setMeta("repoMapSkipped", true);
   }
-  const repoMapBlock = repoMapText
-    ? `## Repository map (top symbols by importance; may be slightly stale)\n${repoMapText}`
-    : "";
-  /** Second system block: the task ledger, then the repository map. */
-  const dynamicBlock = () =>
-    [ledgerSystemText(session.getState().ledger), repoMapBlock].filter(Boolean).join("\n\n");
+  const repoMapHeading = "## Repository map (top symbols by importance; may be slightly stale)";
+  let repoMapBlock = repoMapText ? `${repoMapHeading}\n${repoMapText}` : "";
+  const repoMapActive = Boolean(repoMapText);
+  /** Re-ranks the map for this turn: files touched so far are the seeds (cheap, indexed already). */
+  const refreshRepoMap = async () => {
+    if (!repoMapActive || !deps.repoMap) return;
+    const files = sessionFilePaths(session.getState().messages, session.getState().ledger);
+    const text = await deps.repoMap({
+      workingSet: files,
+      query: input.prompt,
+      maxTokens: repoMapTokenBudget(effective, files.length > 0),
+    });
+    if (text) repoMapBlock = `${repoMapHeading}\n${text}`;
+  };
+  // UX3-B2: everything that changes between turns (date, branch, ledger, repo map) goes in
+  // one volatile block appended after the cached prefix (see context/request-context.ts).
+  const gitBranch = await currentGitBranch(input.projectRoot);
+  const runDate = localDateString();
+  const maskState = maskStateFor(session);
+  restoreMaskState(session.getEvents(), maskState);
+  const volatileInput = () => ({
+    ledger: session.getState().ledger,
+    repoMapBlock,
+    date: runDate,
+    gitBranch,
+  });
+  const dynamicBlock = () => buildVolatileText(volatileInput());
+  // Cache accounting: the previous request's input size, and whether this request is an
+  // expected rebuild (new masks or a compaction moved the prefix).
+  let lastInputTotal = 0;
+  let rebuildExpected = false;
 
   /** Records a problem the run recovers from (shown to the user, not the model). */
   const emitWarning = (message: string) =>
@@ -751,29 +781,43 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
     const raw = () => fixed() + estimateMessagesTokens(messages);
     const scaled = () => Math.ceil(raw() * calibration);
 
+    // UX3-B2: masks are remembered per session (maskState), so a result masked once is
+    // masked the same way on every later request and the cached prefix stays stable.
+    const thresholds = compactionThresholds(effective, { t0Share, t1Share });
+    let needsCompaction = false;
+    let newMasks: Record<string, string> = {};
     const applyT0 = () => {
-      if (
-        force ||
-        shouldTriggerT0(
-          projectNextTurnTokens(scaled(), recentToolOutputTokens(messages)),
-          effective * t0Share,
-          1,
-        )
-      ) {
-        const r = compactToolResultsT0(messages);
-        if (r.tokensSaved > 0) messages = r.messages;
-      }
+      // One assembly point: result cap, masks, volatile block and the compaction verdict.
+      const rc = buildRequestContext({
+        staticSystemText: systemText,
+        messages: session.getState().messages,
+        toolsJson,
+        maskState,
+        effectiveTokens: effective,
+        thresholds,
+        calibration,
+        force,
+        ...volatileInput(),
+      });
+      messages = rc.maskedMessages;
+      ledgerText = rc.volatileText;
+      needsCompaction = rc.needsCompaction;
+      newMasks = { ...newMasks, ...rc.addedMasks };
     };
     applyT0();
 
     let compacted = false;
-    if ((force || scaled() > effective * t1Share) && (force || turn >= compactionRetryAt)) {
+    if ((force || needsCompaction) && (force || turn >= compactionRetryAt)) {
       try {
         const res = await compactSession({
           session,
           summarizer,
           workspaceRoot: input.projectRoot,
-          recentTurns: force ? 1 : (ctxSettings?.recentTurns ?? 3),
+          recentTurns: force
+            ? 1
+            : (ctxSettings?.recentTurns ??
+              recentTurnsForTail(session.getState().messages, undefined, 2, calibration)),
+          signal: input.signal,
           baseTokens: fixed(),
           emit: (data) => emitEvent("context.compacted", data),
         });
@@ -806,6 +850,9 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
       }
     }
     lastRawEstimate = raw();
+    // Persist new masks so a resumed session masks the same results the same way.
+    if (Object.keys(newMasks).length > 0) await emitEvent("context.masks", { masks: newMasks });
+    if (compacted || Object.keys(newMasks).length > 0) rebuildExpected = true;
     return { messages, ledgerText, estimate: scaled(), compacted };
   };
 
@@ -832,6 +879,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
       const toolsJson = JSON.stringify(toolSpecs);
       const forced = forceCompaction;
       forceCompaction = false;
+      if (turn > 1) await refreshRepoMap();
       const stopCtxPrep = perf?.startTimer("context_prepare");
       const prepared = await prepareContext(toolsJson, forced);
       stopCtxPrep?.();
@@ -918,11 +966,9 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
 
       const normalizedReq: NormalizedRequest = {
         model: modelInfo,
-        system: [
-          { text: systemText, cacheHint: true },
-          ...(prepared.ledgerText ? [{ text: prepared.ledgerText, cacheHint: true }] : []),
-        ],
-        messages: historyConversion.messages,
+        // Static prefix only; the per-turn block rides last on the final user turn.
+        system: [{ text: systemText, cacheHint: true }],
+        messages: attachVolatileTail(historyConversion.messages, prepared.ledgerText),
         tools: toolSpecs,
         toolChoice: toolSpecs.length > 0 ? "auto" : "none",
         stop: input.stop,
@@ -1050,6 +1096,22 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
               false,
             );
           } else if (streamEvt.type === "usage") {
+            const cacheKnown =
+              streamEvt.usage.cacheReadTokens !== undefined ||
+              streamEvt.usage.cacheWriteTokens !== undefined;
+            const cache = cacheStats(
+              {
+                inputTokens: streamEvt.usage.inputTokens,
+                cacheReadTokens: streamEvt.usage.cacheReadTokens,
+                cacheWriteTokens: streamEvt.usage.cacheWriteTokens,
+              },
+              { previousPrefixTokens: lastInputTotal, expectedRebuild: rebuildExpected },
+            );
+            lastInputTotal =
+              streamEvt.usage.inputTokens +
+              (streamEvt.usage.cacheReadTokens ?? 0) +
+              (streamEvt.usage.cacheWriteTokens ?? 0);
+            rebuildExpected = false;
             const usageEvt: RylowEvent = {
               v: 1,
               id: generateEventId(),
@@ -1062,6 +1124,9 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
                 outputTokens: streamEvt.usage.outputTokens,
                 cachedInputTokens: streamEvt.usage.cacheReadTokens,
                 cacheWriteTokens: streamEvt.usage.cacheWriteTokens,
+                ...(cacheKnown && cache.hitRate !== null
+                  ? { cacheHitRate: cache.hitRate, cacheMiss: cache.unexpectedMiss }
+                  : {}),
                 reasoningTokens: streamEvt.usage.reasoningTokens,
                 costUsd: streamEvt.usage.costUsd,
                 costSource: streamEvt.usage.costSource,

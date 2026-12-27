@@ -203,10 +203,13 @@ export interface Runtime {
    * (settings.model.summarize, else `model`). Returns a one-line result.
    * Throws when the summarizer call fails; the history is then unchanged.
    */
+  /**
+   * Compacts the history now (/compact). `signal` aborts the summarizer request
+   * (Ctrl+C); the history is then left unchanged and the call rejects.
+   */
   compactNow(opts: {
     model?: string | undefined;
     focus?: string | undefined;
-    /** Esc cancels the compaction. */
     signal?: AbortSignal | undefined;
   }): Promise<string>;
   /** The real system prompt (OS, shell, AGENTS.md, skills, memory, mode rules). */
@@ -765,6 +768,8 @@ ${data?.rawTail ?? ""}`.trim(),
     });
   }
 
+  // Trust can change mid-session (setTrusted); every prompt rebuild reads the current value.
+  let trustedNow = trusted;
   const promptFor = async (m: ApprovalMode, ref: string, useStartupBranch = false) =>
     buildSystemPrompt(
       await gatherSystemPromptInput(
@@ -772,7 +777,12 @@ ${data?.rawTail ?? ""}`.trim(),
         m,
         ref,
         toolRegistry.listVisible().map((t) => t.contract.name),
-        useStartupBranch ? { hasGitBranch: true, gitBranch } : undefined,
+        {
+          ...(useStartupBranch ? { hasGitBranch: true, gitBranch } : {}),
+          // Repository instructions and memory facts load only for a trusted folder.
+          trusted: trustedNow,
+          contextWindow: resolveModelInfo(ref, catalog, registry)?.contextWindow ?? undefined,
+        },
       ),
     );
   // Ranked repo map for the prompt: built once per session, skipped for $HOME/root,
@@ -782,8 +792,23 @@ ${data?.rawTail ?? ""}`.trim(),
     workspaceRoot === canonicalWorkspaceRoot(os.homedir()) ||
     path.dirname(workspaceRoot) === workspaceRoot;
   let repoMapBuild: Promise<string | undefined> | undefined;
-  const repoMap = (): Promise<string | undefined> => {
-    if (isHomeOrRoot) return Promise.resolve(undefined);
+  const repoMap = async (hints?: {
+    workingSet: string[];
+    query: string;
+    maxTokens: number;
+  }): Promise<string | undefined> => {
+    if (isHomeOrRoot) return undefined;
+    if (repoMapBuild) {
+      // Indexed already: re-rank for this turn from the cache (no disk walk).
+      const first = await repoMapBuild;
+      if (!first || !hints) return first;
+      const r = repoMapIndex.rankFromCache({
+        maxTokens: hints.maxTokens,
+        workingSet: hints.workingSet,
+        query: hints.query,
+      });
+      return r.map || first;
+    }
     if (!repoMapBuild) {
       const ac = new AbortController();
       let timeoutResolve: ((value: undefined) => void) | undefined;
@@ -799,7 +824,9 @@ ${data?.rawTail ?? ""}`.trim(),
       repoMapBuild = Promise.race([
         repoMapIndex
           .buildRepoMap(workspaceRoot, {
-            maxTokens: 1500,
+            maxTokens: hints?.maxTokens ?? 1500,
+            workingSet: hints?.workingSet,
+            query: hints?.query,
             maxFiles: 2500,
             codeOnly: true,
             signal: ac.signal,
@@ -851,6 +878,7 @@ ${data?.rawTail ?? ""}`.trim(),
       } else {
         await trustStore.decline(workspaceRoot);
       }
+      trustedNow = value;
       runtime.trusted = value;
       runtime.trustDecided = true;
     },
@@ -925,17 +953,16 @@ ${data?.rawTail ?? ""}`.trim(),
         });
       const summarizer =
         deps.summarizer ??
-        createModelSummarizer(modelClient, info, { sessionId: session.sessionId });
+        createModelSummarizer(modelClient, info, { sessionId: session.sessionId, signal });
       const compaction = compactSession({
         session,
         summarizer,
         workspaceRoot,
         recentTurns: 2,
         focus,
+        signal,
         emit: (data) => appendCompactedEvent(session, data),
-        // Passed on for compactSession versions that take it (lane B2); the race below always applies.
-        ...(signal ? { signal } : {}),
-      } as Parameters<typeof compactSession>[0]);
+      });
       const res = await (signal
         ? Promise.race([
             compaction,

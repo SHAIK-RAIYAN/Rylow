@@ -24,10 +24,16 @@ describe("repo map in the system prompt (P10-T07)", () => {
       { modelClient: client, toolRegistry: new ToolRegistry(), repoMap },
     );
     await session.close();
-    return client.requests[0]?.system.map((b) => b.text).join("\n---\n") ?? "";
+    const req = client.requests[0];
+    // The map is in the per-turn block (last text of the request), never in the cached system prefix.
+    const tail = (req?.messages.at(-1)?.content ?? [])
+      .map((b) => (b.type === "text" ? b.text : ""))
+      .join("\n");
+    expect(req?.system.map((b) => b.text).join("\n") ?? "").not.toContain("Repository map");
+    return tail;
   }
 
-  it("adds the map to the second system block when a provider returns one", async () => {
+  it("adds the map to the per-turn block when a provider returns one", async () => {
     const system = await firstRequestSystem(async () => "src/auth.ts\n  function login()");
     expect(system).toContain("Repository map");
     expect(system).toContain("function login()");

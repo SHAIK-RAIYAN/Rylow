@@ -128,9 +128,17 @@ export interface RunnerDeps {
   sessionIndex?: SqliteSessionIndex | undefined;
   /**
    * Ranked repository map for the system prompt (undefined for small repos).
-   * Called once per run; the provider should memoize.
+   * Called at the start of the run and again each turn with `hints` (files touched so far,
+   * the user's prompt, a token budget) so the ranking follows the work. The first build may
+   * be slow; later calls should only re-rank what is already indexed.
    */
-  repoMap?: (() => Promise<string | undefined>) | undefined;
+  repoMap?:
+    | ((hints?: {
+        workingSet: string[];
+        query: string;
+        maxTokens: number;
+      }) => Promise<string | undefined>)
+    | undefined;
   /** settings.context: window cap, compaction threshold, turns kept verbatim. */
   contextSettings?: ContextBudgeterSettings | undefined;
 }
