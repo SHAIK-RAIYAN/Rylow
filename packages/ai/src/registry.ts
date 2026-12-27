@@ -8,6 +8,7 @@ import {
   fireworksProvider,
   googleProvider,
   groqProvider,
+  janProvider,
   llamacppProvider,
   lmstudioProvider,
   mistralProvider,
@@ -60,6 +61,7 @@ export class ProviderRegistry {
     this.register(cerebrasProvider);
     this.register(llamacppProvider);
     this.register(vllmProvider);
+    this.register(janProvider);
     this.register(lmstudioProvider);
     this.register(openrouterProvider);
   }

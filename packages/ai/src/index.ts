@@ -12,6 +12,7 @@ export * from "./convert.js";
 export * from "./discovery.js";
 export * from "./effort.js";
 export * from "./error-taxonomy.js";
+export * from "./local-detect.js";
 export * from "./meter.js";
 export * from "./model-info.js";
 export * from "./privacy-gate.js";
