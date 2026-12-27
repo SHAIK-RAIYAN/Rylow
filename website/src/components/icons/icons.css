@@ -1,0 +1,91 @@
+/* Icon micro-animations. Each plays on the hover/focus of its nearest .group, only on
+   hover-capable pointers, and is off under reduced motion. Transitions (not keyframes) where the
+   motion can be interrupted, so a quick hover out reverses from where it is. */
+
+.icon * {
+  transition-property: transform, opacity;
+  transition-duration: 250ms;
+  transition-timing-function: var(--ease-out);
+}
+.icon-nudge-ur,
+.icon-nudge-r,
+.icon-scan,
+.icon-play {
+  transition: transform 250ms var(--ease-out);
+}
+.icon-scan {
+  transform-origin: 11px 11px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .group:hover .icon-nudge-ur,
+  .group:focus-visible .icon-nudge-ur {
+    transform: translate(2px, -2px);
+  }
+  .group:hover .icon-nudge-r,
+  .group:focus-visible .icon-nudge-r {
+    transform: translateX(3px);
+  }
+  .group:hover .icon-scan,
+  .group:focus-visible .icon-scan {
+    transform: rotate(-12deg) scale(1.06);
+  }
+  .group:hover .icon-copy-back {
+    transform: translate(-1.5px, -1.5px);
+  }
+  .group:hover .icon-copy-front {
+    transform: translate(1px, 1px);
+  }
+  .group:hover .icon-terminal-cursor {
+    animation: icon-blink 900ms steps(2, jump-none) infinite;
+  }
+  .group:hover .icon-book-page {
+    transform: translateX(1.5px);
+  }
+  .group:hover .icon-play {
+    transform: scale(1.08);
+  }
+}
+
+@keyframes icon-blink {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+/* Drawn check: used by the copy button and success moments. */
+.icon-check-path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+}
+[data-drawn="true"] .icon-check-path {
+  stroke-dashoffset: 0;
+  transition: stroke-dashoffset 320ms var(--ease-out) 60ms;
+}
+
+/* Menu ↔ close morph. */
+.icon-menu line {
+  transform-origin: 12px 12px;
+  transition: transform 300ms var(--ease-out), opacity 200ms var(--ease-out);
+}
+.icon-menu[data-open="true"] .icon-menu-top {
+  transform: translateY(5px) rotate(45deg);
+}
+.icon-menu[data-open="true"] .icon-menu-mid {
+  opacity: 0;
+  transform: scaleX(0.4);
+}
+.icon-menu[data-open="true"] .icon-menu-bot {
+  transform: translateY(-5px) rotate(-45deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .icon *,
+  .icon-nudge-ur,
+  .icon-nudge-r,
+  .icon-scan,
+  .icon-play,
+  .icon-menu line {
+    transition-duration: 0ms !important;
+    animation: none !important;
+  }
+}

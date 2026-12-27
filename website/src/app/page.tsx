@@ -1,0 +1,14 @@
+import { Page } from "@/components/motion/page";
+
+export default function Home() {
+  return (
+    <Page className="container-page pt-24 pb-40">
+      <h1 className="text-display font-semibold tracking-[-0.035em]">Tell your terminal what to build.</h1>
+      <p className="mt-6 max-w-xl text-lead text-ink-2">
+        Rylow is an open-source coding agent. It reads your code, <span className="text-ink">makes the change</span>{" "}
+        and <span className="text-ink">asks before anything risky</span>.
+      </p>
+      <div className="h-[140vh]" />
+    </Page>
+  );
+}

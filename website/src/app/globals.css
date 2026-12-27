@@ -1,0 +1,274 @@
+@import "tailwindcss";
+
+/* Theme switching uses data-theme on <html>; the class-free custom variant keeps Tailwind's
+   dark: utilities in step with it. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* ---------- tokens ---------- */
+
+:root {
+  color-scheme: light;
+
+  /* neutrals (light) */
+  --bg: #ffffff;
+  --bg-raised: #fafafa;
+  --bg-sunken: #f4f4f5;
+  --bg-hover: #f1f1f3;
+  --line: oklch(0 0 0 / 0.08);
+  --line-strong: oklch(0 0 0 / 0.14);
+  --ink: #0a0a0b;
+  --ink-2: #52525b;
+  --ink-3: #8b8b94;
+  --ink-inverse: #ffffff;
+
+  /* Rylow colours, used with meaning: violet = Rylow, sky = you/links, teal = success/undo,
+     amber = approval, rose = danger. Light theme uses deeper steps for contrast on white. */
+  --violet: #7c5cf0;
+  --sky: #1f7fe0;
+  --teal: #0f9f86;
+  --amber: #b7790f;
+  --rose: #e0405a;
+  --violet-soft: oklch(0.6 0.2 290 / 0.1);
+  --sky-soft: oklch(0.6 0.15 250 / 0.1);
+
+  /* pattern + shadows */
+  --pattern-ink: oklch(0 0 0 / 0.1);
+  --shadow-raised: 0 1px 2px oklch(0 0 0 / 0.04), 0 8px 24px -8px oklch(0 0 0 / 0.08);
+  --shadow-hero: 0 2px 4px oklch(0 0 0 / 0.04), 0 24px 64px -16px oklch(0 0 0 / 0.22);
+
+  /* motion (Emil Kowalski + transitions.dev tokens) */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-smooth-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --duration-stagger: 40ms;
+  --duration-micro: 80ms;
+  --duration-quick: 150ms;
+  --duration-fast: 250ms;
+  --duration-medium: 350ms;
+  --duration-slow: 400ms;
+  --duration-very-slow: 500ms;
+  --blur-small: 2px;
+  --blur-medium: 3px;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #09090b;
+  --bg-raised: #111114;
+  --bg-sunken: #0d0d10;
+  --bg-hover: #18181c;
+  --line: oklch(1 0 0 / 0.08);
+  --line-strong: oklch(1 0 0 / 0.14);
+  --ink: #f4f4f6;
+  --ink-2: #a1a1aa;
+  --ink-3: #6b6b75;
+  --ink-inverse: #09090b;
+
+  --violet: #9d7cff;
+  --sky: #5ab0ff;
+  --teal: #3ccfb4;
+  --amber: #f2b84b;
+  --rose: #ff6b81;
+  --violet-soft: oklch(0.72 0.17 290 / 0.14);
+  --sky-soft: oklch(0.72 0.13 250 / 0.14);
+
+  --pattern-ink: oklch(1 0 0 / 0.085);
+  --shadow-raised: 0 1px 0 oklch(1 0 0 / 0.04) inset, 0 8px 24px -8px oklch(0 0 0 / 0.6);
+  --shadow-hero: 0 1px 0 oklch(1 0 0 / 0.06) inset, 0 32px 80px -16px oklch(0 0 0 / 0.75);
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-bg-raised: var(--bg-raised);
+  --color-bg-sunken: var(--bg-sunken);
+  --color-bg-hover: var(--bg-hover);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-ink-inverse: var(--ink-inverse);
+  --color-violet: var(--violet);
+  --color-sky: var(--sky);
+  --color-teal: var(--teal);
+  --color-amber: var(--amber);
+  --color-rose: var(--rose);
+  --color-violet-soft: var(--violet-soft);
+  --color-sky-soft: var(--sky-soft);
+
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, "SFMono-Regular", Consolas, monospace;
+  --font-pixel: var(--font-geist-pixel-square), var(--font-geist-mono), ui-monospace, monospace;
+
+  /* type scale: size / line-height pairs (better-typography) */
+  --text-caption: 0.8125rem;
+  --text-caption--line-height: 1.4;
+  --text-body: 1rem;
+  --text-body--line-height: 1.6;
+  --text-lead: 1.25rem;
+  --text-lead--line-height: 1.5;
+  --text-title: 1.75rem;
+  --text-title--line-height: 1.2;
+  --text-headline: 2.5rem;
+  --text-headline--line-height: 1.1;
+  --text-display: 3.5rem;
+  --text-display--line-height: 1.04;
+  --text-display-xl: 4.5rem;
+  --text-display-xl--line-height: 1;
+
+  --ease-out: var(--ease-out);
+  --ease-in-out: var(--ease-in-out);
+  --ease-smooth: var(--ease-smooth-out);
+
+  --shadow-raised: var(--shadow-raised);
+  --shadow-hero: var(--shadow-hero);
+}
+
+/* ---------- base ---------- */
+
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  scroll-padding-block-start: 72px;
+  background: var(--bg);
+}
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-feature-settings: "ss01", "cv11";
+}
+
+::selection {
+  background: color-mix(in oklab, var(--violet) 32%, transparent);
+  color: var(--ink);
+}
+
+:focus-visible {
+  outline: 2px solid var(--sky);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
+p {
+  text-wrap: pretty;
+}
+
+/* Thin scrollbars that follow the theme (owner: "nice components scrollbars"). */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background-clip: content-box;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background-color: var(--ink-3);
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* The theme switch suppresses transitions for one frame so colours change at once
+   (better-motion: suppress transitions on theme switch). */
+.theme-switching *:not([data-keep-transition], [data-keep-transition] *),
+.theme-switching *:not([data-keep-transition], [data-keep-transition] *)::before,
+.theme-switching *:not([data-keep-transition], [data-keep-transition] *)::after {
+  transition: none !important;
+}
+
+/* Lenis (Locomotive Scroll v5) */
+html.lenis,
+html.lenis body {
+  height: auto;
+}
+.lenis:not(.lenis-autoToggle).lenis-stopped {
+  overflow: clip;
+}
+.lenis [data-lenis-prevent] {
+  overscroll-behavior: contain;
+}
+
+/* ---------- utilities ---------- */
+
+@utility container-page {
+  width: 100%;
+  max-width: 64rem; /* max-w-5xl */
+  margin-inline: auto;
+  padding-inline: 1.5rem;
+  @media (max-width: 640px) {
+    padding-inline: 1rem;
+  }
+}
+
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Press feedback for any pressable element (better-motion: 0.96 over 150ms). */
+@utility pressable {
+  transition: transform 150ms var(--ease-out);
+  &:not(:disabled):active {
+    transform: scale(0.96);
+  }
+}
+
+/* ---------- page transitions (React ViewTransition) ---------- */
+
+::view-transition-old(.page-out) {
+  animation: 150ms var(--ease-out) both vt-leave;
+}
+::view-transition-new(.page-in) {
+  animation: 300ms var(--ease-out) 90ms both vt-arrive;
+}
+@keyframes vt-leave {
+  to {
+    opacity: 0;
+    filter: blur(2px);
+  }
+}
+@keyframes vt-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+    filter: blur(2px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  ::view-transition-old(.page-out) {
+    animation: 120ms ease both vt-fade-out;
+  }
+  ::view-transition-new(.page-in) {
+    animation: 120ms ease both vt-fade-in;
+  }
+  @keyframes vt-fade-out {
+    to {
+      opacity: 0;
+    }
+  }
+  @keyframes vt-fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+}
