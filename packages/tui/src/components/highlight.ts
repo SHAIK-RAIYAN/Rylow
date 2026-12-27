@@ -58,6 +58,8 @@ interface LangDef {
   verbNoun?: boolean;
   /** Triple-quoted strings (Python). */
   triple?: boolean;
+  /** A quote that does not close as a char literal starts a lifetime ('a), not a string (Rust). */
+  lifetimes?: boolean;
   hexColors?: boolean;
 }
 
@@ -143,6 +145,7 @@ loop match mod move mut pub ref return self Self static struct super trait true 
     ...C_LIKE,
     strings: ['"', "'"],
     typeCaps: true,
+    lifetimes: true,
   },
   java: {
     keywords:
@@ -291,6 +294,8 @@ export function normalizeLanguage(lang: string | undefined): string | undefined 
 
 const NUMBER_RE =
   /^(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?[a-zA-Z%]*)/;
+/** A closed Rust char literal: 'x', '\n', '\u{1F600}', '\x41'. */
+const RUST_CHAR_RE = /^'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]+\}|[^xu])|[^\\'\n])'/u;
 const IDENT_RE = /^[A-Za-z_$][\w$]*/;
 const WORD_RE = /^[A-Za-z_][\w-]*/;
 const PUNCT_RE = /^[{}()[\];,.<>=+\-*/%&|^!~?:@#\\]/;
@@ -344,6 +349,14 @@ function scanGeneric(code: string, def: LangDef): Tok[] {
       continue;
     }
 
+    // Rust: 'a and 'static are lifetimes, 'x' and '\n' are char literals.
+    if (def.lifetimes && ch === "'" && !RUST_CHAR_RE.test(rest)) {
+      const lt = /^'[A-Za-z_]\w*/.exec(rest);
+      push(lt ? lt[0] : ch, lt ? "type" : "punctuation");
+      i += lt ? lt[0].length : 1;
+      continue;
+    }
+
     // Strings
     if (def.strings.includes(ch)) {
       let j: number;
@@ -393,7 +406,11 @@ function scanGeneric(code: string, def: LangDef): Tok[] {
     if (def.dollarVars && ch === "$") {
       const m = /^\$(?:\{[^}\n]*\}|[A-Za-z_][\w]*|[0-9@#?$!*-])/.exec(rest);
       if (m) {
-        push(m[0], "variable");
+        // $true / $false / $null are language keywords, not variables.
+        push(
+          m[0],
+          kw.has(def.caseInsensitive ? m[0].toLowerCase() : m[0]) ? "keyword" : "variable",
+        );
         i += m[0].length;
         continue;
       }

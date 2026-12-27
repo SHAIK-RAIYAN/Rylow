@@ -1,6 +1,13 @@
 import type { InputEvent, Line } from "../renderer/interface.js";
 import type { Component, RenderCtx } from "./types.js";
-import { boxRow, boxWidthFor, lineWidth, stringWidth, truncateLine } from "./utils.js";
+import {
+  boxRow,
+  boxWidthFor,
+  getPreviousGraphemeOffset,
+  lineWidth,
+  stringWidth,
+  truncateLine,
+} from "./utils.js";
 
 export interface SelectorItem<T = string> {
   id: T;
@@ -66,10 +73,11 @@ export const selectorComponent: Component<SelectorState<unknown>> = {
     const visibleItems = filtered.slice(startIdx, startIdx + maxVis);
 
     const titleStr = state.title;
-    const filterStr = state.filterText ? ` [Filter: ${state.filterText}] ` : " ";
+    // No filter: nothing between the bar and the corner (no stray "─ ─╮").
+    const filterStr = state.filterText ? ` [Filter: ${state.filterText}] ` : "";
     // Header: "╭─ " + title + " " + bar + filter + "─╮" spans exactly boxWidth.
     const filterLine = truncateLine([{ text: filterStr }], Math.max(1, boxWidth - 8));
-    const filterShown = filterLine[0]?.text ?? " ";
+    const filterShown = filterLine[0]?.text ?? "";
     const title = truncateLine(
       [{ text: titleStr, style: "accent" }],
       Math.max(0, boxWidth - 6 - stringWidth(filterShown)),
@@ -145,8 +153,8 @@ export const selectorComponent: Component<SelectorState<unknown>> = {
     }
 
     if (ev.key === "enter") {
-      const selected = filtered[state.selectedIndex];
-      return selected ?? "cancel";
+      // Nothing matches the filter: stay open (Esc cancels), never close by accident.
+      return filtered[Math.min(state.selectedIndex, filtered.length - 1)] ?? null;
     }
 
     if (ev.key === "up") {
@@ -169,7 +177,10 @@ export const selectorComponent: Component<SelectorState<unknown>> = {
 
     if (ev.key === "backspace") {
       if (state.filterText.length > 0) {
-        state.filterText = state.filterText.slice(0, -1);
+        state.filterText = state.filterText.slice(
+          0,
+          getPreviousGraphemeOffset(state.filterText, state.filterText.length),
+        );
         state.selectedIndex = 0;
       }
       return null;
