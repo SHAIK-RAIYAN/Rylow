@@ -85,7 +85,7 @@ describe("CLI 'rylow bench' command (M5-T10)", () => {
         currFile,
         JSON.stringify({
           suite: "longctx",
-          metrics: { recallAt10: 1.0, durationMs: 3100 },
+          metrics: { recallAt10: 1.0, durationMs: 1500 },
         }),
         "utf-8",
       );
