@@ -2,9 +2,11 @@ import process from "node:process";
 import {
   classifyPromptIntent,
   createToolHooks,
+  readBackgroundMeta,
   runAgent,
   type ToolApprovalPrompt,
   type ToolApprovalResponse,
+  writeBackgroundMeta,
 } from "@rylow/core";
 import {
   generateEventId,
@@ -182,7 +184,6 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
   ): Promise<void> => {
     if (!options.isBackground || !options.sessionDir) return;
     try {
-      const { readBackgroundMeta, writeBackgroundMeta } = await import("@rylow/core");
       const current = await readBackgroundMeta(options.sessionDir);
       if (current) {
         await writeBackgroundMeta(options.sessionDir, {
@@ -266,7 +267,6 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
       stop("approval");
       if (options.sessionDir) {
         try {
-          const { readBackgroundMeta, writeBackgroundMeta } = await import("@rylow/core");
           const meta = await readBackgroundMeta(options.sessionDir);
           if (meta) {
             await writeBackgroundMeta(options.sessionDir, {
@@ -368,6 +368,7 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
     // provider) are usage errors, not crashes.
     if (isRylowError(err) && err.class === "config") {
       stderr.write(`Error: ${err.userMessage}\n`);
+      await finishBackgroundMeta("error", 2);
       return { exitCode: 2, status: "error", summary: err.userMessage, turns: 0, eventsEmitted };
     }
     // Anything else is a failed run, not a crash: one concise redacted line, exit code 1.
@@ -375,7 +376,6 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
     const summary = await describeFatal(err);
     stderr.write(`Error: ${summary}\n`);
     if (process.env.RYLOW_DEBUG === "1" && err instanceof Error && err.stack) {
-      const { redactSecrets } = await import("@rylow/sandbox");
       stderr.write(`${redactSecrets(err.stack)}\n`);
     }
     if (isJson) {

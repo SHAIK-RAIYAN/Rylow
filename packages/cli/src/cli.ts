@@ -239,6 +239,27 @@ async function runInteractiveSafely(run: () => Promise<number>, io: CliIO): Prom
   }
 }
 
+/** Starts the interactive app from the parsed flags, optionally with a first prompt. */
+async function launchInteractive(parsed: ParsedArgs, io: CliIO, prompt?: string): Promise<number> {
+  const { runInteractiveApp } = await import("./interactive/app.js");
+  return runInteractiveSafely(
+    () =>
+      runInteractiveApp({
+        ...(prompt !== undefined ? { prompt } : {}),
+        io: io as unknown as import("./interactive/types.js").InteractiveAppOptions["io"],
+        plain: parsed.flags.plain,
+        ascii: Boolean(parsed.flags.ascii),
+        noAltScreen: Boolean(parsed.flags["no-alt-screen"]),
+        theme: typeof parsed.flags.theme === "string" ? parsed.flags.theme : undefined,
+        model: typeof parsed.flags.model === "string" ? parsed.flags.model : undefined,
+        effort: typeof parsed.flags.effort === "string" ? parsed.flags.effort : undefined,
+        mode:
+          typeof parsed.flags.mode === "string" ? (parsed.flags.mode as ApprovalMode) : undefined,
+      }),
+    io,
+  );
+}
+
 /**
  * Main CLI execution router
  */
@@ -351,24 +372,7 @@ ${piped}`
   // Interactive TUI when no subcommand is provided (e.g. rylow, rylow --theme tokyo-night, rylow --model ...)
   if (!parsed.command) {
     if (isTTY) {
-      const { runInteractiveApp } = await import("./interactive/app.js");
-      return runInteractiveSafely(
-        () =>
-          runInteractiveApp({
-            io: io as unknown as import("./interactive/types.js").InteractiveAppOptions["io"],
-            plain: parsed.flags.plain,
-            ascii: Boolean(parsed.flags.ascii),
-            noAltScreen: Boolean(parsed.flags["no-alt-screen"]),
-            theme: typeof parsed.flags.theme === "string" ? parsed.flags.theme : undefined,
-            model: typeof parsed.flags.model === "string" ? parsed.flags.model : undefined,
-            effort: typeof parsed.flags.effort === "string" ? parsed.flags.effort : undefined,
-            mode:
-              typeof parsed.flags.mode === "string"
-                ? (parsed.flags.mode as import("@rylow/protocol").ApprovalMode)
-                : undefined,
-          }),
-        io,
-      );
+      return launchInteractive(parsed, io);
     }
     stdout.write(formatHelp());
     return 0;
@@ -392,26 +396,7 @@ ${piped}`
   // If command is not a known subcommand but TTY is active, treat as initial prompt: rylow "prompt"
   if (parsed.command && !KNOWN_COMMANDS.has(parsed.command)) {
     if (isTTY) {
-      const prompt = [parsed.command, ...parsed.positionals].join(" ");
-      const { runInteractiveApp } = await import("./interactive/app.js");
-      return runInteractiveSafely(
-        () =>
-          runInteractiveApp({
-            prompt,
-            io: io as unknown as import("./interactive/types.js").InteractiveAppOptions["io"],
-            plain: parsed.flags.plain,
-            ascii: Boolean(parsed.flags.ascii),
-            noAltScreen: Boolean(parsed.flags["no-alt-screen"]),
-            theme: typeof parsed.flags.theme === "string" ? parsed.flags.theme : undefined,
-            model: typeof parsed.flags.model === "string" ? parsed.flags.model : undefined,
-            effort: typeof parsed.flags.effort === "string" ? parsed.flags.effort : undefined,
-            mode:
-              typeof parsed.flags.mode === "string"
-                ? (parsed.flags.mode as ApprovalMode)
-                : undefined,
-          }),
-        io,
-      );
+      return launchInteractive(parsed, io, [parsed.command, ...parsed.positionals].join(" "));
     }
   }
 

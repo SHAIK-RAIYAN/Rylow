@@ -203,12 +203,8 @@ export interface Runtime {
   /** Persistent recall index (~/.rylow/index.db); undefined when node:sqlite/FTS5 is unavailable. */
   sessionIndex: SqliteSessionIndex | undefined;
   /**
-   * Summarizes older turns of the current session with the summarizer model
-   * (settings.model.summarize, else `model`). Returns a one-line result.
-   * Throws when the summarizer call fails; the history is then unchanged.
-   */
-  /**
-   * Compacts the history now (/compact). `signal` aborts the summarizer request
+   * Compacts the history now (/compact) with the summarizer model (settings.model.summarize,
+   * else `model`) and returns a one-line result. `signal` aborts the summarizer request
    * (Ctrl+C); the history is then left unchanged and the call rejects.
    */
   compactNow(opts: {
@@ -362,11 +358,6 @@ export async function resolveModel(input: {
   return (await resolveStartup({ ...input, detector })).model;
 }
 
-/**
- * Builds the runtime shared by interactive and headless mode: loads settings,
- * resolves model/mode/effort/theme, and constructs the model client, tool registry,
- * session store, checkpoint manager and system prompt.
- */
 let redactionWired = false;
 
 /**
@@ -382,6 +373,11 @@ export function wireCredentialRedaction(): void {
   });
 }
 
+/**
+ * Builds the runtime shared by interactive and headless mode: loads settings,
+ * resolves model/mode/effort/theme, and constructs the model client, tool registry,
+ * session store, checkpoint manager and system prompt.
+ */
 export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime> {
   // Everything this call opens, so a failure part-way closes it instead of leaking
   // the session lock, the SQLite handle and MCP/LSP child processes.
@@ -394,6 +390,7 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
     } catch {
       // already closed
     }
+    await opened.prune;
     await opened.built?.dispose().catch(() => undefined);
     if (opened.session) {
       opened.session.setOnAppended(undefined);
@@ -407,6 +404,8 @@ interface OpenedResources {
   session?: SessionStore | undefined;
   index?: SqliteSessionIndex | undefined;
   built?: { dispose: () => Promise<void> } | undefined;
+  /** Background session pruning; awaited on failure so no git process outlives the call. */
+  prune?: Promise<void> | undefined;
 }
 
 async function createRuntimeInner(
@@ -535,10 +534,11 @@ async function createRuntimeInner(
 
   // Run independent startup operations in parallel: theme loading, sandbox probe,
   // session store opening/creation, and git branch detection.
+  const timed = <T>(name: string, fn: () => T | Promise<T>): Promise<T> =>
+    perf ? perf.measure(name, fn) : Promise.resolve(fn());
   const [userThemes, sandbox, openedSession, gitBranch] = await Promise.all([
-    perf?.measure("themes", () => loadUserThemes(rylowHome)) ??
-      Promise.resolve(loadUserThemes(rylowHome)),
-    perf?.measure("sandbox_probe", () =>
+    timed("themes", () => loadUserThemes(rylowHome)),
+    timed("sandbox_probe", () =>
       resolveSandbox({
         setting: settings.sandbox.enabled,
         network: settings.sandbox.network,
@@ -546,33 +546,10 @@ async function createRuntimeInner(
         provider: settings.sandbox.provider,
         image: settings.sandbox.image,
       }),
-    ) ??
-      resolveSandbox({
-        setting: settings.sandbox.enabled,
-        network: settings.sandbox.network,
-        allowedHosts: settings.sandbox.allowedHosts,
-        provider: settings.sandbox.provider,
-        image: settings.sandbox.image,
-      }),
-    perf
-      ? perf.measure("session_store", () =>
-          opts.session
-            ? Promise.resolve(opts.session)
-            : opts.resumeSessionId
-              ? SessionStore.open({
-                  projectId,
-                  sessionId: opts.resumeSessionId,
-                  baseDir: opts.sessionsBaseDir,
-                })
-              : SessionStore.create({
-                  projectRoot: workspaceRoot,
-                  model,
-                  mode,
-                  baseDir: opts.sessionsBaseDir,
-                }),
-        )
-      : opts.session
-        ? Promise.resolve(opts.session)
+    ),
+    timed("session_store", () =>
+      opts.session
+        ? opts.session
         : opts.resumeSessionId
           ? SessionStore.open({
               projectId,
@@ -585,8 +562,8 @@ async function createRuntimeInner(
               mode,
               baseDir: opts.sessionsBaseDir,
             }),
-    perf?.measure("git_branch", () => currentGitBranch(workspaceRoot)) ??
-      currentGitBranch(workspaceRoot),
+    ),
+    timed("git_branch", () => currentGitBranch(workspaceRoot)),
   ]);
 
   settingsWarnings.push(...userThemes.warnings);
@@ -626,6 +603,7 @@ async function createRuntimeInner(
       ),
     )
     .then(() => undefined);
+  opened.prune = sessionPrunePromise;
 
   // Tools and subagents hold this stand-in, so they follow the session when /new or
   // /resume swaps it (see replaceSession); everything else reads the `session` variable.
@@ -693,7 +671,8 @@ async function createRuntimeInner(
       });
   stopToolReg?.();
   opened.built = built;
-  const toolRegistry = opts.toolRegistry ?? (built as NonNullable<typeof built>).registry;
+  const toolRegistry = opts.toolRegistry ?? built?.registry;
+  if (!toolRegistry) throw new Error("createToolRegistry returned no registry");
 
   // Subagents: a real orchestrator whose runner is a runAgent loop on the same model
   // client, policy and tool implementations as the main agent.
@@ -798,6 +777,15 @@ ${data?.rawTail ?? ""}`.trim(),
   }
 
   // Trust can change mid-session (setTrusted); every prompt rebuild reads the current value.
+  const cancelLiveAgents = async (reason: string): Promise<void> => {
+    if (!orchestrator) return;
+    const live = orchestrator
+      .listAgents()
+      .filter((a) => ["pending", "ready", "running"].includes(String(a.status)))
+      .map((a) => a.id);
+    if (live.length > 0) await orchestrator.agentCancel({ ids: live, reason });
+  };
+
   let trustedNow = trusted;
   const promptFor = async (m: ApprovalMode, ref: string, useStartupBranch = false) =>
     buildSystemPrompt(
@@ -1035,13 +1023,7 @@ ${data?.rawTail ?? ""}`.trim(),
       const previous = session;
       if (next === previous) return;
       // Helpers of the old chat write into its folder: stop them before it is closed.
-      if (orchestrator) {
-        const live = orchestrator
-          .listAgents()
-          .filter((a) => ["pending", "ready", "running"].includes(String(a.status)))
-          .map((a) => a.id);
-        if (live.length > 0) await orchestrator.agentCancel({ ids: live, reason: "Chat changed" });
-      }
+      await cancelLiveAgents("Chat changed");
       previous.setOnAppended(undefined);
       session = next;
       runtime.session = next;
@@ -1061,22 +1043,19 @@ ${data?.rawTail ?? ""}`.trim(),
       await trashPrunePromise;
       await sessionPrunePromise;
       // Stop subagents first: they use the session and tools closed below.
-      if (orchestrator) {
-        const live = orchestrator
-          .listAgents()
-          .filter((a) => ["pending", "ready", "running"].includes(String(a.status)))
-          .map((a) => a.id);
-        if (live.length > 0) await orchestrator.agentCancel({ ids: live, reason: "Session ended" });
-      }
+      await cancelLiveAgents("Session ended");
       // Only close what this runtime opened; injected sessions belong to the caller.
-      await built?.dispose();
-      session.setOnAppended(undefined);
       try {
-        sessionIndex?.close();
-      } catch {
-        // already closed
+        await built?.dispose();
+      } finally {
+        session.setOnAppended(undefined);
+        try {
+          sessionIndex?.close();
+        } catch {
+          // already closed
+        }
+        if (session !== opts.session) await session.close();
       }
-      if (session !== opts.session) await session.close();
     },
   };
   stopRuntimeTotal?.();

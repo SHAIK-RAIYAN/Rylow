@@ -145,7 +145,7 @@ export async function runDoctor(args: ParsedArgs, io: DoctorIO = {}): Promise<nu
     const loaded = await loadSettings({ workspaceRoot, homeDir: rylowHome, env, trusted });
     settingsWarnings = loaded.warnings;
     sandboxSettings = loaded.settings.sandbox;
-    model = (loaded.settings as { model?: { main?: string } }).model?.main;
+    model = loaded.settings.model.main;
   } catch (err) {
     settingsError = err instanceof Error ? err.message : String(err);
   }
