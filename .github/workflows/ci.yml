@@ -1,6 +1,6 @@
 # One pipeline for the whole project.
 #
-#   pull request -> checks (+ PR title must be a Conventional Commit)
+#   pull request -> checks (the PR title is checked by pr-title.yml)
 #   push to main -> checks, then release: when the commits since the last tag
 #                   contain feat/fix/perf (or a breaking change), publish the next
 #                   version to npm, tag it and create a GitHub Release.
@@ -87,21 +87,6 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: npm ci
       - run: node scripts/bun-smoke.mjs
-
-  pr-title:
-    name: PR title is a Conventional Commit
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    steps:
-      - name: Check title
-        env:
-          TITLE: ${{ github.event.pull_request.title }}
-        run: |
-          if ! printf '%s' "$TITLE" | grep -Eq '^(feat|fix|perf|revert|docs|test|refactor|style|build|ci|chore)(\([a-z0-9 ,._/-]+\))?!?: .+'; then
-            echo "::error::PR title must follow Conventional Commits, for example 'feat(tui): add OLED theme' or 'fix: crash on resize'. It decides the next version."
-            exit 1
-          fi
 
   release:
     name: Release to npm
