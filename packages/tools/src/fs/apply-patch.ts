@@ -6,6 +6,7 @@ import { canonicalWorkspaceRoot, isSecretPath, moveToTrash, resolveInJail } from
 import { z } from "zod";
 import { type PreparedWrite, prepareAtomicWrite } from "./atomic-write.js";
 import { detectEol, findClosestLine, generateUnifiedDiff, stripUtf8Bom } from "./diff-util.js";
+import { findLineBlock, indentDelta, MATCH_TIERS, reindent } from "./match-tiers.js";
 import { defaultReadTracker, type ReadTracker } from "./read-tracker.js";
 
 export const applyPatchInputSchema = z.object({
@@ -53,8 +54,11 @@ export const applyPatchContract: ToolContract<ApplyPatchInput, ApplyPatchOutput>
     inputSchema: applyPatchInputSchema,
     outputSchema: applyPatchOutputSchema,
     risk: "R1",
-    // Patching a secret file (.env, keys) always asks, whatever the mode.
-    riskOf: (input) => (patchPaths(input.patch).some(isSecretPath) ? "R3" : "R1"),
+    // Patching a secret file (.env, keys) or deleting a file always asks, like delete_path.
+    riskOf: (input) => {
+      const hasDelete = safeParse(input.patch).some((p) => p.op === "delete");
+      return hasDelete || patchPaths(input.patch).some(isSecretPath) ? "R3" : "R1";
+    },
     concurrencySafe: false,
   });
 
@@ -134,8 +138,23 @@ class FreeHunkCollector {
 
 /** Every path a patch touches (targets and move sources). */
 export function patchPaths(rawPatch: string): string[] {
-  return parsePatch(rawPatch).flatMap((p) => (p.movedFrom ? [p.path, p.movedFrom] : [p.path]));
+  return safeParse(rawPatch).flatMap((p) => (p.movedFrom ? [p.path, p.movedFrom] : [p.path]));
 }
+
+class PatchParseError extends Error {}
+
+/** Like parsePatch, but a malformed patch yields no files (risk and path lookups). */
+function safeParse(rawPatch: string): ParsedFilePatch[] {
+  try {
+    return parsePatch(rawPatch);
+  } catch (err) {
+    if (err instanceof PatchParseError) return [];
+    throw err;
+  }
+}
+
+/** Some models wrap the patch in a shell heredoc: apply_patch <<'EOF' ... EOF. */
+const HEREDOC_OPEN = /^(?:apply_patch\s+)?<<-?\s*(['"]?)(\w+)\1\s*$/;
 
 /**
  * Parses envelope or unified diff patch into structured file operations.
@@ -143,6 +162,11 @@ export function patchPaths(rawPatch: string): string[] {
 function parsePatch(rawPatch: string): ParsedFilePatch[] {
   const lines = rawPatch.replace(/\r\n/g, "\n").split("\n");
   while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+  const open = HEREDOC_OPEN.exec((lines[0] ?? "").trim());
+  if (open && lines.length > 1) {
+    lines.shift();
+    if ((lines[lines.length - 1] ?? "").trim() === open[2]) lines.pop();
+  }
   const isEnvelope = lines.some((l) => l.trim().startsWith("*** Begin Patch"));
   return isEnvelope ? parseEnvelopePatch(lines) : parseUnifiedDiffPatch(lines);
 }
@@ -278,6 +302,19 @@ function parseUnifiedDiffPatch(lines: string[]): ParsedFilePatch[] {
         if (op.kind !== "-") newSeen++;
       }
       while ((lines[i] ?? "").startsWith("\\")) i++;
+      // A model that miscounts the @@ header leaves hunk lines behind. Dropping them
+      // would apply half an edit, so fail instead.
+      const next = lines[i] ?? "";
+      if (
+        i < lines.length &&
+        /^[ +-]/.test(next) &&
+        !isFileHeader(lines, i) &&
+        !next.startsWith("diff --git")
+      ) {
+        throw new PatchParseError(
+          `INVALID_PATCH: a hunk for '${current.path}' has more lines than its @@ header counts (-${hunk.oldCount} +${newCount}). Fix the counts or drop them.`,
+        );
+      }
       continue;
     }
 
@@ -301,22 +338,6 @@ function parseUnifiedDiffPatch(lines: string[]): ParsedFilePatch[] {
     }
   }
   return result;
-}
-
-function findBlock(lines: string[], block: string[], norm: (s: string) => string): number[] {
-  const target = block.map(norm);
-  const found: number[] = [];
-  for (let i = 0; i + target.length <= lines.length; i++) {
-    let match = true;
-    for (let j = 0; j < target.length; j++) {
-      if (norm(lines[i + j] ?? "") !== target[j]) {
-        match = false;
-        break;
-      }
-    }
-    if (match) found.push(i);
-  }
-  return found;
 }
 
 const clip = (s: string) => (s.length > 120 ? `${s.slice(0, 117)}...` : s);
@@ -356,12 +377,16 @@ function applyHunks(
       continue;
     }
 
-    let isFuzzy = false;
-    let matches = findBlock(lines, oldBlock, (s) => s);
-    if (matches.length === 0) {
-      matches = findBlock(lines, oldBlock, (s) => s.trim());
-      isFuzzy = matches.length > 0;
+    let tierName = "exact";
+    let matches: number[] = [];
+    for (const tier of MATCH_TIERS) {
+      matches = findLineBlock(lines, oldBlock, tier.norm);
+      if (matches.length > 0) {
+        tierName = tier.name;
+        break;
+      }
     }
+    const isFuzzy = tierName !== "exact" && tierName !== "rstrip";
 
     if (matches.length === 0) {
       const expected = oldBlock.find((l) => l.trim() !== "") ?? oldBlock[0] ?? "";
@@ -392,6 +417,11 @@ function applyHunks(
       start = matches.reduce((best, m) => (Math.abs(m - hint) < Math.abs(best - hint) ? m : best));
     }
 
+    // A loose match means the model's indentation differs from the file's: shift the
+    // added lines by the same amount so they line up with their surroundings.
+    const indent = isFuzzy
+      ? indentDelta(lines.slice(start, start + oldBlock.length), oldBlock)
+      : undefined;
     const replacement: string[] = [];
     let pos = start;
     for (const op of hunk.ops) {
@@ -402,7 +432,7 @@ function applyHunks(
       } else if (op.kind === "-") {
         pos++;
       } else {
-        replacement.push(op.text);
+        replacement.push(...reindent([op.text], indent));
       }
     }
     lines.splice(start, oldBlock.length, ...replacement);
@@ -434,7 +464,13 @@ export async function executeApplyPatch(
   workspaceRoot: string,
   options?: ExecuteApplyPatchOptions,
 ): Promise<ToolExecutionResult<ApplyPatchOutput>> {
-  const filePatches = parsePatch(input.patch);
+  let filePatches: ParsedFilePatch[];
+  try {
+    filePatches = parsePatch(input.patch);
+  } catch (err) {
+    if (err instanceof PatchParseError) return fail("INVALID_PATCH", err.message);
+    throw err;
+  }
 
   if (filePatches.length === 0) {
     return fail("INVALID_PATCH", "INVALID_PATCH: No valid patch envelope or unified diff found");
@@ -542,6 +578,8 @@ export async function executeApplyPatch(
       if (!target.exists) {
         return fail("NOT_FOUND", `NOT_FOUND: File to delete '${target.relPath}' does not exist`);
       }
+      const delErr = verifyRead(target, "NOT_READ");
+      if (delErr) return delErr;
       target.exists = false;
       target.content = "";
       results.push({ path: target.relPath, op: "delete", hunks: 1 });
