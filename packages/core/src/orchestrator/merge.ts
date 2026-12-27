@@ -48,6 +48,8 @@ export interface SubagentMergeResult {
   checkSummary?: string | undefined;
   verification?: VerificationReport | undefined;
   error?: string | undefined;
+  /** Set when the safety checkpoint before the merge could not be made. */
+  checkpointWarning?: string | undefined;
 }
 
 /**
@@ -105,6 +107,21 @@ function parseConflictedFiles(errorText: string): string[] {
 export async function mergeSubagentWorktree(
   options: SubagentMergeOptions,
 ): Promise<SubagentMergeResult> {
+  try {
+    return await mergeInner(options);
+  } finally {
+    // Every path ends here (merged, conflict, empty, thrown): the writer's file locks and
+    // its worktree are released so nothing leaks.
+    options.scopeLocks?.release(options.subagentId);
+    if (!options.keepWorktree && options.worktreePath && options.worktreeManager) {
+      await options.worktreeManager
+        .removeWorktree(options.worktreePath, options.subagentId)
+        .catch(() => {});
+    }
+  }
+}
+
+async function mergeInner(options: SubagentMergeOptions): Promise<SubagentMergeResult> {
   const { workspaceRoot, subagentId } = options;
 
   // 1. Obtain diff to merge
@@ -137,10 +154,6 @@ export async function mergeSubagentWorktree(
       });
     }
 
-    if (options.scopeLocks) {
-      options.scopeLocks.release(subagentId);
-    }
-
     return {
       success: true,
       subagentId,
@@ -157,6 +170,7 @@ export async function mergeSubagentWorktree(
 
   // 3. Pre-merge checkpoint in shadow git repo
   let checkpointId: string | undefined;
+  let checkpointWarning: string | undefined;
   if (options.checkpointManager) {
     try {
       const cp = await options.checkpointManager.createCheckpoint({
@@ -164,8 +178,12 @@ export async function mergeSubagentWorktree(
         description: `pre-merge:${subagentId}`,
       });
       checkpointId = cp.id;
-    } catch {
-      // Checkpoint failure shouldn't abort merge in non-checkpoint environments
+    } catch (err) {
+      // The merge still runs (a dry run guards the tree), but the person must know /undo
+      // cannot cover it.
+      checkpointWarning = `Could not make a safety checkpoint before the merge (${
+        err instanceof Error ? err.message : String(err)
+      }); /undo will not cover it.`;
     }
   }
 
@@ -184,19 +202,31 @@ export async function mergeSubagentWorktree(
   try {
     const gitOptions = { cwd: workspaceRoot, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } };
     // Dry run first: a patch that does not apply must never touch the user's tree.
+    // Plain apply first (it works on files with unstaged edits and never stages anything);
+    // --3way only as the fallback, because it needs the working files to match the index.
+    let applyFlags: string[] = [];
     try {
       await execFileAsync(
         "git",
-        ["apply", "--3way", "--check", "--whitespace=nowarn", tempPatchFile],
+        ["apply", "--check", "--whitespace=nowarn", tempPatchFile],
         gitOptions,
       );
-    } catch (checkErr: unknown) {
-      dryRunRefused = true;
-      throw checkErr;
+    } catch {
+      applyFlags = ["--3way"];
+      try {
+        await execFileAsync(
+          "git",
+          ["apply", "--3way", "--check", "--whitespace=nowarn", tempPatchFile],
+          gitOptions,
+        );
+      } catch (checkErr: unknown) {
+        dryRunRefused = true;
+        throw checkErr;
+      }
     }
     const { stdout, stderr } = await execFileAsync(
       "git",
-      ["apply", "--3way", "--whitespace=nowarn", tempPatchFile],
+      ["apply", ...applyFlags, "--whitespace=nowarn", tempPatchFile],
       gitOptions,
     );
     // Even if git apply exit code is 0, check if git output reports conflicts
@@ -250,6 +280,7 @@ export async function mergeSubagentWorktree(
       },
       checksRan: false,
       checksPassed: false,
+      checkpointWarning,
       error: `POLICY_DENIED: Merge conflict detected applying subagent '${subagentId}' diff: ${conflictedFiles.join(", ") || "patch does not apply cleanly"}. ${
         restoredFromCheckpoint
           ? "Main tree aborted and left clean."
@@ -284,15 +315,6 @@ export async function mergeSubagentWorktree(
     });
   }
 
-  // 8. Post-merge cleanup
-  if (!options.keepWorktree && options.worktreePath && options.worktreeManager) {
-    await options.worktreeManager.removeWorktree(options.worktreePath, subagentId).catch(() => {});
-  }
-
-  if (options.scopeLocks) {
-    options.scopeLocks.release(subagentId);
-  }
-
   return {
     success: checksPassed,
     subagentId,
@@ -306,6 +328,7 @@ export async function mergeSubagentWorktree(
     checksPassed,
     checkSummary,
     verification,
+    checkpointWarning,
     error: checksPassed
       ? undefined
       : `Verification checks failed in main tree after merge: ${checkSummary ?? "checks failed"}`,

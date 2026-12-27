@@ -143,7 +143,7 @@ export function verifySubagentEvidence(
 
     for (const ev of f.evidence) {
       // Parse evidence patterns: "path/to/file.ts:42", "path/to/file.ts:10-50", "evt_123", "cmd:abc"
-      const lineMatch = ev.match(/^([^:]+):(\d+)(?:-(\d+))?$/);
+      const lineMatch = ev.match(/^((?:[A-Za-z]:[\\/])?[^:]+):(\d+)(?:-(\d+))?(?::\d+)?$/);
 
       if (lineMatch?.[1] && lineMatch[2]) {
         const relPath = lineMatch[1];

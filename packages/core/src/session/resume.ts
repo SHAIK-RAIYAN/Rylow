@@ -1,7 +1,6 @@
 import { existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import process from "node:process";
 import { generateEventId, type RylowEvent } from "@rylow/protocol";
 import { computeProjectId, defaultSessionsDir, SessionStore } from "./store.js";
 
@@ -215,13 +214,25 @@ export async function listProjectSessions(
     return [];
   }
 
-  const rows: SessionListing[] = [];
+  // Newest first by file time, then read only as many logs as it takes to fill the list.
+  const limit = options.limit ?? 20;
+  const stats: Array<{ id: string; mtimeMs: number }> = [];
   for (const id of ids) {
+    try {
+      const st = await fs.stat(path.join(projectDir, id, "events.jsonl"));
+      stats.push({ id, mtimeMs: Number(st.mtimeMs) });
+    } catch {
+      // no log: nothing to resume
+    }
+  }
+  stats.sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+  const rows: SessionListing[] = [];
+  for (const { id, mtimeMs } of stats) {
+    if (rows.length >= limit) break;
     const eventsPath = path.join(projectDir, id, "events.jsonl");
-    let stat: Awaited<ReturnType<typeof fs.stat>>;
     let raw: string;
     try {
-      stat = await fs.stat(eventsPath);
       raw = await fs.readFile(eventsPath, "utf8");
     } catch {
       continue;
@@ -246,8 +257,7 @@ export async function listProjectSessions(
       }
     }
     if (turns === 0 && !firstPrompt) continue;
-    rows.push({ id, updatedAt: Number(stat.mtimeMs), firstPrompt, turns, model });
+    rows.push({ id, updatedAt: mtimeMs, firstPrompt, turns, model });
   }
-  rows.sort((a, b) => b.updatedAt - a.updatedAt);
-  return rows.slice(0, options.limit ?? 20);
+  return rows;
 }

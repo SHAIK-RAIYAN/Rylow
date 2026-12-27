@@ -326,9 +326,12 @@ function toResult(
       usage,
     );
   }
+  // Only the fields a subagent is allowed to report are taken from its JSON. Changed
+  // files, checks and artifacts come from the orchestrator (worktree diff, merge), never from the model.
+  const reported = subagentReportSchema.partial().safeParse(json);
   const result = validateSubagentResult(
     {
-      ...(json as Record<string, unknown>),
+      ...(reported.success ? reported.data : {}),
       id: node.id,
       role: node.spec.role,
       usage,
@@ -373,7 +376,8 @@ export function createLoopSubagentRunner(deps: LoopSubagentRunnerDeps): Subagent
       projectRoot: ctx.cwd,
       projectId: "",
       baseDir: path.join(deps.parentSession.sessionDir, "agents"),
-      sessionId: node.id,
+      // The folder is the agent id; the session id stays a valid ses_ id so every event validates.
+      dirName: node.id,
       model: modelRef,
       mode,
     });
@@ -400,7 +404,7 @@ export function createLoopSubagentRunner(deps: LoopSubagentRunnerDeps): Subagent
           isTrusted: policy.trusted,
           sandbox: policy.sandbox,
           allowYolo: policy.allowYolo,
-          maxTurns: spec.budget.maxTurns ?? 40,
+          maxTurns: spec.budget.maxTurns ?? ctx.defaultMaxTurns ?? 40,
           maxCostUsd: node.costReservedUsd,
           systemPrompt,
           role: spec.role,
@@ -413,9 +417,12 @@ export function createLoopSubagentRunner(deps: LoopSubagentRunnerDeps): Subagent
             } else if (event.type === "turn.completed") {
               node.turnsUsed += 1;
             } else if (event.type === "usage.recorded") {
-              // Live numbers for /agents while the subagent is still running.
-              node.tokensUsed += event.data.inputTokens + event.data.outputTokens;
-              node.costUsedUsd += event.data.costUsd ?? 0;
+              // Live numbers for /agents, and the orchestrator aborts the run when the
+              // token budget is passed (a free model costs $0, so tokens are the real limit).
+              ctx.onUsage?.(
+                event.data.inputTokens + event.data.outputTokens,
+                event.data.costUsd ?? 0,
+              );
             }
           },
           // No approval handler: anything the mode would ask about fails closed.

@@ -116,3 +116,36 @@ describe("session durability", () => {
     await store.close();
   });
 });
+
+describe("session picker and latest session", () => {
+  let dir: string;
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-pick-"));
+  });
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  async function session(text: string | null): Promise<string> {
+    const store = await SessionStore.create({ baseDir: dir, projectRoot: dir });
+    if (text) await store.append(userMessage(store.sessionId, text));
+    await store.close();
+    return store.sessionId;
+  }
+
+  it("lists newest first, honours the limit and skips empty sessions", async () => {
+    const { listProjectSessions, resolveLatestSessionId } = await import(
+      "../src/session/resume.js"
+    );
+    const a = await session("first");
+    await new Promise((r) => setTimeout(r, 15));
+    const b = await session("second");
+    await new Promise((r) => setTimeout(r, 15));
+    await session(null); // opened and quit: nothing to resume
+    const rows = await listProjectSessions(dir, { baseDir: dir, limit: 1 });
+    expect(rows.map((r) => r.id)).toEqual([b]);
+    const all = await listProjectSessions(dir, { baseDir: dir });
+    expect(all.map((r) => r.id)).toEqual([b, a]);
+    expect(await resolveLatestSessionId(dir, dir)).toBe(b);
+  });
+});

@@ -324,7 +324,8 @@ export function applyEvent(state: SessionState, event: RylowEvent): void {
     case "agent.completed": {
       const agt = state.agents[event.data.agentId];
       if (agt) {
-        agt.status = "completed";
+        // A partial result is reported as status "failure": do not show it as completed.
+        agt.status = event.data.status === "failure" ? "failed" : "completed";
         agt.resultEventId = event.id;
       }
       break;

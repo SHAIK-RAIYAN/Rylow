@@ -38,6 +38,8 @@ export interface CreateSessionOptions extends SessionStoreOptions {
   projectRoot: string;
   projectId?: string | undefined;
   sessionId?: string | undefined;
+  /** Folder name under baseDir/projectId (default: the session id). */
+  dirName?: string | undefined;
   model?: string | undefined;
   mode?: ApprovalMode | undefined;
   title?: string | undefined;
@@ -152,7 +154,7 @@ export class SessionStore {
 
     const projectId = options.projectId ?? computeProjectId(options.projectRoot);
     const sessionId = options.sessionId ?? generateSessionId();
-    const sessionDir = path.join(baseDir, projectId, sessionId);
+    const sessionDir = path.join(baseDir, projectId, options.dirName ?? sessionId);
 
     await fs.mkdir(path.join(sessionDir, "artifacts"), { recursive: true });
     const releaseLock = options.lock === false ? null : await acquireSessionLock(sessionDir);
@@ -276,7 +278,13 @@ export class SessionStore {
 
     if (snapshot) {
       const snapshotEventIndex = validEvents.findIndex((e) => e.id === snapshot.lastEventId);
-      if (snapshotEventIndex !== -1) {
+      const oldSnapshot =
+        snapshot.state.summaries === undefined &&
+        validEvents.slice(0, snapshotEventIndex + 1).some((e) => e.type === "context.compacted");
+      if (oldSnapshot) {
+        // A snapshot from before summaries were stored would lose them: fold everything.
+        foldedState = fold(validEvents);
+      } else if (snapshotEventIndex !== -1) {
         // Fast resume: fold only tail events occurring after the snapshot
         const tailEvents = validEvents.slice(snapshotEventIndex + 1);
         foldedState = fold(tailEvents, snapshot.state);

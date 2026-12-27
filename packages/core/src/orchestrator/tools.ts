@@ -15,7 +15,7 @@ import type { Orchestrator } from "./orchestrator.js";
 import { UNVERIFIED_ADVISORY_HEADER, verifySubagentResult } from "./verifier.js";
 
 export const DELEGATE_DESCRIPTION = [
-  "Hand independent subtasks to subagents that run in parallel, each with its own context, a limited tool set and its own budget. Up to 6 per call, 3 run at once, and subagents cannot delegate further.",
+  "Hand independent subtasks to subagents that run in parallel, each with its own context, a limited tool set and its own budget. The settings cap how many you may start per call and how many run at once (extra ones wait their turn); subagents cannot delegate further.",
   "Delegate when: the subtasks are independent (for example summarize two packages, or search several areas for the same thing), when parallel research would save time, or when edits touch disjoint sets of files. Do not delegate a small task you can finish in a few tool calls yourself.",
   'Write each spec as: role ("explore", "review", "implement", ...); task (exact instructions, what to look at, what to return, at least 10 characters); inputs.files (where to start); scope (read-only by default; for a writer set scope.write=true, list the files it may change in scope.files, and scope.worktree=true so it works in an isolated git worktree; writers\' scopes must not overlap); successCriteria. A subagent only knows what you put in its spec.',
   "Subagents return a structured result: status, summary, findings with path:line evidence, and for writers the changed files. Their results are advisory: verify important claims by reading the cited code, and re-check changed files before telling the user the work is done. Writer changes are merged back into the workspace when the writer finishes.",
@@ -118,7 +118,10 @@ export function createOrchestratorTools(orchestrator: Orchestrator): RegisteredT
     execute: async (args, ctx) => {
       try {
         const o = orch(ctx);
-        return { ok: true, data: describeSubagentResults(o, await o.agentWait(args)) };
+        return {
+          ok: true,
+          data: describeSubagentResults(o, await o.agentWait(args, { signal: ctx.signal })),
+        };
       } catch (err) {
         return failure(err);
       }

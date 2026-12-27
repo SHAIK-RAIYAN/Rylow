@@ -28,6 +28,7 @@ Status: **Real** = implemented and tested, **Partial** = works with a stated gap
 | Windows shell (pwsh, env allowlist) | Verified on Windows only | P02 tests | Not run on macOS/Linux shells in this repair. |
 | Runtime bootstrap (settings, credentials, model resolution, system prompt) | Real (fake models) | P03 tests | Keychain is optional via `@napi-rs/keyring`, with an honest file fallback (DEC-0099). Real keychain not exercised. |
 | Agent loop, approvals, sessions | Real (fake models) | P04 tests | No real provider run. |
+| Session log durability, subagent budgets and worktrees | Real (fake models, real git) | `session-durability.test.ts`, `orchestrator-b6.test.ts` (UX3-B6, DEC-0122) | Per-event write, single-writer lock, redaction at write, token budgets enforced while running, dirty-tree worktree base. Gaps in KI-034. |
 | TUI renderer, input, resize, Ctrl+C | Partial | P05 golden frames on xterm headless | Real terminals not seen. Kitty keyboard and bracketed paste on Windows raw mode not verified (KI-022). |
 | TUI design, themes, markdown, diff view | Partial | P12 golden frames | In-house syntax highlighter (KI-023). Never viewed in Windows Terminal/iTerm (KI-022). |
 | Providers and codecs (19 providers, 4 codecs) | Unverified | P06 tests with recorded/scripted streams | No real provider call. Catalog edge cases in KI-005. |
