@@ -3,7 +3,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import process from "node:process";
 import { generateEventId, type RylowEvent } from "@rylow/protocol";
-import { computeProjectId, SessionStore } from "./store.js";
+import { computeProjectId, defaultSessionsDir, SessionStore } from "./store.js";
 
 export interface ResumeSessionOptions {
   projectRoot: string;
@@ -61,13 +61,7 @@ export async function resolveLatestSessionId(
   projectRoot: string,
   baseDir?: string | undefined,
 ): Promise<string> {
-  const rootSessionsDir =
-    baseDir ??
-    path.join(
-      process.env.RYLOW_HOME ||
-        path.join(process.env.USERPROFILE || process.env.HOME || ".", ".rylow"),
-      "sessions",
-    );
+  const rootSessionsDir = baseDir ?? defaultSessionsDir();
 
   const projectId = computeProjectId(projectRoot);
   const projectSessionsDir = path.join(rootSessionsDir, projectId);
@@ -83,15 +77,16 @@ export async function resolveLatestSessionId(
     throw new Error(`No previous sessions found for workspace '${projectRoot}'.`);
   }
 
-  // Rank by mtime of events.jsonl
-  let latestSessionId = sessionDirs[0] ?? "";
+  // Rank by mtime of events.jsonl. A session that holds only session.started
+  // (opened and quit) is skipped, like the picker does.
+  let latestSessionId = "";
   let latestMtime = 0;
 
   for (const id of sessionDirs) {
     const eventsPath = path.join(projectSessionsDir, id, "events.jsonl");
     try {
       const stat = await fs.stat(eventsPath);
-      if (stat.mtimeMs > latestMtime) {
+      if (stat.mtimeMs > latestMtime && (await hasConversation(eventsPath))) {
         latestMtime = stat.mtimeMs;
         latestSessionId = id;
       }
@@ -100,7 +95,27 @@ export async function resolveLatestSessionId(
     }
   }
 
+  if (!latestSessionId) {
+    throw new Error(`No previous sessions found for workspace '${projectRoot}'.`);
+  }
   return latestSessionId;
+}
+
+/** True when the log holds a user prompt or a turn (reads only the first 64 KB). */
+async function hasConversation(eventsPath: string): Promise<boolean> {
+  const handle = await fs.open(eventsPath, "r");
+  try {
+    const buf = Buffer.alloc(65536);
+    const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
+    const head = buf.toString("utf8", 0, bytesRead);
+    return (
+      head.includes('"type":"user.message"') ||
+      head.includes('"type":"turn.started"') ||
+      bytesRead === buf.length
+    );
+  } finally {
+    await handle.close();
+  }
 }
 
 /**
@@ -189,13 +204,7 @@ export async function listProjectSessions(
   projectRoot: string,
   options: { baseDir?: string | undefined; limit?: number | undefined; excludeId?: string } = {},
 ): Promise<SessionListing[]> {
-  const rootSessionsDir =
-    options.baseDir ??
-    path.join(
-      process.env.RYLOW_HOME ||
-        path.join(process.env.USERPROFILE || process.env.HOME || ".", ".rylow"),
-      "sessions",
-    );
+  const rootSessionsDir = options.baseDir ?? defaultSessionsDir();
   const projectDir = path.join(rootSessionsDir, computeProjectId(projectRoot));
   let ids: string[];
   try {

@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import * as fs from "node:fs/promises";
+import * as os from "node:os";
 import * as path from "node:path";
+import process from "node:process";
 import {
   type ApprovalMode,
   ErrorCode,
@@ -10,6 +12,7 @@ import {
   type RylowEvent,
   rylowEventSchema,
 } from "@rylow/protocol";
+import { redactSecrets } from "@rylow/sandbox";
 import {
   applyEvent,
   createInitialSessionState,
@@ -17,6 +20,7 @@ import {
   type SessionMeta,
   type SessionState,
 } from "./fold.js";
+import { acquireSessionLock } from "./lock.js";
 import { readLatestSnapshot, type SessionSnapshot, writeSnapshot } from "./snapshot.js";
 
 export interface SessionStoreOptions {
@@ -24,6 +28,10 @@ export interface SessionStoreOptions {
   inlineOutputBytes?: number | undefined;
   snapshotInterval?: number | undefined;
   onWarning?: ((msg: string) => void) | undefined;
+  /** "boundary" (default) syncs at turn/tool ends; "always" syncs every event. Every event is written at once either way. */
+  fsyncPolicy?: "boundary" | "always" | undefined;
+  /** Take the single-writer lock (default true). Read-only callers pass false. */
+  lock?: boolean | undefined;
 }
 
 export interface CreateSessionOptions extends SessionStoreOptions {
@@ -75,6 +83,26 @@ export function isFsyncBoundary(eventType: RylowEvent["type"]): boolean {
   );
 }
 
+/** Root folder of all sessions: RYLOW_HOME, else the OS home (same as the rest of the runtime). */
+export function defaultSessionsDir(): string {
+  return path.join(process.env.RYLOW_HOME || path.join(os.homedir(), ".rylow"), "sessions");
+}
+
+/** Redacts secrets in a serialized event; falls back to string-by-string when the text breaks JSON. */
+export function redactEventLine(event: RylowEvent): string {
+  const line = JSON.stringify(event);
+  const redacted = redactSecrets(line);
+  if (redacted === line) return line;
+  try {
+    JSON.parse(redacted);
+    return redacted;
+  } catch {
+    return JSON.stringify(event, (_k, v: unknown) =>
+      typeof v === "string" ? redactSecrets(v) : v,
+    );
+  }
+}
+
 export class SessionStore {
   readonly sessionDir: string;
   readonly artifactsDir: string;
@@ -93,6 +121,8 @@ export class SessionStore {
   private events: RylowEvent[] = [];
   private state: SessionState;
   private onAppended: ((event: RylowEvent) => void) | undefined;
+  private readonly fsyncPolicy: "boundary" | "always";
+  private releaseLock: (() => Promise<void>) | null = null;
 
   private constructor(
     sessionDir: string,
@@ -109,6 +139,7 @@ export class SessionStore {
     this.inlineOutputBytes = options?.inlineOutputBytes ?? 8192;
     this.snapshotInterval = options?.snapshotInterval ?? 500;
     this.onWarning = options?.onWarning ?? (() => {});
+    this.fsyncPolicy = options?.fsyncPolicy ?? "boundary";
     this.state = state;
     this.events = events;
   }
@@ -117,19 +148,14 @@ export class SessionStore {
    * Create a new session in storage.
    */
   static async create(options: CreateSessionOptions): Promise<SessionStore> {
-    const baseDir =
-      options.baseDir ??
-      path.join(
-        process.env.RYLOW_HOME ||
-          path.join(process.env.USERPROFILE || process.env.HOME || ".", ".rylow"),
-        "sessions",
-      );
+    const baseDir = options.baseDir ?? defaultSessionsDir();
 
     const projectId = options.projectId ?? computeProjectId(options.projectRoot);
     const sessionId = options.sessionId ?? generateSessionId();
     const sessionDir = path.join(baseDir, projectId, sessionId);
 
     await fs.mkdir(path.join(sessionDir, "artifacts"), { recursive: true });
+    const releaseLock = options.lock === false ? null : await acquireSessionLock(sessionDir);
 
     const state = createInitialSessionState(sessionId, projectId, options.projectRoot);
     if (options.title) {
@@ -139,6 +165,7 @@ export class SessionStore {
     state.mode = options.mode ?? "ask";
 
     const store = new SessionStore(sessionDir, state, [], options);
+    store.releaseLock = releaseLock;
     await store.openHandle();
 
     // Append initial session.started event
@@ -166,13 +193,7 @@ export class SessionStore {
    * Open an existing session from storage with crash resilience.
    */
   static async open(options: OpenSessionOptions): Promise<SessionStore> {
-    const baseDir =
-      options.baseDir ??
-      path.join(
-        process.env.RYLOW_HOME ||
-          path.join(process.env.USERPROFILE || process.env.HOME || ".", ".rylow"),
-        "sessions",
-      );
+    const baseDir = options.baseDir ?? defaultSessionsDir();
 
     const sessionDir = path.join(baseDir, options.projectId, options.sessionId);
     const eventsPath = path.join(sessionDir, "events.jsonl");
@@ -182,10 +203,26 @@ export class SessionStore {
     }
 
     const onWarning = options.onWarning ?? (() => {});
+    const releaseLock = options.lock === false ? null : await acquireSessionLock(sessionDir);
+    try {
+      return await SessionStore.openLocked(options, sessionDir, eventsPath, onWarning, releaseLock);
+    } catch (err) {
+      await releaseLock?.();
+      throw err;
+    }
+  }
+
+  private static async openLocked(
+    options: OpenSessionOptions,
+    sessionDir: string,
+    eventsPath: string,
+    onWarning: (msg: string) => void,
+    releaseLock: (() => Promise<void>) | null,
+  ): Promise<SessionStore> {
     const rawBytes = await fs.readFile(eventsPath);
     const rawLines = rawBytes.toString("utf8").split(/\r?\n/);
     const endsMidLine = rawBytes.length > 0 && rawBytes[rawBytes.length - 1] !== 0x0a;
-    let tailLineValid = false;
+    let tailJsonOk = false;
 
     const validEvents: RylowEvent[] = [];
 
@@ -207,6 +244,7 @@ export class SessionStore {
         continue;
       }
 
+      if (isLastLine) tailJsonOk = true;
       const parseResult = rylowEventSchema.safeParse(parsedJson);
       if (!parseResult.success) {
         onWarning(`Skipping schema-invalid event at line ${i + 1}: ${parseResult.error.message}`);
@@ -214,16 +252,16 @@ export class SessionStore {
       }
 
       validEvents.push(parseResult.data);
-      if (isLastLine) tailLineValid = true;
     }
 
     // A crash mid-write leaves a last line without its newline. A complete
-    // event only lacks the terminator; anything else is a torn fragment that
+    // event only lacks the terminator (even one this version cannot read, so a
+    // newer Rylow's event is kept); anything else is a torn fragment that
     // is cut off, so the next append starts on a fresh line instead of being
     // glued onto it (and lost on the next load).
     let tornBytes = 0;
     if (endsMidLine) {
-      if (tailLineValid) {
+      if (tailJsonOk) {
         await fs.appendFile(eventsPath, "\n", "utf8");
       } else {
         const keep = rawBytes.lastIndexOf(0x0a) + 1;
@@ -251,6 +289,7 @@ export class SessionStore {
     }
 
     const store = new SessionStore(sessionDir, foldedState, validEvents, options);
+    store.releaseLock = releaseLock;
     await store.openHandle();
     if (tornBytes > 0) {
       const message = `Removed a torn ${tornBytes}-byte tail line from events.jsonl (interrupted write).`;
@@ -322,26 +361,12 @@ export class SessionStore {
   }
 
   /**
-   * Append an event to the session.
-   * Flushes immediately and calls fsync if the event is a durability boundary.
+   * Append an event to the session. The line is written at once (a crash loses
+   * at most the event being written); fsync runs at durability boundaries, or on
+   * every event with fsyncPolicy "always". Secrets are redacted in the file.
    */
   append(event: RylowEvent): Promise<void> {
-    return this.serialize(async () => {
-      await this.openHandle();
-
-      this.writeBuffer += `${JSON.stringify(event)}\n`;
-      this.events.push(event);
-      applyEvent(this.state, event);
-      this.notifyAppended(event);
-
-      if (this.snapshotInterval > 0 && this.events.length % this.snapshotInterval === 0) {
-        await this.saveSnapshot();
-      }
-
-      if (isFsyncBoundary(event.type)) {
-        await this.flushUnlocked(true);
-      }
-    });
+    return this.appendBatch([event]);
   }
 
   /**
@@ -353,9 +378,10 @@ export class SessionStore {
       await this.openHandle();
 
       const oldLength = this.events.length;
-      let requiresSync = false;
+      let requiresSync = this.fsyncPolicy === "always";
       for (const event of events) {
-        this.writeBuffer += `${JSON.stringify(event)}\n`;
+        this.checkSchema(event);
+        this.writeBuffer += `${redactEventLine(event)}\n`;
         this.events.push(event);
         applyEvent(this.state, event);
         this.notifyAppended(event);
@@ -364,21 +390,55 @@ export class SessionStore {
         }
       }
 
+      // The event log is the source of truth: write it before the snapshot, and
+      // never let a snapshot failure fail (or skip) the append.
+      await this.flushQuietly(requiresSync);
+
       const newLength = this.events.length;
       if (
         this.snapshotInterval > 0 &&
         Math.floor(newLength / this.snapshotInterval) >
           Math.floor(oldLength / this.snapshotInterval)
       ) {
-        await this.saveSnapshot();
+        try {
+          await this.saveSnapshot();
+        } catch (err) {
+          this.onWarning(
+            `Could not save a snapshot: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
       }
-
-      await this.flushUnlocked(requiresSync);
     });
   }
 
+  private warnedTypes = new Set<string>();
+
+  /** Warns once per event type when a writer produced something the reader would drop. */
+  private checkSchema(event: RylowEvent): void {
+    if (this.warnedTypes.has(event.type)) return;
+    const res = rylowEventSchema.safeParse(event);
+    if (!res.success) {
+      this.warnedTypes.add(event.type);
+      this.onWarning(
+        `Event '${event.type}' does not match the event schema and may be skipped on resume.`,
+      );
+    }
+  }
+
+  /** Flush that keeps the buffer on failure and reports it as a warning. */
+  private async flushQuietly(sync: boolean): Promise<void> {
+    try {
+      await this.flushUnlocked(sync);
+    } catch (err) {
+      this.onWarning(
+        `Could not write the session log (will retry): ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
   /**
-   * Flush write buffer to disk and optionally sync.
+   * Flush write buffer to disk and optionally sync. Throws when the write fails;
+   * the unwritten lines stay buffered for the next attempt.
    */
   flush(sync = false): Promise<void> {
     return this.serialize(() => this.flushUnlocked(sync));
@@ -387,10 +447,15 @@ export class SessionStore {
   private async flushUnlocked(sync: boolean): Promise<void> {
     if (this.writeBuffer.length > 0 && this.fileHandle) {
       // Take the buffer before awaiting so lines appended meanwhile are
-      // neither lost nor written twice.
+      // neither lost nor written twice; put it back if the write fails.
       const buf = this.writeBuffer;
       this.writeBuffer = "";
-      await this.fileHandle.write(buf);
+      try {
+        await this.fileHandle.write(buf);
+      } catch (err) {
+        this.writeBuffer = buf + this.writeBuffer;
+        throw err;
+      }
     }
 
     if (sync && this.fileHandle) {
@@ -406,35 +471,42 @@ export class SessionStore {
     await this.flush(true);
   }
 
+  /** Atomic (temp file + rename) so a crash never leaves a torn meta.json. Best effort. */
   private async writeMeta(): Promise<void> {
     const meta: SessionMeta = {
       ...this.state.meta,
       updatedAt: this.state.meta.updatedAt ?? new Date().toISOString(),
     };
-    await fs.writeFile(
-      this.metaPath,
-      JSON.stringify(
-        {
-          ...meta,
-          lastEventId: this.state.lastEventId,
-        },
-        null,
-        2,
-      ),
-      "utf8",
-    );
+    const tmp = `${this.metaPath}.tmp.${process.pid}`;
+    try {
+      await fs.writeFile(
+        tmp,
+        JSON.stringify({ ...meta, lastEventId: this.state.lastEventId }, null, 2),
+        "utf8",
+      );
+      await fs.rename(tmp, this.metaPath);
+    } catch (err) {
+      await fs.rm(tmp, { force: true }).catch(() => {});
+      this.onWarning(
+        `Could not update meta.json: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 
   /**
-   * Content-addressed storage for large tool outputs (> 8 KB).
+   * Content-addressed storage for large tool outputs (> 8 KB). Written to a temp
+   * file and renamed, so a racing or interrupted write never leaves a partial artifact.
    */
   async saveArtifact(content: Buffer | string): Promise<string> {
     const buf = typeof content === "string" ? Buffer.from(content, "utf8") : content;
     const hash = createHash("sha256").update(buf).digest("hex");
     const artifactPath = path.join(this.artifactsDir, `${hash}.bin`);
 
-    if (!existsSync(artifactPath)) {
-      await fs.writeFile(artifactPath, buf);
+    const existing = await fs.stat(artifactPath).catch(() => null);
+    if (existing?.size !== buf.length) {
+      const tmp = `${artifactPath}.tmp.${process.pid}.${Math.random().toString(36).slice(2)}`;
+      await fs.writeFile(tmp, buf);
+      await fs.rename(tmp, artifactPath);
     }
 
     return `sha256:${hash}`;
@@ -466,10 +538,16 @@ export class SessionStore {
    */
   close(): Promise<void> {
     return this.serialize(async () => {
-      await this.flushUnlocked(true);
-      if (this.fileHandle) {
-        await this.fileHandle.close();
-        this.fileHandle = null;
+      try {
+        await this.flushUnlocked(true);
+      } finally {
+        if (this.fileHandle) {
+          await this.fileHandle.close();
+          this.fileHandle = null;
+        }
+        const release = this.releaseLock;
+        this.releaseLock = null;
+        await release?.();
       }
     });
   }
