@@ -75,7 +75,7 @@ describe("persisted theme, mode and effort (P03-T07)", () => {
     await executeSlashCommand("/effort high", stateFor(rt));
     await executeSlashCommand("/model anthropic/claude-sonnet-5-5", stateFor(rt));
     const saved = await readUserSettings(home);
-    expect(saved.model).toEqual({ main: "anthropic/claude-sonnet-5-5", effort: "high" });
+    expect(saved.model).toMatchObject({ main: "anthropic/claude-sonnet-5-5", effort: "high" });
     expect((await boot({ model: undefined })).effort).toBe("high");
   });
 

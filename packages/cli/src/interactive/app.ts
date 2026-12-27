@@ -255,6 +255,7 @@ export class InteractiveApp {
         effort: this.runtime.effort,
         gitBranch,
       },
+      localDetector: this.runtime.localDetector,
       contextWindowOf: (model) => this.runtime.modelInfoFor(model)?.contextWindow ?? undefined,
       costUsd: 0,
       totalTokens: 0,
@@ -510,7 +511,11 @@ export class InteractiveApp {
       this.state.selector = createSelectorState(
         title,
         items as SelectorItem<unknown>[],
+        options?.maxVisible,
       ) as SelectorState<unknown>;
+      if (options?.fuzzy) this.state.selector.fuzzy = true;
+      if (options?.footer) this.state.selector.footer = options.footer;
+      if (options?.hotkeys) this.state.selector.hotkeys = options.hotkeys;
       this.selectorHighlight = options?.onHighlight as
         | ((item: SelectorItem<unknown>) => void)
         | undefined;

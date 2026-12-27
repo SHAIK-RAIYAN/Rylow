@@ -1,7 +1,12 @@
 import {
+  type FreeKind,
   fetchOllamaModels,
+  freeKindOf,
   getModelEffortInfo,
+  type LocalServer,
   type ModelCatalog,
+  type OpenRouterFreeModel,
+  PAID_ORDER,
   type ProviderDef,
   type ProviderRegistry,
 } from "@rylow/ai";
@@ -19,65 +24,221 @@ export function hostedProviders(registry: ProviderRegistry): ProviderDef[] {
   return registry.list().filter((p) => p.authType !== "none" && p.id !== "gemini");
 }
 
-function formatContext(m: ModelInfo): string | undefined {
-  if (!m.contextWindow) return undefined;
-  return m.contextWindow >= 1_000_000
-    ? `${Math.round(m.contextWindow / 100_000) / 10}M ctx`
-    : `${Math.round(m.contextWindow / 1000)}k ctx`;
-}
-
-function formatPrice(m: ModelInfo): string | undefined {
-  const p = m.pricing;
-  if (p?.inputPerM == null || p.outputPerM == null) return undefined;
-  return `$${p.inputPerM}/$${p.outputPerM} per 1M`;
-}
-
-/** One-line description: context, price, free tier and effort support. */
-export function describeModel(m: ModelInfo): string {
-  const parts = [formatContext(m), formatPrice(m)];
-  if (m.freeTier?.available) parts.push("free tier");
-  if (getModelEffortInfo(m).supported) parts.push("effort");
-  return parts.filter((p): p is string => Boolean(p)).join(" · ");
-}
-
 /** Short model id without the provider prefix. */
 export function bareId(ref: string): string {
   const slash = ref.indexOf("/");
   return slash > 0 ? ref.slice(slash + 1) : ref;
 }
 
+/** "128k", "262k", "1M": window sizes people recognise (powers of two read as 128k, not 131k). */
+export function formatWindow(tokens: number | null | undefined): string | undefined {
+  if (!tokens || tokens <= 0) return undefined;
+  if (tokens >= 1_000_000) {
+    const m = tokens % 1_048_576 === 0 ? tokens / 1_048_576 : tokens / 1_000_000;
+    return `${Math.round(m * 10) / 10}M`;
+  }
+  return tokens % 1024 === 0 ? `${tokens / 1024}k` : `${Math.round(tokens / 1000)}k`;
+}
+
+const num = (n: number): string => `${Math.round(n * 100) / 100}`;
+
+/** "$2/$10" (USD per 1M tokens in/out); undefined when the catalog has no price. */
+export function formatPriceShort(m: Pick<ModelInfo, "pricing">): string | undefined {
+  const p = m.pricing;
+  if (p?.inputPerM == null || p.outputPerM == null) return undefined;
+  return `$${num(p.inputPerM)}/$${num(p.outputPerM)}`;
+}
+
+/** One-line description for plain lists: context, price, free tier. */
+export function describeModel(m: ModelInfo): string {
+  const parts = [formatWindow(m.contextWindow), formatPriceShort(m)];
+  if (m.freeTier?.available) parts.push("free tier");
+  return parts.filter((p): p is string => Boolean(p)).join(" · ");
+}
+
+/** What the model picker needs to know; everything is plain data so it is easy to test. */
+export interface ModelPickerInput {
+  catalog: ModelCatalog;
+  registry: ProviderRegistry;
+  current?: string | undefined;
+  /** Refs used lately, newest first. */
+  recent?: readonly string[] | undefined;
+  /** Providers whose key resolves (env, keychain, file). */
+  ready: ReadonlySet<string>;
+  /** Local servers found by the detector. */
+  local?: readonly LocalServer[] | undefined;
+  /** Free tool-capable OpenRouter models (cached list). */
+  openRouterFree?: readonly OpenRouterFreeModel[] | undefined;
+  /** Only this provider's models. */
+  provider?: string | undefined;
+}
+
+type Group = "Recent" | "Ready" | "Free" | "Not connected";
+
+interface Row {
+  ref: string;
+  providerId: string;
+  providerName: string;
+  label: string;
+  context?: number | null | undefined;
+  price?: string | undefined;
+  free?: FreeKind | undefined;
+  local: boolean;
+  connected: boolean;
+  tools?: boolean | undefined;
+  recommended: boolean;
+  /** Seeded or live window known to the catalog. */
+  known: boolean;
+}
+
+/** The id of the extra "more free models" row (opens /connect for OpenRouter). */
+export const CONNECT_OPENROUTER_ID = "connect:openrouter";
+
+function metaOf(row: Row): string {
+  const ctx = formatWindow(row.context);
+  const parts: Array<string | undefined> = [];
+  if (row.local) parts.push("local", ctx);
+  else if (row.free === "free") parts.push(ctx, "free");
+  else if (row.free === "free-tier") parts.push(ctx, "free tier");
+  else parts.push(ctx, row.price);
+  if (!row.connected && row.free) parts.push("connect");
+  return parts.filter((p): p is string => Boolean(p)).join(" · ");
+}
+
 /**
- * Selector items for the /model picker: every pickable catalog model, grouped by
- * provider. `hasKey` decides the "ready" badge; the current model is starred.
+ * Rows for the /model picker, grouped Recent, Ready (connected and local), Free (free models
+ * and free tiers, connected or not), Not connected (paid, no key). Each model appears once.
+ * One compact row per model: its name, then dim "128k · free", "1M · $2/$10" or "local".
+ * A "no tools" warning shows only when the catalog or the server says so.
  */
-export function modelPickerItems(
-  catalog: ModelCatalog,
-  registry: ProviderRegistry,
-  options: {
-    current?: string | undefined;
-    hasKey: (providerId: string) => boolean;
-    /** Only list this provider's models. */
-    provider?: string | undefined;
-  },
-): SelectorItem<string>[] {
-  const items: SelectorItem<string>[] = [];
+export function buildModelPicker(input: ModelPickerInput): SelectorItem<string>[] {
+  const { catalog, registry, ready } = input;
+  const rows = new Map<string, Row>();
+  const add = (row: Row) => {
+    if (!rows.has(row.ref)) rows.set(row.ref, row);
+  };
+
   for (const def of registry.list()) {
-    if (def.id === "gemini") continue;
-    if (options.provider && def.id !== options.provider) continue;
+    if (def.id === "gemini" || def.authType === "none") continue;
+    if (input.provider && def.id !== input.provider) continue;
     const recommended = catalog.defaultFor(def.id);
     for (const m of catalog.pickerModels(def.id)) {
       if (!m.ref) continue;
-      const ready = def.authType === "none" || options.hasKey(def.id);
-      const badges: string[] = [];
-      if (m.ref === options.current) badges.push("★ current");
-      if (m.ref === recommended) badges.push("recommended");
-      if (ready) badges.push(def.authType === "none" ? "local" : "ready");
-      items.push({
-        id: m.ref,
+      add({
+        ref: m.ref,
+        providerId: def.id,
+        providerName: def.name,
         label: bareId(m.ref),
-        badge: badges.length > 0 ? badges.join(" · ") : undefined,
-        description: describeModel(m),
-        group: def.name,
+        context: m.contextWindow,
+        price: formatPriceShort(m),
+        free: freeKindOf(m.ref, { registry, catalog }),
+        local: false,
+        connected: ready.has(def.id),
+        tools: m.caps?.tools === false ? false : undefined,
+        recommended: m.ref === recommended,
+        known: true,
+      });
+    }
+  }
+
+  const openrouter = registry.get("openrouter");
+  if (openrouter && (!input.provider || input.provider === "openrouter")) {
+    for (const m of input.openRouterFree ?? []) {
+      add({
+        ref: m.ref,
+        providerId: "openrouter",
+        providerName: openrouter.name,
+        label: m.id,
+        context: m.contextWindow,
+        free: "free",
+        local: false,
+        connected: ready.has("openrouter"),
+        recommended: false,
+        known: true,
+      });
+    }
+  }
+
+  for (const server of input.local ?? []) {
+    if (input.provider && server.providerId !== input.provider) continue;
+    for (const m of server.models) {
+      if (m.embedding) continue;
+      add({
+        ref: m.ref,
+        providerId: server.providerId,
+        providerName: server.name,
+        label: m.id,
+        context: m.contextWindow,
+        local: true,
+        free: "local",
+        connected: true,
+        tools: m.tools === false ? false : undefined,
+        recommended: false,
+        known: true,
+      });
+    }
+  }
+
+  const groupOf = (row: Row): Group => {
+    if (row.local) return "Ready";
+    if (row.free) return "Free";
+    return row.connected ? "Ready" : "Not connected";
+  };
+  const providerRank = (id: string): number => {
+    const i = PAID_ORDER.indexOf(id);
+    return i === -1 ? PAID_ORDER.length : i;
+  };
+  const sortRows = (a: Row, b: Row): number =>
+    Number(b.local) - Number(a.local) ||
+    Number(b.connected) - Number(a.connected) ||
+    providerRank(a.providerId) - providerRank(b.providerId) ||
+    Number(b.recommended) - Number(a.recommended) ||
+    (b.context ?? 0) - (a.context ?? 0) ||
+    a.label.localeCompare(b.label);
+
+  const recent = [...(input.recent ?? [])];
+  if (input.current) {
+    const at = recent.indexOf(input.current);
+    if (at !== -1) recent.splice(at, 1);
+    recent.unshift(input.current);
+  }
+  const recentRows = recent
+    .slice(0, 4)
+    .map((ref) => rows.get(ref))
+    .filter((r): r is Row => Boolean(r));
+  const recentSet = new Set(recentRows.map((r) => r.ref));
+
+  const toItem = (row: Row, group: Group): SelectorItem<string> => ({
+    id: row.ref,
+    label: row.label,
+    ...(row.ref === input.current ? { badge: "current" } : {}),
+    description: metaOf(row),
+    group,
+    ...(row.tools === false ? { warn: "no tools" } : {}),
+    keywords: [
+      row.providerId,
+      row.providerName,
+      row.ref,
+      row.local ? "local" : "",
+      row.free ? "free" : "",
+      row.tools === false ? "" : "tools",
+    ]
+      .filter(Boolean)
+      .join(" "),
+  });
+
+  const items: SelectorItem<string>[] = recentRows.map((r) => toItem(r, "Recent"));
+  const rest = [...rows.values()].filter((r) => !recentSet.has(r.ref));
+  for (const group of ["Ready", "Free", "Not connected"] as const) {
+    const inGroup = rest.filter((r) => groupOf(r) === group).sort(sortRows);
+    items.push(...inGroup.map((r) => toItem(r, group)));
+    if (group === "Free" && !input.provider && !ready.has("openrouter") && openrouter) {
+      items.push({
+        id: CONNECT_OPENROUTER_ID,
+        label: "More free models",
+        description: "OpenRouter · connect to list them",
+        group: "Free",
+        keywords: "openrouter free connect",
       });
     }
   }

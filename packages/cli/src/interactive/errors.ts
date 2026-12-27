@@ -158,6 +158,11 @@ const START_HINTS: Record<string, string> = {
   jan: "Open Jan and turn on its local API server",
 };
 
+/** How to start a local server ("Start it with: ollama serve"), or undefined for an unknown one. */
+export function localStartHint(providerId: string): string | undefined {
+  return START_HINTS[providerId];
+}
+
 /** Drops the provider prefix: "ollama/qwen3:8b" -> "qwen3:8b". */
 function bareModel(model: string | undefined): string {
   if (!model) return "the model";

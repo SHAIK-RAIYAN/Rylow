@@ -63,7 +63,7 @@ describe("slash registry (UX spec)", () => {
       "/cost",
       "/compact",
       "/init",
-      "/login",
+      "/connect",
     ]);
     for (const c of DEFAULT_SLASH_COMMANDS) {
       expect(c.description.length, c.command).toBeLessThanOrEqual(50);

@@ -79,6 +79,8 @@ export const settingsSchema = z.object({
       title: z.string().optional(),
       // Reasoning effort for the main model (written by onboarding and /effort).
       effort: effortLevelSchema.optional(),
+      // Models used lately, newest first (the /model picker shows them first).
+      recent: z.array(z.string()).max(8).optional(),
     })
     .default({ main: "" }),
 

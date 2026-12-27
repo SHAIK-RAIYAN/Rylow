@@ -204,7 +204,7 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
           "/model anthropic/claude-3-7-sonnet",
           app.getState(),
         );
-        expect(res2.message).toContain("Active model switched to: anthropic/claude-3-7-sonnet");
+        expect(res2.message).toContain("Using claude-3-7-sonnet (saved as default)");
         expect(app.getState().model).toBe("anthropic/claude-3-7-sonnet");
       } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });
@@ -239,6 +239,9 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
 
     it("opens interactive selector for /model, navigates with arrow keys, and selects item", async () => {
       const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-cmd-test-"));
+      // Connected providers, so choosing a row switches at once instead of opening /connect.
+      vi.stubEnv("GEMINI_API_KEY", "AIza-test-key-abcdefghijklmnopqrstuvwxyz");
+      vi.stubEnv("GROQ_API_KEY", "gsk_test-key-abcdefghijklmnopqrstuvwxyz");
       try {
         const { io } = createMockIo();
         const app = new InteractiveApp({ workspaceRoot: tmpDir, io, plain: false });
@@ -252,7 +255,7 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
         // The picker opens after the async credential lookup that drives its ready badges.
         await vi.waitFor(() => expect(state.selector).toBeDefined());
         expect(state.selector).toBeDefined();
-        expect(state.selector?.title).toBe("Select Model");
+        expect(state.selector?.title).toBe("Model");
 
         // Navigate down
         app.handleInput({
@@ -279,9 +282,11 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
 
         const res = await modelPromise;
         expect(res.handled).toBe(true);
-        expect(res.message).toContain("Active model switched to:");
+        expect(res.message).toContain("Using ");
+        expect(res.message).toContain("(saved as default)");
         expect(state.selector).toBeNull();
       } finally {
+        vi.unstubAllEnvs();
         await fs.rm(tmpDir, { recursive: true, force: true });
       }
     });
@@ -401,7 +406,7 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
 
         const res = await executeSlashCommand("/platform", app.getState());
         expect(res.handled).toBe(true);
-        expect(res.message).toContain("Configured providers:");
+        expect(res.message).toContain("Providers (connect one with /connect");
         expect(res.message).toContain("openai");
       } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });
