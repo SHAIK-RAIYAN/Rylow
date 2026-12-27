@@ -144,10 +144,14 @@ export function tokenizeCommand(commandStr: string, dialect?: ShellDialect): Tok
     if ((char === "<" || char === ">") && nextChar === "(") {
       hasSubshellOrSubstitution = true;
     }
+    // An unquoted "(" anywhere is a subshell or substitution: at command start in bash, in
+    // argument position in PowerShell ((cmd), @(cmd)), and as =(cmd) / (cmd) in zsh and fish.
     if (
-      !currentToken &&
-      currentTokens.length === 0 &&
-      (char === "(" || (char === "{" && (nextChar === "" || /\s/.test(nextChar))))
+      char === "(" ||
+      (!currentToken &&
+        currentTokens.length === 0 &&
+        char === "{" &&
+        (nextChar === "" || /\s/.test(nextChar)))
     ) {
       hasSubshellOrSubstitution = true;
     }

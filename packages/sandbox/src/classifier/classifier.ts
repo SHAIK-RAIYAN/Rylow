@@ -1,6 +1,7 @@
 import * as path from "node:path";
 import type { RiskLevel } from "@rylow/protocol";
-import { isWithin } from "../path-jail.js";
+import { isForbiddenEnvKey } from "../env-policy.js";
+import { isSecretPath, isWithin } from "../path-jail.js";
 import {
   BUILD_DEV_COMMANDS,
   DANGEROUS_SYSTEM_COMMANDS,
@@ -86,7 +87,7 @@ const SHELL_INTERPRETERS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish"])
 const GIT_VALUE_GLOBALS = new Set(["--git-dir", "--work-tree", "--namespace", "--exec-path"]);
 /** `-c key=value` keys that can make git run an arbitrary program. */
 const GIT_DANGEROUS_CONFIG =
-  /(pager|fsmonitor|sshcommand|editor|alias\.|helper|hookspath|program|external|textconv|askpass|proxy)/i;
+  /(pager|fsmonitor|sshcommand|editor|alias\.|helper|hookspath|program|external|textconv|askpass|proxy|include|gpg|credential|\.command|\.clean|\.smudge|\.process|\.driver|ssh|exec)/i;
 
 interface GitParts {
   sub: string;
@@ -102,10 +103,18 @@ function parseGit(argv: string[]): GitParts {
     const a = argv[i] ?? "";
     if (a === "-C") {
       i += 2;
-    } else if (a === "-c") {
+    } else if (a === "-c" || a === "--config-env") {
+      // -c key=value and --config-env key=ENVVAR both set a config key; check the key.
       const key = (argv[i + 1] ?? "").split("=")[0] ?? "";
       if (GIT_DANGEROUS_CONFIG.test(key)) dangerousConfig = true;
       i += 2;
+    } else if (a.startsWith("--config-env=")) {
+      const key = a.slice("--config-env=".length).split("=")[0] ?? "";
+      if (GIT_DANGEROUS_CONFIG.test(key)) dangerousConfig = true;
+      i += 1;
+    } else if (a === "--exec-path" || a.startsWith("--exec-path=")) {
+      dangerousConfig = true; // points git at an arbitrary directory of helper programs
+      i += a === "--exec-path" ? 2 : 1;
     } else if (GIT_VALUE_GLOBALS.has(a)) {
       i += 2;
     } else if (a.startsWith("-")) {
@@ -178,6 +187,13 @@ function isReadOnlyGit(argv: string[]): boolean {
       ),
     );
     return args.length === 0 || listing;
+  }
+  if (sub === "diff" || sub === "log" || sub === "show") {
+    // --output writes the diff to a file; --ext-diff/--textconv run configured programs;
+    // --no-index reads arbitrary paths outside the repository.
+    if (args.some((a) => /^--(output|ext-diff|textconv|no-index|exec)(=|$)/i.test(a))) {
+      return false;
+    }
   }
   return (
     sub === "status" ||
@@ -465,44 +481,110 @@ interface Unwrapped {
   floor: RiskLevel;
 }
 
-const WRAPPERS = new Set([
-  "command",
-  "builtin",
-  "env",
-  "xargs",
-  "nohup",
-  "time",
-  "nice",
-  "exec",
-  "busybox",
-  "timeout",
-  "stdbuf",
-  "sudo",
-  "doas",
-]);
+/** Per-wrapper option grammar. Unknown options make the parse ambiguous (rated R3). */
+interface WrapperGrammar {
+  /** Options without a value. */
+  flags: ReadonlySet<string>;
+  /** Options whose value is the next token (or attached: -n5, --unset=X). */
+  valueFlags: ReadonlySet<string>;
+  /** Options whose value is optional and always attached (xargs -i[R], -e[E], -l[N]). */
+  attachedFlags?: ReadonlySet<string>;
+}
 
-/** Options (per wrapper, lowercase) that consume the following token as their value. */
-const WRAPPER_VALUE_FLAGS: Record<string, Set<string>> = {
-  env: new Set(["-u", "--unset", "-c", "-s", "--chdir", "--split-string"]),
-  xargs: new Set(["-i", "-n", "-p", "-l", "-s", "-d", "-e", "-a", "-j"]),
-  nice: new Set(["-n", "--adjustment"]),
-  timeout: new Set(["-s", "-k", "--signal", "--kill-after"]),
-  stdbuf: new Set(["-i", "-o", "-e"]),
-  sudo: new Set(["-u", "-g", "-h", "-p", "-r", "-t", "-c", "-d", "-t"]),
-  doas: new Set(["-u", "-c"]),
+const set = (...items: string[]): ReadonlySet<string> => new Set(items);
+
+const WRAPPER_GRAMMAR: Record<string, WrapperGrammar> = {
+  command: { flags: set("-p", "-v", "-V"), valueFlags: set() },
+  builtin: { flags: set(), valueFlags: set() },
+  env: {
+    flags: set("-i", "-0", "-v", "--ignore-environment", "--null", "--debug"),
+    valueFlags: set("-u", "--unset", "-C", "--chdir", "-P"),
+  },
+  xargs: {
+    flags: set(
+      "-0",
+      "-r",
+      "-t",
+      "-p",
+      "-x",
+      "-o",
+      "--null",
+      "--no-run-if-empty",
+      "--verbose",
+      "--interactive",
+      "--open-tty",
+      "--exit",
+    ),
+    valueFlags: set("-I", "-n", "-P", "-s", "-d", "-a", "-E", "-L", "-J", "-R", "-S"),
+    attachedFlags: set("-i", "-e", "-l"),
+  },
+  nohup: { flags: set(), valueFlags: set() },
+  time: {
+    flags: set("-p", "-v", "-a", "--portability", "--verbose", "--append"),
+    valueFlags: set("-o", "-f", "--output", "--format"),
+  },
+  nice: { flags: set(), valueFlags: set("-n", "--adjustment") },
+  exec: { flags: set("-c", "-l"), valueFlags: set("-a") },
+  busybox: { flags: set(), valueFlags: set() },
+  timeout: {
+    flags: set("--foreground", "--preserve-status", "-v", "--verbose"),
+    valueFlags: set("-s", "-k", "--signal", "--kill-after"),
+  },
+  stdbuf: { flags: set(), valueFlags: set("-i", "-o", "-e") },
+  sudo: { flags: set(), valueFlags: set("-u", "-g", "-h", "-p", "-r", "-t", "-c", "-d") },
+  doas: { flags: set(), valueFlags: set("-u", "-C") },
 };
 
-const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const WRAPPERS = new Set(Object.keys(WRAPPER_GRAMMAR));
+
+const ASSIGNMENT = /^([A-Za-z_][A-Za-z0-9_]*)\+?=/;
+
+/** Names assigned by NAME=value tokens. */
+function assignmentNames(tokens: string[]): string[] {
+  const names: string[] = [];
+  for (const t of tokens) {
+    const m = ASSIGNMENT.exec(t);
+    if (m?.[1]) names.push(m[1]);
+  }
+  return names;
+}
+
+/** Code-loading variables (LD_PRELOAD, GIT_*, PATH, NODE_OPTIONS...) are R3; benign ones add no risk. */
+function assignmentFloor(names: string[]): RiskLevel {
+  if (names.length === 0) return "R0";
+  return names.some(isForbiddenEnvKey) ? "R3" : "R0";
+}
+
+/** How a wrapper option is consumed, or null when the grammar does not know it. */
+function wrapperOption(g: WrapperGrammar, name: string, a: string): "flag" | "value" | null {
+  if (g.flags.has(a)) return "flag";
+  if (g.valueFlags.has(a)) return "value";
+  const eq = a.indexOf("=");
+  if (a.startsWith("--") && eq > 0) {
+    const key = a.slice(0, eq);
+    if (g.valueFlags.has(key) || g.flags.has(key)) return "flag"; // --opt=value
+  }
+  if (/^-[A-Za-z]./.test(a)) {
+    const short = a.slice(0, 2);
+    if (g.attachedFlags?.has(short)) return "flag"; // -iREPL, -e5, -l2
+    if (g.valueFlags.has(short)) return "flag"; // -n5, -P4
+  }
+  if ((name === "nice" || name === "xargs") && /^-\d+$/.test(a)) return "flag";
+  return null;
+}
 
 /** Strips leading NAME=value assignments and wrapper commands (env, xargs, sudo, ...). */
 function unwrapWrapper(argv: string[]): Unwrapped | null {
   let i = 0;
   while (i < argv.length && ASSIGNMENT.test(argv[i] ?? "")) i++;
+  let floor: RiskLevel = assignmentFloor(assignmentNames(argv.slice(0, i)));
   const name = normalizeCommandName(argv[i] ?? "");
   if (!WRAPPERS.has(name)) {
-    return i > 0 ? { inner: argv.slice(i), wrapper: "env-assignment", floor: "R0" } : null;
+    return i > 0 ? { inner: argv.slice(i), wrapper: "env-assignment", floor } : null;
   }
-  const takesValue = WRAPPER_VALUE_FLAGS[name] ?? new Set<string>();
+  const grammar = WRAPPER_GRAMMAR[name] ?? { flags: set(), valueFlags: set() };
+  const privileged = name === "sudo" || name === "doas"; // always R3, grammar does not matter
+  let ambiguous = false;
   let j = i + 1;
   while (j < argv.length) {
     const a = argv[j] ?? "";
@@ -511,24 +593,153 @@ function unwrapWrapper(argv: string[]): Unwrapped | null {
       break;
     }
     if (name === "env" && ASSIGNMENT.test(a)) {
+      floor = maxRisk(floor, assignmentFloor(assignmentNames([a])));
       j++;
       continue;
     }
     if (a.startsWith("-") && a.length > 1) {
-      j += takesValue.has(a.toLowerCase()) ? 2 : 1;
+      // env -S/--split-string runs a whole command line from one argument: not parsed here.
+      if (name === "env" && (a.startsWith("-S") || a.startsWith("--split-string"))) {
+        ambiguous = true;
+        j = argv.length;
+        break;
+      }
+      const kind = privileged
+        ? grammar.valueFlags.has(a)
+          ? "value"
+          : "flag"
+        : wrapperOption(grammar, name, a);
+      if (kind === null) {
+        ambiguous = true;
+        j++;
+        continue;
+      }
+      j += kind === "value" ? 2 : 1;
       continue;
     }
     break;
   }
   if (name === "timeout" && j < argv.length) j++; // DURATION
   if (name === "command") {
-    const flags = argv.slice(i + 1, j).map((a) => a.toLowerCase());
-    if (flags.includes("-v")) {
+    const flags = argv.slice(i + 1, j);
+    if (flags.includes("-v") || flags.includes("-V")) {
       return { inner: [], wrapper: "command-lookup", floor: "R0" };
     }
   }
-  const floor: RiskLevel = name === "sudo" || name === "doas" ? "R3" : "R0";
+  if (privileged || ambiguous) floor = maxRisk(floor, "R3");
   return { inner: argv.slice(j), wrapper: name, floor };
+}
+
+const ENV_MUTATION_PATTERNS: RegExp[] = [
+  /(?:^|[\s;&|(])\$env:([A-Za-z_]\w*)\s*\+?=/i,
+  /(?:^|[\s;&|(])(?:export|declare\s+-x|typeset\s+-x|setx?|setenv)\s+([A-Za-z_]\w*)/i,
+  /(?:set|new|clear|remove)-item\s+(?:-path\s+)?env:([A-Za-z_]\w*)/i,
+  /setenvironmentvariable\(\s*['"]([^'"]+)['"]/i,
+];
+
+/** Risk of a command line that sets environment variables in-line, or null when it does not. */
+function envMutationRisk(raw: string): RiskLevel | null {
+  let found = false;
+  for (const re of ENV_MUTATION_PATTERNS) {
+    const m = re.exec(raw);
+    if (!m) continue;
+    found = true;
+    if (isForbiddenEnvKey(m[1] ?? "")) return "R3";
+  }
+  return found ? "R2" : null;
+}
+
+/** Read-only commands whose arguments are file paths worth jail-checking. */
+const PATH_READERS = new Set([
+  "cat",
+  "type",
+  "head",
+  "tail",
+  "wc",
+  "rg",
+  "grep",
+  "diff",
+  "ls",
+  "dir",
+  "get-content",
+  "gc",
+  "select-string",
+  "sls",
+  "get-childitem",
+  "gci",
+  "test-path",
+]);
+
+const SECRET_NAME_SAMPLES = [
+  ".env",
+  ".env.local",
+  ".npmrc",
+  ".pypirc",
+  ".netrc",
+  "credentials.json",
+  "id_rsa",
+  "id_ed25519",
+  "server.pem",
+  "server.key",
+  "vault.kdbx",
+];
+
+/** True when a glob pattern could expand to a secret file name. */
+function globMatchesSecretName(pattern: string): boolean {
+  const base = pattern.split(/[\\/]/).pop() ?? "";
+  if (!/[*?[]/.test(base)) return false;
+  let re = "";
+  for (let k = 0; k < base.length; k++) {
+    const ch = base[k] ?? "";
+    if (ch === "*") re += ".*";
+    else if (ch === "?") re += ".";
+    else if (ch === "[") re += "[";
+    else if (ch === "]") re += "]";
+    else re += ch.replace(/[.+^$(){}|\\]/g, "\\$&");
+  }
+  let rx: RegExp;
+  try {
+    rx = new RegExp(`^${re}$`, "i");
+  } catch {
+    return true;
+  }
+  // A leading wildcard does not match dotfiles in a shell unless the pattern starts with ".".
+  const dotted = base.startsWith(".");
+  return SECRET_NAME_SAMPLES.some((n) => (n.startsWith(".") && !dotted ? false : rx.test(n)));
+}
+
+/**
+ * True when a read-only file command points outside the workspace or at a secret file
+ * (including home shortcuts, variables and secret-name globs).
+ */
+function readsOutsideOrSecret(argv: string[], workspaceRoot: string): boolean {
+  for (const a of argv.slice(1)) {
+    if (a.startsWith("-") && a.length > 1) continue;
+    if (a === "-" || a === "") continue;
+    if (a.includes("$") || /%[^%]+%/.test(a) || a.startsWith("~")) return true;
+    if (process.platform !== "win32" && isWindowsDriveOrUncPath(a)) return true;
+    if (globMatchesSecretName(a)) return true;
+    const resolved = path.resolve(workspaceRoot, a);
+    if (!isWithin(workspaceRoot, resolved) || isSecretPath(resolved)) return true;
+  }
+  return false;
+}
+
+/** ripgrep options that run external programs (--pre, decompressors, hostname). */
+function rgRunsPrograms(argv: string[]): boolean {
+  return argv.slice(1).some((a) => {
+    const l = a.toLowerCase();
+    return (
+      l === "--pre" ||
+      l.startsWith("--pre=") ||
+      l === "--pre-glob" ||
+      l.startsWith("--pre-glob=") ||
+      l === "--search-zip" ||
+      l === "--hostname-bin" ||
+      l.startsWith("--hostname-bin=") ||
+      (/^-[a-zA-Z]+$/.test(a) && a.includes("z"))
+    );
+  });
 }
 
 /** True when a path uses a Windows drive prefix (C:\...) or UNC prefix (\\server\...). */
@@ -642,9 +853,12 @@ function classifySingle(
       explanationPart = innerRes.explanationPart;
       wrapperClass = `${unwrapped.wrapper}:${innerRes.cmd.class}`;
     }
-    if (unwrapped.floor === "R3") {
+    if (unwrapped.wrapper === "sudo" || unwrapped.wrapper === "doas") {
       flags.push("privilege");
       explanationPart = `Privilege escalation command '${unwrapped.wrapper}'`;
+    } else if (unwrapped.floor === "R3") {
+      flags.push("interpreter");
+      explanationPart = "Environment override or wrapper options that can load or run other code";
     }
     return {
       cmd: {
@@ -656,6 +870,25 @@ function classifySingle(
       },
       flags,
       ...(explanationPart ? { explanationPart } : {}),
+    };
+  }
+
+  // Setting environment variables in-line ($env:X=..., export X=..., Set-Item env:X, ...).
+  const envMutation = envMutationRisk(raw);
+  if (envMutation) {
+    if (envMutation === "R3") flags.push("interpreter");
+    return {
+      cmd: {
+        argv,
+        raw,
+        risk: maxRisk(envMutation, redirectRisk),
+        class: "env-override",
+        redirects: checkedRedirects,
+      },
+      flags,
+      ...(envMutation === "R3"
+        ? { explanationPart: "Sets an environment variable that can load or run other code" }
+        : {}),
     };
   }
 
@@ -864,6 +1097,28 @@ function classifySingle(
 
   // 8. Known read-only commands (R0*)
   if (READ_ONLY_COMMANDS.has(baseName)) {
+    if (baseName === "rg" && rgRunsPrograms(argv)) {
+      flags.push("interpreter");
+      return {
+        cmd: { argv, raw, risk: "R3", class: "interpreter", redirects: checkedRedirects },
+        flags,
+        explanationPart: "ripgrep option that runs an external program",
+      };
+    }
+    if (PATH_READERS.has(baseName) && readsOutsideOrSecret(argv, workspaceRoot)) {
+      flags.push("outside-jail");
+      return {
+        cmd: {
+          argv,
+          raw,
+          risk: maxRisk("R2", redirectRisk),
+          class: "read-outside",
+          redirects: checkedRedirects,
+        },
+        flags,
+        explanationPart: `'${baseName}' reads outside the workspace or a secret file`,
+      };
+    }
     // If git, ensure it's not a modifying git command
     if (baseName === "git") {
       if (isReadOnlyGit(argv)) {
@@ -934,7 +1189,25 @@ export function classifyCommand(
   command: string | string[],
   options?: ClassifierOptions,
 ): CommandAnalysis {
-  return classifyInternal(command, options, 0);
+  const analysis = classifyInternal(command, options, 0);
+  const envKeys = Object.keys(options?.env ?? {});
+  if (envKeys.length === 0) return analysis;
+  // Model-supplied env: a code-loading key is R3 (the runner refuses it anyway); any other
+  // override is at least R2, so a "read-only" command with env never runs unprompted.
+  const forbidden = envKeys.filter(isForbiddenEnvKey);
+  const floor: RiskLevel = forbidden.length > 0 ? "R3" : "R2";
+  if (RISK_PRECEDENCE[analysis.risk] >= RISK_PRECEDENCE[floor]) return analysis;
+  const flags = new Set(analysis.flags);
+  if (floor === "R3") flags.add("interpreter");
+  return {
+    ...analysis,
+    risk: floor,
+    flags: Array.from(flags),
+    explanation:
+      floor === "R3"
+        ? `Sets env that can load or run other code: ${forbidden.join(", ")}`
+        : "Runs with extra environment variables",
+  };
 }
 
 function classifyInternal(

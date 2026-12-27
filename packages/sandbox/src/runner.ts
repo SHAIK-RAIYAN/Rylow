@@ -1,8 +1,9 @@
-import { exec, execFile, spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import * as path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { promisify } from "node:util";
+import { findForbiddenEnvKeys } from "./env-policy.js";
 import { createSandboxProvider } from "./index.js";
 import { resolveInJail } from "./path-jail.js";
 import { redactSecrets } from "./redact.js";
@@ -13,7 +14,6 @@ import {
   type SandboxProvider,
 } from "./types.js";
 
-const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
 
 let cachedWinShell: string | undefined;
@@ -27,16 +27,42 @@ function resolveWindowsShell(): string {
   if (cachedWinShell) return cachedWinShell;
   const pathVar = process.env.Path ?? process.env.PATH ?? "";
   for (const dir of pathVar.split(";")) {
-    const trimmed = dir.trim();
-    if (!trimmed) continue;
-    const candidate = path.join(trimmed, "pwsh.exe");
+    // PATH entries may be quoted.
+    const trimmed = dir.trim().replace(/^"(.*)"$/, "$1");
+    if (!trimmed || !path.win32.isAbsolute(trimmed)) continue;
+    const candidate = path.win32.join(trimmed, "pwsh.exe");
     if (existsSync(candidate)) {
       cachedWinShell = candidate;
       return candidate;
     }
   }
-  cachedWinShell = "powershell.exe";
+  // Absolute path: libuv would otherwise look for a bare name in the workspace cwd first.
+  cachedWinShell = path.win32.join(
+    windowsSystemRoot(),
+    "System32",
+    "WindowsPowerShell",
+    "v1.0",
+    "powershell.exe",
+  );
   return cachedWinShell;
+}
+
+/** `%SystemRoot%`, falling back to the stock location. */
+function windowsSystemRoot(): string {
+  return process.env.SystemRoot || process.env.SYSTEMROOT || "C:Windows";
+}
+
+let cachedPosixShell: string | undefined;
+
+/**
+ * Shell for string commands on POSIX: always bash (or sh), never $SHELL. The classifier
+ * parses bash syntax, so running zsh or fish would let =(cmd) or (cmd) forms execute
+ * commands the classifier never saw.
+ */
+function resolvePosixShell(): string {
+  if (cachedPosixShell) return cachedPosixShell;
+  cachedPosixShell = existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh";
+  return cachedPosixShell;
 }
 
 export interface ShellInfo {
@@ -61,7 +87,7 @@ export function getShellInfo(): ShellInfo {
       supportsAndAnd: isPwsh,
     };
   }
-  const shellPath = process.env.SHELL || "/bin/sh";
+  const shellPath = resolvePosixShell();
   return { name: path.posix.basename(shellPath), path: shellPath, supportsAndAnd: true };
 }
 
@@ -106,7 +132,7 @@ let loginPathPromise: Promise<string | undefined> | undefined;
 export function getLoginShellPath(): Promise<string | undefined> {
   if (process.platform === "win32") return Promise.resolve(undefined);
   if (!loginPathPromise) {
-    const shellPath = process.env.SHELL || "/bin/sh";
+    const shellPath = process.env.SHELL || resolvePosixShell();
     loginPathPromise = execFileAsync(shellPath, ["-lc", 'printf %s "$PATH"'], {
       timeout: 3000,
       windowsHide: true,
@@ -465,7 +491,12 @@ export class BoundedOutput {
 export async function killProcessTree(pid: number): Promise<void> {
   if (process.platform === "win32") {
     try {
-      await execAsync(`taskkill /pid ${pid} /T /F`);
+      // Absolute path through execFile: no cmd.exe, no lookup in the workspace cwd.
+      await execFileAsync(
+        path.win32.join(windowsSystemRoot(), "System32", "taskkill.exe"),
+        ["/pid", String(pid), "/T", "/F"],
+        { windowsHide: true },
+      );
     } catch {
       // process might already be dead
     }
@@ -624,6 +655,24 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
     };
   }
 
+  // The model may not set variables that load or run code (LD_PRELOAD, NODE_OPTIONS, PATH, GIT_*...).
+  const forbiddenEnv = findForbiddenEnvKeys(options.env);
+  if (forbiddenEnv.length > 0) {
+    return {
+      ok: false,
+      exitCode: null,
+      signal: null,
+      timedOut: false,
+      stdout: "",
+      stderr: "",
+      truncated: false,
+      durationMs: 0,
+      sandboxed: false,
+      error: `ENV_FORBIDDEN: these env variables cannot be set: ${forbiddenEnv.join(", ")}`,
+      code: "ENV_FORBIDDEN",
+    };
+  }
+
   // Resolve spawn parameters
   let file: string;
   let args: string[];
@@ -637,7 +686,7 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
       file = resolveWindowsShell();
       args = buildWindowsShellArgs(options.command);
     } else {
-      file = process.env.SHELL || "/bin/sh";
+      file = resolvePosixShell();
       args = ["-c", options.command];
     }
   }

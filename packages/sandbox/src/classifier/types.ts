@@ -38,4 +38,6 @@ export interface ClassifierOptions {
   workspaceRoot?: string | undefined;
   safeCommands?: string[] | undefined;
   dangerousCommands?: string[] | undefined;
+  /** Environment the command will run with (the shell tool's `env` input). */
+  env?: Record<string, string> | undefined;
 }

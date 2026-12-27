@@ -61,7 +61,10 @@ export const shellContract: ToolContract<ShellInput, ShellOutput> = defineToolCo
   risk: "R2", // Base risk; dynamically elevated to R3 by riskOf()
   concurrencySafe: false,
   riskOf: (input: ShellInput, ctx) => {
-    const analysis = classifyCommand(input.command, { workspaceRoot: ctx?.workspaceRoot });
+    const analysis = classifyCommand(input.command, {
+      workspaceRoot: ctx?.workspaceRoot,
+      env: input.env,
+    });
     return analysis.risk;
   },
 });

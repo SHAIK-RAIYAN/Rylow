@@ -7,6 +7,7 @@ import type { SandboxProvider } from "./types.js";
 export const SANDBOX_LAYER = "sandbox";
 
 export * from "./classifier/index.js";
+export * from "./env-policy.js";
 export * from "./ignore.js";
 export * from "./path-jail.js";
 export * from "./providers/bwrap-srt.js";
