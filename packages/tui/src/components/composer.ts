@@ -596,7 +596,7 @@ function highlightRanges(state: ComposerState): StyleRange[] {
     const cmd = /^\/[^\s/]*(?=\s|$)/.exec(buffer);
     if (cmd) out.push({ start: 0, end: cmd[0].length, style: "accent" });
   }
-  for (const m of buffer.matchAll(/(^|\s)(@[^\s@]+)/g)) {
+  for (const m of buffer.matchAll(/(^|\s)(@"[^"\n]+"|@[^\s@"]+)/g)) {
     const start = (m.index ?? 0) + (m[1]?.length ?? 0);
     out.push({ start, end: start + (m[2]?.length ?? 0), style: "accent.secondary" });
   }

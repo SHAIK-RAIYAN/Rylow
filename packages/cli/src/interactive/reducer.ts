@@ -10,9 +10,12 @@ import {
   type Frame,
   getComposerCursorPosition,
   getInputModalCursorCol,
+  historySearchCursorCol,
+  historySearchLine,
   inputModalComponent,
   type Line,
   primaryArgOf,
+  questionCardComponent,
   type RenderCtx,
   reasoningBlockComponent,
   renderBlockLines,
@@ -30,6 +33,7 @@ import { commitComponent, commitFixedBlock, componentBlock } from "./blocks.js";
 import { isFreeModel } from "./commands/shared.js";
 import { formatActionableError, formatNotice, isLocalServerDown } from "./errors.js";
 import { shortcutsPanelRows } from "./help.js";
+import { composerHint, queuedRows } from "./input-lane.js";
 import { describeToolResult } from "./tool-feedback.js";
 import type { ActiveToolCard, InteractiveState, ToolOutputRegion } from "./types.js";
 
@@ -254,6 +258,7 @@ export function lifecycleLine(
   const row = (props: SpinnerLineProps): Line => [{ text: "  " }, ...renderSpinnerLine(props, ctx)];
   if (state.interrupting) return row({ label: "Interrupting", elapsedMs, hint: "" });
   if (state.approvalPrompt) return row({ elapsedMs, paused: true, pausedFor: "approval" });
+  if (state.questionPrompt) return row({ elapsedMs, paused: true, pausedFor: "your answer" });
   const cards = [...state.activeToolCards.values()].filter((c) => c.status !== "awaiting-approval");
   let label: string;
   if (cards.length === 1) {
@@ -753,7 +758,13 @@ export function buildFrame(state: InteractiveState, renderCtx: RenderCtx): Frame
       ),
     );
   } else {
-    if (state.inputModal) {
+    if (state.questionPrompt) {
+      const q = state.questionPrompt;
+      const cardStart = live.length;
+      live.push(...questionCardComponent.render(q.state, renderCtx, { plain: q.plain }));
+      const at = q.plain ? null : questionCardComponent.cursor(q.state, renderCtx);
+      if (at) frameCursor = { row: cardStart + at.row, col: at.col };
+    } else if (state.inputModal) {
       const modalStartRow = live.length;
       live.push(...inputModalComponent.render(state.inputModal, renderCtx));
       frameCursor = {
@@ -773,6 +784,12 @@ export function buildFrame(state: InteractiveState, renderCtx: RenderCtx): Frame
           live.push([{ text: `  ${row}`, style: "text.subtle" }]);
         }
       }
+      // Prompts typed while a turn runs wait here, dim, one line each.
+      live.push(...queuedRows(state, renderCtx));
+      // Ctrl+R: the search row sits right above the composer.
+      const searchRow = historySearchLine(state.composer, renderCtx);
+      if (searchRow) live.push(searchRow);
+      const searchRowIndex = live.length - 1;
       // 5. Composer prompt. It stays while a turn runs (dimmed, "Enter to queue"),
       //    so what the user types is visible.
       const composerStartRow = live.length;
@@ -780,7 +797,9 @@ export function buildFrame(state: InteractiveState, renderCtx: RenderCtx): Frame
         ...composerComponent.render({ ...state.composer, running: state.isRunning }, renderCtx),
       );
       const pos = getComposerCursorPosition(state.composer, renderCtx);
-      if (pos) {
+      if (searchRow) {
+        frameCursor = { row: searchRowIndex, col: historySearchCursorCol(state.composer) };
+      } else if (pos) {
         frameCursor = { row: composerStartRow + pos.row, col: pos.col };
       }
     }
@@ -795,7 +814,14 @@ export function buildFrame(state: InteractiveState, renderCtx: RenderCtx): Frame
 
   // 7. Status line at bottom of live region
   live.push(
-    ...statusLineComponent.render({ ...state.status, running: state.isRunning }, renderCtx),
+    ...statusLineComponent.render(
+      {
+        ...state.status,
+        running: state.isRunning,
+        hint: state.status.hint ?? composerHint(state, renderCtx),
+      },
+      renderCtx,
+    ),
   );
 
   // 3. The open block: only the paragraph still streaming (finished ones are already
