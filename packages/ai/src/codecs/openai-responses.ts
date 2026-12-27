@@ -14,6 +14,7 @@ import {
 import { sameModelId } from "../model-id.js";
 import type { Quirks } from "../quirks.js";
 import { parseSSEStream } from "../sse.js";
+import { openAIToolParameters } from "../tool-schema.js";
 import type {
   ModelInfo,
   NormalizedRequest,
@@ -415,14 +416,17 @@ export function buildOpenAIResponsesRequest(
   };
 
   if (req.tools.length > 0 && req.model.caps.tools) {
-    payload.tools = req.tools.map((t) => ({
-      type: "function",
-      name: t.name,
-      description: t.description,
-      parameters: t.inputSchema,
-      // Responses treats a missing `strict` as true, which rejects optional parameters.
-      strict: t.strict ?? false,
-    }));
+    payload.tools = req.tools.map((t) => {
+      const { parameters, strict } = openAIToolParameters(t);
+      return {
+        type: "function" as const,
+        name: t.name,
+        description: t.description,
+        parameters,
+        // Responses treats a missing `strict` as true, which rejects optional parameters.
+        strict,
+      };
+    });
 
     if (req.toolChoice) {
       payload.tool_choice = encodeResponsesToolChoice(req.toolChoice);

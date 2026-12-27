@@ -15,6 +15,7 @@ import {
 import { sameModelId } from "../model-id.js";
 import type { Quirks } from "../quirks.js";
 import { parseSSEStream } from "../sse.js";
+import { openAIToolParameters } from "../tool-schema.js";
 import type {
   Effort,
   NormalizedRequest,
@@ -493,15 +494,18 @@ export function buildOpenAIChatRequest(
   }
 
   if (req.tools.length > 0 && req.model.caps.tools) {
-    payload.tools = req.tools.map((t) => ({
-      type: "function",
-      function: {
-        name: t.name,
-        description: t.description,
-        parameters: t.inputSchema,
-        ...(t.strict !== undefined ? { strict: t.strict } : {}),
-      },
-    }));
+    payload.tools = req.tools.map((t) => {
+      const { parameters, strict } = openAIToolParameters(t);
+      return {
+        type: "function" as const,
+        function: {
+          name: t.name,
+          description: t.description,
+          parameters,
+          ...(t.strict !== undefined ? { strict } : {}),
+        },
+      };
+    });
 
     if (req.toolChoice && !quirks.noToolChoice) {
       payload.tool_choice = encodeToolChoice(req.toolChoice);

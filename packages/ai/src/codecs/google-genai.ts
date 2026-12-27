@@ -12,6 +12,7 @@ import { streamTruncatedError } from "../error-taxonomy.js";
 import { sameModelId } from "../model-id.js";
 import type { Quirks } from "../quirks.js";
 import { parseSSEStream } from "../sse.js";
+import { sanitizeForGemini } from "../tool-schema.js";
 import type {
   Effort,
   NormalizedRequest,
@@ -461,7 +462,9 @@ export function geminiFunctionParameters(inputSchema: unknown): {
   usable: boolean;
   parameters?: Record<string, unknown>;
 } {
-  const sanitized = sanitizeSchemaForGemini(inputSchema) as Record<string, unknown> | undefined;
+  const sanitized = sanitizeSchemaForGemini(sanitizeForGemini(inputSchema)) as
+    | Record<string, unknown>
+    | undefined;
   if (sanitized?.type !== "object") return { usable: true };
   const props = sanitized.properties;
   if (!props || typeof props !== "object" || Object.keys(props).length === 0) {

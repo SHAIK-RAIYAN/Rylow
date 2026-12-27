@@ -13,6 +13,7 @@ import {
 } from "../error-taxonomy.js";
 import type { Quirks } from "../quirks.js";
 import { parseSSEStream } from "../sse.js";
+import { sanitizeForAnthropic } from "../tool-schema.js";
 import type {
   ModelInfo,
   NormalizedRequest,
@@ -332,7 +333,7 @@ export function buildAnthropicRequest(
       return {
         name: t.name,
         description: t.description,
-        input_schema: t.inputSchema,
+        input_schema: sanitizeForAnthropic(t.inputSchema),
         ...(isLastTool ? { cache_control: { type: "ephemeral" } } : {}),
       };
     });
