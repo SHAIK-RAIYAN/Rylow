@@ -66,7 +66,9 @@ describe("Seatbelt profile (P08-T07)", () => {
     expect(r).toContain(
       String.raw`(allow file-write* (subpath "/rylow-nonexistent/my workspace\\\"\n(allow file-write* (subpath \"/\"))"))`,
     );
-    expect(r).toContain(String.raw`(deny file-write* (subpath "/rylow-nonexistent/ok\" (allow network*)"))`);
+    expect(r).toContain(
+      String.raw`(deny file-write* (subpath "/rylow-nonexistent/ok\" (allow network*)"))`,
+    );
     expect(r).not.toContain("\0");
   });
 
