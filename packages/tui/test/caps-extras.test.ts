@@ -14,22 +14,24 @@ describe("capability and decoder extras (P05-T15)", () => {
     );
   });
 
-  it("wraps every frame in synchronized output, even when not detected", async () => {
-    let out = "";
-    const stdout = {
-      write: (s: string) => {
-        out += s;
-        return true;
-      },
-    } as unknown as NodeJS.WritableStream;
-    const r = new PiTuiRenderer(ttyCaps({ synchronizedOutput: false }), { stdout });
-    await r.start();
-    out = "";
-    r.render({ committed: [], live: [[{ text: "x" }]] });
-    expect(out.startsWith("\x1b[?2026h")).toBe(true);
-    expect(out.endsWith("\x1b[?2026l")).toBe(true);
-    expect(out).toContain("x");
-    await r.stop();
+  it("wraps frames in synchronized output only where the terminal supports it", async () => {
+    for (const synchronizedOutput of [true, false]) {
+      let out = "";
+      const stdout = {
+        write: (s: string) => {
+          out += s;
+          return true;
+        },
+      } as unknown as NodeJS.WritableStream;
+      const r = new PiTuiRenderer(ttyCaps({ synchronizedOutput }), { stdout });
+      await r.start();
+      out = "";
+      r.render({ committed: [], live: [[{ text: "x" }]] });
+      expect(out.startsWith("\x1b[?2026h")).toBe(synchronizedOutput);
+      expect(out.endsWith("\x1b[?2026l")).toBe(synchronizedOutput);
+      expect(out).toContain("x");
+      await r.stop();
+    }
   });
 
   it("decodes SS3 Home/End, Alt+arrows, and ignores focus events and Ctrl+Space", () => {

@@ -62,7 +62,11 @@ describe("one cursor, grapheme-safe (P05-T12)", () => {
         return vt.out.write(s);
       },
     });
-    const r = new PiTuiRenderer(ttyCaps(), { stdout: out, cols: 40, rows: 10 });
+    const r = new PiTuiRenderer(ttyCaps({ synchronizedOutput: true }), {
+      stdout: out,
+      cols: 40,
+      rows: 10,
+    });
     await r.start();
     const live: Line[] = [[{ text: "one" }], [{ text: "two" }], [{ text: "three" }]];
     r.render({ committed: [], live, cursor: { row: 0, col: 1 } });

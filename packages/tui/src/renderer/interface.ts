@@ -65,6 +65,10 @@ export interface RendererOptions {
   theme?: string | Theme | undefined;
   screenReader?: boolean | undefined;
   reducedMotion?: boolean | undefined;
+  /** Fullscreen: capture the mouse so the wheel scrolls the chat (default true; ui.mouse=false turns it off). */
+  mouse?: boolean | undefined;
+  /** Environment used to pick a renderer (default process.env); TERM=dumb gets the plain renderer. */
+  env?: NodeJS.ProcessEnv | undefined;
 }
 
 export interface Renderer {
@@ -78,6 +82,18 @@ export interface Renderer {
   onInput(cb: (ev: InputEvent) => void): () => void;
   stop(reason?: "exit" | "crash" | "suspend"): Promise<void>;
   /** Synchronously restores terminal modes (raw mode, cursor, protocols); idempotent. */
-  restoreTerminalSync?(): void;
+  restoreTerminalSync?(reason?: "exit" | "crash" | "suspend"): void;
   setTheme?(theme: string | Theme): void;
+  /**
+   * Largest useful Frame.scrollOffset for the last rendered frame (chat rows
+   * above the visible viewport). 0 outside fullscreen or before the first render.
+   */
+  getMaxScroll?(): number;
+  /**
+   * One line printed after the transcript when fullscreen is left (for
+   * example a resume hint). Null clears it. Plain text; it is sanitized.
+   */
+  setFinalLine?(text: string | null): void;
+  /** Called once when stdin ends (EOF, closed pipe) after pending input was flushed. */
+  onEof?(cb: () => void): () => void;
 }

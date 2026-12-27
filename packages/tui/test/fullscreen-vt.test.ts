@@ -99,7 +99,7 @@ describe("PiTuiRenderer fullscreen mode", () => {
     await vt.flush();
     screen = vt.screen();
     expect(screen[0]).toBe("message-10");
-    expect(screen[5]).toContain("5 lines below");
+    expect(screen[5]).toContain("↓ 5 new lines · End to jump to latest");
     expect(screen[9]).toBe(" status");
 
     await r.stop("exit");

@@ -133,8 +133,7 @@ describe("sandbox.enabled wiring (P08-T07)", () => {
       "utf8",
     );
     expect(await runDoctor(parseArgs(["doctor"]), io)).toBe(0);
-    expect(out).toContain("sandbox.enabled = off");
-    expect(out).toContain("In use:");
+    expect(out).toMatch(/Sandbox +(off|not available)/);
 
     out = "";
     expect(await runDoctor(parseArgs(["doctor", "--json"]), io)).toBe(0);

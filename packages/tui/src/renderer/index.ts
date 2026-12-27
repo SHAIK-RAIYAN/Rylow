@@ -20,8 +20,10 @@ export interface CreateRendererOptions extends RendererOptions {
 export function createRenderer(caps: TerminalCaps, options: CreateRendererOptions = {}): Renderer {
   const isScreenReader = options.screenReader === true || process.env.RYLOW_SCREEN_READER === "1";
   const kind = options.kind ?? "auto";
+  // A dumb terminal cannot move the cursor or switch screens, even on a TTY.
+  const dumb = (options.env ?? process.env).TERM === "dumb";
 
-  if (kind === "plain" || isScreenReader || !caps.isTTY) {
+  if (kind === "plain" || isScreenReader || dumb || !caps.isTTY) {
     return new PlainRenderer(caps, { ...options, screenReader: isScreenReader });
   }
 
