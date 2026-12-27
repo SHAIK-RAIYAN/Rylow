@@ -75,7 +75,7 @@ describe("approvals fail closed and honor rules (P04-T04)", () => {
       },
       { modelClient: client, toolRegistry: registry },
     );
-    expect(outcome.status).toBe("done");
+    expect(outcome.status).toBe("needs_input");
     expect(executed).toEqual([]);
     const result = resultFor(session, "w1");
     expect(result?.type === "tool_result" && result.content).toContain(

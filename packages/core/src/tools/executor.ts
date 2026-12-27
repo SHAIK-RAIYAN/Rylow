@@ -3,6 +3,7 @@ import type { Orchestrator } from "../orchestrator/orchestrator.js";
 import type { SqliteSessionIndex } from "../session/index-sqlite.js";
 import type { SessionStore } from "../session/store.js";
 import type { ToolRegistry } from "./registry.js";
+import { SYNTAX_CHECKED_TOOLS, syntaxProblems } from "./syntax-gate.js";
 
 export interface ScheduledToolCall {
   callId: string;
@@ -308,7 +309,22 @@ export class ToolExecutor {
           : res.data !== undefined
             ? JSON.stringify(res.data)
             : (res.error ?? "");
-      const capped = await capToolOutput(contentStr, session, this.maxOutputBytes);
+      let capped = await capToolOutput(contentStr, session, this.maxOutputBytes);
+      if (res.ok && SYNTAX_CHECKED_TOOLS.has(call.name)) {
+        // A broken file is reported in the same result, so the model fixes it in its next step.
+        const problems = await syntaxProblems(projectRoot, call.name, call.args);
+        if (problems.length > 0) {
+          capped = {
+            ...capped,
+            content: [
+              capped.content,
+              "",
+              "SYNTAX_CHECK: the file you wrote has a problem. Fix it now.",
+              ...problems,
+            ].join("\n"),
+          };
+        }
+      }
 
       return {
         callId: call.callId,
