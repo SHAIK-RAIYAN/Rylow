@@ -136,9 +136,7 @@ describe("B7: stdio reconnect and timeouts", () => {
     });
     try {
       const [a, b] = await Promise.all([conn.callTool("pid", {}), conn.callTool("pid", {})]);
-      expect((a.content[0] as { text: string }).text).toBe(
-        (b.content[0] as { text: string }).text,
-      );
+      expect((a.content[0] as { text: string }).text).toBe((b.content[0] as { text: string }).text);
     } finally {
       await conn.stop();
     }
@@ -374,9 +372,9 @@ describe("B7: manager vetting", () => {
       computeToolDescriptionHash({ ...base, annotations: { readOnlyHint: true } }),
     );
     // Key order does not matter.
-    expect(
-      computeToolDescriptionHash({ ...base, inputSchema: { a: 1, b: 2 } as never }),
-    ).toBe(computeToolDescriptionHash({ ...base, inputSchema: { b: 2, a: 1 } as never }));
+    expect(computeToolDescriptionHash({ ...base, inputSchema: { a: 1, b: 2 } as never })).toBe(
+      computeToolDescriptionHash({ ...base, inputSchema: { b: 2, a: 1 } as never }),
+    );
   });
 
   it("lists servers in parallel and surfaces a failing server", async () => {
@@ -474,6 +472,12 @@ describe("B7: untrusted wrapper", () => {
     const inner = out.split("\n").slice(1, -1).join("\n");
     expect(Buffer.byteLength(inner.split("\n")[0] ?? "", "utf8")).toBeLessThanOrEqual(50);
     expect(out).toContain("Output truncated");
+  });
+
+  it("handles a very large output fast (redaction was quadratic on long letter runs)", () => {
+    const start = Date.now();
+    wrapMcpOutput("s", "t", "A".repeat(300_000), 100_000);
+    expect(Date.now() - start).toBeLessThan(3000);
   });
 
   it("cleans a hostile source label", () => {

@@ -453,6 +453,14 @@ export class McpManager {
 
     const cached = this._cachedTools.get(bridgedName);
     if (!cached) {
+      // Tools hidden by allow/deny rules were never cached; say why.
+      if (!isToolAllowed(parsed.tool, this._configs.get(server)?.tools)) {
+        return {
+          ok: false,
+          error: `POLICY_DENIED: MCP tool '${parsed.tool}' from server '${server}' is denied by configuration`,
+          code: "POLICY_DENIED",
+        };
+      }
       return {
         ok: false,
         error: `MCP tool '${bridgedName}' is not offered by server '${server}'`,

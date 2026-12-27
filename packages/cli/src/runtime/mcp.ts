@@ -1,12 +1,14 @@
+import * as path from "node:path";
 import type { RegisteredTool, ToolRegistry } from "@rylow/core";
 import {
   computeServerConfigHash,
+  FileMcpToolPinStore,
   McpManager,
   type McpServerConfig,
   parseMcpToolName,
 } from "@rylow/integrations";
 import type { Settings } from "@rylow/protocol";
-import { updateUserSettings } from "./settings-io.js";
+import { rylowHomeDir, updateUserSettings } from "./settings-io.js";
 
 export type McpScope = "user" | "project" | "managed";
 
@@ -133,6 +135,12 @@ export class McpController {
       projectId: this.opts.projectId,
       workspaceTrusted: this.opts.workspaceTrusted,
       approvedProjectServers: mcp.approvedProjectServers,
+      defaultToolTimeoutMs: mcp.defaultTimeoutMs,
+      // Tool hashes persist, so a tool that changes between runs is turned off and reported.
+      pinStore: new FileMcpToolPinStore(
+        path.join(this.opts.rylowHome ?? rylowHomeDir(), "mcp-tool-pins.json"),
+      ),
+      onNotice: (msg) => this.opts.onWarning(msg),
     });
     this.manager = manager;
 
