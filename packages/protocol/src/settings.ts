@@ -131,6 +131,8 @@ export const settingsSchema = z.object({
       // Windows). "wsl" and "docker" are opt-in providers, mainly for Windows. "none" = no
       // sandbox provider.
       provider: z.enum(["auto", "none", "wsl", "docker"]).default("auto"),
+      // Container image for sandbox.provider = "docker" (needs git, node and your toolchain).
+      image: z.string().default("node:22-bookworm"),
     })
     .default({
       mode: "auto",
@@ -138,6 +140,7 @@ export const settingsSchema = z.object({
       network: "allowlist",
       allowedHosts: [],
       provider: "auto",
+      image: "node:22-bookworm",
     }),
 
   // Audit log of decisions (approvals, denials, refused env, blocked egress) in ~/.rylow/audit

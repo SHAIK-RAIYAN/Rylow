@@ -494,12 +494,16 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
         setting: settings.sandbox.enabled,
         network: settings.sandbox.network,
         allowedHosts: settings.sandbox.allowedHosts,
+        provider: settings.sandbox.provider,
+        image: settings.sandbox.image,
       }),
     ) ??
       resolveSandbox({
         setting: settings.sandbox.enabled,
         network: settings.sandbox.network,
         allowedHosts: settings.sandbox.allowedHosts,
+        provider: settings.sandbox.provider,
+        image: settings.sandbox.image,
       }),
     perf
       ? perf.measure("session_store", () =>

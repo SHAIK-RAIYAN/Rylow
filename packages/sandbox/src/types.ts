@@ -46,7 +46,19 @@ export interface SandboxProbeResult {
 }
 
 export interface SandboxProvider {
-  readonly kind: "seatbelt" | "bwrap" | "srt-windows" | "container" | "native-minimal" | "none";
+  readonly kind:
+    | "seatbelt"
+    | "bwrap"
+    | "srt-windows"
+    | "container"
+    | "wsl"
+    | "native-minimal"
+    | "none";
+  /**
+   * Set when commands run in a POSIX shell inside the provider (container, WSL): the runner
+   * then uses it instead of the host's PowerShell for string commands.
+   */
+  readonly innerShell?: { file: string; args: (command: string) => string[] } | undefined;
   probe(): Promise<SandboxProbeResult>;
   wrap(
     cmd: { file: string; argv: string[]; cwd: string },

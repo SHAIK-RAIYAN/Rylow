@@ -52,7 +52,8 @@ export function isScopeForbidden(keyPath: string, scope: SettingsScope): boolean
     keyPath === "audit" ||
     keyPath.startsWith("audit.") ||
     keyPath === "sandbox.allowedHosts" ||
-    keyPath === "sandbox.provider"
+    keyPath === "sandbox.provider" ||
+    keyPath === "sandbox.image"
   ) {
     return true;
   }

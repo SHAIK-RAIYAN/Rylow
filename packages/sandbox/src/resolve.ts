@@ -42,6 +42,10 @@ export async function resolveSandbox(
     network?: SandboxNetworkSetting | undefined;
     /** sandbox.allowedHosts: extra hosts for the egress proxy. */
     allowedHosts?: readonly string[] | undefined;
+    /** sandbox.provider: "auto" (default), "none", or the opt-in "wsl" / "docker". */
+    provider?: "auto" | "none" | "wsl" | "docker" | undefined;
+    /** sandbox.image for the docker provider. */
+    image?: string | undefined;
     platform?: NodeJS.Platform | undefined;
     /** Test seam. */
     createProvider?: ((platform: NodeJS.Platform) => SandboxProvider) | undefined;
@@ -53,14 +57,23 @@ export async function resolveSandbox(
   const notes: string[] = [];
   configureSandboxEgress({ allowedHosts: options.allowedHosts, onDeny: egressDenyHook });
 
-  const make = options.createProvider ?? ((p: NodeJS.Platform) => createSandboxProvider("auto", p));
+  const choice = options.provider ?? "auto";
+  const make =
+    options.createProvider ??
+    ((p: NodeJS.Platform) => createSandboxProvider(choice, p, { image: options.image }));
   const inner = make(platform);
 
   let probe: SandboxProbeResult;
   if (setting === "off") {
     probe = { available: false, reason: 'sandbox.enabled is "off"' };
-  } else if (platform === "win32") {
-    probe = { available: false, reason: "The OS sandbox is not available on Windows" };
+  } else if (choice === "none") {
+    probe = { available: false, reason: 'sandbox.provider is "none"' };
+  } else if (platform === "win32" && choice === "auto") {
+    probe = {
+      available: false,
+      reason:
+        'The OS sandbox is not available on Windows (set sandbox.provider to "wsl" or "docker" to opt in)',
+    };
   } else {
     probe = await inner.probe();
   }
@@ -86,6 +99,7 @@ export async function resolveSandbox(
     wrap: (cmd, policy) => inner.wrap(cmd, policy),
     dispose: () => inner.dispose(),
     enforcesAllowlist: inner.enforcesAllowlist,
+    innerShell: inner.innerShell,
   };
 
   return {

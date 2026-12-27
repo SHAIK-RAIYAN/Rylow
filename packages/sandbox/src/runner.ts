@@ -847,6 +847,16 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
     if (!probe.available) {
       auditLog({ type: "sandbox_fallback", reason: probe.reason ?? "unavailable" });
     }
+    if (probe.available && provider.innerShell && typeof options.command === "string") {
+      // Container / WSL: the command runs in a POSIX shell inside, not the host shell.
+      file = provider.innerShell.file;
+      args = provider.innerShell.args(options.command);
+      windowsVerbatimArguments = false;
+    } else if (probe.available && provider.innerShell && Array.isArray(options.command)) {
+      file = options.command[0] ?? "";
+      args = options.command.slice(1);
+      windowsVerbatimArguments = false;
+    }
     if (probe.available) {
       let proxyPort: number | undefined;
       if (
