@@ -570,16 +570,15 @@ export class PiTuiRenderer implements Renderer {
         const next = newLiveLines[i] as string;
         if (next === this.lastLiveLines[i]) continue;
         const delta = i - at;
-        if (delta > 0) seq += `[${delta}B`;
-        if (delta < 0) seq += `[${-delta}A`;
-        seq += `
-[2K[?7l${next}[?7h`;
+        if (delta > 0) seq += `\x1b[${delta}B`;
+        if (delta < 0) seq += `\x1b[${-delta}A`;
+        seq += `\r\x1b[2K\x1b[?7l${next}\x1b[?7h`;
         at = i;
       }
       const toCursor = cursorRow - at;
-      if (toCursor > 0) seq += `[${toCursor}B`;
-      if (toCursor < 0) seq += `[${-toCursor}A`;
-      seq += cursor ? `[${cursor.col + 1}G[?25h` : "[?25l";
+      if (toCursor > 0) seq += `\x1b[${toCursor}B`;
+      if (toCursor < 0) seq += `\x1b[${-toCursor}A`;
+      seq += cursor ? `\x1b[${cursor.col + 1}G\x1b[?25h` : "\x1b[?25l";
       this.lastLiveLines = newLiveLines;
       this.lastCursorRow = cursorRow;
       this.lastCursorCol = cursor ? cursor.col : -1;
