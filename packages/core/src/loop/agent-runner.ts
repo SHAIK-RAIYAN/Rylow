@@ -232,8 +232,17 @@ function fallbackModelInfo(ref: string): ModelInfo {
  * Runs the single-agent turn loop according to CANONICAL_SPEC §8 and AGENT_LOOP.md.
  */
 export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOutcome> {
+  // The timer ends on every exit path (done, error, cancelled, thrown).
+  const stopTurn = input.perf?.startTimer("turn_total");
+  try {
+    return await runAgentTurns(input, deps);
+  } finally {
+    stopTurn?.();
+  }
+}
+
+async function runAgentTurns(input: RunInput, deps: RunnerDeps): Promise<RunOutcome> {
   const perf = input.perf;
-  const stopTurn = perf?.startTimer("turn_total");
   perf?.mark("agent_enter");
 
   const session =
@@ -254,11 +263,11 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
   perf?.setMeta("provider", modelInfo.provider);
   perf?.setMeta("model", modelInfo.id);
   const maxOutputTokens = input.maxOutputTokens ?? Math.min(modelInfo.maxOutput ?? 16384, 64000);
+  const effortCheck = input.effort
+    ? validateEffortLevel(modelInfo as unknown as CatalogModelInfo, input.effort)
+    : undefined;
   const effort =
-    input.effort &&
-    validateEffortLevel(modelInfo as unknown as CatalogModelInfo, input.effort).valid
-      ? (input.effort.toLowerCase() as Effort)
-      : undefined;
+    input.effort && effortCheck?.valid ? (input.effort.toLowerCase() as Effort) : undefined;
   const executor = new ToolExecutor(deps.toolRegistry, {
     sessionIndex: deps.sessionIndex,
     orchestrator: deps.orchestrator,
@@ -323,7 +332,6 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
     await closeOpenCalls({ cancelled: true });
     await emitEvent("turn.completed", { turnId: `turn_${turn}`, status: "cancelled" });
     await session.fsync();
-    stopTurn?.();
     return { status: "cancelled", exitCode: 130, turns: turn, events: collectedEvents };
   };
 
@@ -410,12 +418,11 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
     await emitEvent("agent.completed", { agentId: "main", status: "success", summary: reply });
     await emitEvent("turn.completed", { turnId: "turn_1", status: "success" });
     await session.fsync();
-    stopTurn?.();
     return { status: "done", exitCode: 0, finalAnswer: reply, turns: 1, events: collectedEvents };
   }
 
   if (input.effort && !effort) {
-    const why = validateEffortLevel(modelInfo as unknown as CatalogModelInfo, input.effort).error;
+    const why = effortCheck?.error;
     await emitEvent("error.raised", {
       severity: "warning",
       error: {
@@ -488,6 +495,18 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
   const runDate = localDateString();
   const maskState = maskStateFor(session);
   restoreMaskState(session.getEvents(), maskState);
+  /** Forgets masks of results that left the history (compacted away), so the map cannot grow forever. */
+  const pruneMasks = () =>
+    maskState.retainOnly(
+      new Set(
+        session
+          .getState()
+          .messages.flatMap((m) =>
+            m.content.flatMap((b) => (b.type === "tool_result" ? [b.toolCallId] : [])),
+          ),
+      ),
+    );
+  pruneMasks();
   const volatileInput = () => ({
     ledger: session.getState().ledger,
     repoMapBlock,
@@ -1101,6 +1120,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
         });
         if (res) {
           compacted = true;
+          pruneMasks();
           messages = session.getState().messages;
           ledgerText = dynamicBlock();
           applyT0();
@@ -1326,12 +1346,21 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
       let sawEnd = false;
 
       try {
-        const routingConfig = input.routing ?? {
-          maxRetries: 5,
-          retryBaseMs: 500,
-          retryCapMs: 30000,
-          ...(deps.fallbackModels?.length ? { fallback: deps.fallbackModels } : {}),
-        };
+        // settings routing.fallback applies unless the run's own routing names a chain.
+        const settingsFallback = deps.fallbackModels?.length ? deps.fallbackModels : undefined;
+        const routingConfig = input.routing
+          ? {
+              ...input.routing,
+              ...(input.routing.fallback?.length || !settingsFallback
+                ? {}
+                : { fallback: settingsFallback }),
+            }
+          : {
+              maxRetries: 5,
+              retryBaseMs: 500,
+              retryCapMs: 30000,
+              ...(settingsFallback ? { fallback: settingsFallback } : {}),
+            };
 
         const stopStream = perf?.startTimer("provider_stream");
         const stream = streamWithRetryAndFallback({
@@ -1531,27 +1560,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
           continue;
         }
 
-        const errorRaisedEvt: RylowEvent = {
-          v: 1,
-          id: generateEventId(),
-          ts: new Date().toISOString(),
-          session: sessionId,
-          agent: "main",
-          type: "error.raised",
-          data: {
-            error: {
-              code: classified.code,
-              class: classified.class,
-              userMessage: classified.userMessage,
-              retryable: classified.retryable,
-              audience: classified.audience,
-              detail: classified.detail,
-              hint: classified.hint,
-              cause: classified.cause,
-            },
-          },
-        };
-        await emit(errorRaisedEvt);
+        await emitClassifiedError(classified);
         return {
           status: "error",
           exitCode: 1,
@@ -1571,7 +1580,12 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
           .filter((b): b is Extract<ContentBlock, { type: "text" }> => b.type === "text")
           .map((b) => b.text)
           .join("");
-        const parsed = parseTextToolCalls(said, (n) => deps.toolRegistry.has(n), `tc${turn}`);
+        // Call ids stay unique across runs of one session (turn numbers restart at 1 each run).
+        const parsed = parseTextToolCalls(
+          said,
+          (n) => deps.toolRegistry.has(n),
+          `tc${turn}_${crypto.randomBytes(3).toString("hex")}`,
+        );
         if (parsed.calls.length > 0) {
           assistantContent = [
             ...(parsed.text ? [{ type: "text" as const, text: parsed.text }] : []),
@@ -1614,8 +1628,8 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
       );
       for (const call of toolCallBlocks) openCalls.set(call.id, call.name);
       if (profile.oneToolPerTurn) {
-        for (const extra of toolCallBlocks.slice(1)) {
-          invalidArgsThisTurn.set(extra.id, {
+        for (const surplus of toolCallBlocks.slice(1)) {
+          invalidArgsThisTurn.set(surplus.id, {
             code: "TOOL_NOT_RUN",
             error:
               "NOT_EXECUTED: call one tool per turn. Call this one again after the first result.",
@@ -1646,7 +1660,6 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
         });
         await emitEvent("turn.completed", { turnId: `turn_${turn}`, status: "error" });
         await session.fsync();
-        stopTurn?.();
         return {
           status: "error",
           exitCode: 1,

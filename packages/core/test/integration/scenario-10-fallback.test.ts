@@ -177,6 +177,52 @@ describe("Integration Scenario 10: Provider Fallback on 429 Storm & 400 Repair (
     expect(emittedEvents.some((e) => e.type === "provider.fallback")).toBe(true);
   });
 
+  it("still uses deps.fallbackModels when the run's routing names no fallback", async () => {
+    const seen: string[] = [];
+    const clients: Record<string, ModelClient> = {
+      "mock/primary": {
+        // biome-ignore lint/correctness/useYield: mock generator error
+        async *stream(): AsyncIterable<StreamEvent> {
+          throw { status: 402, message: "Insufficient Balance" };
+        },
+      },
+      "mock/fallback": {
+        async *stream(req: NormalizedRequest): AsyncIterable<StreamEvent> {
+          seen.push(req.model.id);
+          yield { type: "start", model: "mock/fallback" };
+          yield {
+            type: "end",
+            stopReason: "end_turn",
+            message: { id: "m", role: "assistant", content: [{ type: "text", text: "ok" }] },
+          };
+        },
+      },
+    };
+    const session = await SessionStore.create({
+      projectRoot: workspaceRoot,
+      sessionsDir: sessionsBaseDir,
+      model: "mock/primary",
+      mode: "ask",
+    });
+    const outcome = await runAgent(
+      {
+        prompt: "hi",
+        projectRoot: workspaceRoot,
+        session,
+        model: "mock/primary",
+        routing: { maxRetries: 1 },
+      },
+      {
+        modelClient: clients["mock/primary"] as ModelClient,
+        getModelClient: (id) => clients[id] as ModelClient,
+        toolRegistry: new ToolRegistry(),
+        fallbackModels: ["mock/fallback"],
+      },
+    );
+    expect(outcome.status).toBe("done");
+    expect(seen).toEqual(["mock/fallback"]);
+  });
+
   it("blocks fallback when provider is disallowed by routing.allowedProviders, halting with error", async () => {
     const emittedEvents: RylowEvent[] = [];
     let disallowedAttempted = false;

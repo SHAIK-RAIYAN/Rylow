@@ -299,7 +299,7 @@ export class PolicyEngine {
     // 3. Hard invariants: protect credential storage
     const argsObj =
       input.args && typeof input.args === "object" ? (input.args as Record<string, unknown>) : null;
-    const targetPaths = pathsOf(argsObj).map((p) => normalizeGuardPath(normalizePolicyPath(p)));
+    const targetPaths = pathsOf(argsObj).map((p) => normalizePolicyPath(p));
     const commandText = commandOf(argsObj);
 
     if (

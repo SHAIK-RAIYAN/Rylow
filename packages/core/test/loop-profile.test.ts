@@ -167,6 +167,45 @@ describe("loop with profiles", () => {
     expect(requests[0]?.system.map((s) => s.text).join("")).toContain("<tool_call>");
   });
 
+  it("gives text-tool calls ids that differ between runs of one session", async () => {
+    const registry = new ToolRegistry();
+    registerFakeTool(registry, "read_file", "R0");
+    const makeClient = (): ModelClient => {
+      let n = 0;
+      return {
+        async *stream(req): AsyncIterable<StreamEvent> {
+          n++;
+          const text =
+            n === 1
+              ? '<tool_call>{"name":"read_file","arguments":{"path":"a.ts"}}</tool_call>'
+              : "done";
+          yield { type: "start", model: req.model.id };
+          yield {
+            type: "end",
+            stopReason: "end_turn",
+            message: { role: "assistant", content: [{ type: "text", text }] },
+          };
+        },
+      };
+    };
+    const session = await SessionStore.create({ projectRoot: tempDir, baseDir: tempDir });
+    const modelInfo = info({
+      id: "plain:70b",
+      caps: { tools: false, parallelTools: false, reasoning: false },
+    });
+    for (let i = 0; i < 2; i++) {
+      await runAgent(
+        { prompt: "look", projectRoot: tempDir, session, model: "ollama/plain:70b", modelInfo },
+        { modelClient: makeClient(), toolRegistry: registry },
+      );
+    }
+    const ids = session
+      .getEvents()
+      .flatMap((e) => (e.type === "tool.proposed" ? [e.data.callId] : []));
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(2);
+  });
+
   it("small profile hides extra tools, sets temperature and runs one call per turn", async () => {
     const registry = new ToolRegistry();
     let reads = 0;

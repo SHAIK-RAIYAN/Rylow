@@ -170,26 +170,32 @@ export class SessionStore {
 
     const store = new SessionStore(sessionDir, state, [], options);
     store.releaseLock = releaseLock;
-    await store.openHandle();
+    try {
+      await store.openHandle();
 
-    // Append initial session.started event
-    const startEvent: RylowEvent = {
-      v: 1,
-      id: generateEventId(),
-      ts: new Date().toISOString(),
-      session: sessionId,
-      agent: "main",
-      type: "session.started",
-      data: {
-        projectId,
-        cwd: options.projectRoot,
-        model: state.model.main,
-        mode: state.mode,
-      },
-    };
+      // Append initial session.started event
+      const startEvent: RylowEvent = {
+        v: 1,
+        id: generateEventId(),
+        ts: new Date().toISOString(),
+        session: sessionId,
+        agent: "main",
+        type: "session.started",
+        data: {
+          projectId,
+          cwd: options.projectRoot,
+          model: state.model.main,
+          mode: state.mode,
+        },
+      };
 
-    await store.append(startEvent);
-    await store.fsync();
+      await store.append(startEvent);
+      await store.fsync();
+    } catch (err) {
+      // A half-created session must not keep its directory locked.
+      await store.close().catch(() => {});
+      throw err;
+    }
     return store;
   }
 

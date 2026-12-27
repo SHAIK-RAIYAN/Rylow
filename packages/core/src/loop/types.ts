@@ -2,6 +2,7 @@ import type { ModelClient, ModelInfo } from "@rylow/ai";
 import type { ApprovalMode, PerfTrace, RiskLevel, RylowEvent } from "@rylow/protocol";
 import type { ContextBudgeterSettings } from "../context/budgeter.js";
 import type { SummarizerFn } from "../context/compaction-t1.js";
+import type { ToolHooks } from "../hooks/tool-hooks.js";
 import type { Orchestrator } from "../orchestrator/orchestrator.js";
 import type { PolicyEngine } from "../policy/engine.js";
 import type { PolicyRule, SandboxContext } from "../policy/types.js";
@@ -73,7 +74,7 @@ export interface RunInput {
    */
   isTrusted?: boolean | undefined;
   /** Opt-in user hooks around tool calls (see createToolHooks); never set from project settings. */
-  toolHooks?: import("../hooks/tool-hooks.js").ToolHooks | undefined;
+  toolHooks?: ToolHooks | undefined;
   /** permissions.allowYolo. When false, mode "yolo" is enforced as "ask". Default: not capped. */
   allowYolo?: boolean | undefined;
   checks?:
