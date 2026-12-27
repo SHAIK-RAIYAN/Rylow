@@ -1735,6 +1735,7 @@ export class InteractiveApp {
           perf: turnPerf,
           greetingFastPath: fastPath,
           profile: this.runtime.settings.loop.profile,
+          canAskUser: true,
           toolConcurrency: this.runtime.settings.tools.maxConcurrency,
           toolOutputMaxBytes: this.runtime.settings.tools.maxOutputBytes,
           onEvent: (event: RylowEvent) => this.motion.route(event, applyEvent),

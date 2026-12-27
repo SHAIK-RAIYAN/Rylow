@@ -95,6 +95,8 @@ export interface RunInput {
     | undefined;
   /** Opt-in monotonic latency tracer. */
   perf?: PerfTrace | undefined;
+  /** A person is watching and can answer a question (interactive app); headless and SDK runs stop instead. */
+  canAskUser?: boolean | undefined;
   /** Model profile: auto picks by model size, small = reduced tools and compact prompt, full = off. */
   profile?: "auto" | "small" | "full" | undefined;
   /** Tool calls in flight at once in one parallel group (settings.tools.maxConcurrency). */

@@ -53,7 +53,7 @@ import {
   ToolExecutor,
 } from "../tools/executor.js";
 import { canFastPathReply, classifyPromptIntent } from "./conversational.js";
-import { DoomLoopGuard, readCheckOutcome } from "./guards.js";
+import { DoomLoopGuard, loopSuggestion, normalizeChant, readCheckOutcome } from "./guards.js";
 import { compactSystemPrompt, resolveProfile } from "./profile.js";
 import { describeTextTools, parseTextToolCalls, textifyMessages } from "./text-tools.js";
 import { resolveToolName } from "./tool-names.js";
@@ -128,6 +128,13 @@ function safeRisk(
     return contract?.risk ?? "R2";
   }
 }
+
+const LOOP_STOP_MESSAGE =
+  "Stopped: Rylow was repeating itself. Say what to do differently, or give a hint, and run it again.";
+/** Turns with no edit and nothing new learned before the loop is called stuck. */
+const NO_PROGRESS_TURNS = 10;
+/** Invalid or unknown tool calls in a row before the loop is called stuck. */
+const MAX_MISTAKES = 5;
 
 const DEFAULT_SYSTEM_PROMPT = "You are Rylow, an expert autonomous terminal AI coding agent.";
 /** Turns to wait before retrying a compaction that failed. */
@@ -338,6 +345,11 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
   let consecutiveDenials = 0;
   // Calls the model got wrong in a row (bad JSON, unknown tool, invalid input).
   let mistakes = 0;
+  // Doom-loop ladder: 1 notice, 2 synthetic result, 3 ask the user, 4 stop.
+  let loopStrikes = 0;
+  const recentAssistantTexts: string[] = [];
+  const seenResults = new Set<string>();
+  let turnsWithoutProgress = 0;
   let finalAnswer: string | undefined;
   // Text of answers cut off by the output limit, awaiting their continuation.
   let partialAnswer = "";
@@ -467,6 +479,46 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
   const runChangedFiles = () =>
     session.getState().ledger.filesChanged.some((f) => filesAtStart.get(f.path) !== f.lastEvent);
 
+  /** Rung 3: ask the user whether to keep going. No one to ask (headless, SDK) means no. */
+  const askToContinue = async (reason: string): Promise<boolean> => {
+    if (!input.canAskUser || !input.onApprovalRequest) return false;
+    try {
+      const answer = await untilAborted(
+        input.onApprovalRequest({
+          callId: generateEventId(),
+          name: "continue_loop",
+          args: { reason: `Rylow looks stuck: ${reason}. Keep going?` },
+          risk: "R1",
+        }),
+        input.signal,
+      );
+      return answer.decision.startsWith("approve");
+    } catch {
+      return false;
+    }
+  };
+
+  /**
+   * Turn-level loop signals (same text again, many turns without progress, many bad calls).
+   * Climbs the same ladder; "stop" ends the run.
+   */
+  const climbLoopLadder = async (what: string, advice: string): Promise<"continue" | "stop"> => {
+    loopStrikes += 1;
+    if (loopStrikes <= 2) {
+      await emitEvent("user.message", {
+        text: `${loopStrikes === 1 ? "Notice" : "STOP"}: ${what}. Try ${advice}.`,
+        origin: "loop",
+      });
+      return "continue";
+    }
+    if (loopStrikes === 3 && (await askToContinue(what))) {
+      loopStrikes = 0;
+      guard.reset();
+      return "continue";
+    }
+    return "stop";
+  };
+
   /**
    * Runs one batch of tool calls: propose -> policy -> approval -> checkpoint
    * -> execute. A `verification` batch holds checks the loop itself runs: it is
@@ -482,6 +534,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
     results: ExecutedToolResult[];
     stoppedForDenials: boolean;
     blockedByGuard: boolean;
+    progress: boolean;
   }> => {
     const scheduledCalls: ScheduledToolCall[] = [];
     let stoppedForDenials = false;
@@ -676,7 +729,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
 
     if (stoppedForDenials) {
       await settleRest();
-      return { results: [], stoppedForDenials, blockedByGuard: false };
+      return { results: [], stoppedForDenials, blockedByGuard: false, progress: false };
     }
 
     // Checkpoint before executing mutating (R1+) tool calls
@@ -708,6 +761,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
     }
 
     let blockedByGuard = false;
+    let progress = false;
     // Doom-loop notices wait until every result of this batch is recorded:
     // a user message between tool results breaks the provider's pairing rules.
     const notices: string[] = [];
@@ -753,12 +807,37 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
                 result.ok && !checkFailed,
                 resultKey(result),
               );
+          if (result.ok && !result.cancelled) {
+            const call = scheduledCalls.find((c) => c.callId === result.callId);
+            const key = `${result.name}#${resultKey(result)}`;
+            if ((call && call.risk !== "R0") || !seenResults.has(key)) progress = true;
+            seenResults.add(key);
+          }
+          if (guard.calmStreak >= 8) loopStrikes = 0;
           if (guardCheck?.systemNotice) {
             notices.push(guardCheck.systemNotice);
+            loopStrikes = Math.max(loopStrikes, 1);
           }
           // The model sees the notice first: a block in the same batch waits for the next trigger.
           if (guardCheck?.blocked && notices.length === 0) {
-            blockedByGuard = true;
+            loopStrikes += 1;
+            if (loopStrikes <= 2) {
+              // Rung 2: the repeated call gets a result that says so.
+              const what = `${result.name} with the same input`;
+              const msg = `LOOP_DETECTED: you are repeating ${what}. It keeps giving the same outcome. Try ${loopSuggestion(guardCheck.reason)}.`;
+              result.ok = false;
+              result.content = msg;
+              result.error = msg;
+              result.code = "LOOP_DETECTED";
+            } else if (
+              loopStrikes === 3 &&
+              (await askToContinue(`${result.name} keeps repeating`))
+            ) {
+              guard.reset();
+              loopStrikes = 0;
+            } else {
+              blockedByGuard = true;
+            }
           }
         }
 
@@ -814,7 +893,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
       await emitEvent("user.message", { text: notices.join("\n\n"), origin: "loop" });
     }
 
-    return { results, stoppedForDenials, blockedByGuard };
+    return { results, stoppedForDenials, blockedByGuard, progress };
   };
 
   /**
@@ -1628,6 +1707,48 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
         return {
           status: "blocked_loop",
           exitCode: 4,
+          finalAnswer: LOOP_STOP_MESSAGE,
+          turns: turn,
+          events: collectedEvents,
+        };
+      }
+
+      // Turn-level loop signals.
+      const norm = normalizeChant(responseText);
+      recentAssistantTexts.push(norm.length >= 20 ? norm : "");
+      if (recentAssistantTexts.length > 3) recentAssistantTexts.shift();
+      turnsWithoutProgress = toolPhase.progress ? 0 : turnsWithoutProgress + 1;
+      let turnLoop: { what: string; advice: string } | undefined;
+      if (
+        recentAssistantTexts.length === 3 &&
+        recentAssistantTexts[0] !== "" &&
+        recentAssistantTexts.every((t) => t === recentAssistantTexts[0])
+      ) {
+        turnLoop = {
+          what: "you wrote the same message three times",
+          advice: "doing the next step instead of describing it, or ask the user",
+        };
+        recentAssistantTexts.length = 0;
+      } else if (turnsWithoutProgress >= NO_PROGRESS_TURNS) {
+        turnLoop = {
+          what: `${turnsWithoutProgress} turns passed with no edit and nothing new learned`,
+          advice: "making an edit, or tell the user what blocks you",
+        };
+        turnsWithoutProgress = 0;
+      } else if (mistakes >= MAX_MISTAKES) {
+        turnLoop = {
+          what: `${mistakes} tool calls in a row were invalid`,
+          advice: "checking the tool names and argument types, one call at a time",
+        };
+        mistakes = 0;
+      }
+      if (turnLoop && (await climbLoopLadder(turnLoop.what, turnLoop.advice)) === "stop") {
+        await emitEvent("agent.failed", { agentId: "main", error: LOOP_STOP_MESSAGE });
+        await session.fsync();
+        return {
+          status: "blocked_loop",
+          exitCode: 4,
+          finalAnswer: LOOP_STOP_MESSAGE,
           turns: turn,
           events: collectedEvents,
         };

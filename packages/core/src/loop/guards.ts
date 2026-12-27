@@ -20,6 +20,25 @@ const EXEMPT_TOOLS = new Set(["process_wait", "process_status"]);
 /** Successful, non-repeating calls after which an earlier warning is forgotten. */
 const CALM_CALLS_TO_FORGIVE = 8;
 
+/** What to tell the model to try instead, per kind of loop. */
+export function loopSuggestion(reason: string | undefined): string {
+  switch (reason) {
+    case "consecutive_failures":
+      return "read the last error and change the approach, or ask the user";
+    case "repeating_cycle":
+      return "stepping back and choosing a different plan";
+    case "failing_check_loop":
+      return "reading the failing output and fixing the code before running the check again";
+    default:
+      return "a different tool or different arguments";
+  }
+}
+
+/** Same assistant text again and again is a chant, not progress. */
+export function normalizeChant(text: string): string {
+  return text.toLowerCase().replace(/\s+/g, " ").trim();
+}
+
 export type CheckOutcome = "passed" | "failed" | "unknown";
 
 /**
@@ -190,6 +209,11 @@ export class DoomLoopGuard {
       triggered: false,
       blocked: false,
     };
+  }
+
+  /** Successful, non-repeating calls since the last trigger. */
+  get calmStreak(): number {
+    return this.calmCalls;
   }
 
   reset(): void {

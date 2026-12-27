@@ -1,0 +1,107 @@
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { runAgent } from "../src/loop/agent-runner.js";
+import { SessionStore } from "../src/session/store.js";
+import { ToolRegistry } from "../src/tools/registry.js";
+import { registerFakeTool, ScriptedClient } from "./helpers/loop-harness.js";
+
+describe("doom-loop ladder", () => {
+  let tempDir: string;
+  let registry: ToolRegistry;
+  beforeEach(async () => {
+    tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-ladder-"));
+    registry = new ToolRegistry();
+    registerFakeTool(registry, "read_file", "R0");
+  });
+  afterEach(async () => {
+    await fs.rm(tempDir, { recursive: true, force: true });
+  });
+
+  const same = (id: string) => ({ id, name: "read_file", args: { path: "same.ts" } });
+  const newSession = () => SessionStore.create({ projectRoot: tempDir, baseDir: tempDir });
+
+  it("goes notice, synthetic result, then stops with a clear message when nobody can be asked", async () => {
+    const client = new ScriptedClient(
+      ["1", "2", "3", "4", "5", "6"].map((i) => ({ toolCalls: [same(i)] })),
+    );
+    const session = await newSession();
+    const outcome = await runAgent(
+      { prompt: "go", projectRoot: tempDir, session, model: "mock/model" },
+      { modelClient: client, toolRegistry: registry },
+    );
+    expect(outcome.status).toBe("blocked_loop");
+    expect(outcome.finalAnswer).toContain("repeating itself");
+    const loopResult = session
+      .getEvents()
+      .find((e) => e.type === "tool.failed" && e.data.code === "LOOP_DETECTED");
+    expect(loopResult?.type === "tool.failed" && loopResult.data.error).toContain(
+      "you are repeating read_file",
+    );
+  });
+
+  it("asks the user at rung 3 and keeps going when they agree", async () => {
+    const asked: string[] = [];
+    const turns = ["1", "2", "3", "4", "5"].map((i) => ({ toolCalls: [same(i)] }));
+    const client = new ScriptedClient([...turns, { text: "finished" }]);
+    const session = await newSession();
+    const outcome = await runAgent(
+      {
+        prompt: "go",
+        projectRoot: tempDir,
+        session,
+        model: "mock/model",
+        canAskUser: true,
+        onApprovalRequest: async (p) => {
+          asked.push(p.name);
+          return { decision: "approve_once" };
+        },
+      },
+      { modelClient: client, toolRegistry: registry },
+    );
+    expect(asked).toEqual(["continue_loop"]);
+    expect(outcome.status).toBe("done");
+  });
+
+  it("notices the same assistant text three times", async () => {
+    let n = 0;
+    registerFakeTool(registry, "grep", "R0", { result: () => `hit ${n++}` });
+    const text = "I will keep looking through the project for the answer.";
+    const client = new ScriptedClient([
+      { text, toolCalls: [{ id: "a", name: "grep", args: { q: "1" } }] },
+      { text, toolCalls: [{ id: "b", name: "grep", args: { q: "2" } }] },
+      { text, toolCalls: [{ id: "c", name: "grep", args: { q: "3" } }] },
+      { text: "done" },
+    ]);
+    const session = await newSession();
+    await runAgent(
+      { prompt: "go", projectRoot: tempDir, session, model: "mock/model" },
+      { modelClient: client, toolRegistry: registry },
+    );
+    const notice = session
+      .getEvents()
+      .find((e) => e.type === "user.message" && e.data.origin === "loop");
+    expect(notice?.type === "user.message" && notice.data.text).toContain(
+      "same message three times",
+    );
+  });
+
+  it("notices many turns with nothing new", async () => {
+    registerFakeTool(registry, "grep", "R0", { result: () => "same answer" });
+    const turns = Array.from({ length: 11 }, (_, i) => ({
+      toolCalls: [{ id: `g${i}`, name: "grep", args: { q: `q${i}` } }],
+    }));
+    const client = new ScriptedClient([...turns, { text: "done" }]);
+    const session = await newSession();
+    await runAgent(
+      { prompt: "go", projectRoot: tempDir, session, model: "mock/model" },
+      { modelClient: client, toolRegistry: registry },
+    );
+    const notices = session
+      .getEvents()
+      .filter((e) => e.type === "user.message" && e.data.origin === "loop")
+      .map((e) => (e.type === "user.message" ? e.data.text : ""));
+    expect(notices.some((t) => t.includes("no edit and nothing new learned"))).toBe(true);
+  });
+});
