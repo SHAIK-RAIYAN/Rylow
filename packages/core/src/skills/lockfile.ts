@@ -59,6 +59,19 @@ function workspaceKey(workspaceRoot: string): string {
   return createHash("sha256").update(norm).digest("hex").slice(0, 32);
 }
 
+/** Writes JSON through a temp file and a rename, so a crash never leaves a torn file. */
+async function writeJsonAtomic(file: string, value: unknown): Promise<void> {
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp.${process.pid}.${Math.random().toString(36).slice(2)}`;
+  try {
+    await fs.writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+    await fs.rename(tmp, file);
+  } catch (err) {
+    await fs.rm(tmp, { force: true }).catch(() => {});
+    throw err;
+  }
+}
+
 async function readProjectTrustStore(userHome?: string): Promise<ProjectTrustStore> {
   try {
     const parsed = JSON.parse(await fs.readFile(getProjectTrustStorePath(userHome), "utf8"));
@@ -90,9 +103,7 @@ export async function writeProjectSkillTrust(
   const store = await readProjectTrustStore(userHome);
   const key = workspaceKey(workspaceRoot);
   store.workspaces[key] = { ...(store.workspaces[key] ?? {}), [name]: entry };
-  const file = getProjectTrustStorePath(userHome);
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  await fs.writeFile(file, `${JSON.stringify(store, null, 2)}\n`, "utf8");
+  await writeJsonAtomic(getProjectTrustStorePath(userHome), store);
 }
 
 /**
@@ -135,8 +146,7 @@ export async function writeSkillsLockfile(
   lockfilePath: string,
   lockfile: SkillsLockfile,
 ): Promise<void> {
-  await fs.mkdir(path.dirname(lockfilePath), { recursive: true });
-  await fs.writeFile(lockfilePath, `${JSON.stringify(lockfile, null, 2)}\n`, "utf8");
+  await writeJsonAtomic(lockfilePath, lockfile);
 }
 
 /**

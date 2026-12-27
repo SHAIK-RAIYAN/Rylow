@@ -6,6 +6,7 @@ import { z } from "zod";
 import { runAgent } from "../loop/agent-runner.js";
 import type { RunOutcome } from "../loop/types.js";
 import { PolicyEngine } from "../policy/engine.js";
+import { pathsInPatch } from "../policy/paths.js";
 import type { PolicyRule, SandboxContext } from "../policy/types.js";
 import { SessionStore } from "../session/store.js";
 import { type RegisteredTool, ToolRegistry } from "../tools/registry.js";
@@ -107,18 +108,8 @@ function relativeInside(root: string, p: string): string | undefined {
 
 /** Paths named by an apply_patch patch (envelope or unified diff), old and new. */
 export function patchTargets(patch: string): string[] {
-  const paths = new Set<string>();
-  for (const raw of patch.replace(/\r\n/g, "\n").split("\n")) {
-    const line = raw.trim();
-    const env = line.match(/^\*\*\* (?:Add File|Update File|Delete File|Move to):\s*(.+)$/);
-    if (env?.[1]) {
-      paths.add(env[1].trim());
-      continue;
-    }
-    const diff = line.match(/^(?:---|\+\+\+)\s+(?:[ab]\/)?(\S.*?)(?:\t.*)?$/);
-    if (diff?.[1] && diff[1] !== "/dev/null") paths.add(diff[1]);
-  }
-  return [...paths];
+  const lines = patch.split(/\r?\n/).map((l) => l.trim());
+  return [...new Set(pathsInPatch(lines.join("\n")))];
 }
 
 /** Every workspace path a write tool call would touch; undefined when it cannot be determined. */

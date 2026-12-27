@@ -30,6 +30,10 @@ describe("syntax gate", () => {
     expect(
       writtenPaths("apply_patch", { patch: "*** Begin Patch\n*** Update File: a/b.ts\n@@\n" }),
     ).toEqual(["a/b.ts"]);
+    // A unified diff names each file twice (old and new); it is checked once.
+    expect(
+      writtenPaths("apply_patch", { patch: "--- a/x.ts\n+++ b/x.ts\n@@ -1 +1 @@\n-a\n+b" }),
+    ).toEqual(["x.ts"]);
   });
 
   it("appends the problem to the tool result", async () => {

@@ -1,5 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { pathsInPatch } from "../policy/paths.js";
 
 /** Tools whose successful result is followed by a quick syntax check of the file they wrote. */
 export const SYNTAX_CHECKED_TOOLS: ReadonlySet<string> = new Set([
@@ -42,9 +43,7 @@ export function writtenPaths(tool: string, args: unknown): string[] {
   if (tool === "apply_patch") {
     const patch =
       typeof a.patch === "string" ? a.patch : typeof a.input === "string" ? a.input : "";
-    return [...patch.matchAll(/^\*\*\* (?:Update|Add) File:\s*(.+)$/gm)].map((m) =>
-      (m[1] ?? "").trim(),
-    );
+    return [...new Set(pathsInPatch(patch))];
   }
   return typeof a.path === "string" ? [a.path] : [];
 }

@@ -24,7 +24,8 @@ interface LockBody {
 /** Lock files this process holds, with a count so a double open in one process stays valid. */
 const held = new Map<string, number>();
 
-function pidAlive(pid: number): boolean {
+/** True when a process with this pid exists (EPERM means it exists but is not ours). */
+export function pidAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
