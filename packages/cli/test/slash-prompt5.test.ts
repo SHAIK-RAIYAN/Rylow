@@ -87,10 +87,12 @@ describe("Prompt 5 — Slash Commands, Selectors, and Help", () => {
 
     it("getHelpSummary returns clean overview and cheat-sheet", () => {
       const summary = getHelpSummary();
-      expect(summary).toContain("Rylow Commands & Help Quick Reference");
-      expect(summary).toContain("Keybindings:");
-      expect(summary).toContain("Ctrl+C");
+      expect(summary).toContain("Rylow help");
+      expect(summary).toContain("Most used");
+      expect(summary).toContain("Shift+Tab");
       expect(summary).toContain("/help quickstart");
+      expect(summary).not.toMatch(/\bR[0-3]\b/);
+      expect(summary.split("\n").length).toBeLessThanOrEqual(30);
     });
 
     it("each topic has non-empty title and description", () => {
@@ -132,7 +134,7 @@ describe("Prompt 5 — Slash Commands, Selectors, and Help", () => {
         await appPlain.init();
         const resPlain = await executeSlashCommand("/help", appPlain.getState());
         expect(resPlain.handled).toBe(true);
-        expect(resPlain.message).toContain("Rylow Commands & Help Quick Reference");
+        expect(resPlain.message).toContain("Rylow help");
       } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });
       }

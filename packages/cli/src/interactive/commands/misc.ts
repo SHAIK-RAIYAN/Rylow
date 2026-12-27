@@ -7,7 +7,13 @@ import {
   type SubagentMonitorItem,
   type SubagentStatus,
 } from "@rylow/tui";
-import { getHelpSummary, getHelpTopicItems, HELP_TOPICS, renderHelpTopic } from "../help.js";
+import {
+  getHelpAll,
+  getHelpSummary,
+  getHelpTopicItems,
+  HELP_TOPICS,
+  renderHelpTopic,
+} from "../help.js";
 import type { CommandContext, SlashCommandResult } from "./shared.js";
 import { helpWidth } from "./shared.js";
 
@@ -25,7 +31,7 @@ export async function handleMiscCommand(
           return { handled: true, message: renderHelpTopic(found, helpWidth(state)) };
         }
         if (topicArg === "all") {
-          return { handled: true, message: getHelpSummary(helpWidth(state)) };
+          return { handled: true, message: getHelpAll(helpWidth(state)) };
         }
         // /help <command>: details of one slash command (with or without the slash).
         const wanted = topicArg.startsWith("/") ? topicArg : `/${topicArg}`;
@@ -50,7 +56,7 @@ export async function handleMiscCommand(
         const picked = await state.openSelector("Rylow Documentation & Help Topics", topicItems);
         if (picked?.id) {
           if (picked.id === "all") {
-            return { handled: true, message: getHelpSummary(helpWidth(state)) };
+            return { handled: true, message: getHelpAll(helpWidth(state)) };
           }
           const topic = HELP_TOPICS[picked.id];
           if (topic) {
