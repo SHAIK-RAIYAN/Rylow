@@ -34,6 +34,8 @@ export const rylowMonoTheme: Theme = {
 
     "diff.add": { bold: true },
     "diff.del": { strikethrough: true },
+    "diff.add.word.bg": { underline: true },
+    "diff.del.word.bg": { underline: true },
     "diff.hunk": { bold: true, underline: true },
 
     "md.heading1": { bold: true, underline: true },
@@ -44,6 +46,7 @@ export const rylowMonoTheme: Theme = {
     "md.code": { underline: true },
     "md.heading": { bold: true },
     "md.link": { underline: true },
+    "md.path": { dim: true, underline: true },
     "md.strike": { strikethrough: true },
 
     "syntax.keyword": { bold: true },

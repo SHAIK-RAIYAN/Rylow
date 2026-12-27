@@ -359,13 +359,14 @@ describe("selector (TUI-COMPONENTS-29/30, stray glyph)", () => {
 describe("markdown (TUI-COMPONENTS-11/15/16)", () => {
   it("a loose task list shows one checkbox per item", () => {
     const out = textOf(renderMarkdown("- [x] first\n\n- [ ] second\n\n- plain\n", ctx(60)));
-    expect(out).toContain("• [x] first");
-    expect(out).toContain("• [ ] second");
-    expect(out).not.toContain("[x] [x]");
-    expect(out).not.toContain("[ ] [ ]");
+    expect(out).toContain("☑ first");
+    expect(out).toContain("☐ second");
+    expect(out).toContain("• plain");
+    expect(out).not.toContain("☑ ☑");
+    expect(out).not.toContain("☐ ☐");
     const tight = textOf(renderMarkdown("- [x] a\n- [ ] b\n", ctx(60)));
-    expect(tight).toContain("• [x] a");
-    expect(tight).toContain("• [ ] b");
+    expect(tight).toContain("☑ a");
+    expect(tight).toContain("☐ b");
   });
 
   it("<br> is a line break and other inline html keeps its text", () => {
@@ -467,7 +468,7 @@ describe("markdown (TUI-COMPONENTS-11/15/16)", () => {
 
   it("the code label sits next to the gutter, top-left", () => {
     const rows = renderMarkdown("```python\nprint(1)\n```", ctx(40));
-    expect(linesToString([rows[0] ?? []]).startsWith("│ python")).toBe(true);
+    expect(linesToString([rows[0] ?? []]).trim()).toBe("python");
     // The label row and the code rows share the block background.
     expect(rows.every((r) => r.some((s) => s.style?.includes("md.codeBlock.bg")))).toBe(true);
   });
@@ -480,7 +481,8 @@ describe("diff view (TUI-COMPONENTS-12/13)", () => {
   it("a diff that ends with a newline has no phantom blank row", () => {
     const diff = "@@ -1,2 +1,2 @@\n a\n-b\n+c\n";
     expect(parseDiff(diff)).toHaveLength(4);
-    expect(rowsOf(diff)).toHaveLength(4);
+    // The first hunk header is not drawn; the row model keeps it.
+    expect(rowsOf(diff)).toHaveLength(3);
     expect(parseDiff("@@ -1 +1 @@\n-a\n+b\n\n\n")).toHaveLength(3);
     expect(parseDiff("@@ -1 +1 @@\r\n-a\r\n+b\r\n")).toHaveLength(3);
     expect(parseDiff("")).toEqual([]);
@@ -513,7 +515,7 @@ describe("diff view (TUI-COMPONENTS-12/13)", () => {
   it("hidden rows are counted with the hint when one is given", () => {
     const diff = `@@ -1,20 +1,20 @@\n${Array.from({ length: 20 }, (_, i) => `+l${i}`).join("\n")}`;
     const rows = diffViewComponent.render({ diff, maxLines: 5, hint: "(ctrl+o to expand)" }, ctx());
-    expect(linesToString([rows[rows.length - 1] ?? []])).toBe("… +16 lines (ctrl+o to expand)");
+    expect(linesToString([rows[rows.length - 1] ?? []])).toBe("… +15 lines (ctrl+o to expand)");
   });
 });
 

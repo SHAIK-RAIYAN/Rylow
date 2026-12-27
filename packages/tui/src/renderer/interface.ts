@@ -2,6 +2,11 @@ import type { Theme } from "../theme/tokens.js";
 export interface StyledSpan {
   text: string;
   style?: string | undefined;
+  /**
+   * Makes the span an OSC 8 hyperlink to this URL. Set only when the terminal
+   * supports hyperlinks (`RendererCaps.hyperlinks`); other terminals never see it.
+   */
+  link?: string | undefined;
 }
 
 export type Line = StyledSpan[];

@@ -27,6 +27,9 @@ export const ANSI16_SAFE: NonNullable<Theme["ansi16"]> = {
   error: { fg: "brightRed", bold: true, underline: true },
   "tool.error": { fg: "brightRed", bold: true, underline: true },
   "diff.del": { fg: "brightRed", underline: true },
+  "diff.add.word.bg": { inverse: true },
+  "diff.del.word.bg": { inverse: true },
+  "md.path": { fg: "white", underline: true },
 };
 
 export const highContrastTheme: Theme = {
@@ -37,7 +40,9 @@ export const highContrastTheme: Theme = {
   // Blue and red cube colors (not green and red) so added and removed rows differ for everyone.
   ansi256: {
     "diff.add.bg": { bg: "#00005f" },
+    "diff.add.word.bg": { bg: "#0000af" },
     "diff.del.bg": { bg: "#5f0000" },
+    "diff.del.word.bg": { bg: "#870000" },
   },
   appearance: "dark",
   palette: {
@@ -101,9 +106,11 @@ export const highContrastTheme: Theme = {
     "diff.add": { fg: "$teal" },
     "diff.add.bg": { bg: "#0d2a4d" },
     "diff.add.word": { fg: "$teal", bold: true },
+    "diff.add.word.bg": { bg: "#1a4a80" },
     "diff.del": { fg: "$rose" },
     "diff.del.bg": { bg: "#400d11" },
     "diff.del.word": { fg: "$rose", bold: true },
+    "diff.del.word.bg": { bg: "#701a20" },
     "diff.hunk": { fg: "$sky", bold: true },
     "diff.lineNumber": { fg: "$dim" },
     "diff.context": { fg: "$ink" },
@@ -121,6 +128,7 @@ export const highContrastTheme: Theme = {
     "md.tableBorder": { fg: "$dim" },
     "md.heading": { fg: "$sky", bold: true },
     "md.link": { fg: "$sky", underline: true },
+    "md.path": { fg: "$dim", underline: true },
     "md.strike": { fg: "$dim", strikethrough: true },
     "syntax.keyword": { fg: "$violet" },
     "syntax.string": { fg: "$teal" },

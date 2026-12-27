@@ -5,6 +5,9 @@ import { formatAnsiClose, formatAnsiOpen } from "./palette.js";
 import { getTheme } from "./themes/index.js";
 import type { Theme, TokenName, TokenStyle } from "./tokens.js";
 
+const OSC8_OPEN = `${String.fromCharCode(27)}]8;;`;
+const OSC8_ST = `${String.fromCharCode(27)}${String.fromCharCode(92)}`;
+
 export interface FormatLineOptions {
   /** Token whose `bg` fills the whole row. */
   bg?: string | undefined;
@@ -18,6 +21,8 @@ export interface ThemeResolverOptions {
   unicode?: "full" | "basic" | "ascii" | undefined;
   /** At color depth 0, still emit bold/underline/inverse (NO_COLOR on a real TTY). */
   attributes?: boolean | undefined;
+  /** Emit OSC 8 hyperlinks for spans that carry a `link` (default off). */
+  hyperlinks?: boolean | undefined;
 }
 
 /**
@@ -29,6 +34,7 @@ export class ThemeResolver {
   private colorDepth: 0 | 4 | 8 | 24;
   private unicode: "full" | "basic" | "ascii";
   private attributes: boolean;
+  private hyperlinks: boolean;
 
   constructor(options: ThemeResolverOptions = {}) {
     this.theme =
@@ -38,6 +44,7 @@ export class ThemeResolver {
     this.colorDepth = options.colorDepth ?? 24;
     this.unicode = options.unicode ?? "full";
     this.attributes = options.attributes ?? false;
+    this.hyperlinks = options.hyperlinks ?? false;
   }
 
   getColorDepth(): 0 | 4 | 8 | 24 {
@@ -148,7 +155,18 @@ export class ThemeResolver {
    * Formats a StyledSpan.
    */
   formatSpan(span: StyledSpan): string {
-    return this.formatText(span.text, span.style);
+    const text = this.formatText(span.text, span.style);
+    return this.linked(span, text);
+  }
+
+  /** Wraps formatted text in an OSC 8 hyperlink when the span has a safe `link`. */
+  private linked(span: StyledSpan, text: string): string {
+    if (!this.hyperlinks || !span.link || !text) return text;
+    // The URL must not carry control characters that would end the sequence.
+    const url = [...span.link]
+      .filter((ch) => ch.charCodeAt(0) > 31 && ch.charCodeAt(0) !== 127)
+      .join("");
+    return `${OSC8_OPEN}${url}${OSC8_ST}${text}${OSC8_OPEN}${OSC8_ST}`;
   }
 
   /**
@@ -171,7 +189,7 @@ export class ThemeResolver {
     let out = bgOpen;
     let width = 0;
     for (const span of line) {
-      out += this.formatText(span.text, span.style, bgOpen);
+      out += this.linked(span, this.formatText(span.text, span.style, bgOpen));
       width += stringWidth(this.unicode === "ascii" ? toAscii(span.text) : span.text);
     }
     if (opts.fillWidth !== undefined && opts.fillWidth > width) {

@@ -15,28 +15,27 @@ Plain link: https://example.com and same.
 1. First item
 2. Second item with a very long description that needs to
    wrap around with a hanging indent under the number
-   • nested bullet one
-   • nested bullet two
+   ◦ nested bullet one
+   ◦ nested bullet two
 3. Tenth
 
-• [x] done task
-• [ ] open task
+☑ done task
+☐ open task
 
 │ A quoted line that is long enough to wrap and shows the
 │ bar on each row of the quote block.
 
-┌───────┬─────┬──────────────────────────────────────────┐
-│ Name  │ Qty │                  Notes                   │
-├───────┼─────┼──────────────────────────────────────────┤
-│ apple │   3 │ fresh and crunchy fruit from the orchard │
-│ fig   │  12 │                  dried                   │
-└───────┴─────┴──────────────────────────────────────────┘
+Name   Qty                   Notes
+─────  ───  ────────────────────────────────────────
+apple    3  fresh and crunchy fruit from the orchard
+fig     12                   dried
 
-───────────────────────────────────────────────────────────
+────────────────────────────────
 
-│ ts                                                       
-│ const total: number = items.reduce((a, b) => a + b.qty, …
+ ts                                                        
+ const total: number = items.reduce((a, b) => a + b.qty, 0 
+↪); // sum of all the quantities in the order              
 
-│ no language                                              
+ no language                                               
 
 Done.
