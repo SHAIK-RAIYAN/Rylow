@@ -113,11 +113,12 @@ export class PerfTrace {
     const startOffsetMs = round2(t0 - this.originMs);
     return () => {
       const durationMs = round2(performance.now() - t0);
+      const clean = sanitizeMeta(meta);
       this.stages.push({
         name,
         durationMs,
         startOffsetMs,
-        ...(sanitizeMeta(meta) ? { meta: sanitizeMeta(meta) } : {}),
+        ...(clean ? { meta: clean } : {}),
       });
       return durationMs;
     };
@@ -144,11 +145,12 @@ export class PerfTrace {
     startOffsetMs?: number,
   ): void {
     if (!this.enabled) return;
+    const clean = sanitizeMeta(meta);
     this.stages.push({
       name,
       durationMs: round2(durationMs),
       startOffsetMs: round2(startOffsetMs ?? performance.now() - this.originMs),
-      ...(sanitizeMeta(meta) ? { meta: sanitizeMeta(meta) } : {}),
+      ...(clean ? { meta: clean } : {}),
     });
   }
 
