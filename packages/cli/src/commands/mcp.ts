@@ -1,6 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import process from "node:process";
 import {
   getMcpPreset,
   listMcpPresets,
@@ -9,6 +10,36 @@ import {
 } from "@rylow/integrations";
 import type { ParsedArgs } from "../args.js";
 import type { CliIO } from "../cli.js";
+import { deleteSettingsKey, readSettingsFile, updateSettingsFile } from "../runtime/settings-io.js";
+
+/** Same rule the runtime applies when it starts servers: other names never start. */
+const SERVER_NAME_RE = /^[a-z0-9-]{1,32}$/;
+const NAME_HINT = "Use 1-32 characters of a-z, 0-9 and -.";
+
+/** Splits a command line into words; single or double quotes keep a path with spaces together. */
+export function splitCommandLine(line: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  let quote = "";
+  let has = false;
+  for (const ch of line.trim()) {
+    if (quote) {
+      if (ch === quote) quote = "";
+      else cur += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      has = true;
+    } else if (/\s/.test(ch)) {
+      if (has || cur) out.push(cur);
+      cur = "";
+      has = false;
+    } else {
+      cur += ch;
+    }
+  }
+  if (has || cur) out.push(cur);
+  return out;
+}
 
 interface McpSettingsFile {
   mcp?: {
@@ -21,6 +52,8 @@ interface McpSettingsFile {
 /** Rylow's per-user directory from the given env: RYLOW_HOME, else <HOME>/.rylow. */
 function rylowHomeFromEnv(env: NodeJS.ProcessEnv): string {
   if (env.RYLOW_HOME) return path.resolve(env.RYLOW_HOME);
+  // The real environment resolves home like the runtime (os.homedir()); an injected one (tests) uses its own.
+  if (env === process.env) return path.join(os.homedir(), ".rylow");
   return path.join(env.HOME ?? env.USERPROFILE ?? os.homedir(), ".rylow");
 }
 
@@ -28,17 +61,18 @@ async function loadUserSettings(
   rylowHome: string,
 ): Promise<{ filePath: string; settings: McpSettingsFile }> {
   const filePath = path.join(rylowHome, "settings.json");
-  try {
-    const raw = await fs.readFile(filePath, "utf8");
-    return { filePath, settings: JSON.parse(raw) as McpSettingsFile };
-  } catch {
-    return { filePath, settings: {} };
-  }
+  // Comments, a BOM and trailing commas are fine; a file that cannot be read throws, so it is never overwritten.
+  return { filePath, settings: (await readSettingsFile(filePath)) as McpSettingsFile };
 }
 
-async function saveUserSettings(filePath: string, settings: McpSettingsFile): Promise<void> {
-  await fs.mkdir(path.dirname(filePath), { recursive: true });
-  await fs.writeFile(filePath, JSON.stringify(settings, null, 2), "utf8");
+/** Writes one server entry (a merge, so every other setting stays as it is). */
+async function saveServer(
+  filePath: string,
+  name: string,
+  config: McpServerConfig | { enabled: boolean },
+): Promise<void> {
+  const res = await updateSettingsFile(filePath, { mcp: { servers: { [name]: config } } });
+  if (!res.ok) throw new Error(res.error);
 }
 
 export function formatMcpHelp(): string {
@@ -52,8 +86,6 @@ export function formatMcpHelp(): string {
   rylow mcp enable <name>                Enable a server
   rylow mcp disable <name>               Disable a server
   rylow mcp test <name>                  Test connection and list tools
-  rylow mcp login <name>                 Perform OAuth login for HTTP server
-  rylow mcp logout <name>                Logout and revoke tokens
   rylow mcp import --from <path>         Import from generic mcpServers JSON
 `;
 }
@@ -79,7 +111,16 @@ export async function runMcpCommand(args: ParsedArgs, io: CliIO = {}): Promise<n
     return 0;
   }
 
-  const { filePath, settings } = await loadUserSettings(rylowHome);
+  let loaded: Awaited<ReturnType<typeof loadUserSettings>>;
+  try {
+    loaded = await loadUserSettings(rylowHome);
+  } catch (err) {
+    stderr.write(
+      `Error: could not read ${path.join(rylowHome, "settings.json")}: ${(err as Error).message}\nFix the file first; Rylow will not overwrite it.\n`,
+    );
+    return 1;
+  }
+  const { filePath, settings } = loaded;
   const mcpSection = settings.mcp ?? {};
   const servers = mcpSection.servers ?? {};
 
@@ -137,6 +178,10 @@ export async function runMcpCommand(args: ParsedArgs, io: CliIO = {}): Promise<n
       stderr.write("Error: Missing server name. Usage: rylow mcp add <name> [flags]\n");
       return 1;
     }
+    if (!SERVER_NAME_RE.test(name)) {
+      stderr.write(`Error: '${name}' is not a valid server name. ${NAME_HINT}\n`);
+      return 1;
+    }
 
     let serverConfig: McpServerConfig;
 
@@ -163,7 +208,7 @@ export async function runMcpCommand(args: ParsedArgs, io: CliIO = {}): Promise<n
       }
 
       if (stdioCmd) {
-        const parts = stdioCmd.trim().split(/\s+/);
+        const parts = splitCommandLine(stdioCmd);
         const command = parts[0] ?? "";
         const sArgs = parts.slice(1);
         serverConfig = {
@@ -189,9 +234,12 @@ export async function runMcpCommand(args: ParsedArgs, io: CliIO = {}): Promise<n
       }
     }
 
-    servers[name] = serverConfig;
-    settings.mcp = { ...mcpSection, servers };
-    await saveUserSettings(filePath, settings);
+    try {
+      await saveServer(filePath, name, serverConfig);
+    } catch (err) {
+      stderr.write(`Error: could not save settings: ${(err as Error).message}\n`);
+      return 1;
+    }
 
     stdout.write(`Added MCP server '${name}' (${serverConfig.type}) to user settings.\n`);
     return 0;
@@ -205,10 +253,29 @@ export async function runMcpCommand(args: ParsedArgs, io: CliIO = {}): Promise<n
       return 1;
     }
 
-    delete servers[name];
-    settings.mcp = { ...mcpSection, servers };
-    await saveUserSettings(filePath, settings);
+    const removed = await deleteSettingsKey(filePath, ["mcp", "servers", name]);
+    if (!removed.ok) {
+      stderr.write(`Error: could not save settings: ${removed.error}\n`);
+      return 1;
+    }
     stdout.write(`Removed MCP server '${name}'.\n`);
+    return 0;
+  }
+
+  // 3b. Enable / disable
+  if (subcmd === "enable" || subcmd === "disable") {
+    const name = targetName;
+    if (!name || !servers[name]) {
+      stderr.write(`Error: MCP server '${name}' not found.\n`);
+      return 1;
+    }
+    try {
+      await saveServer(filePath, name, { enabled: subcmd === "enable" });
+    } catch (err) {
+      stderr.write(`Error: could not save settings: ${(err as Error).message}\n`);
+      return 1;
+    }
+    stdout.write(`${subcmd === "enable" ? "Enabled" : "Disabled"} MCP server '${name}'.\n`);
     return 0;
   }
 
@@ -256,7 +323,7 @@ export async function runMcpCommand(args: ParsedArgs, io: CliIO = {}): Promise<n
 
     try {
       const raw = await fs.readFile(fromPath, "utf8");
-      const parsed = JSON.parse(raw) as {
+      const parsed = JSON.parse(raw.replace(/^\uFEFF/, "")) as {
         mcpServers?: Record<
           string,
           {
@@ -274,16 +341,24 @@ export async function runMcpCommand(args: ParsedArgs, io: CliIO = {}): Promise<n
       }
 
       let count = 0;
-      for (const [sName, sDef] of Object.entries(parsed.mcpServers)) {
+      const imported: Record<string, McpServerConfig> = {};
+      for (const [rawName, sDef] of Object.entries(parsed.mcpServers)) {
+        // Other tools allow names the runtime rejects; fix them rather than import a server that never starts.
+        const sName = rawName
+          .toLowerCase()
+          .replace(/[^a-z0-9-]+/g, "-")
+          .replace(/^-+|-+$/g, "")
+          .slice(0, 32);
+        if (!SERVER_NAME_RE.test(sName)) {
+          stderr.write(`Skipped '${rawName}': not a valid server name. ${NAME_HINT}\n`);
+          continue;
+        }
+        if (sName !== rawName) stdout.write(`Renamed '${rawName}' to '${sName}'.\n`);
         if (sDef.url) {
-          servers[sName] = {
-            type: "http",
-            url: sDef.url,
-            permission: "ask",
-          };
+          imported[sName] = { type: "http", url: sDef.url, permission: "ask" };
           count++;
         } else if (sDef.command) {
-          servers[sName] = {
+          imported[sName] = {
             type: "stdio",
             command: sDef.command,
             args: sDef.args ?? [],
@@ -294,8 +369,8 @@ export async function runMcpCommand(args: ParsedArgs, io: CliIO = {}): Promise<n
         }
       }
 
-      settings.mcp = { ...mcpSection, servers };
-      await saveUserSettings(filePath, settings);
+      const saved = await updateSettingsFile(filePath, { mcp: { servers: imported } });
+      if (!saved.ok) throw new Error(saved.error);
       stdout.write(`Successfully imported ${count} MCP server(s) from '${fromPath}'.\n`);
       return 0;
     } catch (err) {
