@@ -58,6 +58,7 @@ export class LspManager {
   private readonly pending = new Map<string, Promise<LspClient | null>>();
   /** serverName -> why it cannot be used (not installed, failed to initialize). */
   private readonly unavailable = new Map<string, string>();
+  private readonly idleTimers = new Map<string, NodeJS.Timeout>();
   private readonly spawnClientFn: (
     serverName: string,
     config: LspServerConfig,
@@ -138,6 +139,46 @@ export class LspManager {
     return [...this.clients.keys()];
   }
 
+  /**
+   * The folder a server should treat as its project: the nearest parent of the file (up to the
+   * workspace) that holds one of the server's root markers, else the workspace itself.
+   */
+  private async rootFor(config: LspServerConfig, filePath: string): Promise<string> {
+    if (config.rootMarkers.length === 0) return this.workspaceRoot;
+    let dir = path.dirname(path.resolve(this.workspaceRoot, filePath));
+    for (let i = 0; i < 20; i++) {
+      const rel = path.relative(this.workspaceRoot, dir);
+      if (rel.startsWith("..") || path.isAbsolute(rel)) break;
+      for (const marker of config.rootMarkers) {
+        if (
+          await fs.access(path.join(dir, marker)).then(
+            () => true,
+            () => false,
+          )
+        )
+          return dir;
+      }
+      if (dir === this.workspaceRoot) break;
+      dir = path.dirname(dir);
+    }
+    return this.workspaceRoot;
+  }
+
+  /** Stops a server that nobody asked anything for idleShutdownMs. The next call restarts it. */
+  private touch(key: string, client: LspClient): void {
+    const ms = this.settings.idleShutdownMs;
+    if (!ms || ms <= 0) return;
+    clearTimeout(this.idleTimers.get(key));
+    const timer = setTimeout(() => {
+      this.idleTimers.delete(key);
+      if (this.clients.get(key) !== client) return;
+      this.clients.delete(key);
+      void client.shutdown().catch(() => {});
+    }, ms);
+    timer.unref();
+    this.idleTimers.set(key, timer);
+  }
+
   async getClientForFile(
     filePath: string,
   ): Promise<{ client: LspClient; serverName: string } | null> {
@@ -146,19 +187,25 @@ export class LspManager {
     const ext = path.extname(filePath).toLowerCase();
     for (const [serverName, config] of Object.entries(this.settings.servers)) {
       if (!config.extensions.includes(ext)) continue;
-      let client = this.clients.get(serverName);
+      const root = await this.rootFor(config, filePath);
+      // One server per project folder (a monorepo can have several).
+      const key = root === this.workspaceRoot ? serverName : `${serverName}@${root}`;
+      let client = this.clients.get(key);
       if (!client && !this.unavailable.has(serverName)) {
         // Servers start lazily, once, even when several calls race.
-        let starting = this.pending.get(serverName);
+        let starting = this.pending.get(key);
         if (!starting) {
-          starting = this.startClient(serverName, config).finally(() => {
-            this.pending.delete(serverName);
+          starting = this.startClient(serverName, config, root, key).finally(() => {
+            this.pending.delete(key);
           });
-          this.pending.set(serverName, starting);
+          this.pending.set(key, starting);
         }
         client = (await starting) ?? undefined;
       }
-      if (client) return { client, serverName };
+      if (client) {
+        this.touch(key, client);
+        return { client, serverName };
+      }
     }
     return null;
   }
@@ -166,10 +213,12 @@ export class LspManager {
   private async startClient(
     serverName: string,
     config: LspServerConfig,
+    root: string,
+    key: string,
   ): Promise<LspClient | null> {
     let created: LspClient | null = null;
     try {
-      created = await this.spawnClientFn(serverName, config, this.workspaceRoot);
+      created = await this.spawnClientFn(serverName, config, root);
       if (!created) {
         if (!this.unavailable.has(serverName)) {
           this.unavailable.set(
@@ -180,8 +229,8 @@ export class LspManager {
         return null;
       }
       await created.initialize();
-      this.clients.set(serverName, created);
-      this.dropWhenDead(serverName, created);
+      this.clients.set(key, created);
+      this.dropWhenDead(key, created);
       return created;
     } catch (err) {
       await created?.shutdown().catch(() => {});
@@ -577,6 +626,8 @@ export class LspManager {
   }
 
   async shutdownAll(): Promise<void> {
+    for (const timer of this.idleTimers.values()) clearTimeout(timer);
+    this.idleTimers.clear();
     for (const [, client] of this.clients) {
       await client.shutdown();
     }

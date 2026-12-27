@@ -1,5 +1,6 @@
 import { redactSecrets } from "@rylow/core";
 import type { ToolContract } from "@rylow/protocol";
+import { withSignal } from "../abort-context.js";
 import { contentOnly, withIds, wrapUntrusted } from "../untrusted.js";
 import { VercelCliBackend } from "./cli-backend.js";
 import { VercelRestBackend } from "./rest-backend.js";
@@ -55,17 +56,20 @@ export function wrapVercelOutput(operation: string, data: unknown): string {
 export interface VercelToolsMap {
   vercel_projects: {
     contract: ToolContract<VercelProjectsInput, VercelProjectsOutput>;
-    execute: (input: VercelProjectsInput) => Promise<VercelProjectsOutput>;
+    execute: (input: VercelProjectsInput, signal?: AbortSignal) => Promise<VercelProjectsOutput>;
     project: (data: { content: string }) => unknown;
   };
   vercel_deployments: {
     contract: ToolContract<VercelDeploymentsInput, VercelDeploymentsOutput>;
-    execute: (input: VercelDeploymentsInput) => Promise<VercelDeploymentsOutput>;
+    execute: (
+      input: VercelDeploymentsInput,
+      signal?: AbortSignal,
+    ) => Promise<VercelDeploymentsOutput>;
     project: (data: { content: string }) => unknown;
   };
   vercel_deploy: {
     contract: ToolContract<VercelDeployInput, VercelDeployOutput>;
-    execute: (input: VercelDeployInput) => Promise<VercelDeployOutput>;
+    execute: (input: VercelDeployInput, signal?: AbortSignal) => Promise<VercelDeployOutput>;
     project: (data: { content: string }) => unknown;
   };
 }
@@ -88,8 +92,11 @@ export function createVercelTools(backend: VercelBackend): VercelToolsMap {
         outputSchema: vercelProjectsOutputSchema,
       },
       project: contentOnly,
-      execute: async (input: VercelProjectsInput): Promise<VercelProjectsOutput> => {
-        const raw = await backend.listProjects(input);
+      execute: async (
+        input: VercelProjectsInput,
+        signal?: AbortSignal,
+      ): Promise<VercelProjectsOutput> => {
+        const raw = await withSignal(signal, () => backend.listProjects(input));
         const content = wrapVercelOutput("projects", raw);
         return {
           ...raw,
@@ -108,8 +115,11 @@ export function createVercelTools(backend: VercelBackend): VercelToolsMap {
         outputSchema: vercelDeploymentsOutputSchema,
       },
       project: contentOnly,
-      execute: async (input: VercelDeploymentsInput): Promise<VercelDeploymentsOutput> => {
-        const raw = await backend.listDeployments(input);
+      execute: async (
+        input: VercelDeploymentsInput,
+        signal?: AbortSignal,
+      ): Promise<VercelDeploymentsOutput> => {
+        const raw = await withSignal(signal, () => backend.listDeployments(input));
         const content = wrapVercelOutput("deployments", raw);
         return {
           ...raw,
@@ -129,8 +139,11 @@ export function createVercelTools(backend: VercelBackend): VercelToolsMap {
         outputSchema: vercelDeployOutputSchema,
       },
       project: withIds,
-      execute: async (input: VercelDeployInput): Promise<VercelDeployOutput> => {
-        const raw = await backend.deploy(input);
+      execute: async (
+        input: VercelDeployInput,
+        signal?: AbortSignal,
+      ): Promise<VercelDeployOutput> => {
+        const raw = await withSignal(signal, () => backend.deploy(input));
         const content = wrapVercelOutput("deploy", raw);
         return {
           ...raw,

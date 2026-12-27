@@ -1,5 +1,6 @@
 import process from "node:process";
 import { rylowUserAgent } from "@rylow/protocol";
+import { signalWithTimeout } from "../abort-context.js";
 import type {
   VercelBackend,
   VercelDeployInput,
@@ -46,6 +47,7 @@ export class VercelRestBackend implements VercelBackend {
     const res = await this.fetchFn(url, {
       ...options,
       headers,
+      signal: signalWithTimeout(30_000),
     });
 
     if (!res.ok) {

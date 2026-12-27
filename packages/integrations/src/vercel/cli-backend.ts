@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { currentSignal } from "../abort-context.js";
 import type {
   VercelBackend,
   VercelDeployInput,
@@ -30,6 +31,7 @@ export class VercelCliBackend implements VercelBackend {
       (async (file: string, args: string[]) => {
         try {
           const res = await execFileAsync(file, args, {
+            signal: currentSignal(),
             encoding: "utf8",
             timeout: 120_000,
             maxBuffer: 64 * 1024 * 1024,

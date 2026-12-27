@@ -1,5 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { currentSignal } from "../abort-context.js";
+import { isPassing } from "./rest-backend.js";
 import type {
   GhCheckItem,
   GhChecksInput,
@@ -37,6 +39,7 @@ export class GhCliBackend implements GitHubBackend {
       (async (file: string, args: string[]) => {
         try {
           const res = await execFileAsync(file, args, {
+            signal: currentSignal(),
             encoding: "utf8",
             timeout: 120_000,
             maxBuffer: 64 * 1024 * 1024,
@@ -140,7 +143,11 @@ export class GhCliBackend implements GitHubBackend {
       args.push("--repo", input.repo);
     }
 
-    const res = await this.execFn(this.ghPath, args);
+    // A commit SHA is not a pull request: go straight to the check-runs API.
+    const isSha = /^[0-9a-f]{7,40}$/i.test(input.ref);
+    const res = isSha
+      ? { exitCode: 1, stdout: "", stderr: "" }
+      : await this.execFn(this.ghPath, args);
     if (res.exitCode === 0) {
       try {
         const raw = JSON.parse(res.stdout);
@@ -151,12 +158,14 @@ export class GhCliBackend implements GitHubBackend {
             conclusion:
               c.bucket === "pass" || c.state === "SUCCESS"
                 ? "success"
-                : c.bucket === "fail" || c.state === "FAILURE"
-                  ? "failure"
-                  : null,
+                : c.bucket === "skipping" || c.state === "SKIPPED"
+                  ? "skipped"
+                  : c.bucket === "fail" || c.state === "FAILURE"
+                    ? "failure"
+                    : null,
             url: c.link,
           }));
-          const allPassed = checks.length > 0 && checks.every((c) => c.conclusion === "success");
+          const allPassed = checks.length > 0 && checks.every((c) => isPassing(c.conclusion));
           return {
             checks,
             total: checks.length,
@@ -169,8 +178,12 @@ export class GhCliBackend implements GitHubBackend {
     }
 
     // Fallback: try gh api repos/:owner/:repo/commits/:ref/check-runs
-    if (input.repo) {
-      const apiArgs = ["api", `repos/${input.repo}/commits/${input.ref}/check-runs`];
+    {
+      // gh fills {owner}/{repo} from the current folder when no repo is given.
+      const apiArgs = [
+        "api",
+        `repos/${input.repo ?? "{owner}/{repo}"}/commits/${encodeURIComponent(input.ref)}/check-runs?per_page=100`,
+      ];
       const apiRes = await this.execFn(this.ghPath, apiArgs);
       if (apiRes.exitCode === 0) {
         const raw = JSON.parse(apiRes.stdout) as { check_runs?: GitHubRawCheckRun[] };
@@ -181,7 +194,7 @@ export class GhCliBackend implements GitHubBackend {
           conclusion: r.conclusion ?? null,
           url: r.html_url,
         }));
-        const allPassed = checks.length > 0 && checks.every((c) => c.conclusion === "success");
+        const allPassed = checks.length > 0 && checks.every((c) => isPassing(c.conclusion));
         return {
           checks,
           total: checks.length,
