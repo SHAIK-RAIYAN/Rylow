@@ -30,7 +30,7 @@ import {
   userMessageComponent,
 } from "@rylow/tui";
 import { commitComponent, commitFixedBlock, componentBlock } from "./blocks.js";
-import { isFreeModel } from "./commands/shared.js";
+import { formatCount, isFreeModel } from "./commands/shared.js";
 import { formatActionableError, formatNotice, isLocalServerDown } from "./errors.js";
 import { shortcutsPanelRows } from "./help.js";
 import { composerHint, queuedRows } from "./input-lane.js";
@@ -697,7 +697,7 @@ export function reduceEvent(
           [
             [
               {
-                text: `Context compacted: ${event.data.beforeTokens.toLocaleString()} → ${event.data.afterTokens.toLocaleString()} tokens`,
+                text: `Context compacted: ${formatCount(event.data.beforeTokens)} → ${formatCount(event.data.afterTokens)} tokens`,
                 style: "text.subtle",
               },
             ],
