@@ -440,6 +440,32 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
     }
   }
 
+  // `rylow resume` tails a background run until it sees this; a run waiting for input is not over.
+  if (options.isBackground && options.sessionStore && status !== "waiting_approval") {
+    try {
+      await options.sessionStore.append({
+        v: 1,
+        id: generateEventId(),
+        ts: new Date().toISOString(),
+        session: sessionId,
+        agent: "main",
+        type: "session.ended",
+        data: {
+          reason:
+            status === "success"
+              ? "done"
+              : status === "cancelled"
+                ? "cancelled"
+                : status === "budget_exceeded"
+                  ? "budget_exceeded"
+                  : "error",
+        },
+      });
+    } catch {
+      // The result is already decided; a log write failure does not change it.
+    }
+  }
+
   await finishBackgroundMeta(
     status === "waiting_approval"
       ? "waiting_approval"
