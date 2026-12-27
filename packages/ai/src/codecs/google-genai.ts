@@ -237,6 +237,16 @@ export function encodeGeminiHistory(
     if (msg.role === "assistant") {
       const parts: GeminiPart[] = [];
       let pendingThoughtSig: string | undefined;
+      // The message is this model's own when it carries one of its reasoning blocks.
+      const ownMessage = msg.content.some(
+        (c) =>
+          c.type === "reasoning" &&
+          (c.model
+            ? sameModelId(c.model, currentModel)
+            : c.provider === undefined || c.provider === "google"),
+      );
+      const hasCallSignatures = msg.content.some((c) => c.type === "tool_call" && c.signature);
+      let firstCall = true;
 
       for (const b of msg.content) {
         if (b.type === "text") {
@@ -247,7 +257,7 @@ export function encodeGeminiHistory(
           const ownThought = b.model
             ? sameModelId(b.model, currentModel)
             : b.provider === undefined || b.provider === "google";
-          if (ownThought && b.opaque) {
+          if (ownThought && b.opaque && !hasCallSignatures) {
             pendingThoughtSig = b.opaque;
           }
           if (b.text && ownThought) {
@@ -272,10 +282,17 @@ export function encodeGeminiHistory(
               args: parsedArgs,
             },
           };
-          if (pendingThoughtSig) {
+          if (ownMessage && b.signature) {
+            callPart.thoughtSignature = b.signature;
+          } else if (pendingThoughtSig) {
             callPart.thoughtSignature = pendingThoughtSig;
             pendingThoughtSig = undefined;
+          } else if (firstCall && !ownMessage && requiresThoughtSignature(currentModel)) {
+            // A call another model made has no signature, and Gemini 3+ rejects that with a 400.
+            // The documented escape hatch is this placeholder; answer quality may drop.
+            callPart.thoughtSignature = SKIP_THOUGHT_SIGNATURE;
           }
+          firstCall = false;
           parts.push(callPart);
         }
       }
@@ -585,6 +602,7 @@ export async function* parseGeminiStream(
     id: string;
     name: string;
     args: unknown;
+    signature?: string | undefined;
   }> = [];
 
   let inputTokens = 0;
@@ -687,6 +705,8 @@ export async function* parseGeminiStream(
               id: synthesizedId,
               name: part.functionCall.name,
               args: argsObj,
+              // Each call keeps the signature of its own part (parallel calls: usually the first).
+              ...(part.thoughtSignature ? { signature: part.thoughtSignature } : {}),
             });
 
             yield {
@@ -795,6 +815,7 @@ export async function* parseGeminiStream(
       id: tc.id,
       name: tc.name,
       args: tc.args as Record<string, unknown>,
+      ...(tc.signature ? { signature: tc.signature } : {}),
     });
   }
 
@@ -849,6 +870,14 @@ function hasPerDayQuotaViolation(details: unknown[] | undefined): boolean {
     }
   }
   return false;
+}
+
+/** Documented placeholder that skips signature validation for calls Gemini did not make. */
+export const SKIP_THOUGHT_SIGNATURE = "skip_thought_signature_validator";
+
+/** Gemini 3 and later validate thought signatures on function calls. */
+function requiresThoughtSignature(modelId: string): boolean {
+  return /gemini-(3|4)/i.test(modelId);
 }
 
 /** Gemini-issued call ids; ids minted by Rylow (`call_<uuid>`) are never sent back. */

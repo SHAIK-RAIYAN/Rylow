@@ -21,6 +21,8 @@ export const toolCallBlockSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   args: z.record(z.string(), z.unknown()),
+  /** Gemini thought signature carried by this call's part; replayed with the call, unaltered. */
+  signature: z.string().optional(),
 });
 export type ToolCallBlock = z.infer<typeof toolCallBlockSchema>;
 

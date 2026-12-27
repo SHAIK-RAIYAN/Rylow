@@ -191,3 +191,69 @@ describe("gemini error parsing", () => {
     expect(parseGeminiError(400, body).code).toBe("CONTEXT_OVERFLOW");
   });
 });
+
+describe("gemini thought signatures per call", () => {
+  it("keeps each call's own signature and replays them on the right parts", async () => {
+    const events = await drain(
+      parseGeminiStream(
+        chunks({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  { functionCall: { name: "a", args: {} }, thoughtSignature: "SIG-A" },
+                  { functionCall: { name: "b", args: {} } },
+                  { functionCall: { name: "c", args: {} }, thoughtSignature: "SIG-C" },
+                ],
+              },
+              finishReason: "STOP",
+            },
+          ],
+        }),
+        { model: "gemini-3-x" },
+      ),
+    );
+    const end = events.at(-1);
+    const blocks = end?.type === "end" ? end.message.content : [];
+    const calls = blocks.filter((b) => b.type === "tool_call");
+    expect(calls.map((c) => (c.type === "tool_call" ? c.signature : "?"))).toEqual([
+      "SIG-A",
+      undefined,
+      "SIG-C",
+    ]);
+
+    const wire = encodeGeminiHistory(
+      [
+        { id: "u", role: "user", content: [{ type: "text", text: "go" }] },
+        { id: "a", role: "assistant", content: blocks },
+      ] as unknown as Message[],
+      "gemini-3-x",
+    );
+    const sigs = wire.contents
+      .flatMap((c) => c.parts)
+      .filter((p) => p.functionCall)
+      .map((p) => p.thoughtSignature);
+    expect(sigs).toEqual(["SIG-A", undefined, "SIG-C"]);
+  });
+
+  it("uses the documented placeholder for a call another model made, Gemini 3+ only", () => {
+    const history = [
+      { id: "u", role: "user", content: [{ type: "text", text: "go" }] },
+      {
+        id: "a",
+        role: "assistant",
+        content: [
+          { type: "tool_call", id: "call_1", name: "f", args: {} },
+          { type: "tool_call", id: "call_2", name: "g", args: {} },
+        ],
+      },
+    ] as unknown as Message[];
+    const three = encodeGeminiHistory(history, "gemini-3.8-flash").contents.flatMap((c) => c.parts);
+    expect(three.filter((p) => p.functionCall).map((p) => p.thoughtSignature)).toEqual([
+      "skip_thought_signature_validator",
+      undefined,
+    ]);
+    const older = encodeGeminiHistory(history, "gemini-2.5-flash").contents.flatMap((c) => c.parts);
+    expect(older.some((p) => p.thoughtSignature)).toBe(false);
+  });
+});
