@@ -222,10 +222,10 @@ describe("collapsed output with an expand hint", () => {
     // header + summary + 12 diff rows + hint
     expect(collapsed).toHaveLength(2 + COLLAPSED_DIFF_ROWS + 1);
     expect(linesToString([collapsed[collapsed.length - 1] ?? []])).toBe(
-      "     … +29 lines (ctrl+o to expand)",
+      "     … +28 lines (ctrl+o to expand)",
     );
     const open = toolCardComponent.render({ ...base, expanded: true }, ctx());
-    expect(open).toHaveLength(2 + 41);
+    expect(open).toHaveLength(2 + 40);
   });
 });
 

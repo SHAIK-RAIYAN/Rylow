@@ -1,0 +1,9 @@
+ ts                                              
+ const a = 1; // x                               
+
+A code and l (https://a.dev)
+ 1  1   import a from 'a';
+ 2    - const total = items.reduce((a, b) => a +…
+    2 + const total = items.reduce((a, b) => a +…
+ 3  3   export {};
+… 3 more lines

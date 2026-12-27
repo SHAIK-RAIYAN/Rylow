@@ -1,12 +1,11 @@
 ╭─ Edit file? ──────────────────────────────────────────────────────╮
 │ src/auth/token.ts                                                 │
-│       @@ -40,7 +40,9 @@                                           │
-│ 40 40  function check(exp: number, now: number) {                 │
-│ 41    -  if (exp < now) return false;                             │
-│    41 +  if (exp <= now) return false;                            │
-│    42 +  // expired exactly now                                   │
-│ 42 43    return true;                                             │
-│ 43 44  }                                                          │
+│ 40 40   function check(exp: number, now: number) {                │
+│ 41    -   if (exp < now) return false;                            │
+│    41 +   if (exp <= now) return false;                           │
+│    42 +   // expired exactly now                                  │
+│ 42 43     return true;                                            │
+│ 43 44   }                                                         │
 │                                                                   │
 │ ❯ 1. Yes                                                          │
 │   2. Yes, don't ask again for edits here                          │
