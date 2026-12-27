@@ -4,7 +4,7 @@ import {
   VOLATILE_CONTEXT_CLOSE,
   VOLATILE_CONTEXT_OPEN,
 } from "@rylow/ai";
-import type { CanonicalMessage, TaskLedger } from "@rylow/protocol";
+import type { CanonicalMessage, RylowEvent, TaskLedger } from "@rylow/protocol";
 import { compactToolResultsT0, projectNextTurnTokens, shouldTriggerT0 } from "./compaction-t0.js";
 import { estimateMessagesTokens, estimateMessageTokens, estimateTokens } from "./estimator.js";
 import { ledgerSystemText } from "./manager.js";
@@ -24,6 +24,12 @@ export const FREE_TOKEN_FLOOR = 16_000;
 export const VERBATIM_TAIL_TOKENS = 15_000;
 /** Newest tool output never masked, whatever its turn age. */
 export const PROTECTED_TOOL_TOKENS = 20_000;
+/** One tool result is cut to about this many tokens in a request (the executor's byte cap is similar). */
+export const TOOL_RESULT_CAP_TOKENS = 8_000;
+/** Repo map: default budget, multiplier before any file is in context, share of the window it may not pass. */
+export const REPO_MAP_BASE_TOKENS = 1_000;
+export const REPO_MAP_NO_FILES_FACTOR = 4;
+export const REPO_MAP_MAX_WINDOW_SHARE = 0.08;
 /** Masks are applied only when they free at least this much (Anthropic clear_at_least). */
 export const CLEAR_AT_LEAST_TOKENS = 8_000;
 
@@ -107,8 +113,15 @@ export class MaskState {
     return this.stubs.size;
   }
 
-  remember(stubs: ReadonlyMap<string, string>): void {
-    for (const [k, v] of stubs) if (!this.stubs.has(k)) this.stubs.set(k, v);
+  /** Stores stubs not seen before and returns just those (the delta to persist). */
+  remember(stubs: ReadonlyMap<string, string>): Record<string, string> {
+    const added: Record<string, string> = {};
+    for (const [k, v] of stubs) {
+      if (this.stubs.has(k)) continue;
+      this.stubs.set(k, v);
+      added[k] = v;
+    }
+    return added;
   }
 
   /** Drops masks for results that are no longer in the history (after a compaction). */
@@ -118,6 +131,18 @@ export class MaskState {
 
   toJSON(): Record<string, string> {
     return Object.fromEntries(this.stubs);
+  }
+}
+
+/**
+ * Rebuilds a session's masks from its `context.masks` events (oldest first, so the
+ * first stub for a tool call wins, as at run time). Call once when a session is
+ * opened or resumed; it does nothing when the state already holds masks.
+ */
+export function restoreMaskState(events: readonly RylowEvent[], state: MaskState): void {
+  if (state.size > 0) return;
+  for (const evt of events) {
+    if (evt.type === "context.masks") state.remember(new Map(Object.entries(evt.data.masks)));
   }
 }
 
@@ -253,6 +278,8 @@ export interface MaskOptions {
 
 export interface MaskResult {
   messages: CanonicalMessage[];
+  /** Stubs added by this call (tool call id -> text): persist them as a `context.masks` event. */
+  added: Record<string, string>;
   /** Newly masked results this call (not counting earlier masks that were re-applied). */
   newlyMasked: number;
   tokensSaved: number;
@@ -288,9 +315,10 @@ export function maskOldToolResults(opts: MaskOptions): MaskResult {
     alreadyMasked: opts.maskState.map,
     forcedStubs,
   });
-  opts.maskState.remember(r.stubs);
+  const added = opts.maskState.remember(r.stubs);
   return {
     messages: r.messages,
+    added,
     newlyMasked: opts.maskState.size - before,
     tokensSaved: r.tokensSaved,
   };
@@ -321,6 +349,8 @@ export interface BuildRequestContextInput extends VolatileContextInput {
   thresholds?: CompactionThresholds | undefined;
   calibration?: number | undefined;
   force?: boolean | undefined;
+  /** Largest single tool result sent, in tokens (default 8k). */
+  maxResultTokens?: number | undefined;
 }
 
 export interface RequestContext {
@@ -333,6 +363,8 @@ export interface RequestContext {
   volatileText: string;
   estimatedTokens: number;
   newlyMasked: number;
+  /** New masks to persist (see MaskResult.added). */
+  addedMasks: Record<string, string>;
   tokensSaved: number;
   thresholds: CompactionThresholds;
   /** True when a summary compaction (T1) should run before this request. */
@@ -353,8 +385,13 @@ export function buildRequestContext(input: BuildRequestContextInput): RequestCon
     estimateTokens(input.toolsJson, cal) +
     estimateTokens(volatileText, cal);
   const requestTokens = fixed + estimateMessagesTokens(input.messages, cal);
+  const capped = capToolResultTokens(
+    input.messages,
+    input.maxResultTokens ?? TOOL_RESULT_CAP_TOKENS,
+    cal,
+  );
   const masked = maskOldToolResults({
-    messages: input.messages,
+    messages: capped,
     maskState: input.maskState,
     requestTokens,
     thresholds,
@@ -370,6 +407,7 @@ export function buildRequestContext(input: BuildRequestContextInput): RequestCon
     volatileText,
     estimatedTokens,
     newlyMasked: masked.newlyMasked,
+    addedMasks: masked.added,
     tokensSaved: masked.tokensSaved,
     thresholds,
     needsCompaction:
@@ -413,4 +451,86 @@ export function cacheStats(
   const unexpectedMiss =
     !opts.expectedRebuild && prev >= (opts.minCacheable ?? 1024) && read < prev * 0.5;
   return { hitRate, unexpectedMiss };
+}
+
+// ---------------------------------------------------------------------------
+// Result cap
+// ---------------------------------------------------------------------------
+
+/**
+ * Cuts any single tool result above `maxTokens` to head (40%) and tail (60%,
+ * where errors and summaries sit) with a note that names the artifact when
+ * there is one. A pure function of the content, so the same result is cut the
+ * same way on every request and the cached prefix is not disturbed. Returns the
+ * input array when nothing needed cutting.
+ */
+export function capToolResultTokens(
+  messages: CanonicalMessage[],
+  maxTokens = TOOL_RESULT_CAP_TOKENS,
+  calibration = 1,
+): CanonicalMessage[] {
+  // Characters kept per token budget; conservative for code and JSON.
+  const CHARS_PER_TOKEN = 3.2;
+  let out: CanonicalMessage[] | undefined;
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i] as CanonicalMessage;
+    if (m.role !== "tool") continue;
+    let content: CanonicalMessage["content"] | undefined;
+    for (let j = 0; j < m.content.length; j++) {
+      const b = m.content[j];
+      if (b?.type !== "tool_result" || typeof b.content !== "string") continue;
+      if (b.content.startsWith("⟦")) continue; // already a stub
+      const tokens = estimateTokens(b.content, calibration);
+      if (tokens <= maxTokens) continue;
+      const budgetChars = Math.floor((maxTokens / Math.max(calibration, 0.6)) * CHARS_PER_TOKEN);
+      const head = Math.floor(budgetChars * 0.4);
+      const tail = budgetChars - head;
+      const omitted = estimateTokens(b.content.slice(head, b.content.length - tail), calibration);
+      const how = b.artifactId
+        ? `read_artifact id=${b.artifactId}`
+        : `rerun with a narrower request`;
+      const cut = `${b.content.slice(0, head)}\n…[about ${omitted} tokens omitted; ${how}]…\n${b.content.slice(b.content.length - tail)}`;
+      content = content ?? m.content.slice();
+      content[j] = { ...b, content: cut };
+    }
+    if (content) {
+      out = out ?? messages.slice();
+      out[i] = { ...m, content };
+    }
+  }
+  return out ?? messages;
+}
+
+// ---------------------------------------------------------------------------
+// Repo map personalization
+// ---------------------------------------------------------------------------
+
+/**
+ * Repo map budget in tokens: about 1k, x4 while no file is in context yet (the
+ * map is then the model's only orientation), never above 8% of the effective window.
+ */
+export function repoMapTokenBudget(effectiveTokens: number, hasFilesInContext: boolean): number {
+  const want = REPO_MAP_BASE_TOKENS * (hasFilesInContext ? 1 : REPO_MAP_NO_FILES_FACTOR);
+  return Math.max(200, Math.min(want, Math.floor(effectiveTokens * REPO_MAP_MAX_WINDOW_SHARE)));
+}
+
+/**
+ * Files this session touched (read, edited, written, patched) from the history
+ * and the ledger: the seeds for the per-turn repo map ranking.
+ */
+export function sessionFilePaths(
+  messages: readonly CanonicalMessage[],
+  ledger: TaskLedger,
+): string[] {
+  const seen = new Set<string>();
+  for (const f of ledger.filesChanged) seen.add(f.path);
+  for (const m of messages) {
+    if (m.role !== "assistant") continue;
+    for (const b of m.content) {
+      if (b.type !== "tool_call") continue;
+      const p = pathOf(b.args);
+      if (p) seen.add(p);
+    }
+  }
+  return [...seen];
 }
