@@ -5,6 +5,7 @@ import {
   boxRow,
   boxWidthFor,
   lineWidth,
+  oneLine,
   stringWidth,
   truncateLine,
   truncateMiddle,
@@ -103,8 +104,7 @@ function costText(usd: number): string {
 
 /** What the agent is doing, in a few words: its task, else its role. Whitespace collapsed. */
 function whatOf(agent: SubagentMonitorItem): string {
-  const task = (agent.task ?? "").replace(/\s+/g, " ").trim();
-  return task || agent.role;
+  return oneLine(agent.task ?? "") || agent.role;
 }
 
 /** The right-hand facts of a row: status word, elapsed time, cost. */
@@ -186,7 +186,7 @@ export const agentsMonitorComponent: Component<AgentsMonitorProps> = {
           boxRow(
             [
               { text: `   ${isAscii ? "L" : "⎿"} `, style: "text.subtle" },
-              { text: oneLineOf(agent.error), style: "tool.error" },
+              { text: oneLine(agent.error), style: "tool.error" },
             ],
             inner,
             v,
@@ -199,10 +199,6 @@ export const agentsMonitorComponent: Component<AgentsMonitorProps> = {
     return result;
   },
 };
-
-function oneLineOf(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
-}
 
 /**
  * Formats a plain-text monitor view for terminal output or slash command
@@ -225,7 +221,7 @@ export function formatAgentsMonitorText(props: AgentsMonitorProps): string {
     lines.push(
       `  ${i + 1}. ${meta.ascii} ${truncateMiddle(whatOf(agent), 60)}  ${factsOf(agent)}${tool}${id}`,
     );
-    if (agent.error) lines.push(`       ${oneLineOf(agent.error)}`);
+    if (agent.error) lines.push(`       ${oneLine(agent.error)}`);
   });
   if (agents.some((a) => isActive(a.status))) {
     lines.push("", "Stop one with /agents cancel <id>.");

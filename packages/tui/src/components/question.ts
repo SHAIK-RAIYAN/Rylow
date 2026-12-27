@@ -4,7 +4,9 @@ import type { RenderCtx } from "./types.js";
 import {
   boxRow,
   boxWidthFor,
+  getGraphemes,
   getPreviousGraphemeOffset,
+  graphemeWidth,
   stringWidth,
   truncateLine,
   truncateMiddle,
@@ -126,6 +128,8 @@ export function handleQuestionInput(
   }
 
   const rows = rowCount(state);
+  // No rows at all (no options, no "Other"): only Esc does anything.
+  if (rows === 0) return ev.key === "escape" ? { type: "skip" } : null;
   switch (ev.key) {
     case "escape":
       return { type: "skip" };
@@ -263,7 +267,10 @@ function build(state: QuestionState, ctx: RenderCtx): Built {
     ],
   ];
 
-  for (const r of wrapPreserved(state.question, inner, "text")) lines.push(row(r));
+  // wrapPreserved takes one logical line: a multi-line question is wrapped line by line.
+  for (const l of state.question.split(/\r\n|\r|\n/)) {
+    for (const r of wrapPreserved(l, inner, "text")) lines.push(row(r));
+  }
   lines.push(row([]));
 
   const pointer = ascii ? ">" : "❯";
@@ -281,9 +288,21 @@ function build(state: QuestionState, ctx: RenderCtx): Built {
       const prefix = `${lead}${tick}Other: `;
       if (state.typing) {
         const room = Math.max(1, inner - stringWidth(prefix));
-        // Keep the end of long text in view: that is where the cursor is.
+        // Keep the end of long text in view: that is where the cursor is. Whole
+        // graphemes are dropped from the front, so an emoji is never cut in half.
         let shown = state.otherText;
-        while (stringWidth(shown) > room - 1 && shown.length > 0) shown = shown.slice(1);
+        if (stringWidth(shown) > room - 1) {
+          const graphemes = getGraphemes(shown);
+          let used = 0;
+          let from = graphemes.length;
+          while (from > 0) {
+            const w = graphemeWidth(graphemes[from - 1] ?? "");
+            if (used + w > room - 1) break;
+            used += w;
+            from--;
+          }
+          shown = graphemes.slice(from).join("");
+        }
         lines.push(
           row([
             { text: prefix, style },

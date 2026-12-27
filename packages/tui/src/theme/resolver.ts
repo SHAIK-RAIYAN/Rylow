@@ -6,6 +6,8 @@ import { getTheme } from "./themes/index.js";
 import type { Theme, TokenName, TokenStyle } from "./tokens.js";
 
 const OSC8_OPEN = `${String.fromCharCode(27)}]8;;`;
+/** Most distinct style refs one resolver remembers. */
+const STYLE_CACHE_MAX = 2048;
 const OSC8_ST = `${String.fromCharCode(27)}${String.fromCharCode(92)}`;
 
 export interface FormatLineOptions {
@@ -35,6 +37,8 @@ export class ThemeResolver {
   private unicode: "full" | "basic" | "ascii";
   private attributes: boolean;
   private hyperlinks: boolean;
+  /** resolveStyle results for the current theme and color depth (cleared when either changes). */
+  private readonly styleCache = new Map<string, TokenStyle | null>();
 
   constructor(options: ThemeResolverOptions = {}) {
     this.theme =
@@ -52,6 +56,7 @@ export class ThemeResolver {
   }
 
   setColorDepth(depth: 0 | 4 | 8 | 24): void {
+    if (depth !== this.colorDepth) this.styleCache.clear();
     this.colorDepth = depth;
   }
 
@@ -69,6 +74,7 @@ export class ThemeResolver {
 
   setTheme(theme: Theme | string): void {
     this.theme = typeof theme === "string" ? getTheme(theme) : theme;
+    this.styleCache.clear();
   }
 
   /**
@@ -78,6 +84,17 @@ export class ThemeResolver {
    */
   resolveStyle(styleRef?: string): TokenStyle | null {
     if (!styleRef) return null;
+    const cached = this.styleCache.get(styleRef);
+    if (cached !== undefined) return cached;
+    const style = this.resolveUncached(styleRef);
+    // Motion refs ("mix:...@n/m") vary per frame but come from a small set; the cap
+    // keeps an unusual caller from growing the map without bound.
+    if (this.styleCache.size >= STYLE_CACHE_MAX) this.styleCache.clear();
+    this.styleCache.set(styleRef, style);
+    return style;
+  }
+
+  private resolveUncached(styleRef: string): TokenStyle | null {
     if (styleRef.includes("+")) {
       let merged: TokenStyle | null = null;
       for (const part of styleRef.split("+")) {

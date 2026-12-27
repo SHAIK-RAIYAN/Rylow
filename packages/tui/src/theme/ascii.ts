@@ -68,6 +68,8 @@ const ASCII_REPLACEMENTS: [RegExp, string][] = [
  */
 export function toAscii(text: string): string {
   if (!text) return "";
+  // Plain ASCII has nothing to replace: skip the regex passes (this runs per span per frame).
+  if (!/[\u0080-￿]/.test(text)) return text;
   let out = text;
   for (const [re, rep] of ASCII_REPLACEMENTS) {
     // A glyph that took two columns (ambiguous-width symbols) is padded back to

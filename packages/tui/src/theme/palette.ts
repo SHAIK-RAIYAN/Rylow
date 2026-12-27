@@ -31,6 +31,9 @@ const ANSI16_COLORS: Record<string, { code: number; rgb: RGB }> = {
 export function parseHex(hex: string): RGB | null {
   if (!hex?.startsWith("#")) return null;
   const clean = hex.slice(1).trim();
+  // Only hex digits: parseInt reads "zz" as NaN and "1g" as 1, which would then
+  // reach the terminal as a broken SGR ("38;2;NaN;NaN;NaN").
+  if (!/^(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(clean)) return null;
   if (clean.length === 3) {
     const c0 = clean.charAt(0);
     const c1 = clean.charAt(1);
@@ -40,13 +43,10 @@ export function parseHex(hex: string): RGB | null {
     const b = Number.parseInt(c2 + c2, 16);
     return { r, g, b };
   }
-  if (clean.length === 6) {
-    const r = Number.parseInt(clean.slice(0, 2), 16);
-    const g = Number.parseInt(clean.slice(2, 4), 16);
-    const b = Number.parseInt(clean.slice(4, 6), 16);
-    return { r, g, b };
-  }
-  return null;
+  const r = Number.parseInt(clean.slice(0, 2), 16);
+  const g = Number.parseInt(clean.slice(2, 4), 16);
+  const b = Number.parseInt(clean.slice(4, 6), 16);
+  return { r, g, b };
 }
 
 /**

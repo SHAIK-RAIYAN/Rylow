@@ -236,9 +236,12 @@ export class InputDecoder {
           paste.length += chunk.length;
           paste.tail = window.slice(-(PASTE_END.length - 1));
           if (paste.length > PASTE_MAX_CHARS) {
-            // Flush in pieces rather than holding unbounded memory.
-            events.push({ type: "paste", text: paste.parts.join("") });
-            this.paste = { parts: [], length: 0, tail: "" };
+            // Flush in pieces rather than holding unbounded memory. The tail
+            // stays buffered: it may be the first half of a split end marker.
+            const all = paste.parts.join("");
+            const keep = paste.tail;
+            events.push({ type: "paste", text: all.slice(0, all.length - keep.length) });
+            this.paste = { parts: [keep], length: keep.length, tail: keep };
           }
           return events;
         }
@@ -434,6 +437,9 @@ function parseEscape(
   // ESC followed by a whole escape sequence: Alt + that key (e.g. ESC ESC [ A
   // is Alt+Up). A second ESC alone is Alt+Esc.
   if (next === "\x1b") {
+    // A run of three or more ESCs: Alt+Esc for the first two, the rest is
+    // parsed on its own (no recursion as deep as the run).
+    if (str.charCodeAt(i + 2) === 0x1b) return { event: key("escape", { alt: true }), length: 2 };
     const inner = parseEscape(str, i + 1, final, ctrlBackspace, focusEvents);
     if (inner === "incomplete") return "incomplete";
     const event = inner.event?.type === "key" ? { ...inner.event, alt: true } : inner.event;
@@ -687,6 +693,8 @@ function codepointEvent(
   if (name !== "char") return key(name, { ...mods, ...meta });
   // Unmapped functional keys live in the Unicode private use area: never insert them.
   if (cp >= 0xe000 && cp <= 0xf8ff) return null;
+  // Garbage (beyond Unicode, or a lone surrogate) is not a key; fromCodePoint would throw.
+  if (!isScalar(cp)) return null;
   // With "report all keys" (flag 8) every typed character arrives this way. The associated
   // text, when the terminal sends it, is exactly what the key types (layout, shift, dead keys).
   // Without it, a shifted key is its alternate codepoint or the upper-cased letter.
@@ -696,12 +704,15 @@ function codepointEvent(
   else if (typing && mods.shift) {
     const sh = extras.shifted;
     text =
-      sh !== undefined && Number.isFinite(sh) && sh >= 32
-        ? String.fromCodePoint(sh)
-        : text.toUpperCase();
+      sh !== undefined && sh >= 32 && isScalar(sh) ? String.fromCodePoint(sh) : text.toUpperCase();
   }
   // Ctrl+letter is reported lower-case, like the legacy control bytes.
   return key("char", { ...mods, ...meta, text: mods.ctrl ? text.toLowerCase() : text });
+}
+
+/** A Unicode scalar value: an integer in range that is not a surrogate. */
+function isScalar(cp: number): boolean {
+  return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff);
 }
 
 function kittyCodepointToKey(cp: number): KeyName {

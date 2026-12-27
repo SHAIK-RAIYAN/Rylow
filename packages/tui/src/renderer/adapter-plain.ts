@@ -22,16 +22,18 @@ const SGR = /\x1b\[[0-9;:]*m/g;
 const GROWTH_ANNOUNCE_MS = 300;
 /** How many announced rows are remembered to avoid repeating them when they are committed. */
 const ANNOUNCED_MEMORY = 400;
+/** Spinner glyph at the start of a ticking row, and the elapsed times in it. */
+const SPINNER_PREFIX = /^[⠀-⣿✻✶✳✽·*|/\\-]\s+/u;
+const ELAPSED = /\d+(?:\.\d+)?\s?(?:ms|s|m|h)\b/g;
 
 /**
  * Key that ignores what changes every tick (spinner glyph, elapsed time), so a
  * ticking "Working... (12s)" row is announced once, not once per second.
  */
 function stableKey(row: string): string {
-  const spinner = /^[⠀-⣿✻✶✳✽·*|/\\-]\s+/u;
   // Only a spinner row ticks; other rows keep their numbers ("retry in 5s" vs "3s").
-  if (!spinner.test(row)) return row;
-  return row.replace(spinner, "").replace(/\d+(?:\.\d+)?\s?(?:ms|s|m|h)\b/g, "#");
+  if (!SPINNER_PREFIX.test(row)) return row;
+  return row.replace(SPINNER_PREFIX, "").replace(ELAPSED, "#");
 }
 
 /**
