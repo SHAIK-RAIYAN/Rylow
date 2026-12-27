@@ -29,4 +29,5 @@ export * from "./retry.js";
 export * from "./retry-status.js";
 export * from "./sse.js";
 export * from "./startup-choice.js";
+export * from "./token-count.js";
 export * from "./types.js";

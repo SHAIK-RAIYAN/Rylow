@@ -313,7 +313,7 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
     },
   };
 
-  // Anthropic offers a free token-count endpoint; other families have none Rylow can call.
+  // Anthropic and Gemini offer free token-count endpoints; other families have none Rylow can call.
   if (def.family === "anthropic-messages") {
     client.countTokens = async (req: NormalizedRequest): Promise<number> => {
       const targetModelId = options.modelId ?? cleanModelId(req.model.id, def.id);
@@ -342,6 +342,44 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
         throw new Error("count_tokens returned no input_tokens");
       }
       return json.input_tokens;
+    };
+  }
+
+  // Gemini: models/{id}:countTokens takes the same pieces as a generate request.
+  if (def.family === "google-genai") {
+    client.countTokens = async (req: NormalizedRequest): Promise<number> => {
+      const targetModelId = options.modelId ?? cleanModelId(req.model.id, def.id);
+      const { body } = buildGeminiRequest(
+        { ...req, model: { ...req.model, id: targetModelId } },
+        quirks,
+      );
+      const { contents, systemInstruction, tools, toolConfig } = body;
+      const res = await fetchFn(
+        `${def.baseUrl.replace(/\/+$/, "")}/models/${targetModelId}:countTokens`,
+        {
+          method: "POST",
+          headers: makeBaseHeaders(),
+          body: JSON.stringify({
+            generateContentRequest: {
+              model: `models/${targetModelId}`,
+              contents,
+              ...(systemInstruction ? { systemInstruction } : {}),
+              ...(tools ? { tools } : {}),
+              ...(toolConfig ? { toolConfig } : {}),
+            },
+          }),
+          signal: AbortSignal.timeout(15_000),
+        },
+      );
+      if (!res.ok) {
+        const bodyText = await res.text();
+        throw withRetryAfter(parseGeminiError(res.status, bodyText), res.headers, bodyText);
+      }
+      const json = (await res.json()) as { totalTokens?: unknown };
+      if (typeof json.totalTokens !== "number") {
+        throw new Error("countTokens returned no totalTokens");
+      }
+      return json.totalTokens;
     };
   }
 
