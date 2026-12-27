@@ -103,24 +103,11 @@ export class VercelRestBackend implements VercelBackend {
     };
   }
 
-  async deploy(input: VercelDeployInput): Promise<Omit<VercelDeployOutput, "content">> {
-    const target = input.prod ? "production" : "preview";
-    const body = {
-      name: "rylow-deploy",
-      target,
-    };
-
-    const data = await this.request<VercelRawDeployment>("/v13/deployments", {
-      method: "POST",
-      body: JSON.stringify(body),
-    });
-
-    return {
-      id: data.uid || data.id || "unknown",
-      url: data.url.startsWith("http") ? data.url : `https://${data.url}`,
-      name: data.name,
-      state: data.state || data.readyState || "READY",
-      target,
-    };
+  async deploy(_input: VercelDeployInput): Promise<Omit<VercelDeployOutput, "content">> {
+    // The REST API needs every file uploaded first; that is not built. Say so instead of
+    // creating an empty deployment under a made-up project name.
+    throw new Error(
+      "vercel_deploy is not supported with VERCEL_TOKEN alone. Install the vercel CLI (npm i -g vercel) and try again.",
+    );
   }
 }

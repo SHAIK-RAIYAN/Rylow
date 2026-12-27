@@ -1,5 +1,6 @@
 import { redactSecrets } from "@rylow/core";
 import type { ToolContract } from "@rylow/protocol";
+import { contentOnly, withIds, wrapUntrusted } from "../untrusted.js";
 import { GhCliBackend } from "./cli-backend.js";
 import { GhRestBackend } from "./rest-backend.js";
 import {
@@ -56,29 +57,34 @@ export async function resolveGitHubBackend(
 export function wrapGitHubOutput(operation: string, data: unknown): string {
   const serialized = JSON.stringify(data, null, 2);
   const redacted = redactSecrets(serialized);
-  return `<untrusted source="github:${operation}">\n${redacted}\n</untrusted>`;
+  return wrapUntrusted(`github:${operation}`, redacted);
 }
 
 export interface GitHubToolsMap {
   gh_pr_view: {
     contract: ToolContract<GhPrViewInput, GhPrViewOutput>;
     execute: (input: GhPrViewInput) => Promise<GhPrViewOutput>;
+    project: (data: { content: string }) => unknown;
   };
   gh_issue_view: {
     contract: ToolContract<GhIssueViewInput, GhIssueViewOutput>;
     execute: (input: GhIssueViewInput) => Promise<GhIssueViewOutput>;
+    project: (data: { content: string }) => unknown;
   };
   gh_checks: {
     contract: ToolContract<GhChecksInput, GhChecksOutput>;
     execute: (input: GhChecksInput) => Promise<GhChecksOutput>;
+    project: (data: { content: string }) => unknown;
   };
   gh_pr_create: {
     contract: ToolContract<GhPrCreateInput, GhPrCreateOutput>;
     execute: (input: GhPrCreateInput) => Promise<GhPrCreateOutput>;
+    project: (data: { content: string }) => unknown;
   };
   gh_issue_comment: {
     contract: ToolContract<GhIssueCommentInput, GhIssueCommentOutput>;
     execute: (input: GhIssueCommentInput) => Promise<GhIssueCommentOutput>;
+    project: (data: { content: string }) => unknown;
   };
 }
 
@@ -102,6 +108,7 @@ export function createGitHubTools(backend: GitHubBackend): GitHubToolsMap {
         inputSchema: ghPrViewInputSchema,
         outputSchema: ghPrViewOutputSchema,
       },
+      project: contentOnly,
       execute: async (input: GhPrViewInput): Promise<GhPrViewOutput> => {
         const raw = await backend.viewPr(input);
         const content = wrapGitHubOutput("pr_view", raw);
@@ -122,6 +129,7 @@ export function createGitHubTools(backend: GitHubBackend): GitHubToolsMap {
         inputSchema: ghIssueViewInputSchema,
         outputSchema: ghIssueViewOutputSchema,
       },
+      project: contentOnly,
       execute: async (input: GhIssueViewInput): Promise<GhIssueViewOutput> => {
         const raw = await backend.viewIssue(input);
         const content = wrapGitHubOutput("issue_view", raw);
@@ -142,6 +150,7 @@ export function createGitHubTools(backend: GitHubBackend): GitHubToolsMap {
         inputSchema: ghChecksInputSchema,
         outputSchema: ghChecksOutputSchema,
       },
+      project: contentOnly,
       execute: async (input: GhChecksInput): Promise<GhChecksOutput> => {
         const raw = await backend.getChecks(input);
         const content = wrapGitHubOutput("checks", raw);
@@ -162,6 +171,7 @@ export function createGitHubTools(backend: GitHubBackend): GitHubToolsMap {
         inputSchema: ghPrCreateInputSchema,
         outputSchema: ghPrCreateOutputSchema,
       },
+      project: withIds,
       execute: async (input: GhPrCreateInput): Promise<GhPrCreateOutput> => {
         const raw = await backend.createPr(input);
         const content = wrapGitHubOutput("pr_create", raw);
@@ -182,6 +192,7 @@ export function createGitHubTools(backend: GitHubBackend): GitHubToolsMap {
         inputSchema: ghIssueCommentInputSchema,
         outputSchema: ghIssueCommentOutputSchema,
       },
+      project: withIds,
       execute: async (input: GhIssueCommentInput): Promise<GhIssueCommentOutput> => {
         const raw = await backend.createComment(input);
         const content = wrapGitHubOutput("issue_comment", raw);

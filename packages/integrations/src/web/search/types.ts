@@ -45,3 +45,9 @@ export interface WebSearchAdapterOptions {
   fetchFn?: typeof fetch | undefined;
   timeoutMs?: number | undefined;
 }
+
+/** Caller abort and timeout together: the timeout still applies when a caller signal is given. */
+export function searchSignal(signal: AbortSignal | undefined, timeoutMs: number): AbortSignal {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}

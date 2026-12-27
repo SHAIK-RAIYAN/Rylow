@@ -1,5 +1,6 @@
 import { redactSecrets } from "@rylow/core";
 import type { ToolContract } from "@rylow/protocol";
+import { contentOnly, withIds, wrapUntrusted } from "../untrusted.js";
 import { VercelCliBackend } from "./cli-backend.js";
 import { VercelRestBackend } from "./rest-backend.js";
 import {
@@ -48,21 +49,24 @@ export async function resolveVercelBackend(
 export function wrapVercelOutput(operation: string, data: unknown): string {
   const serialized = JSON.stringify(data, null, 2);
   const redacted = redactSecrets(serialized);
-  return `<untrusted source="vercel:${operation}">\n${redacted}\n</untrusted>`;
+  return wrapUntrusted(`vercel:${operation}`, redacted);
 }
 
 export interface VercelToolsMap {
   vercel_projects: {
     contract: ToolContract<VercelProjectsInput, VercelProjectsOutput>;
     execute: (input: VercelProjectsInput) => Promise<VercelProjectsOutput>;
+    project: (data: { content: string }) => unknown;
   };
   vercel_deployments: {
     contract: ToolContract<VercelDeploymentsInput, VercelDeploymentsOutput>;
     execute: (input: VercelDeploymentsInput) => Promise<VercelDeploymentsOutput>;
+    project: (data: { content: string }) => unknown;
   };
   vercel_deploy: {
     contract: ToolContract<VercelDeployInput, VercelDeployOutput>;
     execute: (input: VercelDeployInput) => Promise<VercelDeployOutput>;
+    project: (data: { content: string }) => unknown;
   };
 }
 
@@ -83,6 +87,7 @@ export function createVercelTools(backend: VercelBackend): VercelToolsMap {
         inputSchema: vercelProjectsInputSchema,
         outputSchema: vercelProjectsOutputSchema,
       },
+      project: contentOnly,
       execute: async (input: VercelProjectsInput): Promise<VercelProjectsOutput> => {
         const raw = await backend.listProjects(input);
         const content = wrapVercelOutput("projects", raw);
@@ -102,6 +107,7 @@ export function createVercelTools(backend: VercelBackend): VercelToolsMap {
         inputSchema: vercelDeploymentsInputSchema,
         outputSchema: vercelDeploymentsOutputSchema,
       },
+      project: contentOnly,
       execute: async (input: VercelDeploymentsInput): Promise<VercelDeploymentsOutput> => {
         const raw = await backend.listDeployments(input);
         const content = wrapVercelOutput("deployments", raw);
@@ -122,6 +128,7 @@ export function createVercelTools(backend: VercelBackend): VercelToolsMap {
         inputSchema: vercelDeployInputSchema,
         outputSchema: vercelDeployOutputSchema,
       },
+      project: withIds,
       execute: async (input: VercelDeployInput): Promise<VercelDeployOutput> => {
         const raw = await backend.deploy(input);
         const content = wrapVercelOutput("deploy", raw);

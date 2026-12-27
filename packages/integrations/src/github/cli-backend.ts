@@ -36,7 +36,12 @@ export class GhCliBackend implements GitHubBackend {
       options.execFn ??
       (async (file: string, args: string[]) => {
         try {
-          const res = await execFileAsync(file, args, { encoding: "utf8" });
+          const res = await execFileAsync(file, args, {
+            encoding: "utf8",
+            timeout: 120_000,
+            maxBuffer: 64 * 1024 * 1024,
+            windowsHide: true,
+          });
           return { stdout: res.stdout, stderr: res.stderr, exitCode: 0 };
         } catch (err: unknown) {
           const e = err as { stdout?: string; stderr?: string; code?: number; message?: string };

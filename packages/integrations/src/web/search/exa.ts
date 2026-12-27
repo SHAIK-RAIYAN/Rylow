@@ -1,11 +1,12 @@
 import process from "node:process";
 import { rylowUserAgent } from "@rylow/protocol";
-import type {
-  SearchResultItem,
-  WebSearchAdapter,
-  WebSearchAdapterOptions,
-  WebSearchInput,
-  WebSearchOutput,
+import {
+  type SearchResultItem,
+  searchSignal,
+  type WebSearchAdapter,
+  type WebSearchAdapterOptions,
+  type WebSearchInput,
+  type WebSearchOutput,
 } from "./types.js";
 
 interface ExaResultItem {
@@ -63,7 +64,7 @@ export class ExaSearchAdapter implements WebSearchAdapter {
       body.startPublishedDate = pastDate.toISOString();
     }
 
-    const combinedSignal = signal ?? AbortSignal.timeout(this.timeoutMs);
+    const combinedSignal = searchSignal(signal, this.timeoutMs);
 
     const res = await this.fetchFn(this.baseUrl, {
       method: "POST",

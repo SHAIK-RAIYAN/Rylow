@@ -1,4 +1,4 @@
-import type { ChildProcess, SpawnOptions } from "node:child_process";
+import { type ChildProcess, spawn as nodeSpawn, type SpawnOptions } from "node:child_process";
 import crossSpawn from "cross-spawn";
 import { LspClient } from "./client.js";
 import type { LspServerConfig } from "./types.js";
@@ -66,7 +66,21 @@ export function createSpawnClientFn(options: SpawnClientOptions = {}) {
       name: serverName,
       requestTimeoutMs: options.requestTimeoutMs,
       onShutdown: () => {
-        if (!child.killed && child.exitCode === null) child.kill();
+        if (child.killed || child.exitCode !== null) return;
+        if (!options.spawn && process.platform === "win32" && child.pid !== undefined) {
+          // The server runs behind a cmd shim; kill the whole tree, not just the shim.
+          try {
+            const killer = nodeSpawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+              stdio: "ignore",
+              windowsHide: true,
+            });
+            killer.on("error", () => child.kill());
+            return;
+          } catch {
+            // fall through to a plain kill
+          }
+        }
+        child.kill();
       },
     });
   };

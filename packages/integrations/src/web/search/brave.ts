@@ -1,12 +1,19 @@
 import process from "node:process";
 import { rylowUserAgent } from "@rylow/protocol";
-import type {
-  SearchResultItem,
-  WebSearchAdapter,
-  WebSearchAdapterOptions,
-  WebSearchInput,
-  WebSearchOutput,
+import { decodeHtmlEntities } from "../fetch/html-to-md.js";
+import {
+  type SearchResultItem,
+  searchSignal,
+  type WebSearchAdapter,
+  type WebSearchAdapterOptions,
+  type WebSearchInput,
+  type WebSearchOutput,
 } from "./types.js";
+
+/** Brave marks matches with <strong> and escapes entities; the model should see plain text. */
+function stripMarkup(s: string): string {
+  return decodeHtmlEntities(s.replace(/<[^>]*>/g, "")).trim();
+}
 
 interface BraveWebResult {
   title?: string;
@@ -63,7 +70,7 @@ export class BraveSearchAdapter implements WebSearchAdapter {
       else if (input.recencyDays <= 365) url.searchParams.set("freshness", "py");
     }
 
-    const combinedSignal = signal ?? AbortSignal.timeout(this.timeoutMs);
+    const combinedSignal = searchSignal(signal, this.timeoutMs);
 
     const res = await this.fetchFn(url.toString(), {
       method: "GET",
@@ -84,9 +91,9 @@ export class BraveSearchAdapter implements WebSearchAdapter {
     const rawResults = json.web?.results ?? [];
 
     const results: SearchResultItem[] = rawResults.map((r) => ({
-      title: r.title ?? "Untitled",
+      title: stripMarkup(r.title ?? "Untitled"),
       url: r.url ?? "",
-      snippet: r.description ?? "",
+      snippet: stripMarkup(r.description ?? ""),
       published: r.page_age,
     }));
 

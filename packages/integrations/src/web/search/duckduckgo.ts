@@ -1,4 +1,5 @@
 import { rylowUserAgent } from "@rylow/protocol";
+import { decodeHtmlEntities } from "../fetch/html-to-md.js";
 import type {
   SearchResultItem,
   WebSearchAdapter,
@@ -6,24 +7,13 @@ import type {
   WebSearchInput,
   WebSearchOutput,
 } from "./types.js";
+import { searchSignal } from "./types.js";
 
 const DDG_HTML_URL = "https://html.duckduckgo.com/html/";
 const MAX_RESULTS = 10;
 
-const ENTITIES: Record<string, string> = {
-  "&amp;": "&",
-  "&lt;": "<",
-  "&gt;": ">",
-  "&quot;": '"',
-  "&#39;": "'",
-  "&#x27;": "'",
-  "&nbsp;": " ",
-};
-
 function decodeEntities(s: string): string {
-  return s
-    .replace(/&(?:amp|lt|gt|quot|#39|#x27|nbsp);/g, (m) => ENTITIES[m] ?? m)
-    .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n)));
+  return decodeHtmlEntities(s);
 }
 
 function stripTags(s: string): string {
@@ -112,11 +102,16 @@ export class DuckDuckGoSearchAdapter implements WebSearchAdapter {
     const q = input.site ? `${input.query} site:${input.site}` : input.query;
     const url = new URL(this.baseUrl);
     url.searchParams.set("q", q);
+    // DuckDuckGo only knows day, week, month and year; use the nearest one that covers the ask.
+    if (input.recencyDays) {
+      const d = input.recencyDays;
+      url.searchParams.set("df", d <= 1 ? "d" : d <= 7 ? "w" : d <= 31 ? "m" : "y");
+    }
 
     const res = await this.fetchFn(url.toString(), {
       method: "GET",
       headers: { Accept: "text/html", "User-Agent": rylowUserAgent() },
-      signal: signal ?? AbortSignal.timeout(this.timeoutMs),
+      signal: searchSignal(signal, this.timeoutMs),
     });
     if (!res.ok) {
       throw new Error(

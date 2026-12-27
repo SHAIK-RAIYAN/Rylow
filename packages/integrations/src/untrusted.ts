@@ -25,3 +25,19 @@ export function truncateUtf8(text: string, maxBytes: number): { text: string; tr
   const cut = Buffer.from(text, "utf8").subarray(0, maxBytes).toString("utf8");
   return { text: cut.replace(/\uFFFD+$/, ""), truncated: true };
 }
+
+/** What the model sees from an integration tool: the wrapped, redacted text only. */
+export function contentOnly(data: { content: string }): { content: string } {
+  return { content: data.content };
+}
+
+/** Same, plus the ids a follow-up call needs (these come from the service, not from free text). */
+export function withIds(data: { content: string }): Record<string, unknown> {
+  const d = data as unknown as Record<string, unknown>;
+  const out: Record<string, unknown> = { content: data.content };
+  for (const k of ["number", "url", "id", "state", "target"]) {
+    const v = d[k];
+    if (typeof v === "string" || typeof v === "number") out[k] = v;
+  }
+  return out;
+}
