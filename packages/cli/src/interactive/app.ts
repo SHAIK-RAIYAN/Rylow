@@ -53,10 +53,16 @@ import {
 } from "@rylow/tui";
 import { shortSessionId } from "../commands/resume.js";
 import { createRuntime, NO_MODEL_TUI_MESSAGE, type Runtime } from "../runtime/bootstrap.js";
+import { QuotaTracker } from "../runtime/quota.js";
 import { copyWithOsc52, isFreeModel } from "./commands/shared.js";
 import { confirmSkillViaSelector } from "./commands/skills.js";
 import { executeSlashCommand, isBlockedWhileRunning } from "./commands.js";
-import { formatActionableError, formatNotice, formatStopReason } from "./errors.js";
+import {
+  formatActionableError,
+  formatNotice,
+  formatStopReason,
+  isLocalServerDown,
+} from "./errors.js";
 import {
   appendHistory,
   type HistoryFile,
@@ -256,6 +262,14 @@ export class InteractiveApp {
         gitBranch,
       },
       localDetector: this.runtime.localDetector,
+      quota: new QuotaTracker({
+        getModel: () => this.state.model,
+        fetchFn: (input, init) => (this.state.fetchFn ?? globalThis.fetch)(input, init),
+        onUpdate: (text) => {
+          this.state.status.quota = text;
+          this.scheduleRender();
+        },
+      }),
       contextWindowOf: (model) => this.runtime.modelInfoFor(model)?.contextWindow ?? undefined,
       costUsd: 0,
       totalTokens: 0,
@@ -1005,6 +1019,9 @@ export class InteractiveApp {
   }
 
   private showError(err: unknown): void {
+    if (isLocalServerDown(err, { model: this.state.model })) {
+      void this.state.localDetector?.noteRefused();
+    }
     this.state.committedLines.push(
       ...formatActionableError(err, {
         model: this.state.model,
@@ -1108,6 +1125,7 @@ export class InteractiveApp {
         return;
       }
       const res = await executeSlashCommand(text, this.state, this.checkpointManager);
+      void this.state.quota?.refresh();
       if (PROMPT_AFFECTING_COMMANDS.has(name)) {
         await this.runtime.refreshSystemPrompt({ mode: this.state.mode, model: this.state.model });
       }
@@ -1305,6 +1323,7 @@ export class InteractiveApp {
       this.state.isRunning = false;
       this.state.interrupting = false;
       this.state.lifecycleStatus = undefined;
+      void this.state.quota?.refresh();
       this.stopTicker();
       this.scheduleRender();
       // A shell command may have switched branches: look again (git runs inside the

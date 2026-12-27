@@ -11,6 +11,8 @@ export interface StatusLineProps {
   /** Some usage had no catalog price. The known part is shown with a "+"; with nothing known, no cost at all. */
   costUnknown?: boolean | undefined;
   isFree?: boolean | undefined;
+  /** What an API said is left of a free or capped key ("$4.50 left"); only set when it returned a number. */
+  quota?: string | undefined;
   gitBranch?: string | undefined;
   subagents?: number | undefined;
   /** A turn is running: the left hint says "esc to interrupt". */
@@ -57,6 +59,7 @@ const DROP_ORDER = [
   "agents",
   "branch",
   "hint",
+  "quota",
   "model-long",
   "cost",
   "ctx",
@@ -110,6 +113,9 @@ export const statusLineComponent: Component<StatusLineProps> = {
       add({ text: props.mode, style: modeStyle });
       if (!dropped.has("ctx") && pct !== undefined) {
         add({ text: `${pct}% ctx`, style: contextStyle(pct) });
+      }
+      if (!dropped.has("quota") && props.quota) {
+        add({ text: props.quota, style: "text.subtle" });
       }
       if (!dropped.has("cost") && cost) {
         add({

@@ -22,7 +22,7 @@ import {
   userMessageComponent,
 } from "@rylow/tui";
 import { isFreeModel } from "./commands/shared.js";
-import { formatActionableError, formatNotice } from "./errors.js";
+import { formatActionableError, formatNotice, isLocalServerDown } from "./errors.js";
 import { shortcutsPanelRows } from "./help.js";
 import { describeToolResult } from "./tool-feedback.js";
 import type { ActiveToolCard, InteractiveState } from "./types.js";
@@ -613,6 +613,10 @@ export function reduceEvent(
           ascii,
         }),
       );
+      // A refused local connection: the list of running servers may be stale, look again.
+      if (isLocalServerDown(event.data.error, { model: state.model })) {
+        void state.localDetector?.noteRefused();
+      }
       break;
     }
   }

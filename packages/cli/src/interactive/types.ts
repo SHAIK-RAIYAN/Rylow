@@ -163,6 +163,8 @@ export interface InteractiveState {
   status: StatusLineProps;
   /** Local servers found in the background; /model and /connect re-probe it. */
   localDetector?: import("@rylow/ai").LocalDetector | undefined;
+  /** Looks up what is left of a free or capped key; the app calls refresh() once per turn. */
+  quota?: { refresh(): Promise<void> } | undefined;
   lifecycleStatus?: string | undefined;
   /**
    * A request is waiting to be retried (set by the provider.retry event). The working row can show

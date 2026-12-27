@@ -356,6 +356,11 @@ export function classifyInteractiveError(
   }
 }
 
+/** True when the failure is a refused connection to a local model server (the cached detection is stale). */
+export function isLocalServerDown(err: unknown, ctx: ErrorContext = {}): boolean {
+  return classifyInteractiveError(err, ctx).title === "Local server down";
+}
+
 /** Glyphs for the status vocabulary, with ASCII fallbacks. */
 export function statusGlyphs(ascii: boolean): {
   fail: string;
