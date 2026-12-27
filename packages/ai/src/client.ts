@@ -374,18 +374,21 @@ export function createAutoModelClient(options: AutoModelClientOptions = {}): Mod
         } else {
           providerId = "ollama";
         }
+        // An Ollama tag ("qwen2.5-coder:7b", "gpt-oss:20b") is local whatever its name starts with.
+        if (modelRef.includes(":") && !mInfo?.provider) providerId = "ollama";
       }
 
       // Async resolution also reads keys saved to the OS keychain or
       // ~/.rylow/credentials.json (via /login, onboarding, `rylow auth login`).
       const resolved = await registry.resolveProviderAsync(providerId);
+      const def = registry.get(providerId ?? "");
+      // Keyless providers (local servers, custom LAN endpoints) declare authType "none".
       const isLocal =
         providerId === "ollama" ||
         providerId === "llamacpp" ||
         providerId === "vllm" ||
-        providerId === "lmstudio";
-
-      const def = registry.get(providerId ?? "");
+        providerId === "lmstudio" ||
+        def?.authType === "none";
       const provName = def?.name ?? providerId ?? "AI";
 
       // Missing credentials are an error, never an assistant answer: the loop must
