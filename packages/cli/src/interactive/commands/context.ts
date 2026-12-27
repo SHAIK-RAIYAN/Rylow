@@ -263,17 +263,21 @@ export async function handleContextCommand(
           };
         }
 
-        const res = await ProjectMemoryManager.proposeFact(state.workspaceRoot, {
-          kind,
-          text,
-          source: { by: "user", session: state.sessionId },
-          autoAccept: true,
-        });
-
-        return {
-          handled: true,
-          message: `Added memory fact [${res.fact.id}] (${res.fact.kind}): ${res.fact.text}`,
-        };
+        try {
+          const res = await ProjectMemoryManager.proposeFact(state.workspaceRoot, {
+            kind,
+            text,
+            source: { by: "user", session: state.sessionId },
+            autoAccept: true,
+          });
+          return {
+            handled: true,
+            message: `Added memory fact [${res.fact.id}] (${res.fact.kind}): ${res.fact.text}`,
+          };
+        } catch (err) {
+          // A fact that looks like a secret or is too long is refused with a reason.
+          return { handled: true, message: `Could not add the fact: ${(err as Error).message}` };
+        }
       }
 
       if (sub === "accept") {
@@ -316,6 +320,7 @@ export async function handleContextCommand(
           };
         }
         let importedCount = 0;
+        let skippedCount = 0;
         let negative = false;
         for (const line of content.split(/\r?\n/)) {
           const trimmedLine = line.trim();
@@ -337,16 +342,16 @@ export async function handleContextCommand(
               autoAccept: false,
             });
             importedCount++;
-          } catch (err) {
-            return {
-              handled: true,
-              message: `✗ Stopped after ${importedCount}: ${(err as Error).message}`,
-            };
+          } catch {
+            // One bad line (secret-shaped or too long) must not stop the rest.
+            skippedCount++;
           }
         }
         return {
           handled: true,
-          message: `Imported ${importedCount} proposed fact(s) from AGENTS.md (review with /memory).`,
+          message: `Imported ${importedCount} proposed fact(s) from AGENTS.md${
+            skippedCount > 0 ? `, skipped ${skippedCount}` : ""
+          } (review with /memory).`,
         };
       }
 

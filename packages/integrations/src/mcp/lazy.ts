@@ -81,6 +81,16 @@ export class McpLazyExposureManager {
     this._allTools.set(entry.contract.name, entry);
   }
 
+  /** Drops every tool of one server (before it is listed again). */
+  removeServer(server: string): void {
+    for (const [name, entry] of this._allTools) {
+      if (entry.server === server) {
+        this._allTools.delete(name);
+        this._stickyTools.delete(name);
+      }
+    }
+  }
+
   clear(): void {
     this._allTools.clear();
     this._stickyTools.clear();

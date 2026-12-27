@@ -1,11 +1,14 @@
-import { exec, execFile, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import * as path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { promisify } from "node:util";
+import { auditLog } from "./audit.js";
+import { getSharedEgressProxy, proxyEnvironment } from "./egress-proxy.js";
+import { findForbiddenEnvKeys } from "./env-policy.js";
 import { createSandboxProvider } from "./index.js";
 import { resolveInJail } from "./path-jail.js";
-import { redactSecrets } from "./redact.js";
+import { redactSecrets, StreamRedactor } from "./redact.js";
 import {
   buildDefaultSandboxPolicy,
   DEFAULT_ALLOW_DOMAINS,
@@ -13,7 +16,6 @@ import {
   type SandboxProvider,
 } from "./types.js";
 
-const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
 
 let cachedWinShell: string | undefined;
@@ -27,16 +29,42 @@ function resolveWindowsShell(): string {
   if (cachedWinShell) return cachedWinShell;
   const pathVar = process.env.Path ?? process.env.PATH ?? "";
   for (const dir of pathVar.split(";")) {
-    const trimmed = dir.trim();
-    if (!trimmed) continue;
-    const candidate = path.join(trimmed, "pwsh.exe");
+    // PATH entries may be quoted.
+    const trimmed = dir.trim().replace(/^"(.*)"$/, "$1");
+    if (!trimmed || !path.win32.isAbsolute(trimmed)) continue;
+    const candidate = path.win32.join(trimmed, "pwsh.exe");
     if (existsSync(candidate)) {
       cachedWinShell = candidate;
       return candidate;
     }
   }
-  cachedWinShell = "powershell.exe";
+  // Absolute path: libuv would otherwise look for a bare name in the workspace cwd first.
+  cachedWinShell = path.win32.join(
+    windowsSystemRoot(),
+    "System32",
+    "WindowsPowerShell",
+    "v1.0",
+    "powershell.exe",
+  );
   return cachedWinShell;
+}
+
+/** `%SystemRoot%`, falling back to the stock location. */
+function windowsSystemRoot(): string {
+  return process.env.SystemRoot || process.env.SYSTEMROOT || "C:Windows";
+}
+
+let cachedPosixShell: string | undefined;
+
+/**
+ * Shell for string commands on POSIX: always bash (or sh), never $SHELL. The classifier
+ * parses bash syntax, so running zsh or fish would let =(cmd) or (cmd) forms execute
+ * commands the classifier never saw.
+ */
+function resolvePosixShell(): string {
+  if (cachedPosixShell) return cachedPosixShell;
+  cachedPosixShell = existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh";
+  return cachedPosixShell;
 }
 
 export interface ShellInfo {
@@ -61,7 +89,7 @@ export function getShellInfo(): ShellInfo {
       supportsAndAnd: isPwsh,
     };
   }
-  const shellPath = process.env.SHELL || "/bin/sh";
+  const shellPath = resolvePosixShell();
   return { name: path.posix.basename(shellPath), path: shellPath, supportsAndAnd: true };
 }
 
@@ -96,6 +124,81 @@ export function buildWindowsShellArgs(command: string): string[] {
   ];
 }
 
+export interface WindowsShellChoice {
+  file: string;
+  /** Builds the argument list for a command string. */
+  args: (command: string) => string[];
+  kind: "pwsh" | "powershell" | "cmd" | "gitbash" | "custom";
+}
+
+export interface WindowsShellDeps {
+  env?: Record<string, string | undefined> | undefined;
+  exists?: ((p: string) => boolean) | undefined;
+}
+
+/**
+ * Resolves `settings.shell.windowsShell` to an absolute executable. "pwsh" (the default) and
+ * undefined keep the old behaviour: PowerShell 7 on PATH, else Windows PowerShell 5.1.
+ * Accepted values: pwsh, powershell, cmd, gitbash, or an absolute path to an .exe. Anything
+ * else is rejected (returns an error string); nothing is ever looked up in the workspace cwd.
+ */
+export function resolveWindowsShellChoice(
+  choice: string | undefined,
+  deps: WindowsShellDeps = {},
+): WindowsShellChoice | { error: string } {
+  const env = deps.env ?? process.env;
+  const exists = deps.exists ?? existsSync;
+  const root = env.SystemRoot || env.SYSTEMROOT || "C:Windows";
+  const sys32 = path.win32.join(root, "System32");
+  const powershell5 = path.win32.join(sys32, "WindowsPowerShell", "v1.0", "powershell.exe");
+  const psArgs = (command: string) => buildWindowsShellArgs(command);
+
+  if (choice === undefined || choice === "auto" || choice === "pwsh") {
+    // Mirrors resolveWindowsShell() but with injectable env/exists.
+    const pathVar = env.Path ?? env.PATH ?? "";
+    for (const dir of pathVar.split(";")) {
+      const d = dir.trim().replace(/^"(.*)"$/, "$1");
+      if (!d || !path.win32.isAbsolute(d)) continue;
+      const candidate = path.win32.join(d, "pwsh.exe");
+      if (exists(candidate)) return { file: candidate, args: psArgs, kind: "pwsh" };
+    }
+    return { file: powershell5, args: psArgs, kind: "powershell" };
+  }
+  if (choice === "powershell") return { file: powershell5, args: psArgs, kind: "powershell" };
+  if (choice === "cmd") {
+    return {
+      file: path.win32.join(sys32, "cmd.exe"),
+      args: (command) => ["/d", "/s", "/c", command],
+      kind: "cmd",
+    };
+  }
+  if (choice === "gitbash") {
+    const candidates = [
+      env.ProgramFiles && path.win32.join(env.ProgramFiles, "Git", "bin", "bash.exe"),
+      env["ProgramFiles(x86)"] &&
+        path.win32.join(env["ProgramFiles(x86)"], "Git", "bin", "bash.exe"),
+      env.LOCALAPPDATA && path.win32.join(env.LOCALAPPDATA, "Programs", "Git", "bin", "bash.exe"),
+    ].filter((c): c is string => typeof c === "string" && c.length > 0);
+    const found = candidates.find((c) => exists(c));
+    if (!found) return { error: "SHELL_NOT_FOUND: Git Bash (Git\bin\bash.exe) is not installed" };
+    return { file: found, args: (command) => ["-c", command], kind: "gitbash" };
+  }
+  if (path.win32.isAbsolute(choice) && /\.exe$/i.test(choice)) {
+    if (!exists(choice)) return { error: `SHELL_NOT_FOUND: ${choice} does not exist` };
+    const base = path.win32.basename(choice).toLowerCase();
+    if (base === "cmd.exe") {
+      return { file: choice, args: (command) => ["/d", "/s", "/c", command], kind: "custom" };
+    }
+    if (base === "pwsh.exe" || base === "powershell.exe") {
+      return { file: choice, args: psArgs, kind: "custom" };
+    }
+    return { file: choice, args: (command) => ["-c", command], kind: "custom" };
+  }
+  return {
+    error: `SHELL_INVALID: windowsShell must be pwsh, powershell, cmd, gitbash or an absolute .exe path (got '${choice.slice(0, 80)}')`,
+  };
+}
+
 let loginPathPromise: Promise<string | undefined> | undefined;
 
 /**
@@ -106,7 +209,7 @@ let loginPathPromise: Promise<string | undefined> | undefined;
 export function getLoginShellPath(): Promise<string | undefined> {
   if (process.platform === "win32") return Promise.resolve(undefined);
   if (!loginPathPromise) {
-    const shellPath = process.env.SHELL || "/bin/sh";
+    const shellPath = process.env.SHELL || resolvePosixShell();
     loginPathPromise = execFileAsync(shellPath, ["-lc", 'printf %s "$PATH"'], {
       timeout: 3000,
       windowsHide: true,
@@ -127,6 +230,8 @@ export interface ProcessRunOptions {
   workspaceRoot: string;
   timeoutMs?: number | undefined;
   env?: Record<string, string> | undefined;
+  /** settings.shell.windowsShell: pwsh (default), powershell, cmd, gitbash or an absolute .exe path. */
+  windowsShell?: string | undefined;
   envPassthrough?: string[] | undefined;
   maxOutputBytes?: number | undefined; // default 30KB
   sandboxed?: boolean | undefined;
@@ -459,13 +564,51 @@ export class BoundedOutput {
   }
 }
 
+/** Pids of spawned commands that have not closed yet; swept when this process exits. */
+const liveChildren = new Set<number>();
+let exitSweepInstalled = false;
+
+/** Synchronous tree kill for the process 'exit' handler (async work never runs there). */
+function killLiveChildrenSync(): void {
+  for (const pid of liveChildren) {
+    try {
+      if (process.platform === "win32") {
+        execFileSync(
+          path.win32.join(windowsSystemRoot(), "System32", "taskkill.exe"),
+          ["/pid", String(pid), "/T", "/F"],
+          { windowsHide: true, stdio: "ignore", timeout: 5000 },
+        );
+      } else {
+        process.kill(-pid, "SIGKILL");
+      }
+    } catch {
+      // already gone
+    }
+  }
+  liveChildren.clear();
+}
+
+function trackChild(pid: number | undefined): void {
+  if (pid === undefined) return;
+  liveChildren.add(pid);
+  if (!exitSweepInstalled) {
+    exitSweepInstalled = true;
+    process.once("exit", killLiveChildrenSync);
+  }
+}
+
 /**
  * Kills a process and all its child processes across platforms.
  */
 export async function killProcessTree(pid: number): Promise<void> {
   if (process.platform === "win32") {
     try {
-      await execAsync(`taskkill /pid ${pid} /T /F`);
+      // Absolute path through execFile: no cmd.exe, no lookup in the workspace cwd.
+      await execFileAsync(
+        path.win32.join(windowsSystemRoot(), "System32", "taskkill.exe"),
+        ["/pid", String(pid), "/T", "/F"],
+        { windowsHide: true },
+      );
     } catch {
       // process might already be dead
     }
@@ -479,7 +622,7 @@ export async function killProcessTree(pid: number): Promise<void> {
         } catch {
           // ignore
         }
-      }, 500);
+      }, 500).unref();
     } catch {
       try {
         process.kill(pid, "SIGKILL");
@@ -624,6 +767,25 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
     };
   }
 
+  // The model may not set variables that load or run code (LD_PRELOAD, NODE_OPTIONS, PATH, GIT_*...).
+  const forbiddenEnv = findForbiddenEnvKeys(options.env);
+  if (forbiddenEnv.length > 0) {
+    auditLog({ type: "env_forbidden", keys: forbiddenEnv });
+    return {
+      ok: false,
+      exitCode: null,
+      signal: null,
+      timedOut: false,
+      stdout: "",
+      stderr: "",
+      truncated: false,
+      durationMs: 0,
+      sandboxed: false,
+      error: `ENV_FORBIDDEN: these env variables cannot be set: ${forbiddenEnv.join(", ")}`,
+      code: "ENV_FORBIDDEN",
+    };
+  }
+
   // Resolve spawn parameters
   let file: string;
   let args: string[];
@@ -633,11 +795,31 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
     args = options.command.slice(1);
   } else {
     const isWindows = process.platform === "win32";
-    if (isWindows) {
+    if (isWindows && (!options.windowsShell || options.windowsShell === "pwsh")) {
+      // Default: cached lookup (PowerShell 7 on PATH, else Windows PowerShell 5.1).
       file = resolveWindowsShell();
       args = buildWindowsShellArgs(options.command);
+    } else if (isWindows) {
+      const choice = resolveWindowsShellChoice(options.windowsShell);
+      if ("error" in choice) {
+        return {
+          ok: false,
+          exitCode: null,
+          signal: null,
+          timedOut: false,
+          stdout: "",
+          stderr: "",
+          truncated: false,
+          durationMs: 0,
+          sandboxed: false,
+          error: choice.error,
+          code: choice.error.split(":")[0] ?? "SHELL_INVALID",
+        };
+      }
+      file = choice.file;
+      args = choice.args(options.command);
     } else {
-      file = process.env.SHELL || "/bin/sh";
+      file = resolvePosixShell();
       args = ["-c", options.command];
     }
   }
@@ -695,7 +877,30 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
         code: "SANDBOX_UNAVAILABLE",
       };
     }
+    if (!probe.available) {
+      auditLog({ type: "sandbox_fallback", reason: probe.reason ?? "unavailable" });
+    }
+    if (probe.available && provider.innerShell && typeof options.command === "string") {
+      // Container / WSL: the command runs in a POSIX shell inside, not the host shell.
+      file = provider.innerShell.file;
+      args = provider.innerShell.args(options.command);
+      windowsVerbatimArguments = false;
+    } else if (probe.available && provider.innerShell && Array.isArray(options.command)) {
+      file = options.command[0] ?? "";
+      args = options.command.slice(1);
+      windowsVerbatimArguments = false;
+    }
     if (probe.available) {
+      let proxyPort: number | undefined;
+      if (
+        !options.sandboxPolicy &&
+        options.sandboxNetwork === "allowlist" &&
+        provider.enforcesAllowlist
+      ) {
+        const proxy = await getSharedEgressProxy();
+        proxyPort = proxy.port;
+        childEnv = { ...childEnv, ...proxyEnvironment(proxy) };
+      }
       const policy =
         options.sandboxPolicy ??
         buildDefaultSandboxPolicy(options.workspaceRoot, {
@@ -706,6 +911,7 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
                   mode: options.sandboxNetwork,
                   allowDomains: [...DEFAULT_ALLOW_DOMAINS],
                   denyDomains: [],
+                  ...(proxyPort ? { proxyPort } : {}),
                 },
               }
             : {}),
@@ -749,16 +955,20 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
     let forceCloseTimer: NodeJS.Timeout | null = null;
     let onAbort: (() => void) | null = null;
 
+    const streamRedactors = { stdout: new StreamRedactor(), stderr: new StreamRedactor() };
+    const notify = (stream: "stdout" | "stderr", text: string): void => {
+      if (!text || !options.onOutput) return;
+      try {
+        options.onOutput(stream, text);
+      } catch {
+        // A failing UI callback must not break command execution.
+      }
+    };
     const emit = (stream: "stdout" | "stderr", text: string): void => {
       if (!text) return;
       (stream === "stdout" ? stdoutBuf : stderrBuf).push(text);
-      if (options.onOutput) {
-        try {
-          options.onOutput(stream, redactSecrets(text));
-        } catch {
-          // A failing UI callback must not break command execution.
-        }
-      }
+      // Live output is redacted across chunk boundaries; the tail is held until more arrives.
+      if (options.onOutput) notify(stream, streamRedactors[stream].push(text));
     };
 
     const finish = async (result: ProcessRunResult): Promise<void> => {
@@ -804,10 +1014,13 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
       return;
     }
 
+    trackChild(child.pid);
+    const childPid = child.pid;
     const killTree = async (): Promise<void> => {
       if (child.pid) {
         await killProcessTree(child.pid);
       }
+      if (settled) return;
       // If a stray grandchild still holds the pipes open, stop waiting for it.
       forceCloseTimer = setTimeout(() => {
         child.stdout?.destroy();
@@ -839,8 +1052,11 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
     });
 
     child.on("close", (exitCode, signal) => {
+      if (childPid !== undefined) liveChildren.delete(childPid);
       emit("stdout", stdoutDecoder.end());
       emit("stderr", stderrDecoder.end());
+      notify("stdout", streamRedactors.stdout.flush());
+      notify("stderr", streamRedactors.stderr.flush());
       const durationMs = Date.now() - start;
 
       // ANSI stripping and redaction run on the bounded text only.
@@ -862,6 +1078,22 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
       }
 
       const timeoutSecs = Math.round((timeoutMs / 1000) * 10) / 10;
+      if (options.signal?.aborted && !timedOut) {
+        void finish({
+          ok: false,
+          exitCode,
+          signal,
+          timedOut: false,
+          stdout: cleanStdout,
+          stderr: cleanStderr,
+          truncated: isTruncated,
+          durationMs,
+          sandboxed: isSandboxed,
+          error: "CANCELLED: Command was cancelled",
+          code: "CANCELLED",
+        });
+        return;
+      }
       void finish({
         ok: !timedOut,
         exitCode: timedOut ? null : exitCode,

@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { getLockfilePath, readSkillsLockfile } from "./lockfile.js";
+import { getLockfilePath, readProjectSkillTrust, readSkillsLockfile } from "./lockfile.js";
 import type { SkillDiscoveryOptions, SkillMeta, SkillSource, SkillTrust } from "./types.js";
 import { validateSkill } from "./validator.js";
 
@@ -62,6 +62,7 @@ export async function discoverSkills(options: SkillDiscoveryOptions): Promise<{
   const projectLock = await readSkillsLockfile(
     getLockfilePath({ scope: "project", workspaceRoot, userHome }),
   );
+  const projectTrust = await readProjectSkillTrust(workspaceRoot, options.userHome);
   const userLock = await readSkillsLockfile(
     getLockfilePath({ scope: "user", workspaceRoot, userHome }),
   );
@@ -114,10 +115,25 @@ export async function discoverSkills(options: SkillDiscoveryOptions): Promise<{
             ? userLock.skills[skill.name]
             : undefined;
 
-      if (blocked.has(skill.name) || lockEntry?.trust === "blocked") {
+      const ownProjectTrust = loc.source === "project" ? projectTrust[skill.name] : undefined;
+      if (
+        blocked.has(skill.name) ||
+        lockEntry?.trust === "blocked" ||
+        (ownProjectTrust?.trust === "blocked" && ownProjectTrust.contentHash === skill.contentHash)
+      ) {
         trust = "blocked";
       } else if (loc.source === "builtin") {
         trust = "trusted";
+      } else if (loc.source === "project") {
+        // The repo's own lockfile cannot trust its skills; only the user's store can.
+        if (
+          ownProjectTrust?.trust === "trusted" &&
+          ownProjectTrust.contentHash === skill.contentHash
+        ) {
+          trust = "trusted";
+        } else if (trustedHashes[skill.name] === skill.contentHash) {
+          trust = "trusted";
+        }
       } else if (
         lockEntry &&
         lockEntry.trust === "trusted" &&

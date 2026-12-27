@@ -69,7 +69,6 @@ describe("Provider Adapters & Definitions (M3-T09)", () => {
       expect(moonshotProvider.baseUrl).toBe(MOONSHOT_BASE_URLS.platform);
       expect(moonshotProvider.apiKeyEnv).toBe("MOONSHOT_API_KEY");
       expect(moonshotProvider.defaultModel).toBe("kimi-k3.1-pro");
-      expect(moonshotProvider.quirks?.requiresUserAgent).toBe(true);
       expect(MOONSHOT_BASE_URLS.codingOverseas).toBe("https://api.kimi.ai/coding/v1");
       expect(MOONSHOT_BASE_URLS.codingCn).toBe("https://api.kimi.com/coding/v1");
     });
@@ -92,7 +91,6 @@ describe("Provider Adapters & Definitions (M3-T09)", () => {
       expect(groqProvider.baseUrl).toBe("https://api.groq.com/openai/v1");
       expect(groqProvider.apiKeyEnv).toBe("GROQ_API_KEY");
       expect(groqProvider.defaultModel).toBe("openai/gpt-oss-120b");
-      expect(groqProvider.quirks?.rateLimitHeaders).toBe(true);
     });
 
     it("configures together with meta-llama model", () => {

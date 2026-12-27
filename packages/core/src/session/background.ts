@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import process from "node:process";
+import { StringDecoder } from "node:string_decoder";
 import type { RylowEvent } from "@rylow/protocol";
 
 export interface BackgroundProcessMeta {
@@ -96,13 +97,16 @@ export async function tailSessionEvents(
   options: TailSessionEventsOptions = {},
 ): Promise<TailSessionEventsResult> {
   const pollIntervalMs = options.pollIntervalMs ?? 50;
-  const timeoutMs = options.timeoutMs ?? 30000;
+  // Follow a live worker for as long as it runs; only a caller without isAlive gets a 30 s cap.
+  const timeoutMs = options.timeoutMs ?? (options.isAlive ? Number.POSITIVE_INFINITY : 30000);
   let offset = options.fromOffset ?? 0;
   let eventsCount = 0;
   let stoppedReason: TailSessionEventsResult["stoppedReason"] = "completed";
   const startTime = Date.now();
 
   let leftover = "";
+  let leftoverBytes = 0;
+  const decoder = new StringDecoder("utf8");
 
   while (true) {
     if (options.signal?.aborted) {
@@ -125,7 +129,9 @@ export async function tailSessionEvents(
           const buffer = Buffer.alloc(bufferLength);
           const { bytesRead } = await handle.read(buffer, 0, bufferLength, offset);
           offset += bytesRead;
-          fileContent = leftover + buffer.toString("utf8", 0, bytesRead);
+          // The decoder keeps a multi-byte character split across reads for the next chunk.
+          fileContent = leftover + decoder.write(buffer.subarray(0, bytesRead));
+          leftoverBytes = 0;
           leftover = "";
         } finally {
           await handle.close();
@@ -139,6 +145,7 @@ export async function tailSessionEvents(
       const lines = fileContent.split("\n");
       if (!fileContent.endsWith("\n")) {
         leftover = lines.pop() ?? "";
+        leftoverBytes = Buffer.byteLength(leftover, "utf8");
       }
       for (const line of lines) {
         const trimmed = line.trim();
@@ -159,14 +166,14 @@ export async function tailSessionEvents(
 
     // Check if worker process is still alive
     if (options.isAlive && !options.isAlive()) {
-      if (!leftover) {
-        stoppedReason = "process_exit";
-        break;
-      }
+      // The worker is gone: a torn last line never completes, so stop either way.
+      stoppedReason = "process_exit";
+      break;
     }
 
     await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
   }
 
-  return { bytesRead: offset, eventsCount, stoppedReason };
+  // An unparsed partial line is not counted as read, so a caller resuming from here sees it whole.
+  return { bytesRead: offset - leftoverBytes, eventsCount, stoppedReason };
 }

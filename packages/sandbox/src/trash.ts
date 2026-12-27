@@ -50,8 +50,11 @@ export async function moveToTrash(workspaceRoot: string, absPath: string): Promi
     await fs.rm(absPath, { recursive: true, force: true });
   }
   // Age in the trash counts from deletion, not from the file's last edit.
+  // A trashed symlink is stamped itself (pruning reads lstat): its relative target may no
+  // longer resolve from the trash, and utimes would follow it.
   const now = new Date();
-  await fs.utimes(dest, now, now);
+  if ((await fs.lstat(dest)).isSymbolicLink()) await fs.lutimes(dest, now, now);
+  else await fs.utimes(dest, now, now);
   return dest;
 }
 

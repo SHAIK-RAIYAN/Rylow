@@ -30,7 +30,7 @@ import {
   userMessageComponent,
 } from "@rylow/tui";
 import { commitComponent, commitFixedBlock, componentBlock } from "./blocks.js";
-import { isFreeModel } from "./commands/shared.js";
+import { formatCount, isFreeModel } from "./commands/shared.js";
 import { formatActionableError, formatNotice, isLocalServerDown } from "./errors.js";
 import { shortcutsPanelRows } from "./help.js";
 import { composerHint, queuedRows } from "./input-lane.js";
@@ -54,12 +54,7 @@ const ANSI_AND_CONTROLS = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|[\x00-\x
  * newline inside one span).
  */
 export function toolOutputPreviewLines(output: string | undefined): string[] {
-  return (output ?? "")
-    .replace(/\r\n?/g, "\n")
-    .replace(ANSI_AND_CONTROLS, "")
-    .split("\n")
-    .filter((l) => l.trim())
-    .slice(-3);
+  return toolOutputAllLines(output).slice(-3);
 }
 
 /** Lines of tool output shown under a finished card before "ctrl+o to expand". */
@@ -611,6 +606,27 @@ export function reduceEvent(
     }
 
     case "provider.retry": {
+      // A retry after text already streamed restarts the answer: drop the unfinished text so the
+      // new attempt does not print after it, and say once that the answer restarted.
+      if (state.currentAssistantStreaming.trim().length > 0 || state.streamHeaderCommitted) {
+        state.currentAssistantStreaming = "";
+        if (state.streamHeaderCommitted) {
+          commitFixedBlock(
+            state,
+            "notice",
+            [
+              [
+                {
+                  text: "  ↻ Connection dropped; the answer restarts below.",
+                  style: "text.subtle",
+                },
+              ],
+            ],
+            renderCtx,
+          );
+        }
+        state.streamHeaderCommitted = false;
+      }
       // The working row shows the label ("Retrying in 4s (rate limited)"); the countdown can be
       // drawn from state.retry (startedAt + delayMs). Any later event clears the label.
       state.lifecycleStatus = event.data.label;
@@ -682,7 +698,7 @@ export function reduceEvent(
           [
             [
               {
-                text: `Context compacted: ${event.data.beforeTokens.toLocaleString()} → ${event.data.afterTokens.toLocaleString()} tokens`,
+                text: `Context compacted: ${formatCount(event.data.beforeTokens)} → ${formatCount(event.data.afterTokens)} tokens`,
                 style: "text.subtle",
               },
             ],

@@ -16,11 +16,6 @@ import { ThemeResolver } from "../theme/resolver.js";
 import type { Theme } from "../theme/tokens.js";
 import { blockEditCount, blockOfLine, type HistoryBlock } from "./history-blocks.js";
 import { ESCAPE_TIMEOUT_MS, InputDecoder, REMOTE_ESCAPE_TIMEOUT_MS } from "./input.js";
-import { notificationSequence } from "./notify.js";
-
-// biome-ignore lint/suspicious/noControlCharactersInRegex: matching ANSI SGR escapes
-const SGR_RE = /\x1b\[[0-9;:]*m/g;
-
 import {
   type Frame,
   type InputEvent,
@@ -30,6 +25,10 @@ import {
   type RendererCaps,
   type RendererOptions,
 } from "./interface.js";
+import { notificationSequence } from "./notify.js";
+
+// biome-ignore lint/suspicious/noControlCharactersInRegex: matching ANSI SGR escapes
+const SGR_RE = /\x1b\[[0-9;:]*m/g;
 
 /** Scroll anchor key of the open (streaming) block. */
 const OPEN_BLOCK = Object.freeze({ open: true });
@@ -55,6 +54,11 @@ const MOUSE_ON = "\x1b[?1000h\x1b[?1006h";
 const MOUSE_OFF = "\x1b[?1006l\x1b[?1000l";
 /** Most rows of transcript printed to scrollback when fullscreen is left. */
 const MAX_TRANSCRIPT_ROWS = 50_000;
+
+/** stdin as a TTY may be: raw mode exists only on a real terminal. */
+type TtyInput = NodeJS.ReadableStream & { setRawMode?: (mode: boolean) => unknown };
+/** stdout as a TTY may be: the size exists only on a real terminal. */
+type TtyOutput = NodeJS.WritableStream & { columns?: number; rows?: number };
 
 /** Glyphs the legacy Windows console font may lack: square corners, plain spinner. */
 function toBasic(text: string): string {
@@ -99,8 +103,8 @@ interface ScrollAnchor {
 export class PiTuiRenderer implements Renderer {
   readonly caps: RendererCaps;
   readonly size: { cols: number; rows: number };
-  private stdout: NodeJS.WritableStream;
-  private stdin?: NodeJS.ReadableStream | undefined;
+  private stdout: TtyOutput;
+  private stdin?: TtyInput | undefined;
   private inputHandler?: ((chunk: Buffer | string) => void) | undefined;
   /** One decoder for the whole session: pastes and escape sequences span chunks. */
   private decoder?: InputDecoder | undefined;
@@ -267,6 +271,11 @@ export class PiTuiRenderer implements Renderer {
     if (this.isStarted && this.lastFrame) this.render(this.lastFrame);
   }
 
+  /** The clip marker for the terminal's Unicode level. */
+  private ellipsis(): string {
+    return this.caps.unicode === "ascii" ? "..." : "…";
+  }
+
   /** Painting is on, and there is a screen to paint (fullscreen only; inline keeps the terminal's background). */
   private painting(): boolean {
     return this.paintBg && this.mode === "fullscreen" && this.caps.colorDepth > 0;
@@ -349,31 +358,27 @@ export class PiTuiRenderer implements Renderer {
 
     // Wire stdin if available with raw mode
     if (this.stdin) {
-      if (
-        typeof (this.stdin as unknown as { setRawMode?: (mode: boolean) => void }).setRawMode ===
-        "function"
-      ) {
+      // Test doubles and pipes may lack any of these methods, so each is checked.
+      const stdin = this.stdin;
+      if (typeof stdin.setRawMode === "function") {
         try {
-          (this.stdin as unknown as { setRawMode: (mode: boolean) => void }).setRawMode(true);
+          stdin.setRawMode(true);
         } catch {
-          // ignore error if not a TTY
+          // not a TTY: input stays cooked, nothing else to do
         }
       }
-      if (typeof (this.stdin as unknown as { resume?: () => void }).resume === "function") {
+      if (typeof stdin.resume === "function") {
         try {
-          (this.stdin as unknown as { resume: () => void }).resume();
+          stdin.resume();
         } catch {
-          // ignore
+          // stream already closed: no input will arrive
         }
       }
-      if (
-        typeof (this.stdin as unknown as { setEncoding?: (enc: string) => void }).setEncoding ===
-        "function"
-      ) {
+      if (typeof stdin.setEncoding === "function") {
         try {
-          (this.stdin as unknown as { setEncoding: (enc: string) => void }).setEncoding("utf8");
+          stdin.setEncoding("utf8");
         } catch {
-          // ignore
+          // stream already closed: no input will arrive
         }
       }
 
@@ -422,11 +427,10 @@ export class PiTuiRenderer implements Renderer {
 
     // Attach resize listeners
     const handleResize = () => {
-      const cols =
-        (this.stdout as unknown as { columns?: number })?.columns ??
-        (process.stdout?.columns || 80);
-      const rows =
-        (this.stdout as unknown as { rows?: number })?.rows ?? (process.stdout?.rows || 24);
+      // A size of 0 (a pty not sized yet) is no size: layout needs at least one column.
+      const out = this.stdout;
+      const cols = out.columns && out.columns > 0 ? out.columns : process.stdout?.columns || 80;
+      const rows = out.rows && out.rows > 0 ? out.rows : process.stdout?.rows || 24;
       // The size is taken at once so any render uses the real width; listeners
       // (which re-render) are debounced so a drag-resize redraws once.
       this.size.cols = cols;
@@ -451,16 +455,9 @@ export class PiTuiRenderer implements Renderer {
       }, RESIZE_DEBOUNCE_MS);
     };
 
-    if (
-      this.stdout &&
-      typeof (this.stdout as unknown as { on?: (evt: string, cb: () => void) => void }).on ===
-        "function"
-    ) {
+    if (this.stdout && typeof this.stdout.on === "function") {
       this.resizeHandler = handleResize;
-      (this.stdout as unknown as { on: (evt: string, cb: () => void) => void }).on(
-        "resize",
-        this.resizeHandler,
-      );
+      this.stdout.on("resize", this.resizeHandler);
     }
     if (process.platform !== "win32") {
       this.sigwinchHandler = handleResize;
@@ -469,7 +466,7 @@ export class PiTuiRenderer implements Renderer {
     this.checkSize = () => {
       // Windows has no SIGWINCH and some terminals drop resize events: compare
       // the stream's own size with ours on every render. Only a real change acts.
-      const out = this.stdout as unknown as { columns?: number; rows?: number };
+      const out = this.stdout;
       if (typeof out.columns !== "number" || typeof out.rows !== "number") return;
       if (out.columns <= 0 || out.rows <= 0) return;
       if (out.columns !== this.size.cols || out.rows !== this.size.rows) handleResize();
@@ -702,7 +699,9 @@ export class PiTuiRenderer implements Renderer {
     // The open (streaming) block follows the history; it is laid out on every frame.
     const histRows = st.rows;
     const openRows: Line[] = [];
-    for (const line of frame.open ?? []) openRows.push(...this.layoutLine(line, maxWidth));
+    for (const line of frame.open ?? []) {
+      for (const row of this.layoutLine(line, maxWidth)) openRows.push(row);
+    }
     const total = histRows.length + openRows.length;
     const widthChanged = this.lastLayoutWidth !== undefined && this.lastLayoutWidth !== maxWidth;
     this.lastLayoutWidth = maxWidth;
@@ -734,7 +733,11 @@ export class PiTuiRenderer implements Renderer {
     const start = Math.max(0, end - chatBudget);
     const hist = histRows.length;
     const visibleChat = start < hist ? histRows.slice(start, Math.min(end, hist)) : [];
-    if (end > hist) visibleChat.push(...openRows.slice(Math.max(0, start - hist), end - hist));
+    if (end > hist) {
+      // A loop, not push(...rows): a long streaming block must not overflow the call stack.
+      for (const row of openRows.slice(Math.max(0, start - hist), end - hist))
+        visibleChat.push(row);
+    }
 
     if (scroll > 0) {
       if (start >= hist) {
@@ -760,7 +763,7 @@ export class PiTuiRenderer implements Renderer {
       visibleChat[visibleChat.length - 1] = truncateLine(
         [{ text: `  ${arrow} ${count}End to jump to latest`, style: "text.subtle" }],
         maxWidth,
-        ascii ? "..." : "…",
+        this.ellipsis(),
       );
     }
 
@@ -796,7 +799,7 @@ export class PiTuiRenderer implements Renderer {
       this.dirtyWhileBlocked = true;
       return;
     }
-    const ellipsis = this.caps.unicode === "ascii" ? "..." : "…";
+    const ellipsis = this.ellipsis();
     const screenLines: string[] = new Array<string>(rows).fill("");
     view.lines.slice(0, rows).forEach((line, i) => {
       screenLines[i] = this.formatScreenRow(
@@ -926,7 +929,7 @@ export class PiTuiRenderer implements Renderer {
     const out: Line[] = [];
     for (const row of splitLineOnNewlines(this.displayLine(line))) {
       if (row.length === 0 || lineWidth(row) <= width) out.push(row);
-      else out.push(...wrapRuns(row, width));
+      else for (const wrapped of wrapRuns(row, width)) out.push(wrapped);
     }
     return out;
   }
@@ -953,7 +956,9 @@ export class PiTuiRenderer implements Renderer {
       ];
     }
     const rows: Line[] = [];
-    for (const line of lines) rows.push(...this.layoutLine(line, width));
+    for (const line of lines) {
+      for (const row of this.layoutLine(line, width)) rows.push(row);
+    }
     this.blockCache.set(block, { key, rows });
     return rows;
   }
@@ -1004,6 +1009,7 @@ export class PiTuiRenderer implements Renderer {
     cursor: { row: number; col: number } | null;
   } {
     const maxWidth = Math.max(1, this.size.cols - 1);
+    const ellipsis = this.ellipsis();
     const lines: Line[] = [];
     let cursor: { row: number; col: number } | null = null;
     frame.live.forEach((line, i) => {
@@ -1011,7 +1017,7 @@ export class PiTuiRenderer implements Renderer {
         cursor = { row: lines.length, col: Math.min(Math.max(0, frame.cursor.col), maxWidth - 1) };
       }
       for (const row of splitLineOnNewlines(this.displayLine(line))) {
-        lines.push(truncateLine(row, maxWidth, this.caps.unicode === "ascii" ? "..." : "…"));
+        lines.push(truncateLine(row, maxWidth, ellipsis));
       }
     });
     // A live region taller than the screen cannot be redrawn in place (cursor-up
@@ -1157,16 +1163,8 @@ export class PiTuiRenderer implements Renderer {
       clearTimeout(this.resizeTimer);
       this.resizeTimer = undefined;
     }
-    if (
-      this.stdout &&
-      this.resizeHandler &&
-      typeof (this.stdout as unknown as { off?: (evt: string, cb: () => void) => void }).off ===
-        "function"
-    ) {
-      (this.stdout as unknown as { off: (evt: string, cb: () => void) => void }).off(
-        "resize",
-        this.resizeHandler,
-      );
+    if (this.stdout && this.resizeHandler && typeof this.stdout.off === "function") {
+      this.stdout.off("resize", this.resizeHandler);
       this.resizeHandler = undefined;
     }
     if (this.sigwinchHandler) {
@@ -1206,15 +1204,15 @@ export class PiTuiRenderer implements Renderer {
     } else {
       const rowsBelow = this.lastLiveLines.length - 1 - this.lastCursorRow;
       if (this.lastCursorRow >= 0 && rowsBelow > 0) seq += `\x1b[${rowsBelow}B`;
-      seq += `${this.focusOn ? FOCUS_OFF : ""}${keyboardRestore}\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[0m\r\n`;
+      // The terminal background (OSC 11) is set in inline mode too: put it back.
+      seq += `${this.focusOn ? FOCUS_OFF : ""}${keyboardRestore}\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[0m${this.terminalBgSent ? "\x1b]111\x1b\\" : ""}\r\n`;
       seq += this.finalLineRows(false);
     }
     this.keyReportsOn = false;
+    this.terminalBgSent = false;
     this.write(seq);
 
-    const stdin = this.stdin as
-      | (NodeJS.ReadableStream & { setRawMode?: (mode: boolean) => void })
-      | undefined;
+    const stdin = this.stdin;
     if (stdin) {
       try {
         stdin.setRawMode?.(false);

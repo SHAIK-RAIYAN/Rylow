@@ -7,6 +7,8 @@ import {
 } from "@rylow/protocol";
 import picomatch from "picomatch";
 import { z } from "zod";
+import { truncateUtf8, wrapUntrusted } from "../untrusted.js";
+import { normalizeMcpSchema } from "./schema.js";
 import type { McpCallResult, McpConnection, McpStdioConfig, McpToolDef } from "./types.js";
 
 /**
@@ -102,6 +104,8 @@ export interface BridgeMcpToolOptions {
   maxOutputBytes?: number | undefined; // Default 100,000 bytes
   /** Risk for this tool; defaults to R2 (MCP.md §5.3). */
   risk?: RiskLevel | undefined;
+  /** Exact bridged name to use (the manager passes a collision-free one). */
+  bridgedName?: string | undefined;
 }
 
 /**
@@ -114,12 +118,11 @@ export function wrapMcpOutput(
   rawText: string,
   maxOutputBytes = 100000,
 ): string {
-  let text = rawText;
-  if (text.length > maxOutputBytes) {
-    text = `${text.slice(0, maxOutputBytes)}\n... [Output truncated after ${maxOutputBytes} bytes]`;
-  }
-  const redacted = redactSecrets(text);
-  return `<untrusted source="mcp:${server}/${tool}">\n${redacted}\n</untrusted>`;
+  // Redact first (a secret cut in half would slip past the patterns), then cap, then escape.
+  const redacted = redactSecrets(rawText);
+  const { text, truncated } = truncateUtf8(redacted, maxOutputBytes);
+  const body = truncated ? `${text}\n... [Output truncated after ${maxOutputBytes} bytes]` : text;
+  return wrapUntrusted(`mcp:${server}/${tool}`, body);
 }
 
 /**
@@ -129,7 +132,7 @@ export function createBridgedMcpToolContract(
   options: BridgeMcpToolOptions,
 ): ToolContract<Record<string, unknown>, McpBridgeOutput> {
   const { serverName, toolDef } = options;
-  const bridgedName = formatMcpToolName(serverName, toolDef.name);
+  const bridgedName = options.bridgedName ?? formatMcpToolName(serverName, toolDef.name);
 
   // Description is length-capped to 1,024 chars per MCP.md §5.4
   const rawDesc = toolDef.description ?? `MCP tool ${toolDef.name} from server ${serverName}`;
@@ -141,7 +144,7 @@ export function createBridgedMcpToolContract(
     // Permissive on purpose: the server validates the details.
     inputSchema: z.record(z.string(), z.unknown()),
     // The model sees the server's own schema, not the permissive record above.
-    jsonSchema: toolDef.inputSchema,
+    jsonSchema: normalizeMcpSchema(toolDef.inputSchema),
     outputSchema: mcpBridgeOutputSchema,
     risk: options.risk ?? "R2", // MCP tools default to R2 per MCP.md §5.3
     concurrencySafe: false,
@@ -160,7 +163,9 @@ export async function executeBridgedMcpTool(
   const maxBytes = options.maxOutputBytes ?? 100000;
 
   try {
-    const res: McpCallResult = await connection.callTool(toolDef.name, input, signal);
+    const res: McpCallResult = await connection.callTool(toolDef.name, input, signal, {
+      idempotent: toolDef.annotations?.readOnlyHint === true,
+    });
 
     // Combine text representations from content items
     const textParts = res.content

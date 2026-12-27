@@ -139,3 +139,12 @@ describe("CLI Shell Completion (M3-T16)", () => {
     });
   });
 });
+
+describe("completion with a partly typed word", () => {
+  it("completes a command prefix and a subcommand prefix", async () => {
+    const { getCompletions } = await import("../src/commands/completion.js");
+    expect(getCompletions(["aut"])).toEqual(["auth"]);
+    expect(getCompletions(["provider", "te"])).toEqual(["test"]);
+    expect(getCompletions(["provider", ""])).toContain("list");
+  });
+});

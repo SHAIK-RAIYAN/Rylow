@@ -10,12 +10,18 @@ export function computeServerConfigHash(config: McpServerConfig): string {
   let canonicalPayload: Record<string, unknown>;
 
   if (config.type === "stdio") {
-    const envKeys = config.env ? Object.keys(config.env).sort() : [];
+    // Values are hashed (not stored), so a swapped value needs a new approval
+    // without the hash exposing a secret.
+    const env = config.env
+      ? Object.keys(config.env)
+          .sort()
+          .map((k) => [k, sha256(String(config.env?.[k]))])
+      : [];
     canonicalPayload = {
       type: "stdio",
       command: config.command,
       args: config.args ?? [],
-      envKeys,
+      env,
       cwd: config.cwd ?? "",
     };
   } else {
@@ -23,11 +29,31 @@ export function computeServerConfigHash(config: McpServerConfig): string {
       type: "http",
       url: config.url,
       authType: config.auth?.type ?? "none",
+      tokenEnv: config.auth?.tokenEnv ?? "",
+      clientId: config.auth?.clientId ?? "",
+      scope: config.auth?.scope ?? "",
     };
   }
 
-  const json = JSON.stringify(canonicalPayload);
-  return crypto.createHash("sha256").update(json).digest("hex");
+  return sha256(JSON.stringify(canonicalPayload));
+}
+
+function sha256(text: string): string {
+  return crypto.createHash("sha256").update(text).digest("hex");
+}
+
+/** JSON with sorted object keys, so equal schemas always hash equally. */
+export function stableStringify(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+  if (value && typeof value === "object") {
+    const o = value as Record<string, unknown>;
+    return `{${Object.keys(o)
+      .filter((k) => o[k] !== undefined)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${stableStringify(o[k])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
 }
 
 /**
@@ -66,10 +92,15 @@ export function formatServerApprovalPrompt(name: string, config: McpServerConfig
 }
 
 /**
- * Computes a SHA-256 hash of a tool description for rug pull detection.
- * Normative reference: MCP.md §5.4
+ * Hash of everything the model sees about a tool: description, input schema and
+ * annotations. Used for rug pull detection (MCP.md §5.4).
  */
 export function computeToolDescriptionHash(toolDef: McpToolDef): string {
-  const desc = toolDef.description ?? "";
-  return crypto.createHash("sha256").update(desc).digest("hex");
+  return sha256(
+    stableStringify({
+      description: toolDef.description ?? "",
+      inputSchema: toolDef.inputSchema ?? {},
+      annotations: toolDef.annotations ?? {},
+    }),
+  );
 }

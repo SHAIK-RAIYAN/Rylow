@@ -139,39 +139,63 @@ describe("credential manager hardening (P06-T14)", () => {
     expect(cm.resolveSync("moonshot")?.sourceDetail).toBe("env:KIMI_API_KEY");
   });
 
-  it.skipIf(process.platform !== "win32")(
-    "Windows: restricts the file ACL to the whoami user and warns when icacls fails",
-    async () => {
-      const calls: string[][] = [];
-      const warnings: string[] = [];
-      const ok = new CredentialsFileStore(path.join(tmp, "a.json"), {
-        onWarning: (m) => warnings.push(m),
-        execFile: async (file, args) => {
-          calls.push([file, ...args]);
-          return file === "whoami" ? "azuread\\someone\r\n" : "";
-        },
-      });
-      await ok.write({ version: 1, entries: {} } as never);
-      expect(calls[1]).toEqual([
-        "icacls.exe",
-        path.resolve(tmp, "a.json"),
-        "/inheritance:r",
-        "/grant:r",
-        "azuread\\someone:(F)",
-      ]);
-      expect(warnings).toEqual([]);
+  it("Windows: grants the file to the current user's SID through icacls and warns when it fails", async () => {
+    const calls: string[][] = [];
+    const warnings: string[] = [];
+    const ok = new CredentialsFileStore(path.join(tmp, "a.json"), {
+      platform: "win32",
+      onWarning: (m) => warnings.push(m),
+      execFile: async (file, args) => {
+        calls.push([file, ...args]);
+        return file === "whoami" ? '"PC\\Jürgen","S-1-5-21-1-2-3-1001"\r\n' : "";
+      },
+    });
+    await ok.write({ v: 1, entries: {} });
+    expect(calls[1]).toEqual([
+      "icacls.exe",
+      path.resolve(tmp, "a.json"),
+      "/inheritance:r",
+      "/grant:r",
+      "*S-1-5-21-1-2-3-1001:(F)",
+    ]);
+    expect(warnings).toEqual([]);
 
-      const failing = new CredentialsFileStore(path.join(tmp, "b.json"), {
-        onWarning: (m) => warnings.push(m),
-        execFile: async (file) => {
-          if (file === "whoami") return "me";
-          throw new Error("Access is denied.");
-        },
-      });
-      await failing.write({ version: 1, entries: {} } as never);
-      expect(warnings[0]).toContain("icacls failed: Access is denied.");
-    },
-  );
+    const failing = new CredentialsFileStore(path.join(tmp, "b.json"), {
+      platform: "win32",
+      onWarning: (m) => warnings.push(m),
+      execFile: async (file) => {
+        if (file === "whoami") return "me";
+        throw new Error("Access is denied.");
+      },
+    });
+    await failing.write({ v: 1, entries: {} });
+    expect(warnings[0]).toContain("icacls failed: Access is denied.");
+  });
+
+  it("Windows: a credentials file that inherits permissions is tightened on first read", async () => {
+    const file = path.join(tmp, "c.json");
+    fs.writeFileSync(file, JSON.stringify({ v: 1, entries: {} }));
+    const calls: string[][] = [];
+    const warnings: string[] = [];
+    const store = new CredentialsFileStore(file, {
+      platform: "win32",
+      onWarning: (m) => warnings.push(m),
+      execFile: async (f, args) => {
+        calls.push([f, ...args]);
+        if (f === "icacls.exe" && args.length === 1) {
+          return `${file} BUILTIN\\Users:(I)(RX)\n`;
+        }
+        return f === "whoami" ? '"PC\\me","S-1-5-21-9"' : "";
+      },
+    });
+    await store.read();
+    await store.read();
+    const grants = calls.filter((c) => c[0] === "icacls.exe" && c.includes("/grant:r"));
+    expect(grants).toHaveLength(1);
+    expect(warnings[0]).toContain("readable by other users");
+    // checked once per process, not on every read
+    expect(calls.filter((c) => c[0] === "icacls.exe" && c.length === 2)).toHaveLength(1);
+  });
 });
 
 describe("API key verification (P06-T14)", () => {

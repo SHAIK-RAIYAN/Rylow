@@ -47,6 +47,32 @@ export const sessionEndedEventSchema = z.object({
   }),
 });
 
+const modeSchema = z.enum(["plan", "ask", "auto-edit", "auto", "yolo"]);
+
+/** The approval mode changed during the session (so resume restores the latest one). */
+export const modeChangedEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("mode.changed"),
+  data: z.object({
+    previousMode: modeSchema.optional(),
+    newMode: modeSchema,
+  }),
+});
+
+/** A session was created from another one (fork, or rewind to an earlier user turn). */
+export const sessionForkedEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("session.forked"),
+  data: z.object({
+    fromSessionId: z.string(),
+    /** Last event copied from the source session (all of it when absent). */
+    atEventId: eventIdSchema.optional(),
+    kind: z.enum(["fork", "rewind"]),
+    /** Rewind only: the file checkpoint that was restored, when there was one. */
+    restoredCheckpointId: z.string().optional(),
+  }),
+});
+
 // 2. Turn events
 export const turnStartedEventSchema = z.object({
   ...eventEnvelopeBase,
@@ -251,6 +277,17 @@ export const contextCompactedEventSchema = z.object({
   }),
 });
 
+/**
+ * Tool results this session replaced with a stub (tool call id -> stub text), recorded as a
+ * delta. Replaying them on resume keeps the request prefix byte-identical, so prompt caching
+ * survives a restart.
+ */
+export const contextMasksEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("context.masks"),
+  data: z.object({ masks: z.record(z.string(), z.string()) }),
+});
+
 export const contextRecalledEventSchema = z.object({
   ...eventEnvelopeBase,
   type: z.literal("context.recalled"),
@@ -401,6 +438,10 @@ export const usageRecordedEventSchema = z.object({
     outputTokens: z.number(),
     cachedInputTokens: z.number().optional(),
     cacheWriteTokens: z.number().optional(),
+    /** Share of this request's input served from the prompt cache (0 to 1); absent when unknown. */
+    cacheHitRate: z.number().min(0).max(1).optional(),
+    /** True when the cache read was far below the previous request's prefix without a known reason. */
+    cacheMiss: z.boolean().optional(),
     reasoningTokens: z.number().optional(),
     costUsd: z.number().optional(),
     costSource: z.enum(["catalog", "provider-reported", "unknown", "free"]).optional(),
@@ -502,6 +543,8 @@ export const rylowEventSchema = z.discriminatedUnion("type", [
   sessionStartedEventSchema,
   sessionResumedEventSchema,
   sessionEndedEventSchema,
+  modeChangedEventSchema,
+  sessionForkedEventSchema,
   turnStartedEventSchema,
   turnCompletedEventSchema,
   userMessageEventSchema,
@@ -521,6 +564,7 @@ export const rylowEventSchema = z.discriminatedUnion("type", [
   taskUpdatedEventSchema,
   contextManifestEventSchema,
   contextCompactedEventSchema,
+  contextMasksEventSchema,
   contextRecalledEventSchema,
   checkpointCreatedEventSchema,
   checkpointRestoredEventSchema,
@@ -546,6 +590,39 @@ export const rylowEventSchema = z.discriminatedUnion("type", [
 ]);
 
 export type RylowEvent = z.infer<typeof rylowEventSchema>;
+
+/** Why a stored or streamed event line was not turned into an event. */
+export type EventParseFailure = "invalid_json" | "newer_version" | "unknown_type" | "invalid";
+
+export type EventParseResult =
+  | { ok: true; event: RylowEvent }
+  | { ok: false; reason: EventParseFailure; type?: string | undefined };
+
+/**
+ * Parses one event for a reader that must survive newer writers: an event of a newer
+ * envelope version or an unknown type is reported as such (so the reader can skip it
+ * and say so once) instead of looking like corruption.
+ */
+export function parseEventLenient(input: unknown): EventParseResult {
+  let raw = input;
+  if (typeof raw === "string") {
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      return { ok: false, reason: "invalid_json" };
+    }
+  }
+  if (typeof raw !== "object" || raw === null) return { ok: false, reason: "invalid" };
+  const obj = raw as { v?: unknown; type?: unknown };
+  const type = typeof obj.type === "string" ? obj.type : undefined;
+  if (typeof obj.v === "number" && obj.v > 1) return { ok: false, reason: "newer_version", type };
+  const parsed = rylowEventSchema.safeParse(raw);
+  if (parsed.success) return { ok: true, event: parsed.data };
+  const known = rylowEventSchema.options.some(
+    (o) => (o.shape.type as { value?: string }).value === type,
+  );
+  return { ok: false, reason: known ? "invalid" : "unknown_type", type };
+}
 export type EventType = RylowEvent["type"];
 
 /**

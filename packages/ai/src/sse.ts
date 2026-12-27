@@ -32,7 +32,9 @@ export class SSEParser {
 
     const messages: SSEMessage[] = [];
     let combined = this.buffer + text;
-    let idx = 0;
+    // The buffered partial line holds no line break: resume after it instead of rescanning
+    // it on every chunk (a whole file in one data line would otherwise cost O(n^2)).
+    let idx = this.buffer.length;
 
     // Handle split CRLF where \r was at the end of the previous chunk
     if (this.pendingCr) {

@@ -84,6 +84,28 @@ describe("retry status reaches the app (UX2-P04)", () => {
     expect(s.committedLines).toHaveLength(0);
   });
 
+  it("a retry after text streamed drops the unfinished text and notes the restart once", () => {
+    const s = makeState();
+    s.currentAssistantStreaming = "Half of the first attempt";
+    s.streamHeaderCommitted = true;
+    reduceEvent(
+      s,
+      ev("provider.retry", {
+        attempt: 1,
+        maxAttempts: 2,
+        delayMs: 1000,
+        reason: "network",
+        label: "Retrying in 1s (connection dropped)",
+      }),
+      rctx(),
+    );
+    expect(s.currentAssistantStreaming).toBe("");
+    expect(s.streamHeaderCommitted).toBe(false);
+    const text = s.committedLines.map((l) => l.map((x) => x.text).join("")).join("\n");
+    expect(text).toContain("answer restarts below");
+    expect(text).not.toContain("Half of the first attempt");
+  });
+
   it("a refused local connection asks the detector to look again", () => {
     const s = makeState("ollama/qwen3:8b");
     let refused = 0;

@@ -198,21 +198,29 @@ export class AnimationClock {
     }
     const now = this.nowFn();
     let changed = false;
-    for (const e of [...this.entries.values()]) {
-      if (e.nextAt > now + 1 || !this.runnable(e)) continue;
-      if (e.anim.visible && !e.anim.visible()) {
-        e.nextAt = now + OFFSCREEN_POLL_MS;
-        continue;
+    // A throwing tick or render must not end the timer chain: the clock re-arms either way
+    // (a failing animation is retried at its next interval, the error still surfaces).
+    try {
+      for (const e of [...this.entries.values()]) {
+        if (e.nextAt > now + 1 || !this.runnable(e)) continue;
+        if (e.anim.visible && !e.anim.visible()) {
+          e.nextAt = now + OFFSCREEN_POLL_MS;
+          continue;
+        }
+        try {
+          if (e.anim.tick(now) !== false) changed = true;
+        } finally {
+          // Still registered (a tick may stop itself): schedule the next one from now, so a
+          // late wake-up skips frames instead of bursting.
+          if (this.entries.get(e.anim.id) === e) e.nextAt = now + this.delayOf(e.anim, now);
+        }
       }
-      if (e.anim.tick(now) !== false) changed = true;
-      // Still registered (a tick may stop itself): schedule the next one from now, so a
-      // late wake-up skips frames instead of bursting.
-      if (this.entries.get(e.anim.id) === e) e.nextAt = now + this.delayOf(e.anim, now);
+      if (changed) {
+        this.ticks += 1;
+        this.renderFn();
+      }
+    } finally {
+      this.schedule();
     }
-    if (changed) {
-      this.ticks += 1;
-      this.renderFn();
-    }
-    this.schedule();
   }
 }

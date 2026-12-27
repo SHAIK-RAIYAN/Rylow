@@ -38,17 +38,26 @@ Generated from the settings schema (`npm run gen:guide`). Nested keys are writte
 | `permissions.mode` | "plan" \| "ask" \| "auto-edit" \| "auto" \| "yolo" | `"auto-edit"` |
 | `permissions.allowYolo` | boolean | `false` |
 | `permissions.additionalDirectories` | string[] | `[]` |
-| `permissions.protectInstructions` | boolean | `true` |
 | `permissions.rules` | object[] | `[]` |
 | `permissions.allowSecretRead` | string[] | `[]` |
 | `sandbox.mode` | "auto" \| "off" \| "srt" \| "docker" | `"auto"` |
 | `sandbox.enabled` | "auto" \| "on" \| "off" | `"auto"` |
 | `sandbox.network` | "off" \| "allowlist" \| "on" | `"allowlist"` |
+| `sandbox.allowedHosts` | string[] | `[]` |
+| `sandbox.provider` | "auto" \| "none" \| "wsl" \| "docker" | `"auto"` |
+| `sandbox.image` | string | `"node:22-bookworm"` |
+| `audit.enabled` | boolean | `true` |
+| `hooks.preToolUse` | string[] | `[]` |
+| `hooks.postToolUse` | string[] | `[]` |
+| `hooks.timeoutMs` | integer | `10000` |
 | `shell.windowsShell` | "pwsh" \| "powershell" \| "cmd" \| "gitbash" | `"pwsh"` |
 | `shell.maxOutputBytes` | integer | `30000` |
 | `shell.envAllowlist` | string[] | `[]` |
+| `shell.safeCommands` | string[] | `[]` |
+| `shell.dangerousCommands` | string[] | `[]` |
 | `tools.maxOutputTokens` | integer | `8000` |
 | `tools.maxOutputBytes` | integer | `30000` |
+| `tools.maxConcurrency` | integer | `8` |
 | `context.maxTokens` | integer \| null | `200000` |
 | `context.compactAt` | number | `0.8` |
 | `context.repoMapInPrompt` | boolean | `true` |
@@ -61,21 +70,28 @@ Generated from the settings schema (`npm run gen:guide`). Nested keys are writte
 | `checks.verifyAfterEdit` | boolean | `true` |
 | `checks.verifyKinds` | "test" \| "lint" \| "typecheck" \| "build" \| "format"[] | `["typecheck","test"]` |
 | `checks.maxFixAttempts` | integer | `3` |
+| `loop.greetingFastPath` | boolean | `true` |
+| `loop.profile` | "auto" \| "small" \| "full" | `"auto"` |
 | `memory.autoAccept` | boolean | `false` |
+| `sessions.retentionDays` | integer | `30` |
+| `sessions.maxTotalMb` | integer | `2048` |
 | `agents.enabled` | boolean | `true` |
 | `agents.maxConcurrent` | integer | `3` |
 | `agents.maxDepth` | integer | `1` |
 | `agents.maxPerTask` | integer | `6` |
 | `agents.maxPerSession` | integer | `30` |
-| `agents.asyncDelegate` | boolean | `true` |
 | `agents.keepWorktrees` | boolean | `false` |
+| `agents.rerunOnConflict` | boolean | `true` |
 | `agents.background` | boolean | `false` |
 | `agents.backgroundTimeoutSec` | integer | `7200` |
 | `budget.maxCostUsd` | number \| null | `null` |
 | `budget.maxTurns` | integer | `200` |
+| `budget.maxMinutes` | number \| null | `null` |
+| `budget.maxTokens` | integer \| null | `null` |
 | `budget.subagentShare` | number | `0.5` |
 | `budget.hostedApisEnabled` | boolean | `true` |
 | `routing.mode` | "off" \| "suggest" \| "auto" | `"suggest"` |
+| `routing.fallback` | string[] | `[]` |
 | `ui.theme` | string | `"auto"` |
 | `ui.maxFps` | integer | `30` |
 | `ui.paintBackground` | "auto" \| "on" \| "off" | `"auto"` |
@@ -134,6 +150,7 @@ Generated from the settings schema (`npm run gen:guide`). Nested keys are writte
 | `network.firstChunkTimeoutMs` | integer |  |
 | `network.idleTimeoutMs` | integer | `120000` |
 | `network.requestTimeoutMs` | integer |  |
+| `cache.anthropicTtl` | "5m" \| "1h" | `"5m"` |
 | `update.checkOnStartup` | boolean | `true` |
 | `telemetry.enabled` | boolean | `false` |
 <!-- END GENERATED:settings -->

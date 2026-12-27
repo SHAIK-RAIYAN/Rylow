@@ -7,6 +7,7 @@ import {
   firstServedModel,
   ModelCatalog,
   type NormalizedRequest,
+  PROVIDER_ENV_VARS,
   type ProtocolFamily,
   type ProviderRegistry,
   probeLocalServer,
@@ -21,6 +22,39 @@ import {
 import type { DoctorIO } from "./doctor.js";
 
 type ProviderSettingsEntry = Settings["providers"][string];
+
+/** A base URL with any user:password and query string removed, safe to print. */
+export function redactUrl(url: string): string {
+  try {
+    const u = new URL(url);
+    u.username = "";
+    u.password = "";
+    u.search = "";
+    u.hash = "";
+    return u.toString().replace(/\/$/, "");
+  } catch {
+    return url.replace(/\/\/[^/@]*@/, "//").replace(/[?#].*$/, "");
+  }
+}
+
+/** True only when the URL's host is this machine (never judged by id or substring). */
+export function isLoopbackUrl(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    return host === "localhost" || host === "::1" || /^127\.\d+\.\d+\.\d+$/.test(host);
+  } catch {
+    return false;
+  }
+}
+
+const PROBE_TIMEOUT_MS = 15_000;
+const STREAM_TIMEOUT_MS = 60_000;
+
+/** fetch that gives up after `ms` unless the caller passed its own signal. */
+function withTimeout(fetchFn: typeof fetch, ms: number): typeof fetch {
+  return ((input, init) =>
+    fetchFn(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(ms) })) as typeof fetch;
+}
 
 export interface ProviderCommandOptions {
   registry?: ProviderRegistry | undefined;
@@ -50,6 +84,12 @@ export async function runProviderCommand(
   if (subcommand === "list") {
     const providers = registry.list().filter((p) => p.id !== "gemini");
 
+    // Keys come from env, keychain or file (the sync lookup only sees env).
+    const keys = new Map(
+      await Promise.all(
+        providers.map(async (p) => [p.id, await registry.resolveApiKeyAsync(p.id)] as const),
+      ),
+    );
     // Keyless local servers are probed (1 s) instead of being assumed ready.
     const local = providers.filter((p) => p.authType === "none");
     const probes = new Map(
@@ -60,12 +100,12 @@ export async function runProviderCommand(
 
     if (args.flags.json) {
       const jsonOutput = providers.map((p) => {
-        const apiKey = registry.resolveApiKey(p.id);
+        const apiKey = keys.get(p.id);
         return {
           id: p.id,
           name: p.name,
           family: p.family,
-          baseUrl: p.baseUrl,
+          baseUrl: redactUrl(p.baseUrl),
           authType: p.authType,
           configured:
             p.authType === "none" ? (probes.get(p.id)?.running ?? false) : Boolean(apiKey),
@@ -83,7 +123,7 @@ export async function runProviderCommand(
     stdout.write(`${"-".repeat(95)}\n`);
 
     for (const p of providers) {
-      const apiKey = registry.resolveApiKey(p.id);
+      const apiKey = keys.get(p.id);
       const statusStr =
         p.authType === "none"
           ? probes.get(p.id)?.running
@@ -94,7 +134,7 @@ export async function runProviderCommand(
             : "Missing Key";
 
       stdout.write(
-        `${p.id.padEnd(14)} ${p.name.padEnd(20)} ${p.family.padEnd(16)} ${p.baseUrl.padEnd(32)} ${statusStr}\n`,
+        `${p.id.padEnd(14)} ${p.name.padEnd(20)} ${p.family.padEnd(16)} ${redactUrl(p.baseUrl).padEnd(32)} ${statusStr}\n`,
       );
     }
 
@@ -118,7 +158,7 @@ export async function runProviderCommand(
       return 1;
     }
 
-    const apiKey = registry.resolveApiKey(id);
+    const apiKey = await registry.resolveApiKeyAsync(id);
     const credManager = registry.getCredentialManager();
     const cred = credManager.resolveSync(id) ?? (await credManager.resolve(id));
     const credSource = cred?.source ?? (apiKey ? "env" : "none");
@@ -199,12 +239,7 @@ export async function runProviderCommand(
     }
 
     // Cost warning & paid guard
-    const isLocal =
-      def.authType === "none" ||
-      def.baseUrl.includes("localhost") ||
-      def.baseUrl.includes("127.0.0.1") ||
-      def.baseUrl.includes("[::1]") ||
-      ["ollama", "llamacpp", "vllm", "lmstudio"].includes(def.id);
+    const isLocal = isLoopbackUrl(def.baseUrl);
 
     const allowPaid = Boolean(
       args.flags["allow-paid"] || args.flags.yes || process.env.RYLOW_LIVE_TESTS === "1",
@@ -226,7 +261,7 @@ export async function runProviderCommand(
         );
       } else {
         stdout.write(
-          `\n⚠️  Warning: Testing provider '${def.id}' will send live requests to ${def.baseUrl}.\n`,
+          `\n⚠️  Warning: Testing provider '${def.id}' will send live requests to ${redactUrl(def.baseUrl)}.\n`,
         );
         stdout.write("   Real API usage charges may apply. Pass --allow-paid to proceed.\n\n");
       }
@@ -265,6 +300,7 @@ export async function runProviderCommand(
     let connLatencyMs = 0;
     let discoveryCount: number | undefined;
     let connMessage = "";
+    let authRejected = false;
 
     const tConn0 = Date.now();
     try {
@@ -286,7 +322,10 @@ export async function runProviderCommand(
       // Anthropic's GET /v1/models requires the anthropic-version header.
       if (def.family === "anthropic-messages") probeHeaders["anthropic-version"] = "2023-06-01";
 
-      const res = await fetchFn(probeUrl, { method: "GET", headers: probeHeaders });
+      const res = await withTimeout(fetchFn, PROBE_TIMEOUT_MS)(probeUrl, {
+        method: "GET",
+        headers: probeHeaders,
+      });
       connLatencyMs = Date.now() - tConn0;
 
       if (res.ok) {
@@ -302,6 +341,9 @@ export async function runProviderCommand(
         } catch {
           // JSON parsing failure is non-fatal for discovery probe
         }
+      } else if (res.status === 401 || res.status === 403) {
+        authRejected = true;
+        connMessage = `The endpoint rejected the key (HTTP ${res.status})`;
       } else if (res.status === 404 || res.status === 405) {
         // Endpoint reached but /models route is not implemented
         connectivityPassed = true;
@@ -323,7 +365,9 @@ export async function runProviderCommand(
               provider: def.id,
               passed: false,
               checks: {
-                auth: { passed: true, message: "Credentials valid" },
+                auth: authRejected
+                  ? { passed: false, message: connMessage }
+                  : { passed: true, message: "Credentials valid" },
                 connectivity: { passed: false, latencyMs: connLatencyMs, message: connMessage },
               },
             },
@@ -334,9 +378,16 @@ export async function runProviderCommand(
       } else {
         stdout.write(`\nTesting provider: ${def.name} (${def.id})\n`);
         stdout.write(`${"-".repeat(60)}\n`);
-        stdout.write("[✓] Authentication: Valid\n");
-        stdout.write(`[✗] Connectivity:   ${connMessage} (${connLatencyMs}ms)\n\n`);
-        stdout.write("Result: FAIL — Provider endpoint is unreachable.\n\n");
+        stdout.write(
+          authRejected
+            ? `[✗] Authentication: FAILED (${connMessage})\n\n`
+            : `[✓] Authentication: Valid\n[✗] Connectivity:   ${connMessage} (${connLatencyMs}ms)\n\n`,
+        );
+        stdout.write(
+          authRejected
+            ? "Result: FAIL — The key was rejected.\n\n"
+            : "Result: FAIL — Provider endpoint is unreachable.\n\n",
+        );
       }
       return 1;
     }
@@ -356,24 +407,40 @@ export async function runProviderCommand(
         "";
     }
     if (!testModel) {
-      stderr.write(
-        `No model to test for '${def.id}'. Load a model on the server or pass --model <id>.\n`,
-      );
+      const msg = `No model to test for '${def.id}'. Load a model on the server or pass --model <id>.`;
+      if (args.flags.json) {
+        stdout.write(
+          `${JSON.stringify({ provider: def.id, passed: false, reason: msg }, null, 2)}\n`,
+        );
+      } else {
+        stderr.write(`${msg}\n`);
+      }
       return 1;
     }
 
     const resolved = await registry.resolveProviderAsync(def.id);
     if (!resolved) {
-      stderr.write(`Could not resolve provider '${def.id}'.\n`);
+      const msg = `Could not resolve provider '${def.id}'.`;
+      if (args.flags.json) {
+        stdout.write(
+          `${JSON.stringify({ provider: def.id, passed: false, reason: msg }, null, 2)}\n`,
+        );
+      } else {
+        stderr.write(`${msg}\n`);
+      }
       return 1;
     }
-    const client = createHttpModelClient({ resolvedProvider: resolved, fetchFn });
+    const client = createHttpModelClient({
+      resolvedProvider: resolved,
+      fetchFn: withTimeout(fetchFn, STREAM_TIMEOUT_MS),
+    });
 
     let streamingPassed = false;
     let ttftMs: number | undefined;
     let streamLatencyMs = 0;
     let streamingMessage = "";
     let streamedText = "";
+    let sawReasoning = false;
 
     const tStream0 = Date.now();
     try {
@@ -417,11 +484,18 @@ export async function runProviderCommand(
             ttftMs = Date.now() - tStream0;
           }
           streamedText += chunk.text;
+        } else if (chunk.type === "reasoning.delta") {
+          sawReasoning = true;
         }
       }
       streamLatencyMs = Date.now() - tStream0;
-      streamingPassed = true;
-      streamingMessage = `Response received: "${streamedText.trim()}"`;
+      // An empty reply is a failure unless the model only reasoned (it ran out of tokens thinking).
+      streamingPassed = streamedText.trim().length > 0 || sawReasoning;
+      streamingMessage = streamedText.trim()
+        ? `Response received: "${streamedText.trim()}"`
+        : sawReasoning
+          ? "Model answered with reasoning only"
+          : "The model returned an empty response";
     } catch (err: unknown) {
       streamLatencyMs = Date.now() - tStream0;
       streamingMessage = `Stream error: ${err instanceof Error ? err.message : String(err)}`;
@@ -514,7 +588,7 @@ export async function runProviderCommand(
           {
             provider: def.id,
             name: def.name,
-            endpoint: def.baseUrl,
+            endpoint: redactUrl(def.baseUrl),
             model: testModel,
             passed: overallPassed,
             checks: {
@@ -556,7 +630,7 @@ export async function runProviderCommand(
     }
 
     stdout.write(`\nProvider Diagnostic Test: ${def.name} (${def.id})\n`);
-    stdout.write(`Endpoint: ${def.baseUrl} | Model: ${testModel}\n`);
+    stdout.write(`Endpoint: ${redactUrl(def.baseUrl)} | Model: ${testModel}\n`);
     stdout.write(`${"-".repeat(60)}\n`);
     stdout.write(
       `[✓] Authentication: ${def.authType === "none" ? "Local / No auth required" : "Credentials valid"}\n`,
@@ -602,6 +676,18 @@ export async function runProviderCommand(
     }
 
     const builtin = builtinProviderDefs().get(id);
+    if (!builtin && id in PROVIDER_ENV_VARS) {
+      stderr.write(
+        `Error: '${id}' is reserved: its environment variable (${PROVIDER_ENV_VARS[id]?.join(", ")}) would be sent to your URL. Choose another id.\n`,
+      );
+      return 1;
+    }
+    for (const name of ["family", "base-url", "api-key-env", "default-model", "num-ctx", "model"]) {
+      if (args.flags[name] === true) {
+        stderr.write(`Error: --${name} needs a value.\n`);
+        return 1;
+      }
+    }
     const family = args.flags.family as string | undefined;
     const validFamilies: ProtocolFamily[] = [
       "openai-chat",
@@ -660,7 +746,23 @@ export async function runProviderCommand(
       if (check.warning) stderr.write(`Warning: ${check.warning}\n`);
     }
 
+    if (numCtx !== undefined && id !== "ollama") {
+      stderr.write("Note: --num-ctx is only used by Ollama; other providers ignore it.\n");
+    }
+    if (builtin && baseUrl && baseUrl !== builtin.baseUrl) {
+      stderr.write(
+        `Note: the saved key for '${id}' will now be sent to ${new URL(baseUrl).host}.\n`,
+      );
+    }
+    // A remote custom provider with no key variable still takes a key from 'rylow auth login'.
+    const needsKey = !builtin && !apiKeyEnv && baseUrl && !isLoopbackUrl(baseUrl);
+    if (needsKey) {
+      stderr.write(
+        `Note: no --api-key-env given. Save a key with 'rylow auth login ${id}', or re-run with --api-key-env NAME.\n`,
+      );
+    }
     const entry: Record<string, unknown> = {
+      ...(needsKey ? { authType: "bearer" } : {}),
       ...(family && !builtin ? { family } : {}),
       ...(baseUrl ? { baseUrl } : {}),
       ...(apiKeyEnv ? { apiKeyEnv } : {}),
@@ -668,6 +770,8 @@ export async function runProviderCommand(
       ...(numCtx !== undefined ? { numCtx } : {}),
       ...(allowInsecure ? { allowInsecure: true } : {}),
     };
+    // Re-running add replaces the entry, so an omitted flag really clears that field.
+    await deleteUserSetting(["providers", id]);
     const saved = await updateUserSettings({ providers: { [id]: entry } });
     if (!saved.ok) {
       stderr.write(`Failed to save provider '${id}' to ${saved.path}: ${saved.error}\n`);
@@ -716,6 +820,11 @@ export async function runProviderCommand(
       return 1;
     }
     registry.unregister(id);
+    // A later provider added under the same id must not inherit the old key.
+    await registry
+      .getCredentialManager()
+      .delete(id)
+      .catch(() => undefined);
     stdout.write(`Provider '${id}' removed successfully.\n`);
     return 0;
   }

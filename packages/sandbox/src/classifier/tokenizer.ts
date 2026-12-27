@@ -47,6 +47,12 @@ export interface TokenizeResult {
   subcommands: RawSubcommand[];
   unparseableReason?: string | undefined;
   hasSubshellOrSubstitution?: boolean | undefined;
+  /** A { } group or script block: commands hidden in a way that cannot be extracted. */
+  opaqueBlock?: boolean | undefined;
+  /** Bodies of $(...), backticks, <(...) and bare (...), when they could be extracted. */
+  substitutionBodies?: string[] | undefined;
+  /** False when a substitution is unbalanced, so its body could not be extracted. */
+  substitutionsOk?: boolean | undefined;
   pipedToInterpreter?: boolean | undefined;
 }
 
@@ -89,6 +95,7 @@ export function tokenizeCommand(commandStr: string, dialect?: ShellDialect): Tok
   let currentRedirects: ParsedRedirect[] = [];
   let currentToken = "";
   let hasSubshellOrSubstitution = false;
+  let opaqueBlock = false;
 
   let i = 0;
   while (i < trimmed.length) {
@@ -144,16 +151,22 @@ export function tokenizeCommand(commandStr: string, dialect?: ShellDialect): Tok
     if ((char === "<" || char === ">") && nextChar === "(") {
       hasSubshellOrSubstitution = true;
     }
+    // An unquoted "(" anywhere is a subshell or substitution: at command start in bash, in
+    // argument position in PowerShell ((cmd), @(cmd)), and as =(cmd) / (cmd) in zsh and fish.
     if (
-      !currentToken &&
-      currentTokens.length === 0 &&
-      (char === "(" || (char === "{" && (nextChar === "" || /\s/.test(nextChar))))
+      char === "(" ||
+      (!currentToken &&
+        currentTokens.length === 0 &&
+        char === "{" &&
+        (nextChar === "" || /\s/.test(nextChar)))
     ) {
       hasSubshellOrSubstitution = true;
+      if (char === "{") opaqueBlock = true;
     }
     // PowerShell script block mid-command, e.g. `ForEach-Object { Remove-Item ... }`.
     if (!currentToken && char === "{" && /\s/.test(nextChar)) {
       hasSubshellOrSubstitution = true;
+      opaqueBlock = true;
     }
 
     // Redirections: >, >>, 2>, 2>>, *>, &>, &>>, >&, <, <<, <<<
@@ -375,10 +388,109 @@ export function tokenizeCommand(commandStr: string, dialect?: ShellDialect): Tok
     }
   }
 
+  const subst = hasSubshellOrSubstitution
+    ? extractSubstitutions(trimmed, backslashEscapes)
+    : { ok: true, bodies: [] as string[] };
   return {
     ok: true,
     subcommands,
     hasSubshellOrSubstitution,
+    opaqueBlock,
+    substitutionBodies: subst.bodies,
+    substitutionsOk: subst.ok,
     pipedToInterpreter,
   };
+}
+
+/**
+ * Finds the bodies of command substitutions in a command string: $(...), backticks,
+ * <(...), >(...) and bare (...) subshells. Single quotes hide everything; inside double
+ * quotes only $(...) and backticks expand. ok=false when a substitution is unbalanced.
+ */
+export function extractSubstitutions(
+  str: string,
+  backslashEscapes = true,
+): { ok: boolean; bodies: string[] } {
+  const bodies: string[] = [];
+  let ok = true;
+  let i = 0;
+  let single = false;
+  let double = false;
+
+  const readParen = (start: number): number => {
+    // start is the index after "("; returns the index of the matching ")" or -1
+    let depth = 1;
+    let sq = false;
+    let dq = false;
+    for (let k = start; k < str.length; k++) {
+      const c = str[k] ?? "";
+      if (c === "\\" && backslashEscapes && !sq) {
+        k++;
+        continue;
+      }
+      if (c === "'" && !dq) sq = !sq;
+      else if (c === '"' && !sq) dq = !dq;
+      else if (!sq && !dq) {
+        if (c === "(") depth++;
+        else if (c === ")" && --depth === 0) return k;
+      }
+    }
+    return -1;
+  };
+  const readTick = (start: number): number => {
+    for (let k = start; k < str.length; k++) {
+      const c = str[k] ?? "";
+      if (c === "\\" && backslashEscapes) k++;
+      else if (c === "`") return k;
+    }
+    return -1;
+  };
+
+  while (i < str.length) {
+    const c = str[i] ?? "";
+    const n = str[i + 1] ?? "";
+    if (c === "\\" && backslashEscapes && !single) {
+      i += 2;
+      continue;
+    }
+    if (c === "'" && !double) {
+      single = !single;
+      i++;
+      continue;
+    }
+    if (c === '"' && !single) {
+      double = !double;
+      i++;
+      continue;
+    }
+    if (single) {
+      i++;
+      continue;
+    }
+    const opensParen = (c === "$" || c === "<" || c === ">") && n === "(";
+    const barePar = !double && c === "(";
+    if (opensParen || barePar) {
+      const start = i + (opensParen ? 2 : 1);
+      const end = readParen(start);
+      if (end < 0) {
+        ok = false;
+        break;
+      }
+      bodies.push(str.slice(start, end));
+      i = end + 1;
+      continue;
+    }
+    if (c === "`") {
+      const end = readTick(i + 1);
+      if (end < 0) {
+        ok = false;
+        break;
+      }
+      bodies.push(str.slice(i + 1, end));
+      i = end + 1;
+      continue;
+    }
+    i++;
+  }
+  return { ok, bodies };
 }

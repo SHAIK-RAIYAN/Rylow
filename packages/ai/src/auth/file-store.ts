@@ -24,11 +24,24 @@ export class InsecureCredentialsFileError extends Error {
   }
 }
 
-export function getRylowHome(): string {
-  if (process.env.RYLOW_HOME) {
-    return path.resolve(process.env.RYLOW_HOME);
+export function getRylowHome(env: NodeJS.ProcessEnv = process.env): string {
+  if (env.RYLOW_HOME) {
+    return path.resolve(env.RYLOW_HOME);
   }
   return path.join(os.homedir(), ".rylow");
+}
+
+async function renameWithRetry(from: string, to: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await fs.promises.rename(from, to);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (attempt >= 4 || (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES")) throw err;
+      await new Promise((r) => setTimeout(r, 40 * (attempt + 1)));
+    }
+  }
 }
 
 export class CredentialsFileStore {
@@ -36,14 +49,19 @@ export class CredentialsFileStore {
   private readonly dirPath: string;
   private readonly onWarning: ((msg: string) => void) | undefined;
   private readonly exec: ExecFileFn;
+  private readonly platform: NodeJS.Platform;
+  private aclChecked = false;
 
   constructor(
     customPath?: string,
     options?: {
       onWarning?: ((msg: string) => void) | undefined;
       execFile?: ExecFileFn | undefined;
+      /** Platform to behave as (tests); defaults to the real one. */
+      platform?: NodeJS.Platform | undefined;
     },
   ) {
+    this.platform = options?.platform ?? process.platform;
     this.onWarning = options?.onWarning;
     this.exec = options?.execFile ?? defaultExec;
     if (customPath) {
@@ -71,8 +89,10 @@ export class CredentialsFileStore {
       return { v: 1, entries: {} };
     }
 
-    // Check permissions on POSIX
-    if (process.platform !== "win32") {
+    // Check permissions: mode bits on POSIX, the ACL (once per process) on Windows
+    if (this.platform === "win32") {
+      await this.ensureWindowsAcl();
+    } else {
       const stat = await fs.promises.stat(this.filePath);
       if ((stat.mode & 0o077) !== 0) {
         throw new InsecureCredentialsFileError(this.filePath, stat.mode);
@@ -80,7 +100,8 @@ export class CredentialsFileStore {
     }
 
     try {
-      const content = await fs.promises.readFile(this.filePath, "utf8");
+      // A UTF-8 BOM (Notepad adds one) must not make the file look corrupt.
+      const content = (await fs.promises.readFile(this.filePath, "utf8")).replace(/^\uFEFF/, "");
       const parsed = JSON.parse(content) as CredentialsFile;
       if (parsed && parsed.v === 1 && typeof parsed.entries === "object") {
         return parsed;
@@ -106,53 +127,109 @@ export class CredentialsFileStore {
 
     const json = JSON.stringify(data, null, 2);
 
-    // Write temp file with restricted mode
-    const fd = await fs.promises.open(tmpPath, "w", 0o600);
+    // An existing file that does not parse is kept as a backup, never silently overwritten:
+    // the new content only has the entries we managed to read.
+    await this.backupIfCorrupt();
+
     try {
-      await fd.writeFile(json, "utf8");
-      await fd.sync();
-    } finally {
-      await fd.close();
+      // Write temp file with restricted mode
+      const fd = await fs.promises.open(tmpPath, "w", 0o600);
+      try {
+        await fd.writeFile(json, "utf8");
+        await fd.sync();
+      } finally {
+        await fd.close();
+      }
+
+      // Atomically rename over destination (Windows may briefly lock it: retry)
+      await renameWithRetry(tmpPath, this.filePath);
+    } catch (err) {
+      // Never leave a plaintext copy of the keys behind.
+      await fs.promises.unlink(tmpPath).catch(() => undefined);
+      throw err;
     }
 
-    // Atomically rename over destination
-    await fs.promises.rename(tmpPath, this.filePath);
-
     // Apply strict permissions
-    if (process.platform !== "win32") {
+    if (this.platform !== "win32") {
       await fs.promises.chmod(this.filePath, 0o600);
     } else {
       await this.restrictWindowsAcl(this.filePath);
     }
   }
 
+  private async backupIfCorrupt(): Promise<void> {
+    if (!fs.existsSync(this.filePath)) return;
+    try {
+      const raw = (await fs.promises.readFile(this.filePath, "utf8")).replace(/^\uFEFF/, "");
+      JSON.parse(raw);
+    } catch {
+      const backup = `${this.filePath}.corrupt-${Date.now()}`;
+      try {
+        await fs.promises.copyFile(this.filePath, backup);
+        await fs.promises.chmod(backup, 0o600).catch(() => undefined);
+        this.onWarning?.(`credentials file could not be read; the old file was kept as ${backup}`);
+      } catch {
+        // Backup is best effort.
+      }
+    }
+  }
+
   /**
-   * Restricts the file to the current user: icacls /inheritance:r /grant:r
-   * "<account>:(F)". The account comes from `whoami` (USERDOMAIN\USERNAME is
-   * wrong for Microsoft and Azure AD accounts). Failures are reported as a
-   * warning, never ignored: the key would otherwise sit in a file other local
-   * users may be able to read.
+   * Restricts the file to the current user: icacls /inheritance:r /grant:r "*<SID>:(F)".
+   * The grant is by SID (`whoami /user`): an account name read from console output breaks
+   * on non-ASCII names and on Microsoft and Azure AD accounts. Without a SID the account
+   * name from `whoami` is the fallback. Failures are reported as a warning, never ignored:
+   * the key would otherwise sit in a file other local users may be able to read.
    */
   private async restrictWindowsAcl(targetPath: string): Promise<void> {
-    let account: string | undefined;
+    let grantee: string | undefined;
     try {
-      account = (await this.exec("whoami", [])).trim() || undefined;
+      const out = await this.exec("whoami", ["/user", "/fo", "csv", "/nh"]);
+      const sid = /"(S-1-[0-9-]+)"/.exec(out)?.[1];
+      if (sid) grantee = `*${sid}`;
     } catch {
-      account = undefined;
+      // Fall through to the account name.
     }
-    account ??= process.env.USERNAME;
-    if (!account) {
+    if (!grantee) {
+      try {
+        grantee = (await this.exec("whoami", [])).trim() || undefined;
+      } catch {
+        grantee = undefined;
+      }
+      grantee ??= process.env.USERNAME;
+    }
+    if (!grantee) {
       this.onWarning?.(
         `Could not determine the current Windows user; permissions on ${targetPath} were not restricted.`,
       );
       return;
     }
     try {
-      await this.exec("icacls.exe", [targetPath, "/inheritance:r", "/grant:r", `${account}:(F)`]);
+      await this.exec("icacls.exe", [targetPath, "/inheritance:r", "/grant:r", `${grantee}:(F)`]);
     } catch (err) {
       this.onWarning?.(
         `Could not restrict permissions on ${targetPath} (icacls failed: ${(err as Error).message}). Other users on this machine may be able to read it.`,
       );
+    }
+  }
+
+  /**
+   * Once per process: a credentials file that inherits permissions (copied in, or its
+   * restriction failed earlier) or names Everyone / Users is tightened to the current user.
+   */
+  private async ensureWindowsAcl(): Promise<void> {
+    if (this.aclChecked) return;
+    this.aclChecked = true;
+    try {
+      const out = await this.exec("icacls.exe", [this.filePath]);
+      if (/\(I\)|Everyone:|BUILTIN\\Users:|Authenticated Users:/i.test(out)) {
+        this.onWarning?.(
+          `The credentials file ${this.filePath} was readable by other users; restricting it to you.`,
+        );
+        await this.restrictWindowsAcl(this.filePath);
+      }
+    } catch {
+      // icacls missing or failing: the write path warns when it matters.
     }
   }
 
@@ -182,7 +259,7 @@ export class CredentialsFileStore {
       try {
         await fs.promises.unlink(this.filePath);
       } catch (err: unknown) {
-        if (process.platform === "win32") {
+        if (this.platform === "win32") {
           try {
             await fs.promises.chmod(this.filePath, 0o666);
             await fs.promises.unlink(this.filePath);

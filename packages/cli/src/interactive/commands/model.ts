@@ -224,7 +224,10 @@ async function pickModel(ctx: CommandContext, onlyProvider?: string): Promise<Sl
           )
         ).models;
       } else {
-        void listOpenRouterFreeModels({ apiKey: key, fetchFn: state.fetchFn });
+        // Refreshes the cache for next time; the picker uses what is cached now.
+        void listOpenRouterFreeModels({ apiKey: key, fetchFn: state.fetchFn }).catch(
+          () => undefined,
+        );
       }
     }
     const items = buildModelPicker({

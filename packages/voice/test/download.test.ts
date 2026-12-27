@@ -194,6 +194,17 @@ describe("ensureModels", () => {
     ]);
   });
 
+  it("a failed write rejects the download instead of crashing the process", async () => {
+    const root = path.join(tmp, "w");
+    const m = entry("omega", Buffer.alloc(120_000, 5));
+    // A directory where the partial file belongs: opening it for writing fails.
+    fs.mkdirSync(path.join(root, ".partial", "omega.onnx.part"), { recursive: true });
+    await expect(ensureModelList([m], root, undefined, { retries: 0 })).rejects.toMatchObject({
+      code: "MODEL_DOWNLOAD_FAILED",
+    });
+    expect(isInstalled(root, m)).toBe(false);
+  });
+
   it("installedModels reports per-profile state", () => {
     const rows = installedModels("standard", { dir: path.join(tmp, "empty") });
     expect(rows.map((r) => r.id)).toEqual([

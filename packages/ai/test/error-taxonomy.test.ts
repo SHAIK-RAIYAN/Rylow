@@ -1,6 +1,7 @@
 import type { NormalizedRequest, StreamEvent } from "@rylow/ai";
 import { ErrorCode } from "@rylow/protocol";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { sharedBreaker } from "../src/breaker.js";
 import {
   classifyProviderError,
   repairRequestOn400,
@@ -185,6 +186,8 @@ describe("400 Parameter Auto-Repair (M2-T13)", () => {
 });
 
 describe("streamWithRetryAndFallback (M2-T13)", () => {
+  afterEach(() => sharedBreaker.reset());
+
   const testReq: NormalizedRequest = {
     model: {
       id: "mock/primary",

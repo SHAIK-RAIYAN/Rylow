@@ -39,6 +39,7 @@ export class ProcessRecorder implements Recorder {
   private stderr = "";
   private stopping = false;
   private gotAudio = false;
+  private startTimer: NodeJS.Timeout | undefined;
 
   constructor(private readonly spec: ProcessSpec) {
     this.kind = spec.kind;
@@ -106,6 +107,7 @@ export class ProcessRecorder implements Recorder {
       });
       // A recorder that stays silent for 5 s never opened the device.
       const t = setTimeout(() => {
+        this.startTimer = undefined;
         if (!settled) {
           settle(
             mapRecorderFailure(this.kind, this.stderr, {
@@ -117,6 +119,7 @@ export class ProcessRecorder implements Recorder {
         }
       }, 5000);
       t.unref();
+      this.startTimer = t;
     });
   }
 
@@ -124,8 +127,9 @@ export class ProcessRecorder implements Recorder {
     const child = this.child;
     if (!child || this.stopping) return;
     this.stopping = true;
+    if (this.startTimer) clearTimeout(this.startTimer);
     await new Promise<void>((resolve) => {
-      if (child.exitCode !== null || child.killed) return resolve();
+      if (child.exitCode !== null || child.signalCode !== null || child.killed) return resolve();
       const t = setTimeout(() => {
         child.kill("SIGKILL");
         resolve();

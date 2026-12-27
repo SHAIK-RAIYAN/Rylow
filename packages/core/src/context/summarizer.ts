@@ -167,20 +167,22 @@ export function createModelSummarizer(
   return async (input) => {
     const spanIds = spanEventIds(input.events ?? [], input.span.from, input.span.to);
 
-    // Keep the transcript inside ~60% of the summarizer's window.
-    const charBudget = Math.max(8000, Math.floor((model.contextWindow ?? 32000) * 0.6 * 3));
-    let transcript = renderSpanTranscript(input.events ?? [], spanIds);
-    if (transcript.length > charBudget) {
-      transcript = renderSpanTranscript(input.events ?? [], spanIds, SHRUNK_RESULT_CHARS);
-    }
-    if (transcript.length > charBudget) transcript = clip(transcript, charBudget);
-
     const previous =
       input.previousSummaries && input.previousSummaries.length > 0
         ? `\n\nPrevious summaries (fold their facts into your summary):\n${redactSecrets(
             JSON.stringify(input.previousSummaries),
           )}`
         : "";
+
+    // Keep prompt + previous summaries + transcript inside ~60% of the
+    // summarizer's window: the transcript gets what the other two leave.
+    const totalChars = Math.max(8000, Math.floor((model.contextWindow ?? 32000) * 0.6 * 3));
+    const charBudget = Math.max(2000, totalChars - input.prompt.length - previous.length);
+    let transcript = renderSpanTranscript(input.events ?? [], spanIds);
+    if (transcript.length > charBudget) {
+      transcript = renderSpanTranscript(input.events ?? [], spanIds, SHRUNK_RESULT_CHARS);
+    }
+    if (transcript.length > charBudget) transcript = clip(transcript, charBudget);
     const prompt = `${input.prompt}${previous}\n\nTranscript of the span to summarize:\n${transcript}`;
 
     const req: NormalizedRequest = {
@@ -195,7 +197,7 @@ export function createModelSummarizer(
 
     let text = "";
     try {
-      for await (const evt of client.stream(req, opts.signal)) {
+      for await (const evt of client.stream(req, input.signal ?? opts.signal)) {
         if (evt.type === "text.delta") text += evt.text;
       }
     } catch (err) {

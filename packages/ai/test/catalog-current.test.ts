@@ -130,15 +130,18 @@ describe("Catalog effort mappings reach the wire (P06-T09)", () => {
     expect(body.reasoning?.effort).toBe("xhigh");
   });
 
-  it("Gemini 3.x / 4: thinkingConfig.thinkingLevel, and nothing when no level is set", () => {
+  it("Gemini 3.x / 4: thinkingConfig.thinkingLevel, and no level when none is set", () => {
     const withLevel = buildGeminiRequest(request("google/gemini-3.8-flash", "low")).body;
-    expect(withLevel.generationConfig?.thinkingConfig).toEqual({ thinkingLevel: "low" });
+    expect(withLevel.generationConfig?.thinkingConfig).toEqual({
+      includeThoughts: true,
+      thinkingLevel: "low",
+    });
 
     // gemini-3.8-flash rejects "minimal": the catalog maps it to nothing.
     const minimal = buildGeminiRequest(request("google/gemini-3.8-flash", "minimal")).body;
-    expect(minimal.generationConfig?.thinkingConfig).toBeUndefined();
+    expect(minimal.generationConfig?.thinkingConfig).toEqual({ includeThoughts: true });
 
     const unset = buildGeminiRequest(request("google/gemini-3.8-flash")).body;
-    expect(unset.generationConfig?.thinkingConfig).toBeUndefined();
+    expect(unset.generationConfig?.thinkingConfig).toEqual({ includeThoughts: true });
   });
 });

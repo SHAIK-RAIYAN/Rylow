@@ -1,12 +1,18 @@
+import * as path from "node:path";
+import { defaultCredentialManager } from "@rylow/ai";
 import type { RegisteredTool, ToolRegistry } from "@rylow/core";
 import {
   computeServerConfigHash,
+  FileMcpToolPinStore,
   McpManager,
   type McpServerConfig,
+  type McpToolEntry,
+  openBrowser,
   parseMcpToolName,
 } from "@rylow/integrations";
 import type { Settings } from "@rylow/protocol";
-import { updateUserSettings } from "./settings-io.js";
+import { CredentialMcpOAuthStorage } from "./mcp-oauth-storage.js";
+import { rylowHomeDir, updateUserSettings } from "./settings-io.js";
 
 export type McpScope = "user" | "project" | "managed";
 
@@ -63,6 +69,9 @@ function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
 export class McpController {
   private manager: McpManager | undefined;
   private registered = new Set<string>();
+  /** Tool names per server, so a changed server can swap its tools. */
+  private byServer = new Map<string, Set<string>>();
+  private lazy = false;
   private statuses: McpServerStatus[] = [];
   private starting: Promise<void> | undefined;
 
@@ -116,6 +125,7 @@ export class McpController {
   private async stop(): Promise<void> {
     for (const name of this.registered) this.opts.registry.unregister(name);
     this.registered.clear();
+    this.byServer.clear();
     const mgr = this.manager;
     this.manager = undefined;
     this.statuses = [];
@@ -133,13 +143,30 @@ export class McpController {
       projectId: this.opts.projectId,
       workspaceTrusted: this.opts.workspaceTrusted,
       approvedProjectServers: mcp.approvedProjectServers,
+      defaultToolTimeoutMs: mcp.defaultTimeoutMs,
+      // Tool hashes persist, so a tool that changes between runs is turned off and reported.
+      pinStore: new FileMcpToolPinStore(
+        path.join(this.opts.rylowHome ?? rylowHomeDir(), "mcp-tool-pins.json"),
+      ),
+      onNotice: (msg) => this.opts.onWarning(msg),
+      oauthStorage: new CredentialMcpOAuthStorage(defaultCredentialManager),
+      onAuthorizeUrl: (server, url) => {
+        const opened = openBrowser(url);
+        this.opts.onWarning(
+          opened
+            ? `Sign in to ${server} in your browser. If nothing opened, go to ${url}`
+            : `Sign in to ${server}: open ${url}`,
+        );
+      },
+      onToolsChanged: (server, tools) => this.syncServer(manager, server, tools),
     });
     this.manager = manager;
 
-    const timeoutMs = this.opts.startTimeoutMs ?? 10_000;
+    const timeoutMs = this.opts.startTimeoutMs ?? mcp.startupTimeoutMs;
     const statuses: McpServerStatus[] = [];
     const started: string[] = [];
 
+    this.lazy = false;
     for (const [name, raw] of Object.entries(mcp.servers)) {
       const scope = this.opts.scopeOf(name);
       const type = (raw as { type?: unknown }).type;
@@ -161,7 +188,12 @@ export class McpController {
         continue;
       }
       try {
-        manager.addServer(name, raw, { scope });
+        // mcp.defaultTimeoutMs applies to every server that sets no timeout of its own.
+        manager.addServer(
+          name,
+          { ...raw, timeoutMs: raw.timeoutMs ?? mcp.defaultTimeoutMs },
+          { scope },
+        );
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         if (msg.startsWith("UNAPPROVED_PROJECT_SERVER")) {
@@ -180,44 +212,79 @@ export class McpController {
     }
 
     // Start in parallel; one slow or broken server never blocks the others.
-    await Promise.all(
-      started.map(async (name) => {
-        const status = statuses.find((s) => s.name === name) as McpServerStatus;
-        const conn = manager.getServer(name);
+    // Servers that need a browser sign-in cannot be waited for; they connect when the user finishes.
+    const isOauth = (name: string) =>
+      (mcp.servers[name] as { auth?: { type?: string } } | undefined)?.auth?.type === "oauth";
+    for (const name of started.filter(isOauth)) {
+      const status = statuses.find((s) => s.name === name) as McpServerStatus;
+      status.error = "waiting for sign-in";
+      void (async () => {
         try {
-          if (!conn) throw new Error("not registered");
-          await withTimeout(conn.start(), timeoutMs, `MCP server ${name} startup`);
+          await withTimeout(
+            manager.getServer(name)?.start() ?? Promise.reject(new Error("not registered")),
+            5 * 60_000,
+            `MCP server ${name} sign-in`,
+          );
+          if (this.manager !== manager) return;
           status.state = "connected";
           status.error = undefined;
+          await manager.refreshServer(name);
         } catch (e) {
-          const msg = e instanceof Error ? e.message : String(e);
           status.state = "failed";
-          status.error = msg;
-          this.opts.onWarning(`MCP server ${name} failed to start: ${msg}`);
-          await manager.removeServer(name);
+          status.error = e instanceof Error ? e.message : String(e);
+          this.opts.onWarning(`MCP server ${name} failed to start: ${status.error}`);
         }
-      }),
+      })();
+    }
+
+    await Promise.all(
+      started
+        .filter((n) => !isOauth(n))
+        .map(async (name) => {
+          const status = statuses.find((s) => s.name === name) as McpServerStatus;
+          const conn = manager.getServer(name);
+          try {
+            if (!conn) throw new Error("not registered");
+            await withTimeout(conn.start(), timeoutMs, `MCP server ${name} startup`);
+            status.state = "connected";
+            status.error = undefined;
+          } catch (e) {
+            const msg = e instanceof Error ? e.message : String(e);
+            status.state = "failed";
+            status.error = msg;
+            this.opts.onWarning(`MCP server ${name} failed to start: ${msg}`);
+            await manager.removeServer(name);
+          }
+        }),
     );
 
-    const listed = await manager.listAllTools().catch(() => []);
+    const listed = await manager
+      .listAllTools(
+        undefined,
+        started.filter((n) => !isOauth(n)),
+      )
+      .catch(() => []);
     const counts = new Map<string, number>();
     const lazy = listed.length > mcp.lazyThreshold;
+    this.lazy = lazy;
 
     for (const entry of listed) {
-      const server = entry.server;
-      const cfg = mcp.servers[server] as McpServerConfig | undefined;
-      const toolPerm = cfg?.toolPermissions?.[entry.toolDef.name] ?? cfg?.permission;
-      if (toolPerm === "deny") continue;
-      counts.set(server, (counts.get(server) ?? 0) + 1);
-      const name = entry.contract.name;
-      const tool: RegisteredTool = {
-        contract: entry.contract as RegisteredTool["contract"],
-        execute: (input, ctx) =>
-          manager.executeTool(name, input as Record<string, unknown>, ctx.signal),
-      };
-      registry.register(tool);
-      this.registered.add(name);
-      if (lazy) registry.hide(name);
+      if (this.registerEntry(manager, entry)) {
+        counts.set(entry.server, (counts.get(entry.server) ?? 0) + 1);
+      }
+    }
+
+    // Read-only resource tools, only when some server is connected.
+    if (statuses.some((s) => s.state === "connected")) {
+      for (const contract of manager.getResourceContracts()) {
+        const name = contract.name;
+        registry.register({
+          contract: contract as RegisteredTool["contract"],
+          execute: (input, ctx) =>
+            manager.executeTool(name, input as Record<string, unknown>, ctx.signal),
+        });
+        this.registered.add(name);
+      }
     }
 
     if (lazy) {
@@ -244,6 +311,72 @@ export class McpController {
       if (s.state === "connected") s.tools = counts.get(s.name) ?? 0;
     }
     this.statuses = statuses;
+  }
+
+  /** Registers one MCP tool unless its permission is deny. Returns true when registered. */
+  private registerEntry(manager: McpManager, entry: McpToolEntry): boolean {
+    const { registry, settings } = this.opts;
+    const cfg = settings.mcp.servers[entry.server] as McpServerConfig | undefined;
+    const toolPerm = cfg?.toolPermissions?.[entry.toolDef.name] ?? cfg?.permission;
+    if (toolPerm === "deny") return false;
+    const name = entry.contract.name;
+    registry.register({
+      contract: entry.contract as RegisteredTool["contract"],
+      execute: (input, ctx) =>
+        manager.executeTool(name, input as Record<string, unknown>, ctx.signal),
+    });
+    this.registered.add(name);
+    const set = this.byServer.get(entry.server) ?? new Set<string>();
+    set.add(name);
+    this.byServer.set(entry.server, set);
+    if (this.lazy) registry.hide(name);
+    return true;
+  }
+
+  /** A server's tool list changed: swap its tools for the fresh, vetted ones. */
+  private syncServer(manager: McpManager, server: string, tools: McpToolEntry[]): void {
+    if (this.manager !== manager) return;
+    for (const name of this.byServer.get(server) ?? []) {
+      this.opts.registry.unregister(name);
+      this.registered.delete(name);
+    }
+    this.byServer.delete(server);
+    let count = 0;
+    for (const entry of tools) if (this.registerEntry(manager, entry)) count++;
+    const status = this.statuses.find((s) => s.name === server);
+    if (status) status.tools = count;
+  }
+
+  /** Accepts changed tools (all, or one server) and brings them back. */
+  async approveChanges(server?: string): Promise<string> {
+    const manager = this.manager;
+    if (!manager) return "No tool servers are running.";
+    const names = await manager.approveToolChanges(server);
+    if (names.length === 0) return "No changed tools to approve.";
+    const all = await manager.listAllTools(
+      undefined,
+      this.statuses.filter((s) => s.state === "connected").map((s) => s.name),
+    );
+    for (const s of new Set(all.map((e) => e.server))) {
+      this.syncServer(
+        manager,
+        s,
+        all.filter((e) => e.server === s),
+      );
+    }
+    return `Approved ${names.length} changed tool${names.length === 1 ? "" : "s"}: ${names.join(", ")}.`;
+  }
+
+  /** Changed tools that are off until approved. */
+  blockedTools(): Array<{ server: string; tool: string }> {
+    return this.manager?.getBlockedTools() ?? [];
+  }
+
+  /** Prompts the connected servers offer (listed in /mcp, not run by the model). */
+  async prompts(
+    server?: string,
+  ): Promise<Array<{ server: string; name: string; description?: string | undefined }>> {
+    return (await this.manager?.listPrompts(server)) ?? [];
   }
 
   private matchedToolNames(content: string | undefined): string[] {

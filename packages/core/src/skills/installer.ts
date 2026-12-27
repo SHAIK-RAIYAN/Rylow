@@ -4,6 +4,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
+import { isWithin } from "@rylow/sandbox";
 import {
   getLockfilePath,
   getSkillsDirectory,
@@ -11,9 +12,10 @@ import {
   removeLockfileEntry,
   setLockfileTrust,
   updateLockfileEntry,
+  writeProjectSkillTrust,
 } from "./lockfile.js";
 import type { SkillMeta, SkillTrust } from "./types.js";
-import { computeSkillHash, validateSkill } from "./validator.js";
+import { computeSkillHash, isValidSkillName, validateSkill } from "./validator.js";
 
 const execFileAsync = promisify(execFile);
 const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
@@ -127,6 +129,8 @@ export interface InstallSkillOptions {
   name?: string | undefined;
   scope?: "user" | "project" | undefined;
   trust?: boolean | undefined;
+  /** Fetch, validate and hash only: nothing is installed (used by update --check). */
+  dryRun?: boolean | undefined;
   workspaceRoot?: string | undefined;
   userHome?: string | undefined;
   env?: NodeJS.ProcessEnv | undefined;
@@ -296,8 +300,16 @@ export async function installSkill(options: InstallSkillOptions): Promise<Instal
       throw new Error(`Invalid skill: missing 'name' in frontmatter`);
     }
 
+    // The name comes from untrusted frontmatter (or --name): validate it before any path use.
+    if (!isValidSkillName(declaredName)) {
+      throw new Error(`Invalid skill name '${declaredName}'`);
+    }
+
     // Stage in directory matching declared name for strict validation
     const stagedDir = path.join(tmpBase, "staged", declaredName);
+    if (!isWithin(path.join(tmpBase, "staged"), stagedDir)) {
+      throw new Error(`Invalid skill name '${declaredName}'`);
+    }
     await fs.mkdir(path.dirname(stagedDir), { recursive: true });
     await fs.cp(skillSourceDir, stagedDir, { recursive: true });
 
@@ -314,6 +326,23 @@ export async function installSkill(options: InstallSkillOptions): Promise<Instal
 
     const meta = val.skill;
     const contentHash = await computeSkillHash(stagedDir);
+
+    if (options.dryRun) {
+      // Fetch and hash only: nothing is copied and the lockfile is untouched (update --check).
+      const dryTarget = path.join(
+        getSkillsDirectory({ scope, workspaceRoot, userHome }),
+        declaredName,
+      );
+      return {
+        name: declaredName,
+        source: options.source,
+        targetDir: dryTarget,
+        trust: "untrusted" as SkillTrust,
+        contentHash,
+        resolved,
+        meta,
+      };
+    }
 
     // Target installation directory: ~/.rylow/skills/<name> or <workspaceRoot>/.rylow/skills/<name>
     const destSkillsDir = getSkillsDirectory({ scope, workspaceRoot, userHome });
@@ -338,6 +367,10 @@ export async function installSkill(options: InstallSkillOptions): Promise<Instal
       trust,
       subdir: parsed.subdir,
     });
+
+    if (scope === "project" && trust === "trusted") {
+      await writeProjectSkillTrust(workspaceRoot, declaredName, { contentHash, trust }, userHome);
+    }
 
     meta.trust = trust;
     meta.dir = targetDir;
@@ -374,6 +407,9 @@ export async function removeSkill(
   const userHome = options.userHome ?? os.homedir();
   const workspaceRoot = options.workspaceRoot ?? process.cwd();
 
+  if (!isValidSkillName(options.name)) {
+    throw new Error(`Invalid skill name '${options.name}'`);
+  }
   const skillsDir = getSkillsDirectory({ scope, workspaceRoot, userHome });
   const lockfilePath = getLockfilePath({ scope, workspaceRoot, userHome });
   const targetDir = path.join(skillsDir, options.name);
@@ -449,10 +485,23 @@ export async function updateSkills(options: UpdateSkillOptions): Promise<UpdateS
       continue;
     }
 
+    if (entry.source === "local") {
+      // Written by a trust decision, not by an install: there is no source to update from.
+      results.push({
+        name,
+        updated: false,
+        previousHash: entry.contentHash,
+        trust: entry.trust,
+        error: `'${name}' was not installed from a source, so it cannot be updated.`,
+      });
+      continue;
+    }
+
     try {
       const installRes = await installSkill({
         source: entry.source,
         name,
+        dryRun: options.check === true,
         scope,
         trust: options.trust ?? false, // Default reset to untrusted on change per SKILLS.md §5
         workspaceRoot,
@@ -461,12 +510,27 @@ export async function updateSkills(options: UpdateSkillOptions): Promise<UpdateS
       });
 
       const hasChanges = installRes.contentHash !== entry.contentHash;
+      if (options.check) {
+        results.push({
+          name,
+          updated: false,
+          previousHash: entry.contentHash,
+          newHash: installRes.contentHash,
+          trust: entry.trust,
+          hasChanges,
+        });
+        continue;
+      }
       // Per SKILLS.md §5: A content hash change -> back to untrusted
-      const finalTrust: SkillTrust = options.trust
-        ? "trusted"
-        : hasChanges
-          ? "untrusted"
-          : entry.trust;
+      // A block is sticky: an update never lifts it, not even with --trust.
+      const finalTrust: SkillTrust =
+        entry.trust === "blocked"
+          ? "blocked"
+          : options.trust
+            ? "trusted"
+            : hasChanges
+              ? "untrusted"
+              : entry.trust;
 
       if (finalTrust !== installRes.trust) {
         await setLockfileTrust(lockfilePath, name, finalTrust);
@@ -507,7 +571,22 @@ export async function trustSkill(options: {
   const userHome = options.userHome ?? os.homedir();
   const workspaceRoot = options.workspaceRoot ?? process.cwd();
   const lockfilePath = getLockfilePath({ scope, workspaceRoot, userHome });
+  if (scope === "project") return setProjectTrust(options.name, workspaceRoot, userHome, "trusted");
   return setLockfileTrust(lockfilePath, options.name, "trusted");
+}
+
+/** Records a project skill's trust in the user's own store, bound to its current content hash. */
+async function setProjectTrust(
+  name: string,
+  workspaceRoot: string,
+  userHome: string,
+  trust: SkillTrust,
+): Promise<boolean> {
+  const dir = path.join(getSkillsDirectory({ scope: "project", workspaceRoot, userHome }), name);
+  if (!existsSync(dir)) return false;
+  const contentHash = await computeSkillHash(dir);
+  await writeProjectSkillTrust(workspaceRoot, name, { contentHash, trust }, userHome);
+  return true;
 }
 
 /**
@@ -523,5 +602,9 @@ export async function blockSkill(options: {
   const userHome = options.userHome ?? os.homedir();
   const workspaceRoot = options.workspaceRoot ?? process.cwd();
   const lockfilePath = getLockfilePath({ scope, workspaceRoot, userHome });
+  if (scope === "project") {
+    await setLockfileTrust(lockfilePath, options.name, "blocked"); // blocking in the repo is safe
+    return setProjectTrust(options.name, workspaceRoot, userHome, "blocked");
+  }
   return setLockfileTrust(lockfilePath, options.name, "blocked");
 }

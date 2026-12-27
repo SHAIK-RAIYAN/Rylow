@@ -159,8 +159,10 @@ export async function runSkillsCommand(parsed: ParsedArgs, io: CliIO = {}): Prom
         return 0;
       }
 
+      let failedUpdates = 0;
       for (const res of results) {
         if (res.error) {
+          failedUpdates++;
           stderr.write(`Failed to update '${res.name}': ${res.error}\n`);
         } else if (res.hasChanges) {
           stdout.write(
@@ -170,7 +172,7 @@ export async function runSkillsCommand(parsed: ParsedArgs, io: CliIO = {}): Prom
           stdout.write(`Skill '${res.name}' is already up-to-date.\n`);
         }
       }
-      return 0;
+      return failedUpdates > 0 ? 1 : 0;
     }
 
     // 5. rylow skills trust <name> [--scope user|project]

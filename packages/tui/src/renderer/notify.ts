@@ -21,7 +21,12 @@ export function sanitizeNotification(text: string): string {
     .replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  return clean.length > NOTIFY_MAX_CHARS ? `${clean.slice(0, NOTIFY_MAX_CHARS - 1)}…` : clean;
+  if (clean.length <= NOTIFY_MAX_CHARS) return clean;
+  // Never cut a surrogate pair in half (a lone surrogate is not valid UTF-8).
+  let cut = NOTIFY_MAX_CHARS - 1;
+  const last = clean.charCodeAt(cut - 1);
+  if (last >= 0xd800 && last <= 0xdbff) cut -= 1;
+  return `${clean.slice(0, cut)}…`;
 }
 
 /**

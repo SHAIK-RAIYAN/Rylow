@@ -666,8 +666,11 @@ function lineSpans(v: VisualLine, ranges: StyleRange[], base: string): Line {
   let at = v.startOffset;
   for (const r of ranges) {
     if (r.end <= v.startOffset || r.start >= v.endOffset) continue;
-    const s = Math.max(r.start, v.startOffset);
+    // Ranges can overlap ("@" typed right before a paste chip): text already
+    // drawn by an earlier range is never drawn twice.
+    const s = Math.max(r.start, v.startOffset, at);
     const e = Math.min(r.end, v.endOffset);
+    if (e <= s) continue;
     if (s > at)
       out.push({
         text: expandTabs(v.text.slice(at - v.startOffset, s - v.startOffset)),

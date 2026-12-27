@@ -1,4 +1,5 @@
 import type { Readable, Writable } from "node:stream";
+import { StringDecoder } from "node:string_decoder";
 import {
   JSON_RPC_ERRORS,
   type JsonRpcMessage,
@@ -6,6 +7,9 @@ import {
   type JsonRpcRequest,
   type JsonRpcResponse,
 } from "./types.js";
+
+/** One line larger than this is not a real message; the buffer is dropped instead of growing. */
+const MAX_LINE_CHARS = 32 * 1024 * 1024;
 
 export type RequestHandler = (params: unknown) => Promise<unknown> | unknown;
 export type NotificationHandler = (params: unknown) => Promise<void> | void;
@@ -21,10 +25,13 @@ export class JsonRpcConnection {
       resolve: (result: unknown) => void;
       reject: (error: Error) => void;
       timer: NodeJS.Timeout;
+      cleanup?: (() => void) | undefined;
     }
   >();
   private nextRequestId = 1;
   private buffer = "";
+  // Keeps a multi-byte character that is split between two chunks.
+  private readonly decoder = new StringDecoder("utf8");
   private closed = false;
 
   constructor(input: Readable, output: Writable) {
@@ -32,7 +39,7 @@ export class JsonRpcConnection {
     this.output = output;
 
     this.input.on("data", (chunk: Buffer | string) => {
-      this.handleData(typeof chunk === "string" ? chunk : chunk.toString("utf8"));
+      this.handleData(typeof chunk === "string" ? chunk : this.decoder.write(chunk));
     });
 
     this.input.on("close", () => {
@@ -62,6 +69,11 @@ export class JsonRpcConnection {
 
       newlineIndex = this.buffer.indexOf("\n");
     }
+
+    if (this.buffer.length > MAX_LINE_CHARS) {
+      this.buffer = "";
+      this.sendError(null, JSON_RPC_ERRORS.PARSE_ERROR, "Parse error: message too large");
+    }
   }
 
   private processLine(line: string): void {
@@ -81,10 +93,11 @@ export class JsonRpcConnection {
     // Response
     if ("result" in msg || "error" in msg) {
       const resp = msg as JsonRpcResponse;
-      const pending = this.pendingRequests.get(resp.id);
+      const pending = resp.id === null ? undefined : this.pendingRequests.get(resp.id);
       if (pending) {
-        this.pendingRequests.delete(resp.id);
+        this.pendingRequests.delete(resp.id as string | number);
         clearTimeout(pending.timer);
+        pending.cleanup?.();
         if (resp.error) {
           pending.reject(new Error(`JSON-RPC Error ${resp.error.code}: ${resp.error.message}`));
         } else {
@@ -140,7 +153,7 @@ export class JsonRpcConnection {
     if (this.closed) return;
     const msg: JsonRpcResponse = {
       jsonrpc: "2.0",
-      id: id ?? 0,
+      id,
       error: { code, message, ...(data !== undefined ? { data } : {}) },
     };
     this.writeLine(JSON.stringify(msg));
@@ -156,9 +169,18 @@ export class JsonRpcConnection {
     this.writeLine(JSON.stringify(msg));
   }
 
-  sendRequest<T = unknown>(method: string, params?: unknown, timeoutMs = 30000): Promise<T> {
+  /** An aborting signal ends the wait at once (timer freed, a late reply is ignored). */
+  sendRequest<T = unknown>(
+    method: string,
+    params?: unknown,
+    timeoutMs = 30000,
+    signal?: AbortSignal,
+  ): Promise<T> {
     if (this.closed) {
       return Promise.reject(new Error("CONNECTION_CLOSED: JsonRpcConnection is closed"));
+    }
+    if (signal?.aborted) {
+      return Promise.reject(new Error("OPERATION_ABORTED: request cancelled"));
     }
 
     const id = this.nextRequestId++;
@@ -172,13 +194,22 @@ export class JsonRpcConnection {
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pendingRequests.delete(id);
+        signal?.removeEventListener("abort", onAbort);
         reject(new Error(`REQUEST_TIMEOUT: Method '${method}' timed out after ${timeoutMs}ms`));
       }, timeoutMs);
+
+      const onAbort = () => {
+        if (!this.pendingRequests.delete(id)) return;
+        clearTimeout(timer);
+        reject(new Error("OPERATION_ABORTED: request cancelled"));
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
 
       this.pendingRequests.set(id, {
         resolve: (val: unknown) => resolve(val as T),
         reject,
         timer,
+        cleanup: () => signal?.removeEventListener("abort", onAbort),
       });
       this.writeLine(JSON.stringify(msg));
     });
@@ -195,6 +226,7 @@ export class JsonRpcConnection {
     this.closed = true;
     for (const [, req] of this.pendingRequests) {
       clearTimeout(req.timer);
+      req.cleanup?.();
       req.reject(new Error("CONNECTION_CLOSED: JsonRpcConnection closed"));
     }
     this.pendingRequests.clear();

@@ -27,3 +27,12 @@ describe("URI_PASSWORD redaction (P08-T06)", () => {
     expect(redactSecrets(input)).toBe(expected);
   });
 });
+
+describe("redaction speed", () => {
+  it("handles a long run of letters in linear time", () => {
+    const text = JSON.stringify({ t: "a".repeat(300_000) });
+    const started = Date.now();
+    expect(redactSecrets(text)).toBe(text);
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+});

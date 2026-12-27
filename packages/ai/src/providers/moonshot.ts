@@ -27,6 +27,5 @@ export const moonshotProvider: ProviderDef = {
   docUrl: "https://platform.moonshot.ai/docs",
   quirks: {
     streamUsage: true,
-    requiresUserAgent: true,
   },
 };

@@ -127,6 +127,11 @@ describe("Integration Scenario 12: Doom-Loop Guard (M2-T08)", () => {
           { id: "c4", name: "failing_tool", args: { query: "select * from non_existent" } },
         ],
       },
+      {
+        toolCalls: [
+          { id: "c5", name: "failing_tool", args: { query: "select * from non_existent" } },
+        ],
+      },
     ]);
 
     const session = await SessionStore.create({
@@ -152,7 +157,8 @@ describe("Integration Scenario 12: Doom-Loop Guard (M2-T08)", () => {
 
     expect(outcome.status).toBe("blocked_loop");
     expect(outcome.exitCode).toBe(4);
-    expect(callCount).toBe(4);
+    // notice on 3rd, synthetic "you are repeating" result on 4th, stop on 5th (nobody to ask)
+    expect(callCount).toBe(5);
 
     // Verify warning was injected on 3rd call
     const warningEvent = collectedEvents.find(

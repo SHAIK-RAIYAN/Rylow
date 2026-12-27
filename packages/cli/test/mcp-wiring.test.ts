@@ -50,6 +50,16 @@ async function build(
   return { built, warnings };
 }
 
+describe("MCP wiring (UX3-B7)", () => {
+  it("registers read-only resource tools and reports no changed tools", async () => {
+    const { built } = await build(settingsWith({ fake: fakeCfg() }));
+    expect(built.registry.get("mcp_resource_list")?.contract.risk).toBe("R0");
+    expect(built.registry.get("mcp_resource_read")?.contract.risk).toBe("R0");
+    expect(built.mcp.blockedTools()).toEqual([]);
+    expect(await built.mcp.approveChanges()).toBe("No changed tools to approve.");
+  });
+});
+
 describe("MCP wiring (P09-T02)", () => {
   it("exposes mcp__fake__echo with the server's schema and untrusted output", async () => {
     const { built, warnings } = await build(settingsWith({ fake: fakeCfg() }));

@@ -130,16 +130,9 @@ describe("responses request building (P06-T06)", () => {
     ).toBeUndefined();
     expect(
       buildOpenAIResponsesRequest(req({ model: bare, effort: "max" }), {
-        effortParam: { path: "reasoning.effort", values: { max: "xhigh" } },
+        effortParam: { values: { max: "xhigh" } },
       }).reasoning?.effort,
     ).toBe("xhigh");
-  });
-
-  it("sends context_management as a compaction array", () => {
-    const payload = buildOpenAIResponsesRequest(
-      req({ providerOptions: { compactThreshold: 200000 } }),
-    );
-    expect(payload.context_management).toEqual([{ type: "compaction", compact_threshold: 200000 }]);
   });
 });
 

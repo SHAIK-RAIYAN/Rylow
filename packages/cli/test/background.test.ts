@@ -244,3 +244,47 @@ describe("Background Session & Attach CLI (M4-T13)", () => {
     expect(stdout).toContain("Reason: Mutating shell command requires approval");
   });
 });
+
+describe("headless background run that fails on configuration", () => {
+  it("records the run as error instead of leaving it running", async () => {
+    const { runHeadless } = await import("../src/headless/runner.js");
+    const { ToolRegistry } = await import("@rylow/core");
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-bgcfg-home-"));
+    const ws = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-bgcfg-ws-"));
+    const sessionDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-bgcfg-sess-"));
+    try {
+      await writeBackgroundMeta(sessionDir, {
+        pid: process.pid,
+        sessionId: "ses_cfg",
+        projectId: computeProjectId(ws),
+        prompt: "hello there",
+        startedAt: new Date().toISOString(),
+        status: "running",
+      });
+      const err = createStringWriter();
+      const res = await runHeadless({
+        prompt: "do the thing",
+        // A bare model id names no provider: the loop rejects it as a config error.
+        model: "bare-model-id",
+        workspaceRoot: ws,
+        isBackground: true,
+        sessionDir,
+        toolRegistry: new ToolRegistry(),
+        modelClient: { stream: async function* () {} } as never,
+        io: {
+          stdout: createStringWriter().writer,
+          stderr: err.writer,
+          env: { RYLOW_HOME: home },
+        },
+      });
+      expect(res.exitCode).toBe(2);
+      const meta = await readBackgroundMeta(sessionDir);
+      expect(meta?.status).toBe("error");
+      expect(meta?.exitCode).toBe(2);
+    } finally {
+      await fs.rm(home, { recursive: true, force: true });
+      await fs.rm(ws, { recursive: true, force: true });
+      await fs.rm(sessionDir, { recursive: true, force: true });
+    }
+  });
+});

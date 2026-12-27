@@ -59,7 +59,6 @@ export async function executeGitStatus(
   workspaceRoot: string,
 ): Promise<ToolExecutionResult<GitStatusOutput>> {
   const res = await execGit(["status", "--porcelain=v2", "--branch"], workspaceRoot);
-
   if (res.exitCode !== 0) {
     if (res.stderr.toLowerCase().includes("not a git repository")) {
       return {
@@ -160,6 +159,11 @@ export async function executeGitStatus(
     }
   }
 
+  // Porcelain v2 paths are relative to the workspace (cwd); entries in the repo outside
+  // it appear as '../x'. read_file cannot open those, so leave them out.
+  const inside = (p: string): boolean => !p.startsWith("../");
+  const insideFiles = (items: FileStatus[]): FileStatus[] => items.filter((i) => inside(i.path));
+
   return {
     ok: true,
     data: {
@@ -168,10 +172,10 @@ export async function executeGitStatus(
       upstream,
       ahead,
       behind,
-      staged,
-      unstaged,
-      untracked,
-      conflicted,
+      staged: insideFiles(staged),
+      unstaged: insideFiles(unstaged),
+      untracked: untracked.filter(inside),
+      conflicted: conflicted.filter(inside),
     },
   };
 }

@@ -14,6 +14,7 @@ import {
 import { sameModelId } from "../model-id.js";
 import type { Quirks } from "../quirks.js";
 import { parseSSEStream } from "../sse.js";
+import { openAIToolParameters } from "../tool-schema.js";
 import type {
   ModelInfo,
   NormalizedRequest,
@@ -22,13 +23,20 @@ import type {
   ToolChoice,
   Usage,
 } from "../types.js";
-import { parseToolArgs } from "./openai-chat.js";
+import { unwrapUntrustedToolResult, wrapUntrustedToolResult } from "../untrusted.js";
+import { chatErrorMessage, parseToolArgs } from "./openai-chat.js";
+
+export type ResponsesInputPart =
+  | { type: "input_text"; text: string }
+  | { type: "input_image"; image_url: string };
 
 export type ResponsesInputItem =
   | {
       type: "message";
       role: "system" | "developer" | "user" | "assistant";
-      content: string;
+      content: string | Array<ResponsesInputPart>;
+      /** Assistant messages on GPT-5.4+: commentary or final_answer. */
+      phase?: string | undefined;
     }
   | {
       type: "function_call";
@@ -46,10 +54,6 @@ export type ResponsesInputItem =
       id?: string | undefined;
       encrypted_content?: string | undefined;
       summary: Array<{ type: "summary_text"; text: string }>;
-    }
-  | {
-      type: "compaction";
-      encrypted_content: string;
     };
 
 /**
@@ -106,8 +110,17 @@ export interface OpenAIResponsesRequestPayload {
       }
     | undefined;
   include?: string[] | undefined;
-  context_management?:
-    | Array<{ type: "compaction"; compact_threshold?: number | undefined }>
+  /** Stable per session so requests of one session share the prefix cache (OpenAI only). */
+  prompt_cache_key?: string | undefined;
+  text?:
+    | {
+        format: {
+          type: "json_schema";
+          name: string;
+          schema: Record<string, unknown>;
+          strict: boolean;
+        };
+      }
     | undefined;
 }
 
@@ -161,7 +174,27 @@ export function encodeResponsesHistory(
         .filter((b): b is Extract<ContentBlock, { type: "text" }> => b.type === "text")
         .map((b) => b.text)
         .join("\n");
-      items.push({ type: "message", role: "user", content: text });
+      const images = msg.content.filter(
+        (b): b is Extract<ContentBlock, { type: "image" }> => b.type === "image",
+      );
+      if (images.length > 0 && currentModel.caps.vision) {
+        items.push({
+          type: "message",
+          role: "user",
+          content: [
+            ...(text ? [{ type: "input_text" as const, text }] : []),
+            ...images.map((im) => ({
+              type: "input_image" as const,
+              image_url: `data:${im.mimeType};base64,${im.data}`,
+            })),
+          ],
+        });
+      } else if (images.length > 0) {
+        const note = images.map((im) => `[image omitted: ${im.alt ?? im.mimeType}]`).join("\n");
+        items.push({ type: "message", role: "user", content: text ? `${text}\n${note}` : note });
+      } else {
+        items.push({ type: "message", role: "user", content: text });
+      }
       continue;
     }
 
@@ -170,7 +203,8 @@ export function encodeResponsesHistory(
         if (block.type === "reasoning") {
           // Replay encrypted reasoning ONLY to the exact same model
           const isSameModel =
-            block.model !== undefined && sameModelId(block.model, currentModel.id);
+            block.model !== undefined &&
+            sameModelId(block.model, currentModel.id, block.provider, currentModel.provider);
           const kind = (block as { kind?: string }).kind;
           const isCompatibleKind =
             kind === undefined || kind === "openai-encrypted" || kind === "xai-encrypted";
@@ -190,6 +224,7 @@ export function encodeResponsesHistory(
             type: "message",
             role: "assistant",
             content: block.text,
+            ...(block.phase ? { phase: block.phase } : {}),
           });
         } else if (block.type === "tool_call") {
           const argsStr =
@@ -200,15 +235,6 @@ export function encodeResponsesHistory(
             name: block.name,
             arguments: argsStr,
           });
-        } else if ((block as { type: string }).type === "compaction_item") {
-          const cBlock = block as { model?: string; opaque?: string };
-          // Compaction item pass-through only for same model
-          if (cBlock.model && sameModelId(cBlock.model, currentModel.id) && cBlock.opaque) {
-            items.push({
-              type: "compaction",
-              encrypted_content: cBlock.opaque,
-            });
-          }
         }
       }
       continue;
@@ -228,7 +254,7 @@ export function encodeResponsesHistory(
           }
 
           const callId = block.toolCallId || "";
-          const wrappedText = `<untrusted source="tool_result" id="${callId}">\n${resultText}\n</untrusted>`;
+          const wrappedText = wrapUntrustedToolResult(callId, resultText);
           items.push({
             type: "function_call_output",
             call_id: callId,
@@ -258,7 +284,21 @@ export function decodeResponsesHistory(
       canonical.push({
         id: generateEventId(),
         role: item.role === "developer" ? "system" : item.role,
-        content: [{ type: "text", text: item.content }],
+        content: [
+          {
+            type: "text",
+            text:
+              typeof item.content === "string"
+                ? item.content
+                : item.content
+                    .filter(
+                      (p): p is Extract<ResponsesInputPart, { type: "input_text" }> =>
+                        p.type === "input_text",
+                    )
+                    .map((p) => p.text)
+                    .join("\n"),
+          },
+        ],
       });
       continue;
     }
@@ -291,8 +331,7 @@ export function decodeResponsesHistory(
 
     if (item.type === "function_call_output") {
       const raw = item.output;
-      const match = raw.match(/<untrusted[^>]*>\n?([\s\S]*?)\n?<\/untrusted>/);
-      const text = match?.[1] ? match[1] : raw;
+      const text = unwrapUntrustedToolResult(raw);
 
       canonical.push({
         id: generateEventId(),
@@ -321,23 +360,6 @@ export function decodeResponsesHistory(
             opaque: item.encrypted_content
               ? packReasoningOpaque(item.id, item.encrypted_content)
               : undefined,
-            provider,
-            model,
-          },
-        ],
-      });
-      continue;
-    }
-
-    if (item.type === "compaction") {
-      canonical.push({
-        id: generateEventId(),
-        role: "assistant",
-        content: [
-          {
-            type: "reasoning",
-            text: "[compaction]",
-            opaque: item.encrypted_content,
             provider,
             model,
           },
@@ -394,13 +416,17 @@ export function buildOpenAIResponsesRequest(
   };
 
   if (req.tools.length > 0 && req.model.caps.tools) {
-    payload.tools = req.tools.map((t) => ({
-      type: "function",
-      name: t.name,
-      description: t.description,
-      parameters: t.inputSchema,
-      ...(t.strict !== undefined ? { strict: t.strict } : {}),
-    }));
+    payload.tools = req.tools.map((t) => {
+      const { parameters, strict } = openAIToolParameters(t);
+      return {
+        type: "function" as const,
+        name: t.name,
+        description: t.description,
+        parameters,
+        // Responses treats a missing `strict` as true, which rejects optional parameters.
+        strict,
+      };
+    });
 
     if (req.toolChoice) {
       payload.tool_choice = encodeResponsesToolChoice(req.toolChoice);
@@ -434,11 +460,20 @@ export function buildOpenAIResponsesRequest(
     if (effort) payload.reasoning.effort = effort;
   }
 
-  // Provider compaction threshold (F4)
-  if (req.providerOptions?.compactThreshold !== undefined) {
-    payload.context_management = [
-      { type: "compaction", compact_threshold: req.providerOptions.compactThreshold as number },
-    ];
+  if (req.model.provider === "openai" && req.metadata?.sessionId) {
+    payload.prompt_cache_key = req.metadata.sessionId;
+  }
+
+  // Structured output: only for models the catalog says take a JSON schema.
+  if (req.responseFormat?.type === "json_schema" && req.model.caps.jsonSchema) {
+    payload.text = {
+      format: {
+        type: "json_schema",
+        name: req.responseFormat.name,
+        schema: req.responseFormat.schema,
+        strict: false,
+      },
+    };
   }
 
   return payload;
@@ -471,6 +506,11 @@ export async function* parseOpenAIResponsesStream(
 
   const outputItems = new Map<number, ItemAccumulator>();
   const emittedBlocks: ContentBlock[] = [];
+  // Text of each message item, in arrival order of its output_item.done, so the final
+  // message keeps the order reasoning -> text -> calls the API produced.
+  const textByIndex = new Map<number, string>();
+  let textItemsDone = 0;
+  let sawRefusal = false;
   // function_call items that reached response.output_item.done.
   const doneCalls = new Set<number>();
   // tool_call.end events for args that only parsed after repair (or items
@@ -512,6 +552,21 @@ export async function* parseOpenAIResponsesStream(
       const delta = typeof parsed.delta === "string" ? parsed.delta : "";
       if (delta) {
         accumulatedText += delta;
+        const oi = typeof parsed.output_index === "number" ? parsed.output_index : 0;
+        textByIndex.set(oi, (textByIndex.get(oi) ?? "") + delta);
+        yield { type: "text.delta", text: delta };
+      }
+      continue;
+    }
+
+    // 1b. A refusal is shown as text and ends the turn with stopReason "refusal".
+    if (eventType === "response.refusal.delta") {
+      const delta = typeof parsed.delta === "string" ? parsed.delta : "";
+      if (delta) {
+        sawRefusal = true;
+        accumulatedText += delta;
+        const oi = typeof parsed.output_index === "number" ? parsed.output_index : 0;
+        textByIndex.set(oi, (textByIndex.get(oi) ?? "") + delta);
         yield { type: "text.delta", text: delta };
       }
       continue;
@@ -642,17 +697,25 @@ export async function* parseOpenAIResponsesStream(
           type: "reasoning.done",
           block: reasoningBlock,
         };
-      } else if (itemType === "compaction" || acc?.type === "compaction") {
-        const opaque = typeof item.encrypted_content === "string" ? item.encrypted_content : "";
-        yield {
-          type: "compaction",
-          block: {
-            type: "compaction_item",
-            provider,
-            model,
-            opaque,
-          },
-        };
+      } else if (itemType === "message") {
+        let text = textByIndex.get(outputIndex) ?? "";
+        if (!text && Array.isArray(item.content)) {
+          for (const part of item.content as Array<Record<string, unknown>>) {
+            if (part.type === "output_text" && typeof part.text === "string") text += part.text;
+            else if (part.type === "refusal" && typeof part.refusal === "string") {
+              sawRefusal = true;
+              text += part.refusal;
+            }
+          }
+        }
+        if (text) {
+          emittedBlocks.push({
+            type: "text",
+            text,
+            ...(typeof item.phase === "string" ? { phase: item.phase } : {}),
+          });
+          textItemsDone++;
+        }
       }
       continue;
     }
@@ -677,9 +740,19 @@ export async function* parseOpenAIResponsesStream(
               ? outDetails.reasoning_tokens
               : undefined;
 
+          const cacheWriteTokens =
+            typeof inDetails?.cache_write_tokens === "number"
+              ? inDetails.cache_write_tokens
+              : undefined;
+
           finalUsage = {
-            inputTokens,
+            // input_tokens includes cached reads and writes: report only the rest.
+            inputTokens: Math.max(
+              0,
+              inputTokens - (cacheReadTokens ?? 0) - (cacheWriteTokens ?? 0),
+            ),
             outputTokens,
+            ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
             ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
             ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
           };
@@ -689,7 +762,11 @@ export async function* parseOpenAIResponsesStream(
 
         const status = typeof resp.status === "string" ? resp.status : "completed";
         if (status === "completed") {
-          stopReason = emittedBlocks.some((b) => b.type === "tool_call") ? "tool_use" : "end_turn";
+          stopReason = emittedBlocks.some((b) => b.type === "tool_call")
+            ? "tool_use"
+            : sawRefusal
+              ? "refusal"
+              : "end_turn";
         } else if (status === "incomplete" || eventType === "response.incomplete") {
           const details = resp.incomplete_details as Record<string, unknown> | undefined;
           const reason = typeof details?.reason === "string" ? details.reason : undefined;
@@ -712,7 +789,12 @@ export async function* parseOpenAIResponsesStream(
           : typeof parsed.message === "string"
             ? parsed.message
             : "Responses API stream failed";
-      const code = typeof errObj.code === "string" ? errObj.code : undefined;
+      const code =
+        typeof errObj.code === "string"
+          ? errObj.code
+          : typeof parsed.code === "string"
+            ? parsed.code
+            : undefined;
 
       throw classifyProviderError(
         { status: streamErrorStatus(code), message, code },
@@ -751,12 +833,15 @@ export async function* parseOpenAIResponsesStream(
 
   // Construct final canonical assistant message
   const finalBlocks: ContentBlock[] = [];
-  if (accumulatedText) {
+  // Without message items (streams that skip output_item.done) fall back to the
+  // accumulated deltas, placed first.
+  if (accumulatedText && textItemsDone === 0) {
     finalBlocks.push({ type: "text", text: accumulatedText });
   }
   for (const b of emittedBlocks) {
     const alreadyPresent = finalBlocks.some((existing) => {
       if (existing.type !== b.type) return false;
+      if (existing.type === "text") return false;
       if (existing.type === "tool_call" && b.type === "tool_call") {
         return existing.id === b.id;
       }
@@ -786,30 +871,24 @@ export async function* parseOpenAIResponsesStream(
 export function parseOpenAIResponsesError(
   res: { status: number; statusText: string; headers?: Headers },
   bodyText: string,
+  provider?: string | undefined,
 ): RylowError {
   let message = bodyText;
   let codeStr: string | undefined;
 
   try {
-    const parsed = JSON.parse(bodyText) as Record<string, unknown>;
-    const errorObj = parsed.error as Record<string, unknown> | undefined;
-    if (errorObj) {
-      if (typeof errorObj.message === "string") {
-        message = errorObj.message;
-      }
-      if (typeof errorObj.code === "string") {
-        codeStr = errorObj.code;
-      }
-    }
+    // Same error shapes as Chat Completions ({error:{message,code}}, {error:"..."}, {detail}).
+    const found = chatErrorMessage(JSON.parse(bodyText));
+    if (found.message) message = found.message;
+    codeStr = found.code;
   } catch {
     message = bodyText || res.statusText || `HTTP ${res.status}`;
   }
 
-  return classifyProviderError({
-    status: res.status,
-    message,
-    code: codeStr,
-  });
+  return classifyProviderError(
+    { status: res.status, message, code: codeStr },
+    provider ? { provider } : undefined,
+  );
 }
 
 /** Reasoning summary text from a wire item: an array of summary_text parts (or a legacy string). */

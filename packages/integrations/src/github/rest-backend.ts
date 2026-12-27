@@ -1,5 +1,8 @@
+import { execFile } from "node:child_process";
 import process from "node:process";
+import { promisify } from "node:util";
 import { rylowUserAgent } from "@rylow/protocol";
+import { signalWithTimeout } from "../abort-context.js";
 import type {
   GhCheckItem,
   GhChecksInput,
@@ -19,14 +22,38 @@ import type {
   GitHubRawPrView,
 } from "./types.js";
 
+const REPO_RE = /^[\w.-]+\/[\w.-]+$/;
+
+const execFileAsync = promisify(execFile);
+
+/** skipped and neutral runs do not fail a build. */
+export function isPassing(conclusion: string | null): boolean {
+  return conclusion === "success" || conclusion === "skipped" || conclusion === "neutral";
+}
+
+async function repoFromGitRemote(): Promise<string | undefined> {
+  try {
+    const { stdout } = await execFileAsync("git", ["remote", "get-url", "origin"], {
+      timeout: 5000,
+      windowsHide: true,
+    });
+    const m = /github\.com[:/]([\w.-]+)\/([\w.-]+?)(?:\.git)?\s*$/.exec(String(stdout).trim());
+    return m ? `${m[1]}/${m[2]}` : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export class GhRestBackend implements GitHubBackend {
   readonly name = "rest" as const;
   private readonly token: string | undefined;
   private readonly baseUrl: string;
   private readonly fetchFn: typeof fetch;
+  private readonly env: NodeJS.ProcessEnv;
 
   constructor(options: GitHubOptions = {}) {
     const env = options.env ?? process.env;
+    this.env = env;
     this.token = options.token || env.GITHUB_TOKEN || env.GH_TOKEN;
     this.baseUrl = (options.baseUrl || env.GITHUB_API_URL || "https://api.github.com").replace(
       /\/$/,
@@ -39,13 +66,18 @@ export class GhRestBackend implements GitHubBackend {
     return Boolean(this.token && this.token.trim().length > 0);
   }
 
-  private resolveRepo(repo?: string): string {
-    if (repo) return repo;
-    const envRepo = process.env.GITHUB_REPOSITORY;
-    if (envRepo) return envRepo;
-    throw new Error(
-      "MISSING_REPO: Repository must be specified as 'owner/repo' when using GitHub REST fallback",
-    );
+  /** owner/repo from the input, GITHUB_REPOSITORY, or the origin remote of the current folder. */
+  private async resolveRepo(repo?: string): Promise<string> {
+    const found = repo ?? this.env.GITHUB_REPOSITORY ?? (await repoFromGitRemote());
+    if (!found) {
+      throw new Error(
+        "MISSING_REPO: Repository must be specified as 'owner/repo' (no GitHub origin remote found)",
+      );
+    }
+    if (!REPO_RE.test(found)) {
+      throw new Error(`INVALID_REPO: '${found}' is not in 'owner/repo' form`);
+    }
+    return found;
   }
 
   private async request<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -63,6 +95,7 @@ export class GhRestBackend implements GitHubBackend {
     const res = await this.fetchFn(url, {
       ...options,
       headers,
+      signal: signalWithTimeout(30_000),
     });
 
     if (res.status === 403 || res.status === 429) {
@@ -83,14 +116,17 @@ export class GhRestBackend implements GitHubBackend {
   }
 
   async viewPr(input: GhPrViewInput): Promise<Omit<GhPrViewOutput, "content">> {
-    const repo = this.resolveRepo(input.repo);
-    const data = await this.request<GitHubRawPrView>(`/repos/${repo}/pulls/${input.number}`);
+    const repo = await this.resolveRepo(input.repo);
+    const data = await this.request<GitHubRawPrView & { merged?: boolean }>(
+      `/repos/${repo}/pulls/${input.number}`,
+    );
 
     return {
       number: data.number,
       title: data.title ?? "",
       body: data.body ?? "",
-      state: data.state ?? "open",
+      // Same words as the gh backend: OPEN, CLOSED, MERGED.
+      state: data.merged ? "MERGED" : (data.state ?? "open").toUpperCase(),
       author:
         typeof data.author === "string"
           ? data.author
@@ -102,7 +138,7 @@ export class GhRestBackend implements GitHubBackend {
   }
 
   async viewIssue(input: GhIssueViewInput): Promise<Omit<GhIssueViewOutput, "content">> {
-    const repo = this.resolveRepo(input.repo);
+    const repo = await this.resolveRepo(input.repo);
     const data = await this.request<GitHubRawIssueView>(`/repos/${repo}/issues/${input.number}`);
 
     const labels = Array.isArray(data.labels)
@@ -113,7 +149,7 @@ export class GhRestBackend implements GitHubBackend {
       number: data.number,
       title: data.title ?? "",
       body: data.body ?? "",
-      state: data.state ?? "open",
+      state: (data.state ?? "open").toUpperCase(),
       author:
         typeof data.author === "string"
           ? data.author
@@ -124,12 +160,20 @@ export class GhRestBackend implements GitHubBackend {
   }
 
   async getChecks(input: GhChecksInput): Promise<Omit<GhChecksOutput, "content">> {
-    const repo = this.resolveRepo(input.repo);
-    const data = await this.request<{ check_runs?: GitHubRawCheckRun[] }>(
-      `/repos/${repo}/commits/${input.ref}/check-runs`,
-    );
-
-    const runs = Array.isArray(data.check_runs) ? data.check_runs : [];
+    const repo = await this.resolveRepo(input.repo);
+    // Follow pages so a failing check on page 2 is not missed.
+    const runs: GitHubRawCheckRun[] = [];
+    let total = 0;
+    for (let page = 1; page <= 10; page++) {
+      const data = await this.request<{ total_count?: number; check_runs?: GitHubRawCheckRun[] }>(
+        `/repos/${repo}/commits/${encodeURIComponent(input.ref)}/check-runs?per_page=100&page=${page}`,
+      );
+      const batch = Array.isArray(data.check_runs) ? data.check_runs : [];
+      runs.push(...batch);
+      total = data.total_count ?? runs.length;
+      if (batch.length < 100 || runs.length >= total) break;
+    }
+    const incomplete = runs.length < total;
     const checks: GhCheckItem[] = runs.map((r) => ({
       name: r.name ?? "unknown",
       status: r.status ?? "completed",
@@ -137,17 +181,18 @@ export class GhRestBackend implements GitHubBackend {
       url: r.html_url,
     }));
 
-    const allPassed = checks.length > 0 && checks.every((c) => c.conclusion === "success");
+    const allPassed =
+      !incomplete && checks.length > 0 && checks.every((c) => isPassing(c.conclusion));
 
     return {
       checks,
-      total: checks.length,
+      total: Math.max(total, checks.length),
       allPassed,
     };
   }
 
   async createPr(input: GhPrCreateInput): Promise<Omit<GhPrCreateOutput, "content">> {
-    const repo = this.resolveRepo(input.repo);
+    const repo = await this.resolveRepo(input.repo);
     const body = {
       title: input.title,
       body: input.body,
@@ -173,7 +218,7 @@ export class GhRestBackend implements GitHubBackend {
   }
 
   async createComment(input: GhIssueCommentInput): Promise<Omit<GhIssueCommentOutput, "content">> {
-    const repo = this.resolveRepo(input.repo);
+    const repo = await this.resolveRepo(input.repo);
     const body = { body: input.body };
 
     const data = await this.request<{ id: number; html_url: string }>(

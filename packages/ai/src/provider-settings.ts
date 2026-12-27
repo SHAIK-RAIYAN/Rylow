@@ -131,6 +131,7 @@ export function applyProviderSettings(
         ...(cfg.apiKeyEnv ? { apiKeyEnv: cfg.apiKeyEnv } : {}),
         ...(cfg.defaultModel ? { defaultModel: cfg.defaultModel } : {}),
         ...(cfg.headers ? { headers: cfg.headers } : {}),
+        ...(cfg.numCtx ? { numCtx: cfg.numCtx } : {}),
       }),
     );
   }

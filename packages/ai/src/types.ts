@@ -140,11 +140,20 @@ export type StopReason =
   | "cancelled"
   | "error";
 
+/**
+ * Token usage of one request, the same for every provider:
+ * `inputTokens` is the UNCACHED input; cache reads and writes are counted apart in
+ * `cacheReadTokens` / `cacheWriteTokens`. Prompt size = input + cacheRead + cacheWrite.
+ * Codecs normalize: OpenAI, OpenRouter and Gemini report the prompt count including cached
+ * tokens, so the codec subtracts them; Anthropic already excludes them.
+ */
 export interface Usage {
   inputTokens: number;
   outputTokens: number;
   cacheReadTokens?: number | undefined;
   cacheWriteTokens?: number | undefined;
+  /** Part of cacheWriteTokens written with the 1 hour TTL (Anthropic; billed at 2x input). */
+  cacheWrite1hTokens?: number | undefined;
   reasoningTokens?: number | undefined;
   costUsd?: number | undefined;
   costSource?: "catalog" | "provider-reported" | "unknown" | "free" | undefined;
@@ -159,11 +168,12 @@ export type StreamEvent =
   | { type: "tool_call.start"; index: number; id: string; name: string }
   | { type: "tool_call.args.delta"; index: number; json: string }
   | { type: "tool_call.end"; index: number; args: unknown; argsRaw: string; valid: boolean }
-  | {
-      type: "compaction";
-      block: { type: "compaction_item"; provider: string; model: string; opaque: string };
-    }
   | { type: "usage"; usage: Usage }
+  /**
+   * The request failed mid-stream and is being run again: drop every event since
+   * the last `start` (text, reasoning, tool calls) before the next attempt arrives.
+   */
+  | { type: "reset"; reason: string }
   | { type: "end"; stopReason: StopReason; message: Message };
 
 export interface ModelClient {

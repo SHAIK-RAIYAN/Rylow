@@ -2,9 +2,10 @@ import { existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { defineToolContract, type ToolContract, type ToolExecutionResult } from "@rylow/protocol";
-import { canonicalWorkspaceRoot, moveToTrash, resolveInJail } from "@rylow/sandbox";
+import { canonicalWorkspaceRoot, moveToTrash } from "@rylow/sandbox";
 import { z } from "zod";
-import { defaultReadTracker, type ReadTracker } from "./read-tracker.js";
+import { resolveEntry } from "./entry-path.js";
+import { type ReadTracker, trackerForRoot } from "./read-tracker.js";
 
 export const deletePathInputSchema = z.object({
   path: z
@@ -36,14 +37,19 @@ export interface ExecuteDeletePathOptions {
   readTracker?: ReadTracker | undefined;
 }
 
-async function countFilesInDir(dir: string): Promise<number> {
+const MAX_DELETE_FILES = 200;
+
+/** Counts files under dir, stopping as soon as the count passes the limit. */
+async function countFilesInDir(dir: string, limit = MAX_DELETE_FILES): Promise<number> {
   let count = 0;
-  const entries = await fs.readdir(dir, { withFileTypes: true });
-  for (const entry of entries) {
-    if (entry.isDirectory()) {
-      count += await countFilesInDir(path.join(dir, entry.name));
-    } else {
-      count += 1;
+  const stack = [dir];
+  while (stack.length > 0 && count <= limit) {
+    const cur = stack.pop() as string;
+    const entries = await fs.readdir(cur, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.isDirectory()) stack.push(path.join(cur, entry.name));
+      else count += 1;
+      if (count > limit) break;
     }
   }
   return count;
@@ -54,14 +60,9 @@ export async function executeDeletePath(
   workspaceRoot: string,
   options?: ExecuteDeletePathOptions,
 ): Promise<ToolExecutionResult<DeletePathOutput>> {
-  const check = resolveInJail(input.path, { workspaceRoot });
-  if (!check.valid || !check.inJail) {
-    return {
-      ok: false,
-      error: check.error || `PATH_OUTSIDE_WORKSPACE: '${input.path}'`,
-      code: "PATH_OUTSIDE_WORKSPACE",
-    };
-  }
+  // Act on the entry itself: deleting a symlink removes the link, not its target.
+  const check = resolveEntry(input.path, workspaceRoot);
+  if (!check.ok) return check;
 
   if (check.isProtected) {
     return {
@@ -71,10 +72,8 @@ export async function executeDeletePath(
     };
   }
 
-  const targetPath = check.resolvedPath;
-  const relPath = path
-    .relative(canonicalWorkspaceRoot(workspaceRoot), targetPath)
-    .replace(/\\/g, "/");
+  const targetPath = check.path;
+  const relPath = check.rel;
 
   // Refuse deleting workspace root
   if (relPath === "." || relPath === "") {
@@ -84,7 +83,7 @@ export async function executeDeletePath(
       code: "POLICY_DENIED",
     };
   }
-  if (!existsSync(targetPath)) {
+  if (!existsSync(targetPath) && !check.isSymlink) {
     return {
       ok: false,
       error: `NOT_FOUND: Target path '${input.path}' does not exist`,
@@ -92,7 +91,7 @@ export async function executeDeletePath(
     };
   }
 
-  const stat = await fs.stat(targetPath);
+  const stat = await fs.lstat(targetPath);
   let fileCount = 1;
 
   if (stat.isDirectory()) {
@@ -116,7 +115,7 @@ export async function executeDeletePath(
   // Move to .rylow/trash/
   const trashDest = await moveToTrash(workspaceRoot, targetPath);
 
-  const tracker = options?.readTracker ?? defaultReadTracker;
+  const tracker = options?.readTracker ?? trackerForRoot(workspaceRoot);
   tracker.remove(relPath);
 
   const relTrashed = path

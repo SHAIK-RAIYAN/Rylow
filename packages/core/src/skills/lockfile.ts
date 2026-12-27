@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -36,6 +38,79 @@ export function getLockfilePath(options: LockfileLocationOptions): string {
   }
   const home = options.userHome ?? os.homedir();
   return path.join(home, ".rylow", "skills", "skills-lock.json");
+}
+
+/**
+ * Project skill trust lives in the user's own store, never in the repository: a repo can
+ * commit any lockfile it likes (with matching hashes), so its "trusted" values are ignored.
+ * Entries are keyed by workspace path and bound to the skill's content hash.
+ */
+export function getProjectTrustStorePath(userHome?: string): string {
+  return path.join(userHome ?? os.homedir(), ".rylow", "skills", "project-trust.json");
+}
+
+interface ProjectTrustStore {
+  version: 1;
+  workspaces: Record<string, Record<string, { contentHash: string; trust: SkillTrust }>>;
+}
+
+function workspaceKey(workspaceRoot: string): string {
+  // The real path: a workspace opened through a symlink (macOS /var is /private/var) keeps its trust.
+  let resolved = path.resolve(workspaceRoot);
+  try {
+    resolved = realpathSync(resolved);
+  } catch {
+    // not on disk yet: the resolved path is the key
+  }
+  const norm = process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  return createHash("sha256").update(norm).digest("hex").slice(0, 32);
+}
+
+/** Writes JSON through a temp file and a rename, so a crash never leaves a torn file. */
+async function writeJsonAtomic(file: string, value: unknown): Promise<void> {
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp.${process.pid}.${Math.random().toString(36).slice(2)}`;
+  try {
+    await fs.writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+    await fs.rename(tmp, file);
+  } catch (err) {
+    await fs.rm(tmp, { force: true }).catch(() => {});
+    throw err;
+  }
+}
+
+async function readProjectTrustStore(userHome?: string): Promise<ProjectTrustStore> {
+  try {
+    const parsed = JSON.parse(await fs.readFile(getProjectTrustStorePath(userHome), "utf8"));
+    if (parsed && typeof parsed === "object" && typeof parsed.workspaces === "object") {
+      return { version: 1, workspaces: parsed.workspaces ?? {} };
+    }
+  } catch {
+    // missing or corrupt: nothing is trusted
+  }
+  return { version: 1, workspaces: {} };
+}
+
+/** Trust decisions the user made for the project skills of one workspace. */
+export async function readProjectSkillTrust(
+  workspaceRoot: string,
+  userHome?: string,
+): Promise<Record<string, { contentHash: string; trust: SkillTrust }>> {
+  const store = await readProjectTrustStore(userHome);
+  return store.workspaces[workspaceKey(workspaceRoot)] ?? {};
+}
+
+/** Records a trust decision for a project skill in the user's store. */
+export async function writeProjectSkillTrust(
+  workspaceRoot: string,
+  name: string,
+  entry: { contentHash: string; trust: SkillTrust },
+  userHome?: string,
+): Promise<void> {
+  const store = await readProjectTrustStore(userHome);
+  const key = workspaceKey(workspaceRoot);
+  store.workspaces[key] = { ...(store.workspaces[key] ?? {}), [name]: entry };
+  await writeJsonAtomic(getProjectTrustStorePath(userHome), store);
 }
 
 /**
@@ -78,8 +153,7 @@ export async function writeSkillsLockfile(
   lockfilePath: string,
   lockfile: SkillsLockfile,
 ): Promise<void> {
-  await fs.mkdir(path.dirname(lockfilePath), { recursive: true });
-  await fs.writeFile(lockfilePath, `${JSON.stringify(lockfile, null, 2)}\n`, "utf8");
+  await writeJsonAtomic(lockfilePath, lockfile);
 }
 
 /**
@@ -151,6 +225,16 @@ export async function persistSkillTrust(
     workspaceRoot: options.workspaceRoot,
     userHome: options.userHome,
   });
+  if (scope === "project") {
+    // Decision goes to the user's own store, not the repo's lockfile.
+    await writeProjectSkillTrust(
+      options.workspaceRoot,
+      skill.name,
+      { contentHash: skill.contentHash, trust },
+      options.userHome,
+    );
+    return { ok: true, lockfilePath: getProjectTrustStorePath(options.userHome) };
+  }
   const existing = (await readSkillsLockfile(lockfilePath)).skills[skill.name];
   await updateLockfileEntry(lockfilePath, skill.name, {
     source: existing?.source ?? "local",

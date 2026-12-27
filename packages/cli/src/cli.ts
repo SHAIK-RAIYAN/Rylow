@@ -1,8 +1,10 @@
+import { realpathSync } from "node:fs";
 import { type ApprovalMode, isRylowError, RYLOW_VERSION } from "@rylow/protocol";
 import { type ParsedArgs, parseArgs } from "./args.js";
 import { runAuthCommand } from "./commands/auth.js";
 import { type DoctorIO, runDoctor } from "./commands/doctor.js";
 import { runProviderCommand } from "./commands/provider.js";
+import { loadWorkspaceDotenv } from "./runtime/dotenv.js";
 import { installSqliteWarningFilter } from "./warnings.js";
 
 export const CLI_NAME = "rylow";
@@ -31,6 +33,10 @@ Common flags:
   --theme <name>             Color theme: auto, dark, light, safe, nord, ...
   --yes                      (run) Approve actions without asking
   --json                     Output responses or diagnostics as JSON
+  --stream                   (run --json) Also print live text deltas
+  --stdin                    (run) Add piped input to the prompt
+  --background               (run) Run detached; see 'rylow resume'
+  --cwd <dir>                Work in another folder
   --plain                    No colors, animation or boxes (screen readers)
   --ascii                    Draw with plain ASCII characters only
   --no-alt-screen            Draw in the normal scrollback, not fullscreen
@@ -48,8 +54,8 @@ Commands:
   completion <bash|zsh|fish|powershell> Print a shell completion script
   acp                        Run as an Agent Client Protocol server over stdio
   bench [list|ci|<suite>]    Run offline benchmark suites
-  update [--check]           Check for a newer release
-  uninstall [--purge]        Show uninstall steps, optionally remove saved data
+  update [--check]           Check for a newer release (--force, --json)
+  uninstall [--purge]        Show uninstall steps, optionally remove saved data (--dry-run, --yes)
   doctor                     Check the terminal and system setup
 
 A prompt that starts with "-":  rylow run -- "- add docs"
@@ -102,7 +108,15 @@ Run Rylow as an Agent Client Protocol server over stdio, for editors that speak 
 `,
   bench: `rylow bench [list|ci|<suite>]
 
-Run the offline benchmark suites; they never call a model.
+Run the benchmark suites. By default they are offline and never call a model.
+
+  rylow bench swe-mini            Replay the golden traces through the real agent loop
+  rylow bench edit                Same for the edit suite
+  --model ollama/<name>           Run the tasks against a real local or free model
+  --task a,b  --runs N            Pick tasks; repeat each N times
+  --record <dir>                  Save the model stream as a redacted golden trace
+  --baseline <file> --out <file>  Compare with, or save, a result (noise bands apply)
+  --metrics-dir <dir>             Where run metrics go (live runs: ~/.rylow/metrics)
 `,
   update: `rylow update [--check]
 
@@ -226,6 +240,27 @@ async function runInteractiveSafely(run: () => Promise<number>, io: CliIO): Prom
   }
 }
 
+/** Starts the interactive app from the parsed flags, optionally with a first prompt. */
+async function launchInteractive(parsed: ParsedArgs, io: CliIO, prompt?: string): Promise<number> {
+  const { runInteractiveApp } = await import("./interactive/app.js");
+  return runInteractiveSafely(
+    () =>
+      runInteractiveApp({
+        ...(prompt !== undefined ? { prompt } : {}),
+        io: io as unknown as import("./interactive/types.js").InteractiveAppOptions["io"],
+        plain: parsed.flags.plain,
+        ascii: Boolean(parsed.flags.ascii),
+        noAltScreen: Boolean(parsed.flags["no-alt-screen"]),
+        theme: typeof parsed.flags.theme === "string" ? parsed.flags.theme : undefined,
+        model: typeof parsed.flags.model === "string" ? parsed.flags.model : undefined,
+        effort: typeof parsed.flags.effort === "string" ? parsed.flags.effort : undefined,
+        mode:
+          typeof parsed.flags.mode === "string" ? (parsed.flags.mode as ApprovalMode) : undefined,
+      }),
+    io,
+  );
+}
+
 /**
  * Main CLI execution router
  */
@@ -234,13 +269,8 @@ export async function runCli(
   io: CliIO = {},
 ): Promise<number> {
   if (process.env.NODE_ENV !== "test" && !process.env.VITEST) {
-    try {
-      if (typeof process.loadEnvFile === "function") {
-        process.loadEnvFile();
-      }
-    } catch {
-      // Ignore missing or unreadable .env file
-    }
+    // Provider keys only: a workspace .env may not set RYLOW_*, NODE_*, PATH and the like.
+    loadWorkspaceDotenv(process.cwd());
   }
 
   const stdout = io.stdout ?? process.stdout;
@@ -279,6 +309,15 @@ export async function runCli(
     }
     stdout.write(formatHelp());
     return 0;
+  }
+
+  // The detached worker is `rylow run --internal-background-worker <id>`; it must be
+  // routed before the foreground `run` path below.
+  if (parsed.flags["internal-background-worker"]) {
+    const flag = parsed.flags["internal-background-worker"];
+    const sessionId = typeof flag === "string" ? flag : (parsed.positionals[0] ?? "");
+    const { runInternalBackgroundWorker } = await import("./commands/background.js");
+    return runInternalBackgroundWorker(sessionId, parsed, io);
   }
 
   // Headless runner: rylow run "prompt" or rylow -p "prompt"
@@ -325,6 +364,7 @@ ${piped}`
       mode: typeof modeFlag === "string" ? (modeFlag as ApprovalMode) : undefined,
       model: typeof parsed.flags.model === "string" ? parsed.flags.model : undefined,
       effort: typeof parsed.flags.effort === "string" ? parsed.flags.effort : undefined,
+      handleSignals: true,
       io,
     });
     return res.exitCode;
@@ -333,24 +373,7 @@ ${piped}`
   // Interactive TUI when no subcommand is provided (e.g. rylow, rylow --theme tokyo-night, rylow --model ...)
   if (!parsed.command) {
     if (isTTY) {
-      const { runInteractiveApp } = await import("./interactive/app.js");
-      return runInteractiveSafely(
-        () =>
-          runInteractiveApp({
-            io: io as unknown as import("./interactive/types.js").InteractiveAppOptions["io"],
-            plain: parsed.flags.plain,
-            ascii: Boolean(parsed.flags.ascii),
-            noAltScreen: Boolean(parsed.flags["no-alt-screen"]),
-            theme: typeof parsed.flags.theme === "string" ? parsed.flags.theme : undefined,
-            model: typeof parsed.flags.model === "string" ? parsed.flags.model : undefined,
-            effort: typeof parsed.flags.effort === "string" ? parsed.flags.effort : undefined,
-            mode:
-              typeof parsed.flags.mode === "string"
-                ? (parsed.flags.mode as import("@rylow/protocol").ApprovalMode)
-                : undefined,
-          }),
-        io,
-      );
+      return launchInteractive(parsed, io);
     }
     stdout.write(formatHelp());
     return 0;
@@ -358,15 +381,6 @@ ${piped}`
 
   const route = parsed.command ? COMMAND_ROUTES[parsed.command] : undefined;
   if (route) return route(parsed, io);
-
-  if (parsed.flags["internal-background-worker"]) {
-    const sessionId =
-      typeof parsed.flags["internal-background-worker"] === "string"
-        ? parsed.flags["internal-background-worker"]
-        : (parsed.positionals[0] ?? "");
-    const { runInternalBackgroundWorker } = await import("./commands/background.js");
-    return runInternalBackgroundWorker(sessionId, parsed, io);
-  }
 
   // A lone word that is a typo of a command ("rylow modle") must not start a paid run.
   if (parsed.command && parsed.positionals.length === 0 && !KNOWN_COMMANDS.has(parsed.command)) {
@@ -383,26 +397,7 @@ ${piped}`
   // If command is not a known subcommand but TTY is active, treat as initial prompt: rylow "prompt"
   if (parsed.command && !KNOWN_COMMANDS.has(parsed.command)) {
     if (isTTY) {
-      const prompt = [parsed.command, ...parsed.positionals].join(" ");
-      const { runInteractiveApp } = await import("./interactive/app.js");
-      return runInteractiveSafely(
-        () =>
-          runInteractiveApp({
-            prompt,
-            io: io as unknown as import("./interactive/types.js").InteractiveAppOptions["io"],
-            plain: parsed.flags.plain,
-            ascii: Boolean(parsed.flags.ascii),
-            noAltScreen: Boolean(parsed.flags["no-alt-screen"]),
-            theme: typeof parsed.flags.theme === "string" ? parsed.flags.theme : undefined,
-            model: typeof parsed.flags.model === "string" ? parsed.flags.model : undefined,
-            effort: typeof parsed.flags.effort === "string" ? parsed.flags.effort : undefined,
-            mode:
-              typeof parsed.flags.mode === "string"
-                ? (parsed.flags.mode as ApprovalMode)
-                : undefined,
-          }),
-        io,
-      );
+      return launchInteractive(parsed, io, [parsed.command, ...parsed.positionals].join(" "));
     }
   }
 
@@ -415,13 +410,25 @@ ${piped}`
 
 // Auto-run if executed as CLI entry point
 const arg1 = process.argv[1];
+// The entry file of this package, not any script that happens to end in cli.js.
+const ENTRY_PATTERNS = [
+  /(^|[\\/])@rylow-ai[\\/]cli[\\/]dist[\\/]cli\.mjs$/,
+  /(^|[\\/])packages[\\/]cli[\\/](dist|src)[\\/]cli\.(m?js|ts)$/,
+  /(^|[\\/])dist[\\/]cli\.mjs$/,
+  // npm, npx and bunx start the package through node_modules/.bin/rylow (a symlink on POSIX).
+  /(^|[\\/])\.?bin[\\/]rylow(\.cmd|\.js)?$/,
+];
+/** True for a path that starts this CLI (the entry file or a package-manager bin link). */
+export const isCliEntryPath = (p: string): boolean => ENTRY_PATTERNS.some((re) => re.test(p));
+const realEntry = (p: string) => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p; // not on disk (eval, tests): only the name check applies
+  }
+};
 const isMain =
-  typeof arg1 === "string" &&
-  (arg1.endsWith("cli.mjs") ||
-    arg1.endsWith("cli.js") ||
-    arg1.endsWith("cli.ts") ||
-    arg1.endsWith("bin/rylow") ||
-    arg1.endsWith("bin\\rylow"));
+  typeof arg1 === "string" && (isCliEntryPath(arg1) || isCliEntryPath(realEntry(arg1)));
 
 /** runCli that never rejects: an escaped error becomes a concise message and exit code 1. */
 export async function runCliSafely(

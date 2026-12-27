@@ -992,6 +992,8 @@ export class VoiceController {
     this.disposed = true;
     this.epoch++;
     if (this.vocabTimer) clearTimeout(this.vocabTimer);
+    // A running runtime install or model download must not outlive the app.
+    this.setupAbort?.abort();
     try {
       this.session?.cancel();
     } catch {

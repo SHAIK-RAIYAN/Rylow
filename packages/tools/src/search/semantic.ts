@@ -113,6 +113,35 @@ export interface SemanticSearchHit {
  * SQLite-backed Semantic Vector & BM25 Hybrid Index.
  * Normative reference: docs/blueprint/agent/CONTEXT_ENGINEERING.md §2, §6
  */
+/**
+ * FTS5 MATCH text from a free-text query: each word is quoted (so NOT, OR, NEAR and
+ * punctuation are plain words) and the words are ORed, so a natural-language question
+ * still finds chunks that hold some of its terms. Non-ASCII words are kept.
+ */
+export function ftsMatchQuery(query: string): string {
+  const terms = query.match(/[\p{L}\p{N}_]+/gu) ?? [];
+  return [...new Set(terms)]
+    .slice(0, 32)
+    .map((t) => `"${t}"`)
+    .join(" OR ");
+}
+
+/** Workspace-relative POSIX form of a path filter ('./src/' becomes 'src'). */
+function normalizePathFilter(p: string | undefined): string | undefined {
+  if (!p) return undefined;
+  const norm = p
+    .replace(/\\/g, "/")
+    .replace(/^(\.\/)+/, "")
+    .replace(/\/+$/, "");
+  return norm === "" || norm === "." ? undefined : norm;
+}
+
+/** SQL params for "this file or anything under this directory" (not 'src2/'). */
+function pathPrefixClause(dir: string): { params: string[] } {
+  const escaped = dir.replace(/[!%_]/g, (c) => `!${c}`);
+  return { params: [dir, `${escaped}/%`] };
+}
+
 export class SemanticVectorIndex {
   private readonly db: DatabaseSync;
 
@@ -222,7 +251,8 @@ export class SemanticVectorIndex {
     } = {},
   ): Promise<{ engine: "vector" | "bm25"; hits: SemanticSearchHit[] }> {
     const k = Math.min(50, Math.max(1, options.k ?? 10));
-    const filterPath = options.path?.replace(/\\/g, "/");
+    const filterPath = normalizePathFilter(options.path);
+    const pathMatch = filterPath ? pathPrefixClause(filterPath) : undefined;
 
     // Check chunk count
     const countRow = this.db.prepare("SELECT count(*) as c FROM code_chunks").get() as {
@@ -251,9 +281,9 @@ export class SemanticVectorIndex {
       if (filterPath) {
         rows = this.db
           .prepare(
-            "SELECT id, path, start_line, end_line, content, embedding FROM code_chunks WHERE path LIKE ?",
+            "SELECT id, path, start_line, end_line, content, embedding FROM code_chunks WHERE (path = ? OR path LIKE ? ESCAPE '!')",
           )
-          .all(`${filterPath}%`) as typeof rows;
+          .all(...(pathMatch?.params ?? [])) as typeof rows;
       } else {
         rows = this.db
           .prepare("SELECT id, path, start_line, end_line, content, embedding FROM code_chunks")
@@ -282,7 +312,7 @@ export class SemanticVectorIndex {
       // Run BM25 search over code_fts
       const bm25Ranks = new Map<string, number>();
       try {
-        const ftsQuery = query.replace(/[^a-zA-Z0-9_]/g, " ").trim();
+        const ftsQuery = ftsMatchQuery(query);
         if (ftsQuery.length > 0) {
           const ftsRows = this.db
             .prepare(
@@ -329,7 +359,7 @@ export class SemanticVectorIndex {
 
     // 2. Fallback BM25 search when no embedding function is provided
     try {
-      const cleanQ = query.replace(/[^a-zA-Z0-9_]/g, " ").trim();
+      const cleanQ = ftsMatchQuery(query);
       if (cleanQ.length === 0) {
         return { engine: "bm25", hits: [] };
       }
@@ -339,7 +369,7 @@ export class SemanticVectorIndex {
           SELECT c.path, c.start_line, c.end_line, c.content, bm25(code_fts) as rank
           FROM code_fts
           JOIN code_chunks c ON c.id = code_fts.chunk_id
-          WHERE code_fts MATCH ? AND c.path LIKE ?
+          WHERE code_fts MATCH ? AND (c.path = ? OR c.path LIKE ? ESCAPE '!')
           ORDER BY rank
           LIMIT ?
         `
@@ -352,7 +382,7 @@ export class SemanticVectorIndex {
           LIMIT ?
         `;
 
-      const params = filterPath ? [cleanQ, `${filterPath}%`, k] : [cleanQ, k];
+      const params = pathMatch ? [cleanQ, ...pathMatch.params, k] : [cleanQ, k];
       const ftsRows = this.db.prepare(sql).all(...params) as Array<{
         path: string;
         start_line: number;

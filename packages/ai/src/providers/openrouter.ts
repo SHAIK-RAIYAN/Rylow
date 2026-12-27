@@ -7,9 +7,6 @@ export const openrouterProvider: ProviderDef = {
   baseUrl: "https://openrouter.ai/api/v1",
   authType: "bearer",
   apiKeyEnv: "OPENROUTER_API_KEY",
-  quirks: {
-    rateLimitHeaders: false,
-  },
   defaultModel: "anthropic/claude-sonnet-5.5",
   /** Shown once when a free (:free) model is chosen; paid models are not covered by it. */
   dataPolicyNote:

@@ -30,14 +30,13 @@ describe("cost is computed (P06-T13)", () => {
     expect(r.costSource).toBe("catalog");
   });
 
-  it("OpenAI/Gemini input includes cached tokens: cache reads are priced once, at the cached rate", () => {
+  it("usage is normalized by the codecs: input is uncached, cache reads are priced at the cached rate", () => {
     const model = priced(2, 10, { cachedInputPerM: 0.1 });
-    const usage = { inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 400_000 };
-    // 600k uncached at $2 + 400k cached at $0.10 = $1.24
+    // 600k uncached at $2 + 400k cached at $0.10 = $1.24, whatever the family
+    const usage = { inputTokens: 600_000, outputTokens: 0, cacheReadTokens: 400_000 };
     expect(priceUsage(model, usage, "openai-responses").costUsd).toBe(1.24);
     expect(priceUsage(model, usage, "google-genai").costUsd).toBe(1.24);
-    // Anthropic input already excludes cache reads: 1M at $2 + 400k at $0.10
-    expect(priceUsage(model, usage, "anthropic-messages").costUsd).toBe(2.04);
+    expect(priceUsage(model, usage, "anthropic-messages").costUsd).toBe(1.24);
   });
 
   it("Anthropic cache writes are priced at the cache-write rate", () => {

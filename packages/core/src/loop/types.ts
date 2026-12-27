@@ -2,6 +2,7 @@ import type { ModelClient, ModelInfo } from "@rylow/ai";
 import type { ApprovalMode, PerfTrace, RiskLevel, RylowEvent } from "@rylow/protocol";
 import type { ContextBudgeterSettings } from "../context/budgeter.js";
 import type { SummarizerFn } from "../context/compaction-t1.js";
+import type { ToolHooks } from "../hooks/tool-hooks.js";
 import type { Orchestrator } from "../orchestrator/orchestrator.js";
 import type { PolicyEngine } from "../policy/engine.js";
 import type { PolicyRule, SandboxContext } from "../policy/types.js";
@@ -72,6 +73,8 @@ export interface RunInput {
    * in "ask" mode and ignore project-scope allow rules. Defaults to true.
    */
   isTrusted?: boolean | undefined;
+  /** Opt-in user hooks around tool calls (see createToolHooks); never set from project settings. */
+  toolHooks?: ToolHooks | undefined;
   /** permissions.allowYolo. When false, mode "yolo" is enforced as "ask". Default: not capped. */
   allowYolo?: boolean | undefined;
   checks?:
@@ -95,6 +98,25 @@ export interface RunInput {
     | undefined;
   /** Opt-in monotonic latency tracer. */
   perf?: PerfTrace | undefined;
+  /**
+   * Steering: messages the user typed while the run was working. Called after every tool batch;
+   * what it returns is added as user messages in the same run. Return [] when there is nothing.
+   */
+  pendingUserMessages?: (() => string[]) | undefined;
+  /** Wall-clock cap of the run in ms (settings.budget.maxMinutes). */
+  maxWallClockMs?: number | null | undefined;
+  /** Token cap of the run, input + output (settings.budget.maxTokens). */
+  maxTokens?: number | null | undefined;
+  /** Spend of subagents this run started; counted against the cost and token limits. */
+  extraSpend?: (() => { tokens: number; costUsd: number }) | undefined;
+  /** A person is watching and can answer a question (interactive app); headless and SDK runs stop instead. */
+  canAskUser?: boolean | undefined;
+  /** Model profile: auto picks by model size, small = reduced tools and compact prompt, full = off. */
+  profile?: "auto" | "small" | "full" | undefined;
+  /** Tool calls in flight at once in one parallel group (settings.tools.maxConcurrency). */
+  toolConcurrency?: number | undefined;
+  /** Largest tool result kept inline, in bytes (settings.tools.maxOutputBytes). */
+  toolOutputMaxBytes?: number | undefined;
   /** When false, disables the deterministic greeting fast path even for pure greetings. */
   greetingFastPath?: boolean | undefined;
   onEvent?: ((event: RylowEvent) => void) | undefined;
@@ -112,6 +134,10 @@ export interface RunOutcome {
 export interface RunnerDeps {
   modelClient: ModelClient;
   getModelClient?: ((modelId: string) => ModelClient) | undefined;
+  /** Resolves a fallback ref to full model info (caps, window, price) for routing.fallback. */
+  resolveModel?: ((ref: string) => ModelInfo | undefined) | undefined;
+  /** Fallback model refs (settings routing.fallback), used when the run's own routing sets none. */
+  fallbackModels?: string[] | undefined;
   toolRegistry: ToolRegistry;
   sessionStore?: SessionStore | undefined;
   checkpointManager?: CheckpointManager | undefined;
@@ -128,9 +154,17 @@ export interface RunnerDeps {
   sessionIndex?: SqliteSessionIndex | undefined;
   /**
    * Ranked repository map for the system prompt (undefined for small repos).
-   * Called once per run; the provider should memoize.
+   * Called at the start of the run and again each turn with `hints` (files touched so far,
+   * the user's prompt, a token budget) so the ranking follows the work. The first build may
+   * be slow; later calls should only re-rank what is already indexed.
    */
-  repoMap?: (() => Promise<string | undefined>) | undefined;
+  repoMap?:
+    | ((hints?: {
+        workingSet: string[];
+        query: string;
+        maxTokens: number;
+      }) => Promise<string | undefined>)
+    | undefined;
   /** settings.context: window cap, compaction threshold, turns kept verbatim. */
   contextSettings?: ContextBudgeterSettings | undefined;
 }

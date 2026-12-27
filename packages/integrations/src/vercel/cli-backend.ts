@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { currentSignal } from "../abort-context.js";
 import type {
   VercelBackend,
   VercelDeployInput,
@@ -29,7 +30,13 @@ export class VercelCliBackend implements VercelBackend {
       options.execFn ??
       (async (file: string, args: string[]) => {
         try {
-          const res = await execFileAsync(file, args, { encoding: "utf8" });
+          const res = await execFileAsync(file, args, {
+            signal: currentSignal(),
+            encoding: "utf8",
+            timeout: 120_000,
+            maxBuffer: 64 * 1024 * 1024,
+            windowsHide: true,
+          });
           return { stdout: res.stdout, stderr: res.stderr, exitCode: 0 };
         } catch (err: unknown) {
           const e = err as { stdout?: string; stderr?: string; code?: number; message?: string };
@@ -133,12 +140,15 @@ export class VercelCliBackend implements VercelBackend {
     if (input.prebuilt) {
       args.push("--prebuilt");
     }
-    if (input.path) {
-      args.push(input.path);
-    }
-
     // Force non-interactive deploy
     args.push("--yes");
+    if (input.path) {
+      // A path that looks like a flag could change what the CLI does.
+      if (input.path.startsWith("-")) {
+        throw new Error("vercel_deploy: path must not start with '-'.");
+      }
+      args.push("--", input.path);
+    }
 
     const res = await this.execFn(this.vercelPath, args);
     if (res.exitCode !== 0) {

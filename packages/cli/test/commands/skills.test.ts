@@ -24,7 +24,7 @@ async function trustOf(ws: string, home: string) {
 }
 
 describe("/skills (P13)", () => {
-  it("trust and block persist to the project lockfile and survive rediscovery", async () => {
+  it("trust and block persist in the user trust store and survive rediscovery", async () => {
     vi.stubEnv("HOME", h.home());
     vi.stubEnv("USERPROFILE", h.home());
     await writeSkill(h.ws());
@@ -35,10 +35,14 @@ describe("/skills (P13)", () => {
     const t = await executeSlashCommand("/skills trust demo", st);
     expect(t.message).toContain("now trusted");
     expect(await trustOf(h.ws(), h.home())).toBe("trusted");
-    const lock = JSON.parse(
-      await fs.readFile(path.join(h.ws(), ".rylow", "skills-lock.json"), "utf8"),
+    // The decision is kept in the user store, not in the repository (CORE-POLICY-12).
+    const store = JSON.parse(
+      await fs.readFile(path.join(h.home(), ".rylow", "skills", "project-trust.json"), "utf8"),
     );
-    expect(lock.skills.demo.trust).toBe("trusted");
+    expect(JSON.stringify(store)).toContain("trusted");
+    await expect(
+      fs.readFile(path.join(h.ws(), ".rylow", "skills-lock.json"), "utf8"),
+    ).rejects.toThrow();
 
     await executeSlashCommand("/skills block demo", st);
     expect(await trustOf(h.ws(), h.home())).toBe("blocked");

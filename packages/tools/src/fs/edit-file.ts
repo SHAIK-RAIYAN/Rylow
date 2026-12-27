@@ -3,11 +3,21 @@ import { existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { defineToolContract, type ToolContract, type ToolExecutionResult } from "@rylow/protocol";
-import { canonicalWorkspaceRoot, isSecretPath, resolveInJail } from "@rylow/sandbox";
+import { canonicalWorkspaceRoot, isSecretPath, redactSecrets, resolveInJail } from "@rylow/sandbox";
 import { z } from "zod";
 import { atomicWriteFile } from "./atomic-write.js";
-import { detectEol, findClosestLine, generateUnifiedDiff, stripUtf8Bom } from "./diff-util.js";
-import { defaultReadTracker, type ReadTracker } from "./read-tracker.js";
+import {
+  decodeForEdit,
+  detectEol,
+  encodingError,
+  findClosestLine,
+  generateUnifiedDiff,
+  introducesRedactionPlaceholder,
+  REDACTED_WRITE_ERROR,
+  restoreRegionEols,
+} from "./diff-util.js";
+import { findLineBlock, indentDelta, MATCH_TIERS, reindent } from "./match-tiers.js";
+import { type ReadTracker, trackerForRoot } from "./read-tracker.js";
 
 export const editFileInputSchema = z.object({
   path: z
@@ -43,6 +53,8 @@ export const editFileOutputSchema = z.object({
   sha256: z.string(),
   diff: z.string(),
   note: z.string().optional(),
+  /** Instructions that apply to this file's directory (nested AGENTS.md), added once. */
+  instructions: z.string().optional(),
 });
 export type EditFileOutput = z.infer<typeof editFileOutputSchema>;
 
@@ -66,32 +78,37 @@ export interface ExecuteEditFileOptions {
    * tracker is not touched. Used for the approval preview.
    */
   dryRun?: boolean | undefined;
+  /** Same injection point as read_file: instructions for the edited file's directory. */
+  nestedInstructions?: ((absTarget: string) => Promise<string | undefined>) | undefined;
 }
 
 const LINE_NUMBER_PREFIX = /^\s*\d+(\t|→)/m;
 
-/** Normalizes a line for loose matching: no whitespace, one quote style. */
-const loose = (s: string) => s.replace(/\s+/g, "").replace(/[“”„‟"'`‘’]/g, '"');
-
 /**
- * Finds whole-line blocks equal to `pattern` when whitespace and quote style are ignored.
- * Returns 0-based start lines and the number of lines each block spans.
+ * Finds whole-line blocks equal to `pattern` under the loosest tier that matches at all:
+ * trailing whitespace ignored, then surrounding whitespace, then Unicode punctuation folded.
+ * Returns 0-based start lines, the number of lines each block spans and the tier used.
  */
-function findLooseMatches(bufLines: string[], pattern: string): { starts: number[]; span: number } {
+function findLooseMatches(
+  bufLines: string[],
+  pattern: string,
+): { starts: number[]; span: number; tier: string; model: string[] } {
   const lines = pattern.split("\n");
   while (lines.length > 0 && lines[0]?.trim() === "") lines.shift();
   while (lines.length > 0 && lines[lines.length - 1]?.trim() === "") lines.pop();
-  const target = lines.map(loose);
-  const starts: number[] = [];
-  if (target.length === 0) return { starts, span: 0 };
-  for (let i = 0; i + target.length <= bufLines.length; i++) {
-    if (target.every((t, j) => loose(bufLines[i + j] ?? "") === t)) starts.push(i);
+  if (lines.length === 0) return { starts: [], span: 0, tier: "", model: lines };
+  for (const tier of MATCH_TIERS.slice(1)) {
+    const starts = findLineBlock(bufLines, lines, tier.norm);
+    if (starts.length > 0) return { starts, span: lines.length, tier: tier.name, model: lines };
   }
-  return { starts, span: target.length };
+  return { starts: [], span: lines.length, tier: "", model: lines };
 }
 
 /** Builds the EDIT_NO_MATCH message with the best recovery hint for the model. */
 function noMatchHint(bufLines: string[], pattern: string, looseStarts: number[]): string {
+  if (pattern.includes("[REDACTED:")) {
+    return ' "old" contains a [REDACTED:...] placeholder from read_file. The real value is hidden; edit lines around it that do not include a placeholder.';
+  }
   if (LINE_NUMBER_PREFIX.test(pattern)) {
     return ' "old" contains read_file line-number prefixes — remove them and copy only the text after the tab.';
   }
@@ -106,7 +123,7 @@ function noMatchHint(bufLines: string[], pattern: string, looseStarts: number[])
   if (closest < 0) return " Re-read the file with read_file and copy the exact text.";
   const snippet = bufLines
     .slice(closest, closest + 5)
-    .map((l, i) => `${closest + i + 1}\t${l}`)
+    .map((l, i) => `${closest + i + 1}\t${redactSecrets(l)}`)
     .join("\n");
   return ` Closest candidate:\n${snippet}\nCopy the exact text (without line numbers) from read_file output.`;
 }
@@ -146,7 +163,7 @@ export async function executeEditFile(
     };
   }
 
-  const tracker = options?.readTracker ?? defaultReadTracker;
+  const tracker = options?.readTracker ?? trackerForRoot(workspaceRoot);
 
   // Read-before-write check
   if (!options?.bypassReadCheck && !options?.dryRun) {
@@ -171,7 +188,15 @@ export async function executeEditFile(
   }
 
   const rawBuf = await fs.readFile(targetPath);
-  const { hasBom: existingBom, content: originalContent } = stripUtf8Bom(rawBuf);
+  const decoded = decodeForEdit(rawBuf);
+  if (!decoded.ok) {
+    return {
+      ok: false,
+      error: encodingError(relPath, decoded.encoding),
+      code: "ENCODING_UNSUPPORTED",
+    };
+  }
+  const { hasBom: existingBom, content: originalContent } = decoded;
   const existingEol = detectEol(originalContent);
 
   // Normalize buffer and edits to LF for exact matching
@@ -197,18 +222,23 @@ export async function executeEditFile(
 
     if (occurrences.length === 0) {
       const bufLines = workingBuffer.split("\n");
-      const { starts, span } = LINE_NUMBER_PREFIX.test(normOld)
-        ? { starts: [], span: 0 }
-        : findLooseMatches(bufLines, normOld);
+      // Never guess when replaceAll is set: it must name the text exactly.
+      const { starts, span, tier, model } =
+        LINE_NUMBER_PREFIX.test(normOld) || edit.replaceAll
+          ? { starts: [] as number[], span: 0, tier: "", model: [] as string[] }
+          : findLooseMatches(bufLines, normOld);
       const start = starts[0];
       if (starts.length === 1 && start !== undefined) {
-        // Only whitespace or quote style differs, and the candidate is unique: apply it there.
+        // Only whitespace or punctuation style differs and the candidate is unique: apply it
+        // there, shifting the new text by the indentation the file actually uses.
         const replacement =
           normOld.endsWith("\n") && normNew.endsWith("\n") ? normNew.slice(0, -1) : normNew;
-        bufLines.splice(start, span, ...replacement.split("\n"));
+        const delta =
+          tier === "rstrip" ? undefined : indentDelta(bufLines.slice(start, start + span), model);
+        bufLines.splice(start, span, ...reindent(replacement.split("\n"), delta));
         workingBuffer = bufLines.join("\n");
         notes.push(
-          `edit ${idx + 1} applied at lines ${start + 1}-${start + span} ignoring whitespace/quote differences`,
+          `edit ${idx + 1} applied at lines ${start + 1}-${start + span} ignoring ${tier === "rstrip" ? "trailing whitespace" : "whitespace/punctuation"} differences`,
         );
         continue;
       }
@@ -249,17 +279,23 @@ export async function executeEditFile(
         path: relPath,
         applied: input.edits.length,
         sha256: "",
-        diff: generateUnifiedDiff(relPath, originalContent, workingBuffer),
+        diff: redactSecrets(generateUnifiedDiff(relPath, originalContent, workingBuffer)),
         ...(notes.length > 0 ? { note: notes.join("; ") } : {}),
       },
     };
   }
 
-  // All edits succeeded in memory! Write atomically.
-  await atomicWriteFile(targetPath, workingBuffer, {
-    eol: existingEol,
-    bom: existingBom,
-  });
+  if (introducesRedactionPlaceholder(originalContent, workingBuffer)) {
+    return { ok: false, error: REDACTED_WRITE_ERROR, code: "REDACTED_PLACEHOLDER" };
+  }
+
+  // All edits succeeded in memory! Write atomically. Lines the edit did not touch keep
+  // their own line ending, so a mixed CRLF/LF file does not become a whole-file diff.
+  await atomicWriteFile(
+    targetPath,
+    restoreRegionEols(originalContent, workingBuffer, existingEol),
+    { bom: existingBom },
+  );
 
   const finalBuf = await fs.readFile(targetPath);
   const finalSha = createHash("sha256").update(finalBuf).digest("hex");
@@ -268,7 +304,8 @@ export async function executeEditFile(
   // Update read tracker
   tracker.record(relPath, finalSha, stat.mtimeMs);
 
-  const diff = generateUnifiedDiff(relPath, originalContent, workingBuffer);
+  const diff = redactSecrets(generateUnifiedDiff(relPath, originalContent, workingBuffer));
+  const instructions = await options?.nestedInstructions?.(targetPath);
 
   return {
     ok: true,
@@ -277,6 +314,7 @@ export async function executeEditFile(
       applied: input.edits.length,
       sha256: finalSha,
       diff,
+      ...(instructions ? { instructions } : {}),
       ...(notes.length > 0 ? { note: notes.join("; ") } : {}),
     },
   };

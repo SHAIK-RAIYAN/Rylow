@@ -128,6 +128,31 @@ describe("stall detection (UX2-M02)", () => {
   });
 });
 
+describe("waiting for a question (UX4-UI-01)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance", "Date"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("an open question pauses the animation like an approval", () => {
+    const { driver, state, renders } = setup();
+    driver.startWorking();
+    vi.advanceTimersByTime(500);
+    state.questionPrompt = { resolve: () => undefined } as never;
+    driver.sync();
+    const before = renders.n;
+    vi.advanceTimersByTime(5000);
+    expect(renders.n).toBe(before);
+    state.questionPrompt = null;
+    driver.sync();
+    vi.advanceTimersByTime(500);
+    expect(renders.n).toBeGreaterThan(before);
+    driver.dispose();
+  });
+});
+
 describe("tool card transitions (UX2-M04)", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance", "Date"] });

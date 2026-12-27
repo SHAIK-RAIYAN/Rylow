@@ -5,6 +5,8 @@ import { z } from "zod";
 export const textBlockSchema = z.object({
   type: z.literal("text"),
   text: z.string(),
+  /** OpenAI Responses assistant message phase ("commentary" | "final_answer"), replayed as sent. */
+  phase: z.string().optional(),
 });
 export type TextBlock = z.infer<typeof textBlockSchema>;
 
@@ -21,6 +23,8 @@ export const toolCallBlockSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   args: z.record(z.string(), z.unknown()),
+  /** Gemini thought signature carried by this call's part; replayed with the call, unaltered. */
+  signature: z.string().optional(),
 });
 export type ToolCallBlock = z.infer<typeof toolCallBlockSchema>;
 

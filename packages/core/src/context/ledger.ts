@@ -6,6 +6,10 @@ import {
   type TaskLedger,
 } from "@rylow/protocol";
 
+/** Ledger lists are rendered into every request, so old entries are dropped. */
+const MAX_LEDGER_CHECKPOINTS = 20;
+const MAX_LEDGER_COMPACTIONS = 10;
+
 export interface FoldLedgerOptions {
   workspaceRoot?: string | undefined;
   initial?: TaskLedger | undefined;
@@ -140,6 +144,9 @@ export function applyEventToLedger(
         event: event.id,
         label: event.data.description ?? event.data.gitCommitSha ?? "checkpoint",
       });
+      if (ledger.checkpoints.length > MAX_LEDGER_CHECKPOINTS) {
+        ledger.checkpoints = ledger.checkpoints.slice(-MAX_LEDGER_CHECKPOINTS);
+      }
       break;
     }
 
@@ -256,20 +263,39 @@ export function applyEventToLedger(
 
       // 3. Command execution (shell)
       if (toolName === "shell") {
-        let cmd = "shell";
+        const shellArgs = (proposedArgs ?? {}) as { command?: unknown };
+        let cmd =
+          typeof shellArgs.command === "string" && shellArgs.command ? shellArgs.command : "shell";
         let exitCode: number | null = 0;
         let durationMs = 0;
         let digest = "";
 
+        let shellRes: Record<string, unknown> | null = null;
         if (typeof content === "object" && content !== null && !Array.isArray(content)) {
-          const c = content as unknown as Record<string, unknown>;
-          cmd = String(c.command ?? c.cmd ?? "shell");
-          exitCode = typeof c.exitCode === "number" ? c.exitCode : 0;
-          durationMs = typeof c.durationMs === "number" ? c.durationMs : 0;
-          const out = String(c.stdout ?? c.output ?? "");
-          digest = createOutputDigest(out);
+          shellRes = content as unknown as Record<string, unknown>;
+        } else if (typeof content === "string") {
+          try {
+            const res = JSON.parse(content);
+            if (typeof res === "object" && res !== null && !Array.isArray(res)) {
+              shellRes = res as Record<string, unknown>;
+            }
+          } catch {
+            // Plain text (for example capped output): keep the defaults.
+          }
+        }
+        if (shellRes) {
+          if (typeof shellRes.command === "string" || typeof shellRes.cmd === "string") {
+            cmd = String(shellRes.command ?? shellRes.cmd);
+          }
+          // A timed-out or killed command has no exit code: never report it as 0.
+          if (typeof shellRes.exitCode === "number") exitCode = shellRes.exitCode;
+          else if (shellRes.exitCode === null || shellRes.timedOut === true) exitCode = null;
+          else if (event.data.ok === false) exitCode = null;
+          durationMs = typeof shellRes.durationMs === "number" ? shellRes.durationMs : 0;
+          digest = createOutputDigest(String(shellRes.stdout ?? shellRes.output ?? ""));
         } else if (typeof content === "string") {
           digest = createOutputDigest(content);
+          if (event.data.ok === false) exitCode = null;
         }
 
         ledger.commands.push({
@@ -301,10 +327,15 @@ export function applyEventToLedger(
           }
         }
 
+        // Large results are capped to non-JSON text before they are recorded, so
+        // fall back to the call's own arguments for the kind.
+        const callKind = (proposedArgs as { kind?: unknown } | undefined)?.kind;
         const kind =
           typeof parsed?.kind === "string"
             ? (parsed.kind as TaskLedger["checks"][number]["kind"])
-            : "test";
+            : typeof callKind === "string"
+              ? (callKind as TaskLedger["checks"][number]["kind"])
+              : "test";
         const command = String(parsed?.command ?? "run_check");
         const status =
           typeof parsed?.status === "string"
@@ -315,6 +346,9 @@ export function applyEventToLedger(
         const failing = Array.isArray(parsed?.failing) ? (parsed.failing as string[]) : [];
         const filesVer = computeFilesVersion(ledger.filesChanged);
 
+        // Keep only the latest result per (kind, command): older ones are stale and
+        // would otherwise grow the always-sent ledger block without bound.
+        ledger.checks = ledger.checks.filter((c) => !(c.kind === kind && c.command === command));
         ledger.checks.push({
           kind,
           command,
@@ -366,6 +400,9 @@ export function applyEventToLedger(
           span: [event.data.spanFromEventId ?? event.id, event.data.spanToEventId ?? event.id],
           tier: event.data.tier,
         });
+        if (ledger.compactions.length > MAX_LEDGER_COMPACTIONS) {
+          ledger.compactions = ledger.compactions.slice(-MAX_LEDGER_COMPACTIONS);
+        }
       }
       break;
     }

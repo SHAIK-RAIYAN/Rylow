@@ -1,7 +1,10 @@
 import { execFile } from "node:child_process";
 import * as fs from "node:fs/promises";
+import * as os from "node:os";
 import * as path from "node:path";
+import process from "node:process";
 import { promisify } from "node:util";
+import { pidAlive } from "../session/lock.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -19,7 +22,12 @@ export interface WorktreeMarker {
   baseSha: string;
   createdAt: string;
   scope?: WorktreeScope | undefined;
+  /** Process that created the worktree; a dead pid marks a leaked worktree. */
+  pid?: number | undefined;
 }
+
+/** A worktree older than this with no pid in its marker counts as leaked. */
+const STALE_WORKTREE_MS = 24 * 60 * 60 * 1000;
 
 export interface CreateWorktreeOptions {
   agentId: string;
@@ -52,10 +60,15 @@ export interface WorktreeDiffResult {
 /**
  * Executes a git command safely with argument arrays.
  */
-async function runGit(args: string[], cwd: string): Promise<{ stdout: string; stderr: string }> {
+async function runGit(
+  args: string[],
+  cwd: string,
+  extraEnv: Record<string, string> = {},
+): Promise<{ stdout: string; stderr: string }> {
   const env = {
     ...process.env,
     GIT_TERMINAL_PROMPT: "0",
+    ...extraEnv,
   };
   const flags = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath="];
   return execFileAsync("git", [...flags, ...args], {
@@ -103,6 +116,58 @@ export class WorktreeManager {
   }
 
   /**
+   * Commit that holds the workspace exactly as it is now: HEAD plus every uncommitted
+   * and untracked (not ignored) file. A writer based on it sees the lead agent's
+   * unsaved-to-git work, and its diff holds only its own changes. Built with a
+   * throwaway index, so the user's index and working tree are never touched.
+   * Returns HEAD itself when the tree is clean.
+   */
+  async snapshotWorkingTree(): Promise<string> {
+    const head = await this.resolveSha("HEAD");
+    const { stdout: status } = await runGit(
+      ["status", "--porcelain", "--untracked-files=all"],
+      this.workspaceRoot,
+    );
+    if (!status.trim()) return head;
+
+    const tmpIndex = path.join(
+      os.tmpdir(),
+      `rylow-snapshot-index-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    );
+    const env = {
+      GIT_INDEX_FILE: tmpIndex,
+      GIT_AUTHOR_NAME: "Rylow",
+      GIT_AUTHOR_EMAIL: "rylow@localhost",
+      GIT_COMMITTER_NAME: "Rylow",
+      GIT_COMMITTER_EMAIL: "rylow@localhost",
+    };
+    try {
+      await runGit(["read-tree", head], this.workspaceRoot, env);
+      await runGit(
+        ["add", "-A", "--", ".", `:(exclude)${WORKTREE_MARKER}`],
+        this.workspaceRoot,
+        env,
+      );
+      const { stdout: tree } = await runGit(["write-tree"], this.workspaceRoot, env);
+      const { stdout: commit } = await runGit(
+        [
+          "commit-tree",
+          tree.trim(),
+          "-p",
+          head,
+          "-m",
+          "rylow: working tree snapshot for a subagent",
+        ],
+        this.workspaceRoot,
+        env,
+      );
+      return commit.trim();
+    } finally {
+      await fs.rm(tmpIndex, { force: true }).catch(() => {});
+    }
+  }
+
+  /**
    * Creates an isolated worktree for a subagent and writes the `.rylow-agent` marker file.
    */
   async createWorktree(options: CreateWorktreeOptions): Promise<WorktreeDetails> {
@@ -115,7 +180,7 @@ export class WorktreeManager {
 
     const baseSha = options.baseSha
       ? await this.resolveSha(options.baseSha)
-      : await this.resolveSha("HEAD");
+      : await this.snapshotWorkingTree();
     const baseDir = options.worktreeDir ? path.resolve(options.worktreeDir) : this.defaultBaseDir;
     const targetPath = path.resolve(baseDir, options.agentId);
 
@@ -156,6 +221,7 @@ export class WorktreeManager {
       baseSha,
       createdAt: new Date().toISOString(),
       scope: options.scope ?? { write: true, files: [] },
+      pid: process.pid,
     };
 
     await fs.writeFile(
@@ -195,9 +261,30 @@ export class WorktreeManager {
     const pathspec = ["--", ".", `:(exclude)${WORKTREE_MARKER}`];
     await runGit(["add", "-A", ...pathspec], worktreePath);
     const [{ stdout: diff }, { stdout: numstat }] = await Promise.all([
-      runGit(["diff", "--cached", resolvedBase, "--binary", ...pathspec], worktreePath),
       runGit(
-        ["-c", "core.quotepath=false", "diff", "--cached", resolvedBase, "--numstat", ...pathspec],
+        [
+          "-c",
+          "core.quotepath=false",
+          "diff",
+          "--cached",
+          "--no-renames",
+          resolvedBase,
+          "--binary",
+          ...pathspec,
+        ],
+        worktreePath,
+      ),
+      runGit(
+        [
+          "-c",
+          "core.quotepath=false",
+          "diff",
+          "--cached",
+          "--no-renames",
+          resolvedBase,
+          "--numstat",
+          ...pathspec,
+        ],
         worktreePath,
       ),
     ]);
@@ -217,6 +304,53 @@ export class WorktreeManager {
     }
 
     return { diff, files };
+  }
+
+  /**
+   * Rebases the writer's changes (committed first) onto a fresh snapshot of the current
+   * workspace, so changes made to the main tree since the writer started become its base.
+   * On a conflict the rebase is aborted and the worktree is left as it was.
+   */
+  async rebaseOntoCurrent(
+    worktreePath: string,
+  ): Promise<
+    | { ok: true; diff: string; files: string[]; newBase: string }
+    | { ok: false; conflict: boolean; error: string }
+  > {
+    const marker = await this.readMarker(worktreePath);
+    const oldBase = marker?.baseSha;
+    if (!oldBase) return { ok: false, conflict: false, error: "no base commit recorded" };
+    const env = {
+      GIT_AUTHOR_NAME: "Rylow",
+      GIT_AUTHOR_EMAIL: "rylow@localhost",
+      GIT_COMMITTER_NAME: "Rylow",
+      GIT_COMMITTER_EMAIL: "rylow@localhost",
+    };
+    const newBase = await this.snapshotWorkingTree();
+    await runGit(["add", "-A", "--", ".", `:(exclude)${WORKTREE_MARKER}`], worktreePath);
+    await runGit(
+      ["commit", "--allow-empty", "--no-verify", "--no-gpg-sign", "-m", "rylow: subagent work"],
+      worktreePath,
+      env,
+    );
+    try {
+      await runGit(["rebase", "--onto", newBase, oldBase], worktreePath, env);
+    } catch (err) {
+      await runGit(["rebase", "--abort"], worktreePath, env).catch(() => {});
+      return { ok: false, conflict: true, error: err instanceof Error ? err.message : String(err) };
+    }
+    const pathspec = ["--", ".", `:(exclude)${WORKTREE_MARKER}`];
+    const flags = ["-c", "core.quotepath=false", "diff", "--no-renames", newBase, "HEAD"];
+    const [{ stdout: diff }, { stdout: names }] = await Promise.all([
+      runGit([...flags, "--binary", ...pathspec], worktreePath),
+      runGit([...flags, "--name-only", ...pathspec], worktreePath),
+    ]);
+    return {
+      ok: true,
+      diff,
+      files: names.split(/\r?\n/).filter((f) => f.trim().length > 0),
+      newBase,
+    };
   }
 
   /**
@@ -287,9 +421,12 @@ export class WorktreeManager {
   }
 
   /**
-   * Prunes orphaned worktrees and cleans leftover `.rylow-agent` directories.
+   * Removes worktrees leaked by a crashed or killed run: git's own stale entries, folders
+   * Rylow made that git no longer knows, and registered worktrees whose creator process is
+   * gone (or, without a pid in the marker, that are over a day old). Worktrees of a live
+   * process, and ids in `keep`, are never touched. Returns how many were removed.
    */
-  async pruneWorktrees(): Promise<number> {
+  async pruneWorktrees(keep: ReadonlySet<string> = new Set()): Promise<number> {
     const isRepo = await this.isGitRepo();
     if (!isRepo) return 0;
 
@@ -297,21 +434,34 @@ export class WorktreeManager {
 
     let cleaned = 0;
     try {
-      const activeWorktrees = await this.listWorktrees();
-      const activeSet = new Set(activeWorktrees.map((w) => path.resolve(w.path)));
+      const active = await this.listWorktrees();
+      const base = path.resolve(this.defaultBaseDir);
+      for (const wt of active) {
+        const wtPath = path.resolve(wt.path);
+        if (!wtPath.startsWith(base + path.sep) || !wt.agentId || keep.has(wt.agentId)) continue;
+        const marker = await this.readMarker(wtPath);
+        if (!marker) continue;
+        const age = Date.now() - Date.parse(marker.createdAt ?? "");
+        const leaked =
+          marker.pid !== undefined
+            ? marker.pid !== process.pid && !pidAlive(marker.pid)
+            : Number.isNaN(age) || age > STALE_WORKTREE_MS;
+        if (leaked) {
+          await this.removeWorktree(wtPath, wt.agentId);
+          cleaned++;
+        }
+      }
 
+      const activeSet = new Set(active.map((w) => path.resolve(w.path)));
       const entries = await fs.readdir(this.defaultBaseDir, { withFileTypes: true });
       for (const ent of entries) {
         if (!ent.isDirectory()) continue;
         const subPath = path.resolve(this.defaultBaseDir, ent.name);
-        if (!activeSet.has(subPath)) {
-          try {
-            await fs.access(path.join(subPath, ".rylow-agent"));
-            await fs.rm(subPath, { recursive: true, force: true });
-            cleaned++;
-          } catch {
-            // Not our directory
-          }
+        if (activeSet.has(subPath) || keep.has(ent.name)) continue;
+        if (await this.readMarker(subPath)) {
+          await fs.rm(subPath, { recursive: true, force: true });
+          await runGit(["branch", "-D", `rylow/${ent.name}`], this.workspaceRoot).catch(() => {});
+          cleaned++;
         }
       }
     } catch {
@@ -319,5 +469,15 @@ export class WorktreeManager {
     }
 
     return cleaned;
+  }
+
+  private async readMarker(worktreePath: string): Promise<Partial<WorktreeMarker> | undefined> {
+    try {
+      return JSON.parse(
+        await fs.readFile(path.join(worktreePath, WORKTREE_MARKER), "utf8"),
+      ) as Partial<WorktreeMarker>;
+    } catch {
+      return undefined;
+    }
   }
 }

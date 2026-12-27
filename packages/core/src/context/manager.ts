@@ -25,9 +25,9 @@ export type ContextCompactedData = Extract<RylowEvent, { type: "context.compacte
 /** Share of the window a request may fill (5% safety margin, CONTEXT_ENGINEERING §3.2). */
 const WINDOW_MARGIN = 0.95;
 /** Tool-output stubbing (T0) starts here, as a share of the effective window. */
-export const T0_SHARE = 0.7;
+export const T0_SHARE = 0.6;
 /** Summary compaction (T1) starts here unless settings.context.compactAt says otherwise. */
-export const DEFAULT_T1_SHARE = 0.85;
+export const DEFAULT_T1_SHARE = 0.8;
 
 /**
  * Tokens a request may use: the model's real window (capped by
@@ -49,6 +49,8 @@ export interface CompactSessionOptions {
   workspaceRoot: string;
   /** Recent turns kept verbatim (default 3). */
   recentTurns?: number | undefined;
+  /** Aborts the summarizer call (Ctrl+C). */
+  signal?: AbortSignal | undefined;
   /** Extra emphasis for the summarizer (/compact <focus>). */
   focus?: string | undefined;
   /** Tokens of the request outside the messages (system, tools, ledger). */
@@ -98,6 +100,7 @@ export async function compactSession(
     summarizer: opts.summarizer,
     previousSummaries,
     config,
+    signal: opts.signal,
   });
   if (!result) return null;
 

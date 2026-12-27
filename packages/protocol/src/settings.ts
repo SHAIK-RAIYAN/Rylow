@@ -101,7 +101,6 @@ export const settingsSchema = z.object({
       mode: approvalModeSchema.default("auto-edit"),
       allowYolo: z.boolean().default(false),
       additionalDirectories: z.array(z.string()).default([]),
-      protectInstructions: z.boolean().default(true),
       rules: z.array(ruleSchema).default([]),
       // Globs of secret files (.env, keys) read_file may return. User/managed scope only.
       allowSecretRead: z.array(z.string()).default([]),
@@ -110,7 +109,6 @@ export const settingsSchema = z.object({
       mode: "auto-edit",
       allowYolo: false,
       additionalDirectories: [],
-      protectInstructions: true,
       rules: [],
       allowSecretRead: [],
     }),
@@ -124,8 +122,40 @@ export const settingsSchema = z.object({
       // if the sandbox cannot start); "off" = never.
       enabled: z.enum(["auto", "on", "off"]).default("auto"),
       network: z.enum(["off", "allowlist", "on"]).default("allowlist"),
+      // Extra hosts sandboxed commands may reach when network is "allowlist" (added to the
+      // package registries). A host also matches its subdomains.
+      allowedHosts: z.array(z.string()).default([]),
+      // Where commands run. "auto" = the OS sandbox of this platform (macOS, Linux; none on
+      // Windows). "wsl" and "docker" are opt-in providers, mainly for Windows. "none" = no
+      // sandbox provider.
+      provider: z.enum(["auto", "none", "wsl", "docker"]).default("auto"),
+      // Container image for sandbox.provider = "docker" (needs git, node and your toolchain).
+      image: z.string().default("node:22-bookworm"),
     })
-    .default({ mode: "auto", enabled: "auto", network: "allowlist" }),
+    .default({
+      mode: "auto",
+      enabled: "auto",
+      network: "allowlist",
+      allowedHosts: [],
+      provider: "auto",
+      image: "node:22-bookworm",
+    }),
+
+  // Audit log of decisions (approvals, denials, refused env, blocked egress) in ~/.rylow/audit
+  audit: z
+    .object({
+      enabled: z.boolean().default(true),
+    })
+    .default({ enabled: true }),
+
+  // Opt-in tool hooks: shell commands run around tool calls. User settings only.
+  hooks: z
+    .object({
+      preToolUse: z.array(z.string()).default([]),
+      postToolUse: z.array(z.string()).default([]),
+      timeoutMs: z.number().int().positive().default(10000),
+    })
+    .default({ preToolUse: [], postToolUse: [], timeoutMs: 10000 }),
 
   // Shell
   shell: z
@@ -133,16 +163,28 @@ export const settingsSchema = z.object({
       windowsShell: z.enum(["pwsh", "powershell", "cmd", "gitbash"]).default("pwsh"),
       maxOutputBytes: z.number().int().positive().default(30000),
       envAllowlist: z.array(z.string()).default([]),
+      // Command names (basenames, e.g. "make") the shell risk classifier treats as read-only.
+      safeCommands: z.array(z.string()).default([]),
+      // Command names (basenames, e.g. "terraform") the classifier always ranks as dangerous.
+      dangerousCommands: z.array(z.string()).default([]),
     })
-    .default({ windowsShell: "pwsh", maxOutputBytes: 30000, envAllowlist: [] }),
+    .default({
+      windowsShell: "pwsh",
+      maxOutputBytes: 30000,
+      envAllowlist: [],
+      safeCommands: [],
+      dangerousCommands: [],
+    }),
 
   // Tools
   tools: z
     .object({
       maxOutputTokens: z.number().int().positive().default(8000),
       maxOutputBytes: z.number().int().positive().default(30000),
+      // Calls in flight at once when the model asks for several read-only tools.
+      maxConcurrency: z.number().int().min(1).max(16).default(8),
     })
-    .default({ maxOutputTokens: 8000, maxOutputBytes: 30000 }),
+    .default({ maxOutputTokens: 8000, maxOutputBytes: 30000, maxConcurrency: 8 }),
 
   // Context & Compaction
   context: z
@@ -186,12 +228,30 @@ export const settingsSchema = z.object({
     })
     .default({ verifyAfterEdit: true, verifyKinds: ["typecheck", "test"], maxFixAttempts: 3 }),
 
+  // Agent loop
+  loop: z
+    .object({
+      // Answer a bare "hi" or "thanks" locally, without calling the model.
+      greetingFastPath: z.boolean().default(true),
+      // Small models get fewer tools, a short prompt and one tool call per turn. auto picks by model size.
+      profile: z.enum(["auto", "small", "full"]).default("auto"),
+    })
+    .default({ greetingFastPath: true, profile: "auto" }),
+
   // Memory
   memory: z
     .object({
       autoAccept: z.boolean().default(false),
     })
     .default({ autoAccept: false }),
+
+  // Session storage: old sessions are pruned at startup
+  sessions: z
+    .object({
+      retentionDays: z.number().int().positive().default(30),
+      maxTotalMb: z.number().int().positive().default(2048),
+    })
+    .default({ retentionDays: 30, maxTotalMb: 2048 }),
 
   // Agents & Orchestration
   agents: z
@@ -201,8 +261,9 @@ export const settingsSchema = z.object({
       maxDepth: z.number().int().min(1).max(2).default(1),
       maxPerTask: z.number().int().min(1).max(12).default(6),
       maxPerSession: z.number().int().min(1).max(200).default(30),
-      asyncDelegate: z.boolean().default(true),
       keepWorktrees: z.boolean().default(false),
+      /** When a writer's changes cannot be merged even after a rebase, run it once more on the current code. */
+      rerunOnConflict: z.boolean().default(true),
       background: z.boolean().default(false),
       backgroundTimeoutSec: z.number().int().positive().default(7200),
     })
@@ -212,8 +273,8 @@ export const settingsSchema = z.object({
       maxDepth: 1,
       maxPerTask: 6,
       maxPerSession: 30,
-      asyncDelegate: true,
       keepWorktrees: false,
+      rerunOnConflict: true,
       background: false,
       backgroundTimeoutSec: 7200,
     }),
@@ -223,12 +284,17 @@ export const settingsSchema = z.object({
     .object({
       maxCostUsd: z.number().positive().nullable().default(null),
       maxTurns: z.number().int().positive().default(200),
+      // Stop a run after this many minutes or tokens (null = no limit); Rylow writes a short summary first.
+      maxMinutes: z.number().positive().nullable().default(null),
+      maxTokens: z.number().int().positive().nullable().default(null),
       subagentShare: z.number().min(0.1).max(0.9).default(0.5),
       hostedApisEnabled: z.boolean().default(true),
     })
     .default({
       maxCostUsd: null,
       maxTurns: 200,
+      maxMinutes: null,
+      maxTokens: null,
       subagentShare: 0.5,
       hostedApisEnabled: true,
     }),
@@ -236,9 +302,14 @@ export const settingsSchema = z.object({
   // Routing
   routing: z
     .object({
+      // Legacy: nothing reads it (the automatic router was removed, DEC-0123).
       mode: z.enum(["off", "suggest", "auto"]).default("suggest"),
+      // Models to try, in order, when the main model keeps failing (rate limit, overload,
+      // quota, model removed, refusal) or its context window is too small. Full refs such
+      // as "openrouter/meta-llama/llama-4-maverick:free". Empty: never switch models.
+      fallback: z.array(z.string()).default([]),
     })
-    .default({ mode: "suggest" }),
+    .default({ mode: "suggest", fallback: [] }),
 
   // Terminal UI
   ui: z
@@ -487,6 +558,15 @@ export const settingsSchema = z.object({
       requestTimeoutMs: z.number().int().positive().optional(),
     })
     .default({ connectTimeoutMs: 30000, idleTimeoutMs: 120000 }),
+
+  // Prompt caching
+  cache: z
+    .object({
+      // How long Anthropic keeps a cached prompt prefix. "1h" costs 2x input to write (instead of
+      // 1.25x) and pays off in sessions with pauses longer than 5 minutes.
+      anthropicTtl: z.enum(["5m", "1h"]).default("5m"),
+    })
+    .default({ anthropicTtl: "5m" }),
 
   update: z
     .object({

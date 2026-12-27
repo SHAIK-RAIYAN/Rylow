@@ -120,7 +120,8 @@ export class ModelCatalog {
       base.availability = "listed";
       if (live.contextWindow !== null) base.contextWindow = live.contextWindow;
       if (live.maxOutput !== null) base.maxOutput = live.maxOutput;
-      if (live.caps) base.caps = { ...base.caps, ...live.caps };
+      // live.caps are normalizeModelInfo defaults (discovery reports no capabilities):
+      // merging them would wipe the seed's reasoning / vision / caching flags.
       if (live.pricing !== null && live.pricing !== undefined) {
         base.pricing = live.pricing;
       }
@@ -248,8 +249,13 @@ export class ModelCatalog {
   /**
    * Applies live discovery models for a provider.
    */
-  applyLiveModels(providerId: string, models: ModelInfo[]): void {
-    this.discoveredProviders.add(providerId);
+  applyLiveModels(
+    providerId: string,
+    models: ModelInfo[],
+    options: { markDiscovered?: boolean } = {},
+  ): void {
+    // A stale cache must not hide seed models added after it was written.
+    if (options.markDiscovered !== false) this.discoveredProviders.add(providerId);
     // Remove previous live models for this provider
     for (const [ref, m] of Array.from(this.liveModels.entries())) {
       if (m.provider === providerId || ref.startsWith(`${providerId}/`)) {
@@ -363,7 +369,7 @@ export class ModelCatalog {
           provider: pid,
           error: err instanceof Error ? err.message : String(err),
         });
-        if (cacheEntry) this.applyLiveModels(pid, cacheEntry.models);
+        if (cacheEntry) this.applyLiveModels(pid, cacheEntry.models, { markDiscovered: false });
       }
     }
 
@@ -477,7 +483,15 @@ export class ModelCatalog {
     try {
       if (fs.existsSync(cachePath)) {
         const raw = fs.readFileSync(cachePath, "utf-8");
-        return JSON.parse(raw) as CatalogCacheData;
+        const parsed = JSON.parse(raw) as Partial<CatalogCacheData> | null;
+        if (
+          parsed &&
+          typeof parsed === "object" &&
+          parsed.providers &&
+          typeof parsed.providers === "object"
+        ) {
+          return parsed as CatalogCacheData;
+        }
       }
     } catch {
       // ignore read error
@@ -508,7 +522,11 @@ export class ModelCatalog {
     try {
       const cacheData = this.readCacheFile(cachePath);
       for (const [providerId, entry] of Object.entries(cacheData.providers ?? {})) {
-        if (Array.isArray(entry?.models)) this.applyLiveModels(providerId, entry.models);
+        if (Array.isArray(entry?.models)) {
+          const fresh =
+            typeof entry.fetchedAt === "number" && Date.now() - entry.fetchedAt < 168 * 3600 * 1000;
+          this.applyLiveModels(providerId, entry.models, { markDiscovered: fresh });
+        }
       }
       return true;
     } catch {

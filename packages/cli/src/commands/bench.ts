@@ -1,15 +1,21 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { createAutoModelClient, defaultRegistry, ModelCatalog } from "@rylow/ai";
 import {
   compareBenchmarkResults,
+  defaultMetricsDir,
   evaluateCostGuard,
   formatComparisonReport,
+  modeOfModel,
   runLongContextBenchmark,
   runMultiagentBenchmark,
   runPerfBenchmark,
+  runSweSuite,
+  type SweSuiteResult,
 } from "@rylow/bench";
 import type { ParsedArgs } from "../args.js";
 import type { CliIO } from "../cli.js";
+import { createDefaultToolRegistry } from "../runtime/tools.js";
 
 const SUITES_CATALOG = [
   {
@@ -30,10 +36,19 @@ const SUITES_CATALOG = [
   },
   {
     id: "edit",
-    name: "Edit File & Patch Application Correctness",
-    defaultCost: "$0",
+    name: "Edit File Correctness (real loop, real tools)",
+    defaultCost: "$0 (replayed golden traces)",
     paidCost: "≈ $0.25 / run",
-    description: "Corpus of multi-file edits, contiguous chunks, and patch rollbacks.",
+    description:
+      "6 edit tasks: single, rename-all, multi-chunk, two files, CRLF kept, recover from a missed edit.",
+  },
+  {
+    id: "swe-mini",
+    name: "Mini SWE tasks (failing test, known fix)",
+    defaultCost: "$0 (replayed golden traces)",
+    paidCost: "≈ $0.30 / run",
+    description:
+      "8 tiny repos. Replay in CI; with --model ollama/<name> (or an OpenRouter :free model) they run against a real model.",
   },
   {
     id: "recovery",
@@ -171,6 +186,46 @@ export async function runBenchCommand(parsed: ParsedArgs, io: CliIO = {}): Promi
       result = (await runMultiagentBenchmark({
         seed,
       })) as unknown as Record<string, unknown>;
+    } else if (activeSuite === "edit" || activeSuite === "swe-mini") {
+      const only = typeof parsed.flags.task === "string" ? parsed.flags.task.split(",") : undefined;
+      const runs = parsed.flags.runs ? Number(parsed.flags.runs) : 1;
+      const metricsDir =
+        typeof parsed.flags["metrics-dir"] === "string"
+          ? parsed.flags["metrics-dir"]
+          : modeOfModel(modelRef) === "live"
+            ? defaultMetricsDir()
+            : undefined;
+      const sweResult: SweSuiteResult = await runSweSuite(
+        activeSuite,
+        {
+          createRegistry: () => createDefaultToolRegistry(),
+          createModelClient: () =>
+            createAutoModelClient({ registry: defaultRegistry, catalog: new ModelCatalog() }),
+        },
+        {
+          model: modelRef,
+          only,
+          runs,
+          tracesDir: typeof parsed.flags.traces === "string" ? parsed.flags.traces : undefined,
+          recordDir: typeof parsed.flags.record === "string" ? parsed.flags.record : undefined,
+          metricsDir,
+          maxCostUsd: allowPaid ? maxCostUsd : undefined,
+          minSuccess: parsed.flags["min-success"] ? Number(parsed.flags["min-success"]) : undefined,
+          strictReplay: Boolean(parsed.flags.strict),
+        },
+      );
+      result = sweResult as unknown as Record<string, unknown>;
+      if (!jsonMode) {
+        for (const t of sweResult.tasks) {
+          stdout.write(
+            `${t.success ? "pass" : "FAIL"} ${t.task.padEnd(24)} ${String(t.turns).padStart(2)} turns ${String(t.wallMs).padStart(6)} ms ${String(t.inputTokens + t.outputTokens).padStart(7)} tok${t.detail ? `  ${t.detail}` : ""}
+`,
+          );
+        }
+        if (sweResult.metricsFile)
+          stdout.write(`Metrics saved to ${sweResult.metricsFile}
+`);
+      }
     } else if (
       activeSuite === "perf" ||
       activeSuite === "startup" ||

@@ -134,7 +134,15 @@ export async function runDoctor(args: ParsedArgs, io: DoctorIO = {}): Promise<nu
 
   let settingsError: string | undefined;
   let settingsWarnings: string[] = [];
-  let sandboxSettings: { enabled?: unknown; network?: unknown } | undefined;
+  let sandboxSettings:
+    | {
+        enabled?: unknown;
+        network?: unknown;
+        provider?: unknown;
+        image?: unknown;
+        allowedHosts?: unknown;
+      }
+    | undefined;
   let model: string | undefined;
   let voiceSettings: {
     enabled: boolean;
@@ -149,7 +157,7 @@ export async function runDoctor(args: ParsedArgs, io: DoctorIO = {}): Promise<nu
     const loaded = await loadSettings({ workspaceRoot, homeDir: rylowHome, env, trusted });
     settingsWarnings = loaded.warnings;
     sandboxSettings = loaded.settings.sandbox;
-    model = (loaded.settings as { model?: { main?: string } }).model?.main;
+    model = loaded.settings.model.main;
     voiceSettings = loaded.settings.voice;
   } catch (err) {
     settingsError = err instanceof Error ? err.message : String(err);
@@ -160,7 +168,16 @@ export async function runDoctor(args: ParsedArgs, io: DoctorIO = {}): Promise<nu
   const resolved = await resolveSandbox({
     setting: sandboxSettings?.enabled as never,
     network: sandboxSettings?.network as never,
+    provider: sandboxSettings?.provider as never,
+    image: sandboxSettings?.image as never,
+    allowedHosts: sandboxSettings?.allowedHosts as never,
   });
+  // Opt-in providers (sandbox.provider = "wsl" | "docker"): reported, never required.
+  const optInProviders = await Promise.all(
+    (["docker", ...(process.platform === "win32" ? (["wsl"] as const) : [])] as const).map(
+      async (kind) => ({ kind, ...(await createSandboxProvider(kind).probe()) }),
+    ),
+  );
 
   const nodeVersion = io.nodeVersion ?? process.versions.node;
   const nodeOk = nodeAtLeast(nodeVersion);
@@ -189,6 +206,7 @@ export async function runDoctor(args: ParsedArgs, io: DoctorIO = {}): Promise<nu
             network: resolved.network,
             effectiveNetwork: resolved.effectiveNetwork,
             notes: resolved.notes,
+            providers: optInProviders,
           },
           ok: exitCode === 0,
         },
@@ -261,6 +279,22 @@ export async function runDoctor(args: ParsedArgs, io: DoctorIO = {}): Promise<nu
           text: "not a git repository. Some features work best in one",
         },
   );
+
+  for (const p of optInProviders) {
+    checks.push(
+      p.available
+        ? {
+            level: "ok",
+            label: `Sandbox ${p.kind}`,
+            text: `available. Set sandbox.provider to "${p.kind}" to run commands there`,
+          }
+        : {
+            level: "ok",
+            label: `Sandbox ${p.kind}`,
+            text: `not available (${p.reason ?? "not installed"}). Optional${p.fixHint ? `. ${p.fixHint}` : ""}`,
+          },
+    );
+  }
 
   if (resolved.active) {
     checks.push({

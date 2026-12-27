@@ -37,6 +37,15 @@ describe("/init (P13)", () => {
   });
 });
 
+describe("/init write failure (UX4-UI-04)", () => {
+  it("says so in one line instead of throwing", async () => {
+    const rt = await h.boot();
+    await fs.mkdir(path.join(h.ws(), "AGENTS.md"));
+    const res = await executeSlashCommand("/init --force", h.stateFor(rt));
+    expect(res.message).toContain("Could not write AGENTS.md");
+  });
+});
+
 describe("/mcp add (P13)", () => {
   it("adds a tested preset to user settings", async () => {
     const rt = await h.boot();

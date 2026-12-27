@@ -99,7 +99,21 @@ export function generateSeatbeltProfile(policy: SandboxPolicy): string {
     "(allow sysctl-read)",
     // Needed by almost every real program (dyld, libc, ttys); without them even `echo` fails.
     "(allow mach-lookup)",
-    "(allow signal (target self))",
+    // ...but not the services that start or script processes outside the sandbox
+    // (`open -a`, osascript / AppleEvents, pasteboard, window server).
+    "(deny mach-lookup",
+    '  (global-name "com.apple.coreservices.launchservicesd")',
+    '  (global-name "com.apple.coreservices.appleevents")',
+    '  (global-name "com.apple.lsd.mapdb")',
+    '  (global-name "com.apple.lsd.modifydb")',
+    '  (global-name "com.apple.pasteboard.1")',
+    '  (global-name "com.apple.dock.server")',
+    '  (global-name "com.apple.windowserver.active")',
+    '  (global-name-prefix "com.apple.coreservices.quarantine")',
+    '  (global-name-prefix "com.apple.ScriptingServices")',
+    '  (global-name-prefix "com.apple.scriptingadditions")',
+    '  (global-name-prefix "com.apple.AppleScript"))',
+    "(allow signal (target same-sandbox))",
     "(allow ipc-posix-shm)",
     "(allow file-ioctl)",
     '(allow file-write* (literal "/dev/null") (regex #"^/dev/tty"))',
@@ -131,8 +145,12 @@ export function generateSeatbeltProfile(policy: SandboxPolicy): string {
   if (policy.network.mode === "off") {
     lines.push("(deny network*)");
   } else if (policy.network.mode === "allowlist") {
-    // Only allow loopback proxy port connection in allowlist mode
-    lines.push('(allow network* (local ip "localhost:*"))');
+    if (policy.network.proxyPort) {
+      // Egress only to the local filtering proxy, which checks every host.
+      lines.push(`(allow network-outbound (remote ip "localhost:${policy.network.proxyPort}"))`);
+    } else {
+      lines.push('(allow network* (local ip "localhost:*"))');
+    }
   } else {
     lines.push("(allow network*)");
   }
@@ -145,6 +163,7 @@ export function generateSeatbeltProfile(policy: SandboxPolicy): string {
  */
 export class SeatbeltSandboxProvider implements SandboxProvider {
   readonly kind = "seatbelt";
+  readonly enforcesAllowlist = true;
   private execFn: SeatbeltProbeExec;
   private platform: NodeJS.Platform;
 

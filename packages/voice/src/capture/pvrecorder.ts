@@ -57,6 +57,7 @@ export class PvRecorder implements Recorder {
   readonly kind = "pvrecorder" as const;
   private worker: Worker | undefined;
   private stopping = false;
+  private exited = false;
 
   constructor(private readonly deviceId?: string) {}
 
@@ -99,6 +100,7 @@ export class PvRecorder implements Recorder {
         else if (!this.stopping) h.onError(err);
       });
       worker.on("exit", () => {
+        this.exited = true;
         if (!started)
           reject(
             new VoiceError("NO_RECORDER", "The built-in recorder exited before it started", ""),
@@ -112,6 +114,7 @@ export class PvRecorder implements Recorder {
     const w = this.worker;
     if (!w || this.stopping) return;
     this.stopping = true;
+    if (this.exited) return;
     await new Promise<void>((resolve) => {
       const t = setTimeout(() => {
         void w.terminate().then(() => resolve());

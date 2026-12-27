@@ -5,7 +5,11 @@ export const DEFAULT_CONNECT_TIMEOUT_MS = 30_000;
 /** Max wait for the first body chunk from hosted providers after headers arrive. */
 export const DEFAULT_FIRST_CHUNK_TIMEOUT_MS = 30_000;
 /** Max wait for the first body chunk from local inference engines (Ollama, llama.cpp, vLLM). */
-export const DEFAULT_LOCAL_FIRST_CHUNK_TIMEOUT_MS = 120_000;
+export const DEFAULT_LOCAL_FIRST_CHUNK_TIMEOUT_MS = 600_000;
+/** Local engines may spend minutes on prompt prefill before the first byte. */
+export const DEFAULT_LOCAL_CONNECT_TIMEOUT_MS = 600_000;
+/** Max silence between chunks from a local engine (a loaded CPU can pause long). */
+export const DEFAULT_LOCAL_IDLE_TIMEOUT_MS = 300_000;
 /** Max silence between streamed body chunks once streaming has started. */
 export const DEFAULT_IDLE_TIMEOUT_MS = 120_000;
 
@@ -63,6 +67,10 @@ export function withRetryAfter(
 ): RylowError {
   const sec = retryAfterSeconds(headers, bodyText);
   if (sec !== undefined) err.retryAfter = sec;
+  // Anthropic: `x-should-retry: false` means the same request will fail again.
+  if (header(headers, "x-should-retry")?.trim().toLowerCase() === "false") {
+    (err as { retryable: boolean }).retryable = false;
+  }
   return err;
 }
 
@@ -102,12 +110,19 @@ export class RequestGuard {
 
   constructor(opts: RequestGuardOptions) {
     this.provider = opts.provider;
-    this.connectMs = opts.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
-    this.idleMs = opts.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
-    const defaultFirstChunk = opts.isLocal
-      ? DEFAULT_LOCAL_FIRST_CHUNK_TIMEOUT_MS
-      : DEFAULT_FIRST_CHUNK_TIMEOUT_MS;
-    this.firstChunkMs = opts.firstChunkTimeoutMs ?? Math.min(defaultFirstChunk, this.idleMs);
+    this.connectMs =
+      opts.connectTimeoutMs ??
+      (opts.isLocal ? DEFAULT_LOCAL_CONNECT_TIMEOUT_MS : DEFAULT_CONNECT_TIMEOUT_MS);
+    this.idleMs =
+      opts.idleTimeoutMs ??
+      (opts.isLocal ? DEFAULT_LOCAL_IDLE_TIMEOUT_MS : DEFAULT_IDLE_TIMEOUT_MS);
+    // Hosted: never wait longer for the first chunk than for any later one. Local: prefill
+    // of a long prompt is not a stall, so the first chunk gets its own (long) allowance.
+    this.firstChunkMs =
+      opts.firstChunkTimeoutMs ??
+      (opts.isLocal
+        ? DEFAULT_LOCAL_FIRST_CHUNK_TIMEOUT_MS
+        : Math.min(DEFAULT_FIRST_CHUNK_TIMEOUT_MS, this.idleMs));
     this.totalMs = opts.totalTimeoutMs;
     this.perf = opts.perf;
     this.userSignal = opts.signal;
@@ -122,6 +137,8 @@ export class RequestGuard {
       this.totalTimedOut = true;
       this.controller.abort(this.totalTimeoutError());
     }, this.totalMs);
+    // The deadline alone must not keep the process alive.
+    this.totalTimer.unref?.();
   }
 
   private clearTotalTimer(): void {
@@ -173,17 +190,18 @@ export class RequestGuard {
       while (true) {
         const timeoutMs = sawFirstChunk ? this.idleMs : this.firstChunkMs;
         let timer: ReturnType<typeof setTimeout> | undefined;
+        // Checked before the idle timer exists: a timer left armed here would later reject
+        // a promise nobody listens to.
+        if (this.totalTimedOut) {
+          this.clearTotalTimer();
+          throw this.totalTimeoutError();
+        }
         const idle = new Promise<never>((_, reject) => {
           timer = setTimeout(
             () => reject(sawFirstChunk ? this.idleError() : this.firstChunkTimeoutError()),
             timeoutMs,
           );
         });
-        const onTotalAbort = this.totalTimedOut ? Promise.reject(this.totalTimeoutError()) : null;
-        if (onTotalAbort) {
-          this.clearTotalTimer();
-          throw await onTotalAbort;
-        }
         const next = it.next();
         // If the watchdog wins, the abandoned read may reject later on abort.
         next.catch(() => {});

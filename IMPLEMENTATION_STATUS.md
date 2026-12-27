@@ -27,23 +27,35 @@ Status: **Real** = implemented and tested, **Partial** = works with a stated gap
 | Packaging | Real | `scripts/pack-smoke.mjs`; `npm pack --dry-run -w @rylow-ai/cli` lists dist `.mjs` files, README, LICENSE, package.json | Prereleases publish to `next`; moving `latest` needs an `NPM_TOKEN` secret the owner must add. Never published. |
 | Windows shell (pwsh, env allowlist) | Verified on Windows only | P02 tests | Not run on macOS/Linux shells in this repair. |
 | Runtime bootstrap (settings, credentials, model resolution, system prompt) | Real (fake models) | P03 tests | Keychain is optional via `@napi-rs/keyring`, with an honest file fallback (DEC-0099). Real keychain not exercised. |
+| Headless `rylow run`, background runs, `rylow acp` | Real (fake models) | `headless-contract`, `background-worker-route`, `acp-runner` tests | Signals, time limit, exit codes and the `--json` contract are tested with scripted models (guide/HEADLESS.md). The detached background worker was not run end to end on macOS or Linux, and `rylow acp` was not tried against a real editor. |
 | Agent loop, approvals, sessions | Real (fake models) | P04 tests | No real provider run. |
+
+| Agent loop, approvals, sessions | Real (fake models) | P04 tests, `loop-hardening.test.ts` | No real provider run. Loop hardening in DEC-0122; open items in KI-034. |
+
+| Session log durability, subagent budgets and worktrees | Real (fake models, real git) | `session-durability.test.ts`, `orchestrator-b6.test.ts` (UX3-B6, DEC-0122) | Per-event write, single-writer lock, redaction at write, token budgets enforced while running, dirty-tree worktree base. Named agents and .rylow/agents/*.md, merge ladder with rebase and one re-run, session fork/rewind/retention (DEC-0123). Host wiring gaps in KI-034. |
 | TUI renderer, input, resize, Ctrl+C | Partial | P05 golden frames on xterm headless | Real terminals not seen. Kitty keyboard and bracketed paste on Windows raw mode not verified (KI-022). |
 | TUI design, themes, markdown, diff view | Partial | P12 golden frames | In-house syntax highlighter (KI-023). Never viewed in Windows Terminal/iTerm (KI-022). |
 | Providers and codecs (19 providers, 4 codecs) | Unverified | P06 tests with recorded/scripted streams | No real provider call. Catalog edge cases in KI-005. |
 | Local providers (Ollama, LM Studio, llama.cpp, vLLM) | Unverified | Unit tests only | No Ollama or local server was run. |
-| Tools (23 always-registered built-ins) | Real | P07 tests | `grep` uses `rg` from PATH or a JS engine; no bundled ripgrep (KI-007). `repo_map` is regex-based, not AST (DEC-0097). |
+| Tools (27 built-ins incl. shell_status/output/kill and git_commit) | Real | P07 + UX3-B4 tests | Tool results render as text under one 16 KB budget (DEC-0122); background shell jobs, git_commit and hardened git/fs tools are tested with fakes and temp repos only, not on macOS/Linux (KI-034). `grep` uses `rg` from PATH or a JS engine; no bundled ripgrep (KI-007). `repo_map` is regex-based, not AST (DEC-0097). |
 | Path jail, classifier, redaction, SSRF | Real | P08 tests | `web_fetch` pins connections with `node:http(s)` (DEC-0100). |
 | OS sandbox | Partial | P08-T07 unit tests | Windows has no OS sandbox: approval-gated. macOS/Linux tests are skipped on Windows (KI-009). `sandbox.network: "allowlist"` runs open (KI-008). |
+| MCP (stdio, HTTP, OAuth) | Unverified | P09 with a scripted stdio server | UX3-B7: reconnect after a dead child or HTTP 404, per-call timeouts, persisted tool pins with a visible notice, safe untrusted wrapper (tested with scripted stdio and HTTP servers). No real MCP server run (KI-012). Preset npm package names were not checked against the registry. |
+
+| OS sandbox | Partial (egress proxy on macOS, WSL/docker opt-in) | P08-T07 unit tests, B5 classifier/env/policy tests | Windows has no OS sandbox: approval-gated. macOS/Linux tests are skipped on Windows (KI-009). `sandbox.network: "allowlist"` runs open (KI-008). |
 | MCP (stdio, HTTP, OAuth) | Unverified | P09 with a scripted stdio server | No real MCP server run (KI-012). Preset npm package names were not checked against the registry. |
 | LSP, semantic search | Unverified | Scripted transports, fake embeddings | No real language server run (KI-012). |
 | web_search / web_fetch | Partial | Fixtures | Live DuckDuckGo parser never run (KI-010). |
 | GitHub / Vercel tools | Partial | Fakes | Vercel CLI backend cannot start `.cmd` shims on Windows (KI-011). Real backends not run. |
 | Context: compaction, recall, budgeter | Unverified | P10 with scripted models | No 30+ turn run with a real model (KI-013). |
+| Context v2: cache-stable layout, persisted masks, memory and instruction hardening | Real (scripted models) | UX3-B2 tests: request-context, context-v2, memory-hardening, instructions-v2, repo-map-v2 | Cache hit rates are not measured against a real provider (KI-034). |
 | Subagents, `/review` | Unverified | P11 with scripted models | No real-model run (KI-016). Design limits in KI-017 to KI-019, KI-021. |
 | Slash commands (30) and onboarding | Real (fake models) | P13 tests | Listed in `guide/USAGE.md`, generated from the autocomplete registry. |
+| Provider layer v2 (UX3-B3) | Real, offline-tested | `packages/ai/src/error-taxonomy.ts`, `breaker.ts`, `untrusted.ts`, `codecs/*` | Error classes, mid-stream restart, fallback chain with circuit breaker, structured output, images, thinking modes, countTokens (Anthropic). Not run against real providers. Fallback is not wired into the CLI yet (KI-034). |
 | User docs | Real | `guide/*.md`, sync test | Tables generated from code. Prose reviewed by hand, not by a user. |
-| Voice input (@rylow/voice) | Partial | UX2-V01..V08: package tests (offline), real-model tests on benchmark clips, measured latency | Engine, capture ladder, vocabulary pipeline and Deepgram are built, and so is the UI: hold Space (key release reports or key-repeat timing), Ctrl+Space, gray partial text, setup with on-demand runtime and model download, /settings Voice, /voice, doctor and help (DEC-0124, UX2-V10, UX2-V11). ElevenLabs and Soniox are stubs (KI-034); nothing ran against a real person's speech, a real cloud or a real terminal's key reports (KI-035, KI-037, KI-039). |
+| Bench: edit and swe-mini suites (B8) | Real, replay only | `packages/bench/src/swe`, `packages/bench/traces`, `bench-baselines/{edit,swe-mini}.json`, CI step "Bench gate (replay)" | 6 edit tasks and 8 mini SWE tasks run through the real loop and real tools with replayed golden traces (about 15 s, no network). Traces come from the scripted oracle; a real model was never run (KI-034). |
+
+| Voice input (@rylow/voice) | Partial | UX2-V01..V08: package tests (offline), real-model tests on benchmark clips, measured latency | Engine, capture ladder, vocabulary pipeline and Deepgram are built, and so is the UI: hold Space (key release reports or key-repeat timing), Ctrl+Space, gray partial text, setup with on-demand runtime and model download, /settings Voice, /voice, doctor and help (DEC-0140, UX2-V10, UX2-V11). ElevenLabs and Soniox are stubs (KI-034); nothing ran against a real person's speech, a real cloud or a real terminal's key reports (KI-035, KI-037, KI-039). |
 | Release (0.2.0-alpha.1) | Not done | n/a | P14-T08 needs owner approval: version bump, tag, push, publish. |
 
 ## Withdrawn claims

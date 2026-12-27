@@ -1,3 +1,4 @@
+import * as crypto from "node:crypto";
 import {
   attachRequestPerf,
   buildRetryStatus,
@@ -27,31 +28,36 @@ import {
   type ToolCallBlock,
 } from "@rylow/protocol";
 import { buildContextPacket } from "../context/budgeter.js";
-import {
-  compactToolResultsT0,
-  projectNextTurnTokens,
-  shouldTriggerT0,
-} from "../context/compaction-t0.js";
 import { estimateMessagesTokens, estimateTokens, updateCalibration } from "../context/estimator.js";
 import { computeFilesVersion, isCheckStale } from "../context/ledger.js";
+import { compactSession, DEFAULT_T1_SHARE, effectiveWindow, T0_SHARE } from "../context/manager.js";
 import {
-  compactSession,
-  DEFAULT_T1_SHARE,
-  effectiveWindow,
-  ledgerSystemText,
-  recentToolOutputTokens,
-  T0_SHARE,
-} from "../context/manager.js";
+  attachVolatileTail,
+  buildRequestContext,
+  buildVolatileText,
+  cacheStats,
+  compactionThresholds,
+  maskStateFor,
+  recentTurnsForTail,
+  repoMapTokenBudget,
+  restoreMaskState,
+  sessionFilePaths,
+} from "../context/request-context.js";
 import { createModelSummarizer } from "../context/summarizer.js";
+import { currentGitBranch, localDateString } from "../context/system-prompt.js";
 import { PolicyEngine } from "../policy/engine.js";
 import { SessionStore } from "../session/store.js";
+import { coerceToolArgs } from "../tools/coerce.js";
 import {
   type ExecutedToolResult,
   type ScheduledToolCall,
   ToolExecutor,
 } from "../tools/executor.js";
-import { classifyPromptIntent } from "./conversational.js";
-import { DoomLoopGuard } from "./guards.js";
+import { canFastPathReply, classifyPromptIntent } from "./conversational.js";
+import { DoomLoopGuard, loopSuggestion, normalizeChant, readCheckOutcome } from "./guards.js";
+import { compactSystemPrompt, resolveProfile } from "./profile.js";
+import { describeTextTools, parseTextToolCalls, textifyMessages } from "./text-tools.js";
+import { resolveToolName } from "./tool-names.js";
 import type { RunInput, RunnerDeps, RunOutcome } from "./types.js";
 
 /** Model turns per run unless settings.budget.maxTurns says otherwise. */
@@ -84,6 +90,52 @@ interface FailingCheck {
   failures?: CheckFailure[] | undefined;
   message: string;
 }
+
+/** One short reason why tool-call text is not JSON. */
+function describeBadJson(raw: string): string {
+  if (!raw.trim()) return "the arguments were empty";
+  try {
+    JSON.parse(raw);
+    return "the arguments were not a JSON object";
+  } catch (err) {
+    return (err instanceof Error ? err.message : String(err)).slice(0, 100);
+  }
+}
+
+/** Short digest of a tool result, so the guard tells "same call, same answer" from progress. */
+function resultKey(result: { content: string }): string {
+  return crypto.createHash("sha1").update(result.content).digest("hex").slice(0, 12);
+}
+
+/**
+ * Risk of one call. riskOf sees the model's raw arguments, so it can throw on a
+ * missing field; the tool's own validation then reports the problem. A throwing
+ * riskOf falls back to the static risk, or to the strictest-but-one level.
+ */
+function safeRisk(
+  reg: { contract: { riskOf?: unknown; risk?: RiskLevel } } | undefined,
+  args: unknown,
+  workspaceRoot: string,
+): RiskLevel {
+  const contract = reg?.contract as
+    | {
+        riskOf?: (a: unknown, ctx: { workspaceRoot: string }) => RiskLevel | undefined;
+        risk?: RiskLevel;
+      }
+    | undefined;
+  try {
+    return contract?.riskOf?.(args, { workspaceRoot }) ?? contract?.risk ?? "R1";
+  } catch {
+    return contract?.risk ?? "R2";
+  }
+}
+
+const LOOP_STOP_MESSAGE =
+  "Stopped: Rylow was repeating itself. Say what to do differently, or give a hint, and run it again.";
+/** Turns with no edit and nothing new learned before the loop is called stuck. */
+const NO_PROGRESS_TURNS = 10;
+/** Invalid or unknown tool calls in a row before the loop is called stuck. */
+const MAX_MISTAKES = 5;
 
 const DEFAULT_SYSTEM_PROMPT = "You are Rylow, an expert autonomous terminal AI coding agent.";
 /** Turns to wait before retrying a compaction that failed. */
@@ -180,8 +232,17 @@ function fallbackModelInfo(ref: string): ModelInfo {
  * Runs the single-agent turn loop according to CANONICAL_SPEC §8 and AGENT_LOOP.md.
  */
 export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOutcome> {
+  // The timer ends on every exit path (done, error, cancelled, thrown).
+  const stopTurn = input.perf?.startTimer("turn_total");
+  try {
+    return await runAgentTurns(input, deps);
+  } finally {
+    stopTurn?.();
+  }
+}
+
+async function runAgentTurns(input: RunInput, deps: RunnerDeps): Promise<RunOutcome> {
   const perf = input.perf;
-  const stopTurn = perf?.startTimer("turn_total");
   perf?.mark("agent_enter");
 
   const session =
@@ -202,14 +263,16 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
   perf?.setMeta("provider", modelInfo.provider);
   perf?.setMeta("model", modelInfo.id);
   const maxOutputTokens = input.maxOutputTokens ?? Math.min(modelInfo.maxOutput ?? 16384, 64000);
+  const effortCheck = input.effort
+    ? validateEffortLevel(modelInfo as unknown as CatalogModelInfo, input.effort)
+    : undefined;
   const effort =
-    input.effort &&
-    validateEffortLevel(modelInfo as unknown as CatalogModelInfo, input.effort).valid
-      ? (input.effort.toLowerCase() as Effort)
-      : undefined;
+    input.effort && effortCheck?.valid ? (input.effort.toLowerCase() as Effort) : undefined;
   const executor = new ToolExecutor(deps.toolRegistry, {
     sessionIndex: deps.sessionIndex,
     orchestrator: deps.orchestrator,
+    maxConcurrency: input.toolConcurrency,
+    maxOutputBytes: input.toolOutputMaxBytes,
   });
   const policyEngine = deps.policyEngine ?? new PolicyEngine();
   const guard = new DoomLoopGuard();
@@ -232,7 +295,11 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
     if (persist) {
       await session.append(event);
     }
-    input.onEvent?.(event);
+    try {
+      input.onEvent?.(event);
+    } catch {
+      // A failing display sink must not abort the run or a parallel tool group.
+    }
   };
 
   const emitEvent = <T extends RylowEvent["type"]>(
@@ -265,7 +332,6 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
     await closeOpenCalls({ cancelled: true });
     await emitEvent("turn.completed", { turnId: `turn_${turn}`, status: "cancelled" });
     await session.fsync();
-    stopTurn?.();
     return { status: "cancelled", exitCode: 130, turns: turn, events: collectedEvents };
   };
 
@@ -286,17 +352,51 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
   let turn = 1;
   let fixAttempts = 0;
   let consecutiveDenials = 0;
+  // Calls the model got wrong in a row (bad JSON, unknown tool, invalid input).
+  let mistakes = 0;
+  // Doom-loop ladder: 1 notice, 2 synthetic result, 3 ask the user, 4 stop.
+  let loopStrikes = 0;
+  const runStartedAt = Date.now();
+  let runTokens = 0;
+  let limitHit: "turns" | "time" | "tokens" = "turns";
+  const recentAssistantTexts: string[] = [];
+  const seenResults = new Set<string>();
+  let turnsWithoutProgress = 0;
   let finalAnswer: string | undefined;
   // Text of answers cut off by the output limit, awaiting their continuation.
   let partialAnswer = "";
   let continuations = 0;
   // Provider-reported cost of this run so far (settings.budget.maxCostUsd).
   let runCostUsd = 0;
+  /** Subagent spend; a failing hook counts as none. */
+  const extra = () => {
+    try {
+      return input.extraSpend?.() ?? { tokens: 0, costUsd: 0 };
+    } catch {
+      return { tokens: 0, costUsd: 0 };
+    }
+  };
+  const totalCost = () => runCostUsd + extra().costUsd;
 
   // Classify conversational intent before building repo map or calling the provider.
   const intentResult = classifyPromptIntent(input.prompt);
   const fastPathEnabled = input.greetingFastPath === true;
-  if (fastPathEnabled && intentResult.intent === "greeting" && intentResult.reply) {
+  // The message before this prompt: a bare "hi" after a question from the model is an answer.
+  const priorMessages = session.getState().messages;
+  const previousMessage = priorMessages[priorMessages.length - 2];
+  const previousAssistantText =
+    previousMessage === undefined
+      ? undefined
+      : previousMessage.role !== "assistant" ||
+          previousMessage.content.some((c) => c.type === "tool_call")
+        ? null
+        : previousMessage.content.map((c) => (c.type === "text" ? c.text : "")).join("");
+  if (
+    fastPathEnabled &&
+    intentResult.intent === "greeting" &&
+    intentResult.reply &&
+    canFastPathReply(previousAssistantText)
+  ) {
     perf?.setMeta("fastPath", "greeting");
     perf?.setMeta("repoMapSkipped", true);
     const reply = intentResult.reply;
@@ -318,12 +418,36 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
     await emitEvent("agent.completed", { agentId: "main", status: "success", summary: reply });
     await emitEvent("turn.completed", { turnId: "turn_1", status: "success" });
     await session.fsync();
-    stopTurn?.();
     return { status: "done", exitCode: 0, finalAnswer: reply, turns: 1, events: collectedEvents };
   }
 
+  if (input.effort && !effort) {
+    const why = effortCheck?.error;
+    await emitEvent("error.raised", {
+      severity: "warning",
+      error: {
+        code: ErrorCode.PROVIDER_REQUEST_PARAM,
+        class: "provider",
+        retryable: false,
+        audience: "user",
+        userMessage: `Effort "${input.effort}" was not applied. ${why ?? "The model does not support it."}`,
+      },
+    });
+  }
+
   // ---- Context management (P10-T03) ----
-  const systemText = input.systemPrompt ?? DEFAULT_SYSTEM_PROMPT;
+  const profile = resolveProfile(modelInfo, input.profile);
+  const baseSystem = input.systemPrompt ?? DEFAULT_SYSTEM_PROMPT;
+  /** Tools the model is shown: everything, or the small-model subset. */
+  const visibleSpecs = () => {
+    const all = deps.toolRegistry.toToolSpecs();
+    const allow = profile.toolAllowlist;
+    return allow ? all.filter((t) => allow.has(t.name)) : all;
+  };
+  const systemText =
+    (profile.compactPrompt ? compactSystemPrompt(baseSystem) : baseSystem) +
+    (profile.textTools ? `\n${describeTextTools(visibleSpecs())}\n` : "");
+  if (perf?.enabled) perf.setMeta("profile", profile.size);
   const ctxSettings = deps.contextSettings;
   const effective = effectiveWindow(modelInfo, maxOutputTokens, ctxSettings);
   const t1Share = ctxSettings?.compactAt ?? DEFAULT_T1_SHARE;
@@ -341,18 +465,59 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
   const shouldBuildRepoMap = !fastPathEnabled || intentResult.intent === "coding";
   if (shouldBuildRepoMap && deps.repoMap) {
     const stopRepoMap = perf?.startTimer("repo_map");
-    repoMapText = await deps.repoMap();
+    repoMapText = await deps.repoMap({
+      workingSet: sessionFilePaths(session.getState().messages, session.getState().ledger),
+      query: input.prompt,
+      maxTokens: repoMapTokenBudget(effective, false),
+    });
     stopRepoMap?.();
     perf?.setMeta("repoMapSkipped", false);
   } else {
     perf?.setMeta("repoMapSkipped", true);
   }
-  const repoMapBlock = repoMapText
-    ? `## Repository map (top symbols by importance; may be slightly stale)\n${repoMapText}`
-    : "";
-  /** Second system block: the task ledger, then the repository map. */
-  const dynamicBlock = () =>
-    [ledgerSystemText(session.getState().ledger), repoMapBlock].filter(Boolean).join("\n\n");
+  const repoMapHeading = "## Repository map (top symbols by importance; may be slightly stale)";
+  let repoMapBlock = repoMapText ? `${repoMapHeading}\n${repoMapText}` : "";
+  const repoMapActive = Boolean(repoMapText);
+  /** Re-ranks the map for this turn: files touched so far are the seeds (cheap, indexed already). */
+  const refreshRepoMap = async () => {
+    if (!repoMapActive || !deps.repoMap) return;
+    const files = sessionFilePaths(session.getState().messages, session.getState().ledger);
+    const text = await deps.repoMap({
+      workingSet: files,
+      query: input.prompt,
+      maxTokens: repoMapTokenBudget(effective, files.length > 0),
+    });
+    if (text) repoMapBlock = `${repoMapHeading}\n${text}`;
+  };
+  // UX3-B2: everything that changes between turns (date, branch, ledger, repo map) goes in
+  // one volatile block appended after the cached prefix (see context/request-context.ts).
+  const gitBranch = await currentGitBranch(input.projectRoot);
+  const runDate = localDateString();
+  const maskState = maskStateFor(session);
+  restoreMaskState(session.getEvents(), maskState);
+  /** Forgets masks of results that left the history (compacted away), so the map cannot grow forever. */
+  const pruneMasks = () =>
+    maskState.retainOnly(
+      new Set(
+        session
+          .getState()
+          .messages.flatMap((m) =>
+            m.content.flatMap((b) => (b.type === "tool_result" ? [b.toolCallId] : [])),
+          ),
+      ),
+    );
+  pruneMasks();
+  const volatileInput = () => ({
+    ledger: session.getState().ledger,
+    repoMapBlock,
+    date: runDate,
+    gitBranch,
+  });
+  const dynamicBlock = () => buildVolatileText(volatileInput());
+  // Cache accounting: the previous request's input size, and whether this request is an
+  // expected rebuild (new masks or a compaction moved the prefix).
+  let lastInputTotal = 0;
+  let rebuildExpected = false;
 
   /** Records a problem the run recovers from (shown to the user, not the model). */
   const emitWarning = (message: string) =>
@@ -375,6 +540,46 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
   const runChangedFiles = () =>
     session.getState().ledger.filesChanged.some((f) => filesAtStart.get(f.path) !== f.lastEvent);
 
+  /** Rung 3: ask the user whether to keep going. No one to ask (headless, SDK) means no. */
+  const askToContinue = async (reason: string): Promise<boolean> => {
+    if (!input.canAskUser || !input.onApprovalRequest) return false;
+    try {
+      const answer = await untilAborted(
+        input.onApprovalRequest({
+          callId: generateEventId(),
+          name: "continue_loop",
+          args: { reason: `Rylow looks stuck: ${reason}. Keep going?` },
+          risk: "R1",
+        }),
+        input.signal,
+      );
+      return answer.decision.startsWith("approve");
+    } catch {
+      return false;
+    }
+  };
+
+  /**
+   * Turn-level loop signals (same text again, many turns without progress, many bad calls).
+   * Climbs the same ladder; "stop" ends the run.
+   */
+  const climbLoopLadder = async (what: string, advice: string): Promise<"continue" | "stop"> => {
+    loopStrikes += 1;
+    if (loopStrikes <= 2) {
+      await emitEvent("user.message", {
+        text: `${loopStrikes === 1 ? "Notice" : "STOP"}: ${what}. Try ${advice}.`,
+        origin: "loop",
+      });
+      return "continue";
+    }
+    if (loopStrikes === 3 && (await askToContinue(what))) {
+      loopStrikes = 0;
+      guard.reset();
+      return "continue";
+    }
+    return "stop";
+  };
+
   /**
    * Runs one batch of tool calls: propose -> policy -> approval -> checkpoint
    * -> execute. A `verification` batch holds checks the loop itself runs: it is
@@ -382,22 +587,70 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
    * feeds the doom-loop guard or the denial count.
    */
   const runToolBatch = async (
-    calls: Array<{ id: string; name: string; args: unknown }>,
+    rawCalls: Array<{ id: string; name: string; args: unknown }>,
     verification: boolean,
+    /** Calls that must not run (bad JSON, extra parallel call): callId -> result sent to the model. */
+    rejected: ReadonlyMap<string, { code: string; error: string }> = new Map(),
   ): Promise<{
     results: ExecutedToolResult[];
     stoppedForDenials: boolean;
     blockedByGuard: boolean;
+    progress: boolean;
   }> => {
     const scheduledCalls: ScheduledToolCall[] = [];
     let stoppedForDenials = false;
 
+    // Results enter the history in call order, whatever order they finish in
+    // (Gemini pairs responses to calls by position).
+    const order: string[] = [];
+    const ready = new Map<string, () => Promise<void>>();
+    let released = 0;
+    const settle = async (callId: string, emitResult: () => Promise<void>) => {
+      ready.set(callId, emitResult);
+      while (released < order.length) {
+        const next = ready.get(order[released] as string);
+        if (!next) break;
+        ready.delete(order[released] as string);
+        released += 1;
+        await next();
+      }
+    };
+    /** Emits every result that is already known, in call order (used when the batch ends early). */
+    const settleRest = async () => {
+      for (; released < order.length; released += 1) {
+        const next = ready.get(order[released] as string);
+        if (next) {
+          ready.delete(order[released] as string);
+          await next();
+        }
+      }
+    };
+
+    // Wrong tool names are mapped and stringly typed arguments repaired BEFORE policy
+    // runs, so policy, approval and execution all see exactly the same arguments.
+    const calls = rawCalls.map((c) => {
+      const name = resolveToolName((n) => deps.toolRegistry.has(n), c.name);
+      const schema = deps.toolRegistry.get(name)?.contract.inputSchema;
+      return { ...c, name, args: schema ? coerceToolArgs(schema, c.args) : c.args };
+    });
+
     for (const call of calls) {
+      const refusal = rejected.get(call.id);
+      if (refusal !== undefined) {
+        order.push(call.id);
+        if (refusal.code === "TOOL_ARGS_INVALID") mistakes += 1;
+        await settle(call.id, () =>
+          emitEvent("tool.failed", {
+            callId: call.id,
+            name: call.name,
+            error: refusal.error,
+            code: refusal.code,
+          }),
+        );
+        continue;
+      }
       const reg = deps.toolRegistry.get(call.name);
-      const risk: RiskLevel =
-        reg?.contract.riskOf?.(call.args, { workspaceRoot: input.projectRoot }) ??
-        reg?.contract.risk ??
-        "R1";
+      const risk: RiskLevel = safeRisk(reg, call.args, input.projectRoot);
       const concurrencySafe = reg?.contract.concurrencySafe ?? false;
 
       // Mode and rules are read per call so a /mode change or an
@@ -423,15 +676,25 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
       // and the strictest decision (deny > ask > allow) applies to the whole batch.
       for (const sub of batchSubCalls(call)) {
         const subReg = deps.toolRegistry.get(sub.tool);
-        const subRisk =
-          subReg?.contract.riskOf?.(sub.input, { workspaceRoot: input.projectRoot }) ??
-          subReg?.contract.risk ??
-          "R1";
+        const subRisk = safeRisk(subReg, sub.input, input.projectRoot);
         // batch itself refuses anything above R0, so don't prompt for those calls.
         if (subRisk !== "R0") continue;
         const subDecision = evaluate(sub.tool, sub.input, subRisk);
         if (EFFECT_RANK[subDecision.effect] > EFFECT_RANK[policyDecision.effect]) {
           policyDecision = subDecision;
+        }
+      }
+
+      // Opt-in preToolUse hook (user settings only): exit code 2 blocks the call.
+      if (input.toolHooks && policyDecision.effect !== "deny") {
+        const hook = await input.toolHooks.preToolUse({
+          tool: call.name,
+          args: call.args,
+          risk,
+          sessionId,
+        });
+        if (hook?.blocked) {
+          policyDecision = { effect: "deny", risk, reason: hook.message, code: "HOOK_BLOCKED" };
         }
       }
 
@@ -445,16 +708,20 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
         args: (call.args as Record<string, unknown>) ?? {},
         risk,
       });
+      order.push(call.id);
 
       if (policyDecision.effect === "deny") {
         // Tell the model why and let it adapt; only repeated denials stop the run.
         consecutiveDenials += 1;
-        await emitEvent("tool.failed", {
-          callId: call.id,
-          name: call.name,
-          error: policyDenialMessage(call.name, effectiveMode, policyDecision),
-          code: policyDecision.code ?? "POLICY_DENIED",
-        });
+        const denial = policyDenialMessage(call.name, effectiveMode, policyDecision);
+        await settle(call.id, () =>
+          emitEvent("tool.failed", {
+            callId: call.id,
+            name: call.name,
+            error: denial,
+            code: policyDecision.code ?? "POLICY_DENIED",
+          }),
+        );
         if (consecutiveDenials >= MAX_CONSECUTIVE_DENIALS) {
           stoppedForDenials = true;
           break;
@@ -466,12 +733,14 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
         // Fail closed: with nobody to ask (subagents, SDK callers), never run it.
         if (!input.onApprovalRequest) {
           consecutiveDenials += 1;
-          await emitEvent("tool.failed", {
-            callId: call.id,
-            name: call.name,
-            error: `NEEDS_APPROVAL: "${call.name}" needs approval in ${effectiveMode} mode, but there is no approval handler; run in a mode that allows this action.`,
-            code: "NEEDS_APPROVAL",
-          });
+          await settle(call.id, () =>
+            emitEvent("tool.failed", {
+              callId: call.id,
+              name: call.name,
+              error: `NEEDS_APPROVAL: "${call.name}" needs approval in ${effectiveMode} mode, but there is no approval handler; run in a mode that allows this action.`,
+              code: "NEEDS_APPROVAL",
+            }),
+          );
           if (consecutiveDenials >= MAX_CONSECUTIVE_DENIALS) {
             stoppedForDenials = true;
             break;
@@ -484,7 +753,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
           name: call.name,
           args: (call.args as Record<string, unknown>) ?? {},
           risk,
-          promptOptions: ["approve_once", "deny"],
+          promptOptions: ["approve_once", "approve_session", "approve_always", "deny"],
         });
 
         const decision = await untilAborted(
@@ -511,12 +780,14 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
             decision.decision === "edit"
               ? EDIT_DECISION_REASON
               : (decision.reason ?? "Denied by user");
-          await emitEvent("tool.failed", {
-            callId: call.id,
-            name: call.name,
-            error: `POLICY_DENIED: ${reason}`,
-            code: "POLICY_DENIED",
-          });
+          await settle(call.id, () =>
+            emitEvent("tool.failed", {
+              callId: call.id,
+              name: call.name,
+              error: `POLICY_DENIED: ${reason}`,
+              code: "POLICY_DENIED",
+            }),
+          );
           continue;
         }
       }
@@ -531,7 +802,8 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
     }
 
     if (stoppedForDenials) {
-      return { results: [], stoppedForDenials, blockedByGuard: false };
+      await settleRest();
+      return { results: [], stoppedForDenials, blockedByGuard: false, progress: false };
     }
 
     // Checkpoint before executing mutating (R1+) tool calls
@@ -563,6 +835,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
     }
 
     let blockedByGuard = false;
+    let progress = false;
     // Doom-loop notices wait until every result of this batch is recorded:
     // a user message between tool results breaks the provider's pairing rules.
     const notices: string[] = [];
@@ -582,6 +855,8 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
       },
       async (result) => {
         if (!verification) {
+          if (result.code === "TOOL_UNKNOWN" || result.code === "TOOL_INVALID_INPUT") mistakes += 1;
+          else if (result.ok) mistakes = 0;
           if (result.ok) consecutiveDenials = 0;
           // P7: Record & guard
           if (
@@ -593,41 +868,87 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
             guard.recordFileModified();
           }
 
-          const guardCheck = guard.recordCall(
-            result.name,
-            scheduledCalls.find((c) => c.callId === result.callId)?.args,
-            result.ok,
-          );
-          if (guardCheck.systemNotice) {
-            notices.push(guardCheck.systemNotice);
+          // run_check answers ok:true even when the check failed; the guard must see the failure.
+          const checkFailed =
+            result.ok &&
+            result.name === "run_check" &&
+            readCheckOutcome(result.content).outcome !== "passed";
+          const guardCheck = result.cancelled
+            ? undefined
+            : guard.recordCall(
+                result.name,
+                scheduledCalls.find((c) => c.callId === result.callId)?.args,
+                result.ok && !checkFailed,
+                resultKey(result),
+              );
+          if (result.ok && !result.cancelled) {
+            const call = scheduledCalls.find((c) => c.callId === result.callId);
+            const key = `${result.name}#${resultKey(result)}`;
+            if ((call && call.risk !== "R0") || !seenResults.has(key)) progress = true;
+            seenResults.add(key);
           }
-          if (guardCheck.blocked) {
-            blockedByGuard = true;
+          if (guard.calmStreak >= 8) loopStrikes = 0;
+          if (guardCheck?.systemNotice) {
+            notices.push(guardCheck.systemNotice);
+            loopStrikes = Math.max(loopStrikes, 1);
+          }
+          // The model sees the notice first: a block in the same batch waits for the next trigger.
+          if (guardCheck?.blocked && notices.length === 0) {
+            loopStrikes += 1;
+            if (loopStrikes <= 2) {
+              // Rung 2: the repeated call gets a result that says so.
+              const what = `${result.name} with the same input`;
+              const msg = `LOOP_DETECTED: you are repeating ${what}. It keeps giving the same outcome. Try ${loopSuggestion(guardCheck.reason)}.`;
+              result.ok = false;
+              result.content = msg;
+              result.error = msg;
+              result.code = "LOOP_DETECTED";
+            } else if (
+              loopStrikes === 3 &&
+              (await askToContinue(`${result.name} keeps repeating`))
+            ) {
+              guard.reset();
+              loopStrikes = 0;
+            } else {
+              blockedByGuard = true;
+            }
           }
         }
 
-        if (result.cancelled) {
-          await emitEvent("tool.cancelled", {
-            callId: result.callId,
-            name: result.name,
-            partialOutput: result.content,
-          });
-        } else if (result.ok) {
-          await emitEvent("tool.completed", {
-            callId: result.callId,
-            name: result.name,
-            content: result.content,
-            ok: true,
-            artifactId: result.artifactId,
-          });
-        } else {
-          await emitEvent("tool.failed", {
-            callId: result.callId,
-            name: result.name,
-            error: result.error ?? result.content,
-            code: result.code,
+        if (input.toolHooks && !result.cancelled) {
+          await input.toolHooks.postToolUse({
+            tool: result.name,
+            args: scheduledCalls.find((c) => c.callId === result.callId)?.args,
+            ok: result.ok,
+            content: result.ok ? result.content : (result.error ?? result.content),
+            sessionId,
           });
         }
+
+        await settle(result.callId, async () => {
+          if (result.cancelled) {
+            await emitEvent("tool.cancelled", {
+              callId: result.callId,
+              name: result.name,
+              partialOutput: result.content,
+            });
+          } else if (result.ok) {
+            await emitEvent("tool.completed", {
+              callId: result.callId,
+              name: result.name,
+              content: result.content,
+              ok: true,
+              artifactId: result.artifactId,
+            });
+          } else {
+            await emitEvent("tool.failed", {
+              callId: result.callId,
+              name: result.name,
+              error: result.error ?? result.content,
+              code: result.code,
+            });
+          }
+        });
       },
       (callId, stream, text) => {
         // Live output is for the UI only: not persisted, not sent to the model
@@ -647,13 +968,16 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
           // A failing display sink must not fail the running tool.
         }
       },
+      // Once the guard blocks the run, later calls in the batch (writes too) do not start.
+      () => blockedByGuard,
     );
+    await settleRest();
 
     if (notices.length > 0) {
       await emitEvent("user.message", { text: notices.join("\n\n"), origin: "loop" });
     }
 
-    return { results, stoppedForDenials, blockedByGuard };
+    return { results, stoppedForDenials, blockedByGuard, progress };
   };
 
   /**
@@ -661,7 +985,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
    * first failing check, or null when everything passed, was skipped, is not
    * configured, or could not run (reported as a warning, never a crash).
    */
-  const runVerification = async (): Promise<FailingCheck | null> => {
+  const runVerification = async (): Promise<FailingCheck | "cancelled" | null> => {
     const kinds = input.checks?.kinds ?? DEFAULT_VERIFY_KINDS;
     for (const kind of kinds) {
       const ledger = session.getState().ledger;
@@ -686,7 +1010,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
         continue;
       }
       if (!result) continue; // refused by policy
-      if (result.cancelled) return null;
+      if (result.cancelled) return "cancelled";
       if (!result.ok) {
         // The check tool itself failed or was declined: nothing for the model to fix.
         await emitWarning(
@@ -695,17 +1019,20 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
         continue;
       }
 
-      let data: CheckData | undefined;
-      try {
-        data = JSON.parse(result.content) as CheckData;
-      } catch {
-        data = undefined;
-      }
-      if (data?.status === "failed" || data?.status === "error" || data?.status === "timeout") {
+      const read = readCheckOutcome(result.content);
+      if (read.outcome === "failed") {
+        const data = read.data as CheckData | undefined;
         return {
           kind,
-          failures: data.failures,
-          message: data.failures?.[0]?.message ?? `${kind} failed with status ${data.status}`,
+          failures: data?.failures,
+          message: data?.failures?.[0]?.message ?? `${kind} failed with status ${read.status}`,
+        };
+      }
+      if (read.outcome === "unknown") {
+        // Never count output we cannot read as a pass.
+        return {
+          kind,
+          message: `${kind} check output could not be read; treat it as failed and run it again`,
         };
       }
     }
@@ -751,34 +1078,49 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
     const raw = () => fixed() + estimateMessagesTokens(messages);
     const scaled = () => Math.ceil(raw() * calibration);
 
+    // UX3-B2: masks are remembered per session (maskState), so a result masked once is
+    // masked the same way on every later request and the cached prefix stays stable.
+    const thresholds = compactionThresholds(effective, { t0Share, t1Share });
+    let needsCompaction = false;
+    let newMasks: Record<string, string> = {};
     const applyT0 = () => {
-      if (
-        force ||
-        shouldTriggerT0(
-          projectNextTurnTokens(scaled(), recentToolOutputTokens(messages)),
-          effective * t0Share,
-          1,
-        )
-      ) {
-        const r = compactToolResultsT0(messages);
-        if (r.tokensSaved > 0) messages = r.messages;
-      }
+      // One assembly point: result cap, masks, volatile block and the compaction verdict.
+      const rc = buildRequestContext({
+        staticSystemText: systemText,
+        messages: session.getState().messages,
+        toolsJson,
+        maskState,
+        effectiveTokens: effective,
+        thresholds,
+        calibration,
+        force,
+        ...volatileInput(),
+      });
+      messages = rc.maskedMessages;
+      ledgerText = rc.volatileText;
+      needsCompaction = rc.needsCompaction;
+      newMasks = { ...newMasks, ...rc.addedMasks };
     };
     applyT0();
 
     let compacted = false;
-    if ((force || scaled() > effective * t1Share) && (force || turn >= compactionRetryAt)) {
+    if ((force || needsCompaction) && (force || turn >= compactionRetryAt)) {
       try {
         const res = await compactSession({
           session,
           summarizer,
           workspaceRoot: input.projectRoot,
-          recentTurns: force ? 1 : (ctxSettings?.recentTurns ?? 3),
+          recentTurns: force
+            ? 1
+            : (ctxSettings?.recentTurns ??
+              recentTurnsForTail(session.getState().messages, undefined, 2, calibration)),
+          signal: input.signal,
           baseTokens: fixed(),
           emit: (data) => emitEvent("context.compacted", data),
         });
         if (res) {
           compacted = true;
+          pruneMasks();
           messages = session.getState().messages;
           ledgerText = dynamicBlock();
           applyT0();
@@ -806,12 +1148,68 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
       }
     }
     lastRawEstimate = raw();
+    // Persist new masks so a resumed session masks the same results the same way.
+    if (Object.keys(newMasks).length > 0) await emitEvent("context.masks", { masks: newMasks });
+    if (compacted || Object.keys(newMasks).length > 0) rebuildExpected = true;
     return { messages, ledgerText, estimate: scaled(), compacted };
+  };
+
+  /**
+   * One extra request without tools: the model says what is done and what is left.
+   * Returns "" when the request fails, so the caller falls back to the plain limit notice.
+   */
+  const wrapUpSummary = async (why: string): Promise<string> => {
+    try {
+      const history = convertHistory(session.getState().messages, {
+        sourceModel: modelInfo.id,
+        targetModel: modelInfo.id,
+        targetProvider: modelInfo.provider,
+        targetFamily: modelInfo.family,
+        targetCaps: modelInfo.caps,
+      });
+      const ask: CanonicalMessage = {
+        id: generateEventId(),
+        role: "user",
+        ts: new Date().toISOString(),
+        content: [
+          {
+            type: "text",
+            text: `${why} Do not call tools. In at most 6 short lines say what is done, what is left, and what to do next.`,
+          },
+        ],
+      };
+      const req: NormalizedRequest = {
+        model: modelInfo,
+        system: [{ text: systemText }],
+        // Plain text history: a request with tool blocks but no tools is rejected by some providers.
+        messages: textifyMessages([...history.messages, ask]),
+        tools: [],
+        toolChoice: "none",
+        effort,
+        maxOutputTokens: Math.min(1024, maxOutputTokens),
+        metadata: { sessionId, agentId: "main", role: "main" },
+      };
+      let text = "";
+      for await (const evt of deps.modelClient.stream(req, input.signal)) {
+        if (evt.type === "text.delta") text += evt.text;
+      }
+      return text.trim();
+    } catch {
+      return "";
+    }
   };
 
   try {
     while (turn <= maxTurns) {
       if (input.signal?.aborted) return await cancelRun();
+      if (input.maxWallClockMs && Date.now() - runStartedAt > input.maxWallClockMs) {
+        limitHit = "time";
+        break;
+      }
+      if (input.maxTokens && runTokens + extra().tokens > input.maxTokens) {
+        limitHit = "tokens";
+        break;
+      }
 
       const turnStartedEvt: RylowEvent = {
         v: 1,
@@ -828,10 +1226,11 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
       const state = session.getState();
       const currentModel = state.model.main || "default";
 
-      const toolSpecs = deps.toolRegistry.toToolSpecs();
+      const toolSpecs = profile.textTools ? [] : visibleSpecs();
       const toolsJson = JSON.stringify(toolSpecs);
       const forced = forceCompaction;
       forceCompaction = false;
+      if (turn > 1) await refreshRepoMap();
       const stopCtxPrep = perf?.startTimer("context_prepare");
       const prepared = await prepareContext(toolsJson, forced);
       stopCtxPrep?.();
@@ -918,11 +1317,15 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
 
       const normalizedReq: NormalizedRequest = {
         model: modelInfo,
-        system: [
-          { text: systemText, cacheHint: true },
-          ...(prepared.ledgerText ? [{ text: prepared.ledgerText, cacheHint: true }] : []),
-        ],
-        messages: historyConversion.messages,
+        // Static prefix only; the per-turn block rides last on the final user turn.
+        system: [{ text: systemText, cacheHint: true }],
+        messages: attachVolatileTail(
+          profile.textTools
+            ? textifyMessages(historyConversion.messages)
+            : historyConversion.messages,
+          prepared.ledgerText,
+        ),
+        ...(profile.temperature !== undefined ? { temperature: profile.temperature } : {}),
         tools: toolSpecs,
         toolChoice: toolSpecs.length > 0 ? "auto" : "none",
         stop: input.stop,
@@ -937,20 +1340,33 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
       attachRequestPerf(normalizedReq, perf);
 
       let assistantContent: ContentBlock[] = [];
+      const toolIndexToId = new Map<number, string>();
+      const invalidArgsThisTurn = new Map<string, { code: string; error: string }>();
       let stopReason: string | undefined;
       let sawEnd = false;
 
       try {
-        const routingConfig = input.routing ?? {
-          maxRetries: 5,
-          retryBaseMs: 500,
-          retryCapMs: 30000,
-        };
+        // settings routing.fallback applies unless the run's own routing names a chain.
+        const settingsFallback = deps.fallbackModels?.length ? deps.fallbackModels : undefined;
+        const routingConfig = input.routing
+          ? {
+              ...input.routing,
+              ...(input.routing.fallback?.length || !settingsFallback
+                ? {}
+                : { fallback: settingsFallback }),
+            }
+          : {
+              maxRetries: 5,
+              retryBaseMs: 500,
+              retryCapMs: 30000,
+              ...(settingsFallback ? { fallback: settingsFallback } : {}),
+            };
 
         const stopStream = perf?.startTimer("provider_stream");
         const stream = streamWithRetryAndFallback({
           modelClient: deps.modelClient,
           getModelClient: deps.getModelClient,
+          resolveModel: deps.resolveModel,
           request: normalizedReq,
           signal: input.signal,
           routing: routingConfig,
@@ -1050,6 +1466,22 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
               false,
             );
           } else if (streamEvt.type === "usage") {
+            const cacheKnown =
+              streamEvt.usage.cacheReadTokens !== undefined ||
+              streamEvt.usage.cacheWriteTokens !== undefined;
+            const cache = cacheStats(
+              {
+                inputTokens: streamEvt.usage.inputTokens,
+                cacheReadTokens: streamEvt.usage.cacheReadTokens,
+                cacheWriteTokens: streamEvt.usage.cacheWriteTokens,
+              },
+              { previousPrefixTokens: lastInputTotal, expectedRebuild: rebuildExpected },
+            );
+            lastInputTotal =
+              streamEvt.usage.inputTokens +
+              (streamEvt.usage.cacheReadTokens ?? 0) +
+              (streamEvt.usage.cacheWriteTokens ?? 0);
+            rebuildExpected = false;
             const usageEvt: RylowEvent = {
               v: 1,
               id: generateEventId(),
@@ -1062,6 +1494,9 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
                 outputTokens: streamEvt.usage.outputTokens,
                 cachedInputTokens: streamEvt.usage.cacheReadTokens,
                 cacheWriteTokens: streamEvt.usage.cacheWriteTokens,
+                ...(cacheKnown && cache.hitRate !== null
+                  ? { cacheHitRate: cache.hitRate, cacheMiss: cache.unexpectedMiss }
+                  : {}),
                 reasoningTokens: streamEvt.usage.reasoningTokens,
                 costUsd: streamEvt.usage.costUsd,
                 costSource: streamEvt.usage.costSource,
@@ -1071,6 +1506,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
             };
             await emit(usageEvt);
             runCostUsd += streamEvt.usage.costUsd ?? 0;
+            runTokens += streamEvt.usage.inputTokens + streamEvt.usage.outputTokens;
             calibration = updateCalibration(
               calibration,
               streamEvt.usage.inputTokens +
@@ -1078,6 +1514,16 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
                 (streamEvt.usage.cacheWriteTokens ?? 0),
               lastRawEstimate,
             );
+          } else if (streamEvt.type === "tool_call.start") {
+            toolIndexToId.set(streamEvt.index, streamEvt.id);
+          } else if (streamEvt.type === "tool_call.end") {
+            const id = toolIndexToId.get(streamEvt.index);
+            if (id && !streamEvt.valid) {
+              invalidArgsThisTurn.set(id, {
+                code: "TOOL_ARGS_INVALID",
+                error: `The arguments were not valid JSON: ${describeBadJson(streamEvt.argsRaw)}; resend the call with valid JSON.`,
+              });
+            }
           } else if (streamEvt.type === "end") {
             assistantContent = streamEvt.message.content;
             stopReason = streamEvt.stopReason;
@@ -1114,27 +1560,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
           continue;
         }
 
-        const errorRaisedEvt: RylowEvent = {
-          v: 1,
-          id: generateEventId(),
-          ts: new Date().toISOString(),
-          session: sessionId,
-          agent: "main",
-          type: "error.raised",
-          data: {
-            error: {
-              code: classified.code,
-              class: classified.class,
-              userMessage: classified.userMessage,
-              retryable: classified.retryable,
-              audience: classified.audience,
-              detail: classified.detail,
-              hint: classified.hint,
-              cause: classified.cause,
-            },
-          },
-        };
-        await emit(errorRaisedEvt);
+        await emitClassifiedError(classified);
         return {
           status: "error",
           exitCode: 1,
@@ -1147,6 +1573,40 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
 
       // Aborted while streaming without an error: drop the partial answer.
       if (input.signal?.aborted && !sawEnd) return await cancelRun();
+
+      // Models without native tool calling write their calls as text.
+      if (profile.textTools) {
+        const said = assistantContent
+          .filter((b): b is Extract<ContentBlock, { type: "text" }> => b.type === "text")
+          .map((b) => b.text)
+          .join("");
+        // Call ids stay unique across runs of one session (turn numbers restart at 1 each run).
+        const parsed = parseTextToolCalls(
+          said,
+          (n) => deps.toolRegistry.has(n),
+          `tc${turn}_${crypto.randomBytes(3).toString("hex")}`,
+        );
+        if (parsed.calls.length > 0) {
+          assistantContent = [
+            ...(parsed.text ? [{ type: "text" as const, text: parsed.text }] : []),
+            ...parsed.calls.map((c) => ({
+              type: "tool_call" as const,
+              id: c.id,
+              name: c.name,
+              args: c.args,
+            })),
+          ];
+          for (const c of parsed.calls) {
+            if (c.invalid) {
+              invalidArgsThisTurn.set(c.id, {
+                code: "TOOL_ARGS_INVALID",
+                error: `The arguments were not valid JSON: ${c.invalid}; resend the call with valid JSON.`,
+              });
+            }
+          }
+          stopReason = "tool_use";
+        }
+      }
 
       // Persist final assistant message
       const assistantEvt: RylowEvent = {
@@ -1167,24 +1627,64 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
         (b): b is ToolCallBlock => b.type === "tool_call",
       );
       for (const call of toolCallBlocks) openCalls.set(call.id, call.name);
+      if (profile.oneToolPerTurn) {
+        for (const surplus of toolCallBlocks.slice(1)) {
+          invalidArgsThisTurn.set(surplus.id, {
+            code: "TOOL_NOT_RUN",
+            error:
+              "NOT_EXECUTED: call one tool per turn. Call this one again after the first result.",
+          });
+        }
+      }
       const responseText = assistantContent
         .filter((b): b is Extract<ContentBlock, { type: "text" }> => b.type === "text")
         .map((b) => b.text)
         .join("\n");
       const hitOutputLimit = stopReason === "max_tokens" || stopReason === "length";
 
+      // The provider refused: this is not an answer, and its tool calls must not run.
+      if (stopReason === "refusal") {
+        const userMessage = `${modelInfo.id} refused this request.${responseText ? ` ${responseText.slice(0, 300)}` : ""}`;
+        await closeOpenCalls({
+          code: ErrorCode.PROVIDER_REFUSAL,
+          error: "NOT_EXECUTED: the model refused this request",
+        });
+        await emitEvent("error.raised", {
+          error: {
+            code: ErrorCode.PROVIDER_REFUSAL,
+            class: "provider",
+            userMessage,
+            retryable: false,
+            audience: "user",
+          },
+        });
+        await emitEvent("turn.completed", { turnId: `turn_${turn}`, status: "error" });
+        await session.fsync();
+        return {
+          status: "error",
+          exitCode: 1,
+          finalAnswer: userMessage,
+          turns: turn,
+          events: collectedEvents,
+        };
+      }
+
       // Cost budget: once exceeded, do no further work (a finished answer still counts).
       if (
         maxCostUsd !== null &&
-        runCostUsd > maxCostUsd &&
+        totalCost() > maxCostUsd &&
         (toolCallBlocks.length > 0 || hitOutputLimit)
       ) {
-        const stopMessage = `Stopped: this run cost $${runCostUsd.toFixed(4)}, over the $${maxCostUsd} limit (budget.maxCostUsd).`;
+        const stopMessage = `Stopped: this run cost $${totalCost().toFixed(4)}, over the $${maxCostUsd} limit (budget.maxCostUsd).`;
         await closeOpenCalls({
           code: ErrorCode.BUDGET_COST_EXCEEDED,
           error: `NOT_EXECUTED: ${stopMessage}`,
         });
-        await emitEvent("budget.exceeded", { metric: "cost", used: runCostUsd, limit: maxCostUsd });
+        await emitEvent("budget.exceeded", {
+          metric: "cost",
+          used: totalCost(),
+          limit: maxCostUsd,
+        });
         await emitEvent("turn.completed", { turnId: `turn_${turn}`, status: "error" });
         await session.fsync();
         return {
@@ -1268,6 +1768,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
         const verifyOnFinish = input.checks?.verifyOnFinish ?? true;
         if (verifyOnFinish && runChangedFiles() && deps.toolRegistry.has("run_check")) {
           const failingCheck = await runVerification();
+          if (failingCheck === "cancelled" || input.signal?.aborted) return await cancelRun();
 
           if (failingCheck) {
             const maxFixAttempts = input.checks?.maxFixAttempts ?? 3;
@@ -1317,9 +1818,11 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
         await emitEvent("turn.completed", { turnId: `turn_${turn}`, status: "success" });
         await session.fsync();
 
+        // The model ended by asking the user something and did no work: it waits for an answer.
+        const askedQuestion = !runChangedFiles() && /\?\s*$/.test(finalAnswer.trim());
         return {
-          status: "done",
-          exitCode: 0,
+          status: askedQuestion ? "needs_input" : "done",
+          exitCode: askedQuestion ? 3 : 0,
           finalAnswer,
           turns: turn,
           events: collectedEvents,
@@ -1327,7 +1830,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
       }
 
       // P5 / P6: Tool execution phase
-      const toolPhase = await runToolBatch(toolCallBlocks, false);
+      const toolPhase = await runToolBatch(toolCallBlocks, false, invalidArgsThisTurn);
 
       if (toolPhase.stoppedForDenials) {
         const stopMessage = `Stopped after ${MAX_CONSECUTIVE_DENIALS} consecutive policy denials. Change the approval mode or adjust the request, then try again.`;
@@ -1382,9 +1885,62 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
         return {
           status: "blocked_loop",
           exitCode: 4,
+          finalAnswer: LOOP_STOP_MESSAGE,
           turns: turn,
           events: collectedEvents,
         };
+      }
+
+      // Turn-level loop signals.
+      const norm = normalizeChant(responseText);
+      recentAssistantTexts.push(norm.length >= 20 ? norm : "");
+      if (recentAssistantTexts.length > 3) recentAssistantTexts.shift();
+      turnsWithoutProgress = toolPhase.progress ? 0 : turnsWithoutProgress + 1;
+      let turnLoop: { what: string; advice: string } | undefined;
+      if (
+        recentAssistantTexts.length === 3 &&
+        recentAssistantTexts[0] !== "" &&
+        recentAssistantTexts.every((t) => t === recentAssistantTexts[0])
+      ) {
+        turnLoop = {
+          what: "you wrote the same message three times",
+          advice: "doing the next step instead of describing it, or ask the user",
+        };
+        recentAssistantTexts.length = 0;
+      } else if (turnsWithoutProgress >= NO_PROGRESS_TURNS) {
+        turnLoop = {
+          what: `${turnsWithoutProgress} turns passed with no edit and nothing new learned`,
+          advice: "making an edit, or tell the user what blocks you",
+        };
+        turnsWithoutProgress = 0;
+      } else if (mistakes >= MAX_MISTAKES) {
+        turnLoop = {
+          what: `${mistakes} tool calls in a row were invalid`,
+          advice: "checking the tool names and argument types, one call at a time",
+        };
+        mistakes = 0;
+      }
+      if (turnLoop && (await climbLoopLadder(turnLoop.what, turnLoop.advice)) === "stop") {
+        await emitEvent("agent.failed", { agentId: "main", error: LOOP_STOP_MESSAGE });
+        await session.fsync();
+        return {
+          status: "blocked_loop",
+          exitCode: 4,
+          finalAnswer: LOOP_STOP_MESSAGE,
+          turns: turn,
+          events: collectedEvents,
+        };
+      }
+
+      // Steering: what the user typed meanwhile joins the conversation now.
+      let steering: string[] = [];
+      try {
+        steering = input.pendingUserMessages?.() ?? [];
+      } catch {
+        // a failing queue must not stop the run
+      }
+      for (const text of steering) {
+        if (text.trim()) await emitEvent("user.message", { text, origin: "user" });
       }
 
       turn += 1;
@@ -1398,17 +1954,40 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
     throw err;
   }
 
-  // Turn limit reached: hand control back to the user instead of failing.
-  const notice = `Reached the turn limit (${maxTurns}). Say "continue" to keep going.`;
-  await emitEvent("budget.exceeded", { metric: "turns", used: maxTurns, limit: maxTurns });
-  await emitEvent("assistant.message", { content: [{ type: "text", text: notice }] });
+  // A limit was reached: the model writes a short summary (one extra request, no tools),
+  // then control goes back to the user instead of the run failing.
+  const limitText =
+    limitHit === "time"
+      ? `Reached the time limit (${Math.round((input.maxWallClockMs ?? 0) / 60000)} min).`
+      : limitHit === "tokens"
+        ? `Reached the token limit (${input.maxTokens}).`
+        : `Reached the turn limit (${maxTurns}).`;
+  const metric = limitHit === "time" ? "wallclock" : limitHit === "tokens" ? "tokens" : "turns";
+  await emitEvent("budget.exceeded", {
+    metric,
+    used:
+      limitHit === "time"
+        ? Date.now() - runStartedAt
+        : limitHit === "tokens"
+          ? runTokens + extra().tokens
+          : maxTurns,
+    limit:
+      limitHit === "time"
+        ? (input.maxWallClockMs ?? 0)
+        : limitHit === "tokens"
+          ? (input.maxTokens ?? 0)
+          : maxTurns,
+  });
+  const summary = await wrapUpSummary(limitText);
+  const notice = `${summary ? `${summary}\n\n` : ""}${limitText} Say "continue" to keep going.`;
+  await emitEvent("assistant.message", { content: [{ type: "text", text: summary || notice }] });
   await session.fsync();
 
   return {
     status: "needs_input",
     exitCode: 3,
     finalAnswer: notice,
-    turns: maxTurns,
+    turns: Math.min(turn, maxTurns),
     events: collectedEvents,
   };
 }

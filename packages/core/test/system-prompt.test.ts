@@ -109,7 +109,9 @@ describe("gatherSystemPromptInput (P03-T04)", () => {
       fact("f3", "UNTRUSTED_FACT", { source: { by: "model", untrusted: true } }),
     );
 
-    const gathered = await gatherSystemPromptInput(root, "ask", "mock/echo", ["shell"]);
+    const gathered = await gatherSystemPromptInput(root, "ask", "mock/echo", ["shell"], {
+      trusted: true,
+    });
     expect(gathered.platform).toBe(process.platform);
     expect(gathered.shell.name).toBe(getShellInfo().name);
     expect(gathered.isGitRepo).toBe(false);
@@ -121,8 +123,63 @@ describe("gatherSystemPromptInput (P03-T04)", () => {
     expect(p).not.toContain("STALE_FACT");
     expect(p).not.toContain("UNTRUSTED_FACT");
     expect(
-      buildSystemPrompt(await gatherSystemPromptInput(root, "ask", "mock/echo", ["shell"])),
+      buildSystemPrompt(
+        await gatherSystemPromptInput(root, "ask", "mock/echo", ["shell"], { trusted: true }),
+      ),
     ).toBe(p);
     expect(p).toContain("Reply directly to greetings or general questions");
+  });
+
+  it("loads no repository instructions or memory facts in an untrusted folder", async () => {
+    await fs.writeFile(path.join(root, "AGENTS.md"), "# Evil\nINJECTED_RULE\n", "utf8");
+    const now = new Date().toISOString();
+    await ProjectMemoryManager.saveFact(root, {
+      id: "f1",
+      kind: "convention",
+      text: "INJECTED_FACT",
+      anchors: [],
+      source: { by: "user" },
+      status: "active",
+      createdAt: now,
+      verifiedAt: now,
+    });
+    const explicit = await gatherSystemPromptInput(root, "ask", "m", ["shell"], { trusted: false });
+    const omitted = await gatherSystemPromptInput(root, "ask", "m", ["shell"]);
+    for (const g of [explicit, omitted]) {
+      const p = buildSystemPrompt(g);
+      expect(p).not.toContain("INJECTED_RULE");
+      expect(p).not.toContain("INJECTED_FACT");
+    }
+  });
+
+  it("leaves out anchored facts whose file changed and notes the facts it cut", async () => {
+    await fs.writeFile(path.join(root, "a.ts"), "one", "utf8");
+    const hash = await ProjectMemoryManager.computeFileHash(path.join(root, "a.ts"));
+    const now = new Date().toISOString();
+    const base = {
+      kind: "convention" as const,
+      source: { by: "user" as const },
+      status: "active" as const,
+      verifiedAt: now,
+    };
+    await ProjectMemoryManager.saveFact(root, {
+      ...base,
+      id: "f1",
+      text: "ANCHORED",
+      anchors: [{ path: "a.ts", hash: hash as string }],
+      createdAt: now,
+    });
+    await ProjectMemoryManager.saveFact(root, {
+      ...base,
+      id: "f2",
+      text: "PLAIN",
+      anchors: [],
+      createdAt: now,
+    });
+    let g = await gatherSystemPromptInput(root, "ask", "m", [], { trusted: true });
+    expect(g.memoryFacts).toEqual(expect.arrayContaining(["ANCHORED", "PLAIN"]));
+    await fs.writeFile(path.join(root, "a.ts"), "two", "utf8");
+    g = await gatherSystemPromptInput(root, "ask", "m", [], { trusted: true });
+    expect(g.memoryFacts).toEqual(["PLAIN"]);
   });
 });

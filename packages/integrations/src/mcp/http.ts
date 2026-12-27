@@ -1,6 +1,6 @@
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { RYLOW_VERSION } from "@rylow/protocol";
-import { parseMcpContent } from "./content.js";
+import { parseMcpContent, toResourceContents, toToolDefs } from "./content.js";
 import {
   discoverAuthorizationServerMetadata,
   discoverProtectedResourceMetadata,
@@ -10,12 +10,25 @@ import {
   performOAuthFlow,
   refreshOAuthTokens,
 } from "./oauth.js";
+import {
+  connectWithTimeout,
+  isConnectionClosedError,
+  isSessionExpiredError,
+  ReconnectBackoff,
+  type RecoveryVerdict,
+  runRecoverable,
+  toolTimeoutMs,
+} from "./resilience.js";
 import type {
+  McpCallOptions,
   McpCallResult,
   McpConnection,
   McpConnectionState,
   McpHttpConfig,
+  McpPromptInfo,
   McpProtocolRevision,
+  McpResourceContent,
+  McpResourceInfo,
   McpToolDef,
 } from "./types.js";
 
@@ -27,6 +40,41 @@ export interface HttpMcpConnectionOptions {
     | undefined;
   oauthStorage?: McpOAuthStorage | undefined;
   onAuthorizeUrl?: ((url: string) => void) | undefined;
+  /** Fallback per-call timeout when the server config has none. */
+  defaultToolTimeoutMs?: number | undefined;
+  backoffBaseMs?: number | undefined;
+  now?: (() => number) | undefined;
+}
+
+const REQUEST_META = {
+  "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+  clientCapabilities: { tools: {} },
+};
+
+const MAX_LIST_PAGES = 50;
+
+/** Reads a JSON-RPC reply that is either plain JSON or a short SSE stream. */
+async function readRpcBody(res: Response): Promise<unknown> {
+  const type = res.headers.get("content-type") ?? "";
+  if (!type.includes("text/event-stream")) return res.json();
+  const text = await res.text();
+  let last: unknown;
+  for (const block of text.split(/\r?\n\r?\n/)) {
+    const data = block
+      .split(/\r?\n/)
+      .filter((l) => l.startsWith("data:"))
+      .map((l) => l.slice(5).trimStart())
+      .join("\n");
+    if (!data) continue;
+    try {
+      const msg = JSON.parse(data) as { result?: unknown; error?: unknown };
+      if (msg.result !== undefined || msg.error !== undefined) last = msg;
+    } catch {
+      // Ignore non-JSON events
+    }
+  }
+  if (last === undefined) throw new Error("MCP server sent no reply");
+  return last;
 }
 
 /**
@@ -37,21 +85,26 @@ export interface HttpMcpConnectionOptions {
 export class HttpMcpConnection implements McpConnection {
   readonly name: string;
   readonly config: McpHttpConfig;
+  onToolsChanged?: (() => void) | undefined;
   private _state: McpConnectionState = "disabled";
   private _revision?: McpProtocolRevision | undefined;
   private _client?: Client | undefined;
-  private _transport?: StreamableHTTPClientTransport | undefined;
   private _nextRequestId = 1;
   private _options: HttpMcpConnectionOptions;
   private _oauthStorage: McpOAuthStorage;
   private _asMetadata?: McpAuthorizationServerMetadata | undefined;
   private _canonicalResource?: string | undefined;
+  private _sessionId?: string | undefined;
+  private _starting?: Promise<void> | undefined;
+  private _lastError?: string | undefined;
+  private readonly _backoff: ReconnectBackoff;
 
   constructor(name: string, config: McpHttpConfig, options: HttpMcpConnectionOptions = {}) {
     this.name = name;
     this.config = config;
     this._options = options;
     this._oauthStorage = options.oauthStorage ?? new InMemoryMcpOAuthStorage();
+    this._backoff = new ReconnectBackoff(options.backoffBaseMs, undefined, options.now);
   }
 
   get state(): McpConnectionState {
@@ -62,7 +115,12 @@ export class HttpMcpConnection implements McpConnection {
     return this._revision;
   }
 
-  private async _getAuthHeaders(): Promise<Record<string, string>> {
+  get lastError(): string | undefined {
+    return this._lastError;
+  }
+
+  /** force: the server refused the token (HTTP 401), so refresh or sign in again. */
+  private async _getAuthHeaders(force = false): Promise<Record<string, string>> {
     if (this.config.auth?.type === "bearer" && this.config.auth.tokenEnv) {
       const token = process.env[this.config.auth.tokenEnv];
       if (token) {
@@ -91,7 +149,7 @@ export class HttpMcpConnection implements McpConnection {
       if (existing) {
         const isExpired =
           existing.expiresAt && new Date(existing.expiresAt).getTime() <= Date.now() + 30000;
-        if (isExpired && existing.refreshToken) {
+        if ((isExpired || force) && existing.refreshToken) {
           try {
             const refreshed = await refreshOAuthTokens({
               asMetadata: this._asMetadata,
@@ -105,7 +163,7 @@ export class HttpMcpConnection implements McpConnection {
           } catch {
             // Refresh failed, proceed to re-auth
           }
-        } else if (!isExpired) {
+        } else if (!isExpired && !force) {
           return { Authorization: `Bearer ${existing.accessToken}` };
         }
       }
@@ -131,52 +189,55 @@ export class HttpMcpConnection implements McpConnection {
    * Performs protocol version negotiation per MCP.md §2:
    * "Negotiate 2026-07-28 first. Fall back to the 2025-11-25 handshake if the server
    *  rejects or omits server/discover and responds to initialize."
+   * Callers that arrive while a start is running share the same attempt.
    */
-  async start(): Promise<void> {
-    if (this._state === "ready") return;
+  start(): Promise<void> {
+    if (this._state === "ready") return Promise.resolve();
+    this._starting ??= this._start().finally(() => {
+      this._starting = undefined;
+    });
+    return this._starting;
+  }
+
+  private async _start(): Promise<void> {
+    const wait = this._backoff.remaining();
+    if (wait > 0) {
+      throw new Error(
+        `MCP server '${this.name}' is reconnecting. Try again in ${Math.ceil(wait / 1000)}s.`,
+      );
+    }
     this._state = "starting";
 
     const targetUrl = new URL(this.config.url);
     const timeoutMs = this.config.timeoutMs ?? 20000;
 
+    // Sign in first, outside the probe timer: a sign-in problem is not a probe failure.
+    try {
+      await this._getAuthHeaders();
+    } catch (err) {
+      this._state = this.config.auth?.type === "oauth" ? "needs-auth" : "error";
+      this._lastError = err instanceof Error ? err.message : String(err);
+      throw err;
+    }
+
     // 1. Probe 2026-07-28 stateless server/discover
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), Math.min(timeoutMs, 5000));
-
-      const authHeaders = await this._getAuthHeaders();
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-        Accept: "application/json, text/event-stream",
-        "MCP-Protocol-Version": "2026-07-28",
-        ...authHeaders,
-      };
-
-      const res = await fetch(targetUrl.href, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
+      const res = await this._post(
+        {
           jsonrpc: "2.0",
           id: this._nextRequestId++,
           method: "server/discover",
-          _meta: {
-            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-            clientCapabilities: { tools: {} },
-          },
-        }),
-        signal: controller.signal,
-      });
-
-      clearTimeout(timer);
-
+          params: { _meta: REQUEST_META },
+        },
+        AbortSignal.timeout(Math.min(timeoutMs, 5000)),
+      );
       if (res.ok) {
-        const data = (await res.json()) as {
-          result?: { protocolVersion?: string; capabilities?: unknown };
-          error?: unknown;
-        };
+        const data = (await readRpcBody(res)) as { result?: unknown; error?: unknown };
         if (data.result && !data.error) {
           this._revision = "2026-07-28";
           this._state = "ready";
+          this._lastError = undefined;
+          this._backoff.succeeded();
           return;
         }
       }
@@ -186,245 +247,292 @@ export class HttpMcpConnection implements McpConnection {
 
     // 2. Fall back to 2025-11-25 handshake via SDK Client and StreamableHTTPClientTransport
     try {
-      const authHeaders = await this._getAuthHeaders();
-      const headers: Record<string, string> = { ...authHeaders };
+      // Auth headers are added per request, so a refreshed token is always used.
+      const authedFetch: typeof fetch = async (input, init) => {
+        const headers = new Headers(init?.headers);
+        for (const [k, v] of Object.entries(await this._getAuthHeaders())) headers.set(k, v);
+        const res = await fetch(input, { ...init, headers });
+        if (res.status !== 401 || this.config.auth?.type !== "oauth") return res;
+        // The token was refused: refresh it (or sign in again) and try once more.
+        await res.body?.cancel().catch(() => {});
+        for (const [k, v] of Object.entries(await this._getAuthHeaders(true))) headers.set(k, v);
+        return fetch(input, { ...init, headers });
+      };
+      const transport = new StreamableHTTPClientTransport(targetUrl, { fetch: authedFetch });
 
-      this._transport = new StreamableHTTPClientTransport(targetUrl, {
-        requestInit: {
-          headers,
+      const client = new Client(
+        { name: "rylow", version: RYLOW_VERSION },
+        {
+          listChanged: {
+            tools: { autoRefresh: false, onChanged: () => this.onToolsChanged?.() },
+          },
         },
-      });
+      );
+      this._client = client;
+      client.onclose = () => {
+        if (this._client !== client) return;
+        this._lastError = "connection closed";
+        this._client = undefined;
+        if (this._state === "ready") this._state = "error";
+      };
 
-      this._client = new Client({ name: "rylow", version: RYLOW_VERSION });
-
-      const connectPromise = this._client.connect(this._transport);
-      let timer: NodeJS.Timeout | undefined;
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () =>
-            reject(
-              new Error(`MCP HTTP server '${this.name}' failed to connect within ${timeoutMs}ms`),
-            ),
-          timeoutMs,
-        );
-      });
-
-      try {
-        await Promise.race([connectPromise, timeoutPromise]);
-      } finally {
-        if (timer) clearTimeout(timer);
-      }
+      await connectWithTimeout(
+        client.connect(transport),
+        timeoutMs,
+        `MCP HTTP server '${this.name}' failed to connect within ${timeoutMs}ms`,
+      );
 
       this._revision = "2025-11-25";
       this._state = "ready";
+      this._lastError = undefined;
+      this._backoff.succeeded();
     } catch (err) {
-      this._state = "error";
+      this._lastError = err instanceof Error ? err.message : String(err);
+      this._backoff.failed();
       await this.stop().catch(() => {});
+      this._state = "error";
       throw err;
     }
+  }
+
+  /** One POST with the shared headers (Accept, version, session id, auth). */
+  private async _post(body: Record<string, unknown>, signal?: AbortSignal): Promise<Response> {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      "MCP-Protocol-Version": "2026-07-28",
+      ...(await this._getAuthHeaders()),
+    };
+    if (this._sessionId) headers["Mcp-Session-Id"] = this._sessionId;
+    const send = (h: Record<string, string>) =>
+      fetch(this.config.url, {
+        method: "POST",
+        headers: h,
+        body: JSON.stringify(body),
+        signal: signal ?? null,
+      });
+    let res = await send(headers);
+    if (res.status === 401 && this.config.auth?.type === "oauth") {
+      await res.body?.cancel().catch(() => {});
+      res = await send({ ...headers, ...(await this._getAuthHeaders(true)) });
+    }
+    const sid = res.headers.get("mcp-session-id");
+    if (sid) this._sessionId = sid;
+    return res;
+  }
+
+  /** Stateless 2026 request. HTTP 404 means the session expired. */
+  private async _rpc2026(
+    method: string,
+    params: Record<string, unknown>,
+    signal: AbortSignal,
+  ): Promise<{ result?: Record<string, unknown> | undefined }> {
+    const res = await this._post(
+      {
+        jsonrpc: "2.0",
+        id: this._nextRequestId++,
+        method,
+        params: { ...params, _meta: REQUEST_META },
+      },
+      signal,
+    );
+    if (res.status === 404) {
+      await res.body?.cancel().catch(() => {});
+      throw Object.assign(new Error(`MCP session expired on server '${this.name}' (HTTP 404)`), {
+        data: { status: 404 },
+      });
+    }
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      throw new Error(`MCP HTTP ${method} failed on server '${this.name}' with HTTP ${res.status}`);
+    }
+    const json = (await readRpcBody(res)) as {
+      result?: Record<string, unknown>;
+      error?: { message?: string };
+    };
+    if (json.error) {
+      throw new Error(json.error.message ?? `MCP ${method} failed on server '${this.name}'`);
+    }
+    return { result: json.result };
+  }
+
+  /** Forgets the session and connection so the next ensure() starts fresh. */
+  private async _reset(): Promise<void> {
+    this._sessionId = undefined;
+    const client = this._client;
+    this._client = undefined;
+    this._state = "stopped";
+    await client?.close().catch(() => {});
+  }
+
+  private _classify(err: unknown): RecoveryVerdict {
+    // 404: the server never ran the request, so repeating it is always safe.
+    if (isSessionExpiredError(err)) return "retry-always";
+    if (isConnectionClosedError(err) || err instanceof TypeError) return "retry-if-idempotent";
+    return "none";
+  }
+
+  private _live(): Client {
+    if (!this._client) throw new Error(`MCP HTTP server '${this.name}' is not connected`);
+    return this._client;
   }
 
   async listTools(signal?: AbortSignal): Promise<McpToolDef[]> {
-    if (this._state !== "ready") {
-      await this.start();
-    }
-
-    // 2026-07-28 stateless listTools
-    if (this._revision === "2026-07-28") {
-      const authHeaders = await this._getAuthHeaders();
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-        "MCP-Protocol-Version": "2026-07-28",
-        ...authHeaders,
-      };
-
-      const res = await fetch(this.config.url, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: this._nextRequestId++,
-          method: "tools/list",
-          _meta: {
-            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-            clientCapabilities: { tools: {} },
-          },
-        }),
-        signal: signal ?? null,
-      });
-
-      if (!res.ok) {
-        throw new Error(
-          `MCP HTTP tools/list failed on server '${this.name}' with HTTP ${res.status}`,
-        );
-      }
-
-      const json = (await res.json()) as {
-        result?: { tools?: McpToolDef[] };
-        error?: { message?: string };
-      };
-      if (json.error) {
-        throw new Error(json.error.message ?? `MCP tools/list failed on server '${this.name}'`);
-      }
-
-      return json.result?.tools ?? [];
-    }
-
-    // 2025-11-25 handshake via SDK Client
-    if (!this._client) {
-      throw new Error(`MCP HTTP server '${this.name}' is not connected`);
-    }
-
-    const res = await this._client.listTools(undefined, signal ? { signal } : undefined);
-    return (res.tools ?? []).map((t) => ({
-      name: t.name,
-      description: t.description,
-      inputSchema: (t.inputSchema as Record<string, unknown>) ?? {
-        type: "object",
+    return runRecoverable({
+      label: "tool list",
+      toolName: "tools/list",
+      timeoutMs: this.config.timeoutMs ?? 20000,
+      signal,
+      idempotent: true,
+      ensure: () => this.start(),
+      invalidate: () => this._reset(),
+      classify: (e) => this._classify(e),
+      op: async (o) => {
+        if (this._revision === "2026-07-28") {
+          const tools: McpToolDef[] = [];
+          let cursor: string | undefined;
+          for (let page = 0; page < MAX_LIST_PAGES; page++) {
+            const { result } = await this._rpc2026(
+              "tools/list",
+              cursor ? { cursor } : {},
+              o.signal,
+            );
+            tools.push(...((result?.tools as McpToolDef[] | undefined) ?? []));
+            const next = result?.nextCursor;
+            if (typeof next !== "string" || next === "") break;
+            cursor = next;
+          }
+          return tools;
+        }
+        // The SDK follows nextCursor itself, so every page is returned.
+        const res = await this._live().listTools(undefined, {
+          signal: o.signal,
+          timeout: o.timeout,
+        });
+        return toToolDefs(res.tools ?? []);
       },
-      annotations: t.annotations as McpToolDef["annotations"],
+    });
+  }
+
+  /** Runs a read-only list or read request on either protocol revision. */
+  private _readOnlyRequest<T>(
+    toolName: string,
+    method: string,
+    params: Record<string, unknown>,
+    signal: AbortSignal | undefined,
+    viaSdk: (client: Client, o: { signal: AbortSignal; timeout: number }) => Promise<T>,
+  ): Promise<T> {
+    return runRecoverable({
+      label: "request",
+      toolName,
+      timeoutMs: this.config.timeoutMs ?? 20000,
+      signal,
+      idempotent: true,
+      ensure: () => this.start(),
+      invalidate: () => this._reset(),
+      classify: (e) => this._classify(e),
+      op: async (o) => {
+        if (this._revision === "2026-07-28") {
+          return (await this._rpc2026(method, params, o.signal)).result as T;
+        }
+        return viaSdk(this._live(), o);
+      },
+    });
+  }
+
+  async listResources(signal?: AbortSignal): Promise<McpResourceInfo[]> {
+    const res = await this._readOnlyRequest<{ resources?: McpResourceInfo[] }>(
+      "resources/list",
+      "resources/list",
+      {},
+      signal,
+      (c, o) => c.listResources(undefined, o) as Promise<{ resources?: McpResourceInfo[] }>,
+    );
+    return (res?.resources ?? []).map((r) => ({
+      uri: r.uri,
+      name: r.name,
+      description: r.description,
+      mimeType: r.mimeType,
     }));
   }
 
-  async callTool(name: string, args: unknown, signal?: AbortSignal): Promise<McpCallResult> {
-    if (this._state !== "ready") {
-      await this.start();
-    }
+  async readResource(uri: string, signal?: AbortSignal): Promise<McpResourceContent[]> {
+    const res = await this._readOnlyRequest<{ contents?: unknown[] }>(
+      uri,
+      "resources/read",
+      { uri },
+      signal,
+      (c, o) => c.readResource({ uri }, o) as Promise<{ contents?: unknown[] }>,
+    );
+    return toResourceContents(res?.contents);
+  }
 
-    // 2026-07-28 stateless tools/call with MRTR loop support
-    if (this._revision === "2026-07-28") {
-      return this._callTool2026(name, args, signal);
-    }
+  async listPrompts(signal?: AbortSignal): Promise<McpPromptInfo[]> {
+    const res = await this._readOnlyRequest<{ prompts?: McpPromptInfo[] }>(
+      "prompts/list",
+      "prompts/list",
+      {},
+      signal,
+      (c, o) => c.listPrompts(undefined, o) as Promise<{ prompts?: McpPromptInfo[] }>,
+    );
+    return res?.prompts ?? [];
+  }
 
-    // 2025-11-25 handshake path via SDK Client
-    if (!this._client) {
-      throw new Error(`MCP HTTP server '${this.name}' is not connected`);
-    }
-
-    const isReadOnly =
-      name.startsWith("get_") ||
-      name.startsWith("read_") ||
-      name.startsWith("list_") ||
-      name.startsWith("search_");
-
-    try {
-      const res = await this._client.callTool(
-        {
-          name,
-          arguments: args && typeof args === "object" ? (args as Record<string, unknown>) : {},
-        },
-        signal ? { signal } : undefined,
-      );
-
-      const content = parseMcpContent(res.content);
-
-      // Backward compatibility rule per MCP.md §1:
-      // "Clients MUST treat a missing resultType from older servers as complete"
-      const resultType =
-        (res as unknown as { resultType?: "complete" | "input_required" }).resultType ?? "complete";
-
-      return {
-        content,
-        isError: Boolean(res.isError),
-        resultType,
-      };
-    } catch (err) {
-      // Stream break recovery rule per MCP.md §4:
-      // Only R0 tools are auto-reissued. Others surface TOOL_INTERRUPTED.
-      if (!isReadOnly) {
-        throw new Error(
-          `TOOL_INTERRUPTED: Stream broke during non-idempotent tool call '${name}' on server '${this.name}'`,
+  async callTool(
+    name: string,
+    args: unknown,
+    signal?: AbortSignal,
+    options: McpCallOptions = {},
+  ): Promise<McpCallResult> {
+    // Without a hint, guess from the name: only obvious reads are repeated after a dropped stream.
+    const idempotent = options.idempotent ?? /^(get|read|list|search)_/.test(name);
+    return runRecoverable({
+      label: "tool",
+      toolName: name,
+      timeoutMs: toolTimeoutMs({
+        toolTimeoutMs: this.config.toolTimeoutMs ?? this._options.defaultToolTimeoutMs,
+      }),
+      signal,
+      idempotent,
+      ensure: () => this.start(),
+      invalidate: () => this._reset(),
+      classify: (e) => this._classify(e),
+      op: async (o) => {
+        if (this._revision === "2026-07-28") return this._callTool2026(name, args, o.signal);
+        const res = await this._live().callTool(
+          {
+            name,
+            arguments: args && typeof args === "object" ? (args as Record<string, unknown>) : {},
+          },
+          { signal: o.signal, timeout: o.timeout },
         );
-      }
-      throw err;
-    }
+        // Backward compatibility rule per MCP.md §1: a missing resultType means complete.
+        const resultType =
+          (res as unknown as { resultType?: "complete" | "input_required" }).resultType ??
+          "complete";
+        return { content: parseMcpContent(res.content), isError: Boolean(res.isError), resultType };
+      },
+    });
   }
 
   private async _callTool2026(
     name: string,
     args: unknown,
-    signal?: AbortSignal,
+    signal: AbortSignal,
   ): Promise<McpCallResult> {
-    const isReadOnly =
-      name.startsWith("get_") ||
-      name.startsWith("read_") ||
-      name.startsWith("list_") ||
-      name.startsWith("search_");
-
-    const authHeaders = await this._getAuthHeaders();
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-      "MCP-Protocol-Version": "2026-07-28",
-      ...authHeaders,
-    };
-
-    let currentPayload: Record<string, unknown> = {
-      jsonrpc: "2.0",
-      id: this._nextRequestId++,
-      method: "tools/call",
-      params: {
-        name,
-        arguments: args ?? {},
-      },
-      _meta: {
-        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-        clientCapabilities: { tools: {} },
-      },
-    };
-
+    let inputResponses: unknown;
     // MRTR loop capped at 5 rounds per MCP.md §4
     for (let round = 0; round < 5; round++) {
-      let res: Response;
-      try {
-        res = await fetch(this.config.url, {
-          method: "POST",
-          headers,
-          body: JSON.stringify(currentPayload),
-          signal: signal ?? null,
-        });
-      } catch (networkErr) {
-        // Stream break recovery rule per MCP.md §4:
-        // Only R0 tools are auto-reissued. Others surface TOOL_INTERRUPTED.
-        if (!isReadOnly) {
-          throw new Error(
-            `TOOL_INTERRUPTED: Stream broke during non-idempotent tool call '${name}' on server '${this.name}'`,
-          );
-        }
-        // Auto-reissue read-only request once
-        try {
-          res = await fetch(this.config.url, {
-            method: "POST",
-            headers,
-            body: JSON.stringify(currentPayload),
-            signal: signal ?? null,
-          });
-        } catch {
-          throw networkErr;
-        }
-      }
-
-      if (!res.ok) {
-        throw new Error(
-          `MCP HTTP tools/call failed on server '${this.name}' with HTTP ${res.status}`,
-        );
-      }
-
-      const json = (await res.json()) as {
-        result?: {
-          resultType?: "complete" | "input_required";
-          inputRequests?: unknown[];
-          content?: Array<{ type: "text" | "image" | "resource"; text?: string }>;
-          isError?: boolean;
-        };
-        error?: { message?: string };
-      };
-
-      if (json.error) {
-        throw new Error(json.error.message ?? `MCP tools/call error on server '${this.name}'`);
-      }
-
-      const result = json.result;
-      const resultType = result?.resultType ?? "complete";
+      const { result } = await this._rpc2026(
+        "tools/call",
+        {
+          name,
+          arguments: args ?? {},
+          ...(inputResponses === undefined ? {} : { inputResponses }),
+        },
+        signal,
+      );
+      const resultType = (result?.resultType as string | undefined) ?? "complete";
 
       // MRTR: server requests input
       if (resultType === "input_required" && result?.inputRequests) {
@@ -433,30 +541,12 @@ export class HttpMcpConnection implements McpConnection {
             `MCP_INPUT_REQUIRED: Server '${this.name}' requested input but no input handler was provided`,
           );
         }
-
-        const inputResponses = await this._options.onInputRequired(result.inputRequests);
-        currentPayload = {
-          jsonrpc: "2.0",
-          id: this._nextRequestId++,
-          method: "tools/call",
-          params: {
-            name,
-            arguments: args ?? {},
-            inputResponses,
-          },
-          _meta: {
-            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-            clientCapabilities: { tools: {} },
-          },
-        };
+        inputResponses = await this._options.onInputRequired(result.inputRequests as unknown[]);
         continue;
       }
 
-      // Complete
-      const content = parseMcpContent(result?.content);
-
       return {
-        content,
+        content: parseMcpContent(result?.content as Parameters<typeof parseMcpContent>[0]),
         isError: Boolean(result?.isError),
         resultType: "complete",
       };
@@ -468,18 +558,14 @@ export class HttpMcpConnection implements McpConnection {
   }
 
   async stop(): Promise<void> {
-    if (this._state !== "error") {
-      this._state = "stopped";
-    }
+    this._state = "stopped";
+    this._sessionId = undefined;
+    const client = this._client;
+    this._client = undefined;
     try {
-      if (this._client) {
-        await this._client.close();
-      }
+      await client?.close();
     } catch {
       // Ignore close errors
-    } finally {
-      this._client = undefined;
-      this._transport = undefined;
     }
   }
 }

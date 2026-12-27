@@ -40,34 +40,38 @@ export function estimateTokens(text: string, calibration = 1.0): number {
 }
 
 /**
- * Estimates token count for a canonical message.
+ * Estimates token count for a canonical message. Each block is estimated from
+ * its own text, so CJK text and JSON-heavy tool results keep their weights and
+ * no throwaway string as long as the history is built.
  */
 export function estimateMessageTokens(message: CanonicalMessage, calibration = 1.0): number {
-  let chars = 10; // Base overhead for role tag and boundaries
+  let raw = 3; // role tag and boundaries
+  const add = (text: string) => {
+    if (text) raw += estimateTokens(text, 1);
+  };
   if (Array.isArray(message.content)) {
     for (const block of message.content) {
       if (block.type === "text") {
-        chars += block.text.length;
+        add(block.text);
       } else if (block.type === "tool_call") {
-        chars += block.name.length;
-        if (block.args) {
-          chars += JSON.stringify(block.args).length;
-        }
+        add(block.name);
+        if (block.args) add(JSON.stringify(block.args));
       } else if (block.type === "tool_result") {
-        chars += block.name.length;
+        add(block.name);
         if (typeof block.content === "string") {
-          chars += block.content.length;
+          add(block.content);
         } else if (Array.isArray(block.content)) {
           for (const b of block.content) {
-            if (b.type === "text") chars += b.text.length;
+            if (b.type === "text") add(b.text);
           }
         }
       } else if (block.type === "reasoning") {
-        chars += (block.text ?? "").length;
+        add(block.text ?? "");
       }
     }
   }
-  return estimateTokens("a".repeat(chars), calibration);
+  const clampedCal = Math.min(Math.max(calibration, 0.6), 2.0);
+  return Math.max(1, Math.ceil(raw * clampedCal));
 }
 
 /**

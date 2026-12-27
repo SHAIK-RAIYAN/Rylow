@@ -71,7 +71,6 @@ export class MotionDriver {
   private lastDelta: RylowEvent | undefined;
   private lastActivityAt = 0;
   private working = false;
-  private focused = true;
   private waiting = false;
   private fullscreen: boolean;
   private transitions: Transition[] = [];
@@ -246,6 +245,13 @@ export class MotionDriver {
 
   // ---- pause conditions ----
 
+  private focused = true;
+
+  /** Whether the terminal window has focus (the voice wave reads it). */
+  get isFocused(): boolean {
+    return this.focused;
+  }
+
   setFocused(focused: boolean): void {
     this.focused = focused;
     if (focused) this.clock.resume("blur");
@@ -255,7 +261,7 @@ export class MotionDriver {
   /** The agent waits for the person (approval, question, selector): nothing decorative moves. */
   sync(): void {
     const s = this.host.state;
-    const waiting = Boolean(s.approvalPrompt || s.inputModal || s.selector);
+    const waiting = Boolean(s.approvalPrompt || s.questionPrompt || s.inputModal || s.selector);
     if (waiting === this.waiting) return;
     this.waiting = waiting;
     if (waiting) this.clock.pause("waiting");
@@ -266,16 +272,7 @@ export class MotionDriver {
     }
   }
 
-  get isFocused(): boolean {
-    return this.focused;
-  }
-
   // ---- streamed text ----
-
-  /** The function that applies an event to the state (the app's own handler). */
-  bindApply(apply: (event: RylowEvent) => void): void {
-    this.apply = apply;
-  }
 
   /**
    * Entry point for events from the agent. Text deltas are paced (or coalesced);

@@ -17,6 +17,5 @@ export const groqProvider: ProviderDef = {
   docUrl: "https://console.groq.com/docs",
   quirks: {
     streamUsage: true,
-    rateLimitHeaders: true,
   },
 };

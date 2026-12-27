@@ -92,7 +92,6 @@
         "mode": "auto-edit",
         "allowYolo": false,
         "additionalDirectories": [],
-        "protectInstructions": true,
         "rules": [],
         "allowSecretRead": []
       },
@@ -119,10 +118,6 @@
           "items": {
             "type": "string"
           }
-        },
-        "protectInstructions": {
-          "default": true,
-          "type": "boolean"
         },
         "rules": {
           "default": [],
@@ -181,7 +176,6 @@
         "mode",
         "allowYolo",
         "additionalDirectories",
-        "protectInstructions",
         "rules",
         "allowSecretRead"
       ],
@@ -191,7 +185,10 @@
       "default": {
         "mode": "auto",
         "enabled": "auto",
-        "network": "allowlist"
+        "network": "allowlist",
+        "allowedHosts": [],
+        "provider": "auto",
+        "image": "node:22-bookworm"
       },
       "type": "object",
       "properties": {
@@ -222,12 +219,88 @@
             "allowlist",
             "on"
           ]
+        },
+        "allowedHosts": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "provider": {
+          "default": "auto",
+          "type": "string",
+          "enum": [
+            "auto",
+            "none",
+            "wsl",
+            "docker"
+          ]
+        },
+        "image": {
+          "default": "node:22-bookworm",
+          "type": "string"
         }
       },
       "required": [
         "mode",
         "enabled",
-        "network"
+        "network",
+        "allowedHosts",
+        "provider",
+        "image"
+      ],
+      "additionalProperties": false
+    },
+    "audit": {
+      "default": {
+        "enabled": true
+      },
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "additionalProperties": false
+    },
+    "hooks": {
+      "default": {
+        "preToolUse": [],
+        "postToolUse": [],
+        "timeoutMs": 10000
+      },
+      "type": "object",
+      "properties": {
+        "preToolUse": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "postToolUse": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "timeoutMs": {
+          "default": 10000,
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "preToolUse",
+        "postToolUse",
+        "timeoutMs"
       ],
       "additionalProperties": false
     },
@@ -235,7 +308,9 @@
       "default": {
         "windowsShell": "pwsh",
         "maxOutputBytes": 30000,
-        "envAllowlist": []
+        "envAllowlist": [],
+        "safeCommands": [],
+        "dangerousCommands": []
       },
       "type": "object",
       "properties": {
@@ -261,19 +336,36 @@
           "items": {
             "type": "string"
           }
+        },
+        "safeCommands": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dangerousCommands": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [
         "windowsShell",
         "maxOutputBytes",
-        "envAllowlist"
+        "envAllowlist",
+        "safeCommands",
+        "dangerousCommands"
       ],
       "additionalProperties": false
     },
     "tools": {
       "default": {
         "maxOutputTokens": 8000,
-        "maxOutputBytes": 30000
+        "maxOutputBytes": 30000,
+        "maxConcurrency": 8
       },
       "type": "object",
       "properties": {
@@ -288,11 +380,18 @@
           "type": "integer",
           "exclusiveMinimum": 0,
           "maximum": 9007199254740991
+        },
+        "maxConcurrency": {
+          "default": 8,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
         }
       },
       "required": [
         "maxOutputTokens",
-        "maxOutputBytes"
+        "maxOutputBytes",
+        "maxConcurrency"
       ],
       "additionalProperties": false
     },
@@ -452,6 +551,33 @@
       ],
       "additionalProperties": false
     },
+    "loop": {
+      "default": {
+        "greetingFastPath": true,
+        "profile": "auto"
+      },
+      "type": "object",
+      "properties": {
+        "greetingFastPath": {
+          "default": true,
+          "type": "boolean"
+        },
+        "profile": {
+          "default": "auto",
+          "type": "string",
+          "enum": [
+            "auto",
+            "small",
+            "full"
+          ]
+        }
+      },
+      "required": [
+        "greetingFastPath",
+        "profile"
+      ],
+      "additionalProperties": false
+    },
     "memory": {
       "default": {
         "autoAccept": false
@@ -468,6 +594,32 @@
       ],
       "additionalProperties": false
     },
+    "sessions": {
+      "default": {
+        "retentionDays": 30,
+        "maxTotalMb": 2048
+      },
+      "type": "object",
+      "properties": {
+        "retentionDays": {
+          "default": 30,
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "maxTotalMb": {
+          "default": 2048,
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "retentionDays",
+        "maxTotalMb"
+      ],
+      "additionalProperties": false
+    },
     "agents": {
       "default": {
         "enabled": true,
@@ -475,8 +627,8 @@
         "maxDepth": 1,
         "maxPerTask": 6,
         "maxPerSession": 30,
-        "asyncDelegate": true,
         "keepWorktrees": false,
+        "rerunOnConflict": true,
         "background": false,
         "backgroundTimeoutSec": 7200
       },
@@ -510,12 +662,12 @@
           "minimum": 1,
           "maximum": 200
         },
-        "asyncDelegate": {
-          "default": true,
-          "type": "boolean"
-        },
         "keepWorktrees": {
           "default": false,
+          "type": "boolean"
+        },
+        "rerunOnConflict": {
+          "default": true,
           "type": "boolean"
         },
         "background": {
@@ -535,8 +687,8 @@
         "maxDepth",
         "maxPerTask",
         "maxPerSession",
-        "asyncDelegate",
         "keepWorktrees",
+        "rerunOnConflict",
         "background",
         "backgroundTimeoutSec"
       ],
@@ -546,6 +698,8 @@
       "default": {
         "maxCostUsd": null,
         "maxTurns": 200,
+        "maxMinutes": null,
+        "maxTokens": null,
         "subagentShare": 0.5,
         "hostedApisEnabled": true
       },
@@ -569,6 +723,31 @@
           "exclusiveMinimum": 0,
           "maximum": 9007199254740991
         },
+        "maxMinutes": {
+          "default": null,
+          "anyOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "maxTokens": {
+          "default": null,
+          "anyOf": [
+            {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "subagentShare": {
           "default": 0.5,
           "type": "number",
@@ -583,6 +762,8 @@
       "required": [
         "maxCostUsd",
         "maxTurns",
+        "maxMinutes",
+        "maxTokens",
         "subagentShare",
         "hostedApisEnabled"
       ],
@@ -590,7 +771,8 @@
     },
     "routing": {
       "default": {
-        "mode": "suggest"
+        "mode": "suggest",
+        "fallback": []
       },
       "type": "object",
       "properties": {
@@ -602,10 +784,18 @@
             "suggest",
             "auto"
           ]
+        },
+        "fallback": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [
-        "mode"
+        "mode",
+        "fallback"
       ],
       "additionalProperties": false
     },
@@ -1370,8 +1560,18 @@
           "exclusiveMinimum": 0,
           "maximum": 9007199254740991
         },
+        "firstChunkTimeoutMs": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
         "idleTimeoutMs": {
           "default": 120000,
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "requestTimeoutMs": {
           "type": "integer",
           "exclusiveMinimum": 0,
           "maximum": 9007199254740991
@@ -1380,6 +1580,26 @@
       "required": [
         "connectTimeoutMs",
         "idleTimeoutMs"
+      ],
+      "additionalProperties": false
+    },
+    "cache": {
+      "default": {
+        "anthropicTtl": "5m"
+      },
+      "type": "object",
+      "properties": {
+        "anthropicTtl": {
+          "default": "5m",
+          "type": "string",
+          "enum": [
+            "5m",
+            "1h"
+          ]
+        }
+      },
+      "required": [
+        "anthropicTtl"
       ],
       "additionalProperties": false
     },
@@ -1423,12 +1643,16 @@
     "effort",
     "permissions",
     "sandbox",
+    "audit",
+    "hooks",
     "shell",
     "tools",
     "context",
     "checkpoints",
     "checks",
+    "loop",
     "memory",
+    "sessions",
     "agents",
     "budget",
     "routing",
@@ -1440,6 +1664,7 @@
     "lsp",
     "providers",
     "network",
+    "cache",
     "update",
     "telemetry"
   ],

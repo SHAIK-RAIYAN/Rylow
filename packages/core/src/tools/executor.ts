@@ -1,8 +1,9 @@
-import type { RiskLevel, ToolExecutionResult } from "@rylow/protocol";
+import type { RiskLevel, ToolContract, ToolExecutionResult, ToolImagePart } from "@rylow/protocol";
 import type { Orchestrator } from "../orchestrator/orchestrator.js";
 import type { SqliteSessionIndex } from "../session/index-sqlite.js";
 import type { SessionStore } from "../session/store.js";
 import type { ToolRegistry } from "./registry.js";
+import { SYNTAX_CHECKED_TOOLS, syntaxProblems } from "./syntax-gate.js";
 
 export interface ScheduledToolCall {
   callId: string;
@@ -21,6 +22,10 @@ export interface ExecutedToolResult {
   code?: string | undefined;
   artifactId?: string | undefined;
   cancelled?: boolean | undefined;
+  /** Images from the tool (read_file). Attach as image parts only for vision models. */
+  images?: ToolImagePart[] | undefined;
+  /** One-line summary from the tool's render(), for the UI card. */
+  summary?: string | undefined;
 }
 
 /**
@@ -52,27 +57,79 @@ export function scheduleCalls<T extends { risk: RiskLevel; concurrencySafe: bool
   return groups;
 }
 
-/** Tool output above this many bytes is saved as an artifact and shown head + tail. */
+/** The single budget for one tool result: output above this many bytes is spilled. */
 export const TOOL_OUTPUT_INLINE_LIMIT = 32 * 1024;
-const TOOL_OUTPUT_KEEP_CHARS = 8 * 1024;
+/** Calls in flight at once inside one parallel group. */
+export const DEFAULT_TOOL_CONCURRENCY = 8;
+
+/** Resolves with undefined when the signal aborts, so a tool that ignores it cannot hang the run. */
+function abortRace(signal: AbortSignal): { promise: Promise<undefined>; stop: () => void } {
+  let onAbort: (() => void) | undefined;
+  const promise = new Promise<undefined>((resolve) => {
+    onAbort = () => resolve(undefined);
+    if (signal.aborted) resolve(undefined);
+    else signal.addEventListener("abort", onAbort, { once: true });
+  });
+  return {
+    promise,
+    stop: () => {
+      if (onAbort) signal.removeEventListener("abort", onAbort);
+    },
+  };
+}
+
+/** How much of a spilled result stays in context (the rest is paged with read_artifact). */
+export const TOOL_OUTPUT_SHOWN_BYTES = 16 * 1024;
+/** Share of the budget kept from the start; the rest is kept from the end (errors land last). */
+const TOOL_OUTPUT_HEAD_SHARE = 0.3;
+/** Room for the omission marker so head + marker + tail stays inside the budget. */
+const TOOL_OUTPUT_MARKER_BYTES = 400;
+
+/** Largest prefix of `buf` that is at most `n` bytes and ends on a whole UTF-8 character. */
+function safeHead(buf: Buffer, n: number): string {
+  let end = Math.min(n, buf.length);
+  while (end > 0 && end < buf.length && ((buf[end] as number) & 0xc0) === 0x80) end--;
+  return buf.subarray(0, end).toString("utf8");
+}
+
+/** Largest suffix of `buf` that is at most `n` bytes and starts on a whole UTF-8 character. */
+function safeTail(buf: Buffer, n: number): string {
+  let start = Math.max(0, buf.length - n);
+  while (start < buf.length && ((buf[start] as number) & 0xc0) === 0x80) start++;
+  return buf.subarray(start).toString("utf8");
+}
 
 /**
- * Caps one tool result for the model: output over 32 KB is saved in full as a session
- * artifact and replaced by its first and last 8 KB plus a pointer to the artifact.
+ * Caps one tool result for the model with one budget: output over 32 KB is saved in full as a
+ * session artifact and replaced by 16 KB: the first 30% and last 70% (cut at line
+ * boundaries) plus a pointer that says how to page the rest.
  */
 export async function capToolOutput(
   content: string,
   session: Pick<SessionStore, "saveArtifact">,
+  maxBytes: number = TOOL_OUTPUT_INLINE_LIMIT,
 ): Promise<{ content: string; artifactId?: string | undefined }> {
-  const bytes = Buffer.byteLength(content, "utf8");
-  if (bytes <= TOOL_OUTPUT_INLINE_LIMIT) return { content };
-  const head = content.slice(0, TOOL_OUTPUT_KEEP_CHARS);
-  const tail = content.slice(-TOOL_OUTPUT_KEEP_CHARS);
+  const buf = Buffer.from(content, "utf8");
+  const bytes = buf.length;
+  if (bytes <= maxBytes) return { content };
+  // Shown part: 16 KB, or half the cap when the cap is set lower (settings.tools.maxOutputBytes).
+  const room =
+    Math.max(1024, Math.min(TOOL_OUTPUT_SHOWN_BYTES, Math.floor(maxBytes / 2))) -
+    TOOL_OUTPUT_MARKER_BYTES;
+  let head = safeHead(buf, Math.floor(room * TOOL_OUTPUT_HEAD_SHARE));
+  let tail = safeTail(buf, Math.floor(room * (1 - TOOL_OUTPUT_HEAD_SHARE)));
+  const headNl = head.lastIndexOf("\n");
+  if (headNl > head.length / 2) head = head.slice(0, headNl);
+  const tailNl = tail.indexOf("\n");
+  if (tailNl !== -1 && tailNl < tail.length / 2) tail = tail.slice(tailNl + 1);
+  const totalLines = content.split("\n").length;
+  const headLines = head.split("\n").length;
+  const tailLines = tail.split("\n").length;
   let artifactId: string | undefined;
   let where: string;
   try {
     artifactId = await session.saveArtifact(content);
-    where = `Full output saved as artifact ${artifactId}; use read_artifact to view it`;
+    where = `Full output (${totalLines} lines) saved as artifact ${artifactId}; read_artifact with offset ${headLines + 1} pages the omitted part (lines ${headLines + 1}-${totalLines - tailLines})`;
   } catch (err) {
     where = `The full output could not be saved (${(err as Error).message})`;
   }
@@ -82,17 +139,44 @@ export async function capToolOutput(
   };
 }
 
+/** Runs the tool's render(); a render bug falls back to the JSON form instead of failing the call. */
+function renderResult(
+  contract: ToolContract,
+  res: ToolExecutionResult,
+): { modelText: string; summary?: string | undefined } | undefined {
+  if (!contract.render || res.data === undefined || typeof res.data === "string") return undefined;
+  try {
+    return contract.render(res.data, { ok: res.ok, error: res.error });
+  } catch {
+    return undefined;
+  }
+}
+
 export interface ToolExecutorOptions {
   maxConcurrency?: number | undefined;
+  /** Largest tool result kept inline, in bytes (settings.tools.maxOutputBytes). */
+  maxOutputBytes?: number | undefined;
   /** Recall index handed to tools as ctx.sessionIndex. */
   sessionIndex?: SqliteSessionIndex | undefined;
   /** Orchestrator handed to tools as ctx.orchestrator. */
   orchestrator?: Orchestrator | undefined;
 }
 
+function cancelledResult(call: ScheduledToolCall): ExecutedToolResult {
+  return {
+    callId: call.callId,
+    name: call.name,
+    ok: false,
+    content: "Tool execution cancelled",
+    error: "Tool execution cancelled",
+    cancelled: true,
+  };
+}
+
 export class ToolExecutor {
   private readonly registry: ToolRegistry;
   private readonly maxConcurrency: number;
+  private readonly maxOutputBytes: number;
   private readonly sessionIndex: SqliteSessionIndex | undefined;
   private readonly orchestrator: Orchestrator | undefined;
 
@@ -100,7 +184,8 @@ export class ToolExecutor {
     this.registry = registry;
     this.sessionIndex = options?.sessionIndex;
     this.orchestrator = options?.orchestrator;
-    this.maxConcurrency = Math.max(1, options?.maxConcurrency ?? 4);
+    this.maxConcurrency = Math.max(1, options?.maxConcurrency ?? DEFAULT_TOOL_CONCURRENCY);
+    this.maxOutputBytes = Math.max(1024, options?.maxOutputBytes ?? TOOL_OUTPUT_INLINE_LIMIT);
   }
 
   /**
@@ -115,27 +200,26 @@ export class ToolExecutor {
     onCallStart?: (call: ScheduledToolCall) => void | Promise<void>,
     onCallComplete?: (result: ExecutedToolResult) => void | Promise<void>,
     onCallOutput?: (callId: string, stream: "stdout" | "stderr", text: string) => void,
+    /** Checked before each group starts; true skips the rest of the batch (recorded as cancelled). */
+    shouldSkip?: () => boolean,
   ): Promise<ExecutedToolResult[]> {
     if (calls.length === 0) return [];
 
     const resultsMap = new Map<string, ExecutedToolResult>();
     const groups = scheduleCalls(calls);
 
+    const cancelCall = async (call: ScheduledToolCall, why: string) => {
+      const result: ExecutedToolResult = { ...cancelledResult(call), content: why, error: why };
+      resultsMap.set(call.callId, result);
+      await onCallComplete?.(result);
+    };
+
     for (const group of groups) {
-      if (signal.aborted) {
-        // Mark remaining calls as cancelled
-        for (const call of group) {
-          const cancelledResult: ExecutedToolResult = {
-            callId: call.callId,
-            name: call.name,
-            ok: false,
-            content: "Tool execution cancelled",
-            error: "Tool execution cancelled",
-            cancelled: true,
-          };
-          resultsMap.set(call.callId, cancelledResult);
-          await onCallComplete?.(cancelledResult);
-        }
+      if (signal.aborted || shouldSkip?.()) {
+        const why = signal.aborted
+          ? "Tool execution cancelled"
+          : "Skipped: the loop guard stopped this run";
+        for (const call of group) await cancelCall(call, why);
         continue;
       }
 
@@ -143,17 +227,34 @@ export class ToolExecutor {
       // at most maxConcurrency calls in flight. Callbacks are awaited so their
       // failures propagate instead of becoming unhandled rejections.
       let next = 0;
+      let failure: { error: unknown } | undefined;
       const worker = async (): Promise<void> => {
-        while (next < group.length) {
+        while (next < group.length && !failure) {
           const call = group[next++] as ScheduledToolCall;
-          await onCallStart?.(call);
-          const result = await this.executeSingle(call, session, projectRoot, signal, onCallOutput);
-          resultsMap.set(call.callId, result);
-          await onCallComplete?.(result);
+          try {
+            if (signal.aborted) {
+              await cancelCall(call, "Tool execution cancelled");
+              continue;
+            }
+            await onCallStart?.(call);
+            const result = await this.executeSingle(
+              call,
+              session,
+              projectRoot,
+              signal,
+              onCallOutput,
+            );
+            resultsMap.set(call.callId, result);
+            await onCallComplete?.(result);
+          } catch (error) {
+            // A failing callback stops the group: no new calls start after it.
+            failure ??= { error };
+          }
         }
       };
       const workerCount = Math.min(this.maxConcurrency, group.length);
       await Promise.all(Array.from({ length: workerCount }, () => worker()));
+      if (failure) throw failure.error;
     }
 
     // Return in original call order
@@ -177,16 +278,7 @@ export class ToolExecutor {
     signal: AbortSignal,
     onCallOutput?: (callId: string, stream: "stdout" | "stderr", text: string) => void,
   ): Promise<ExecutedToolResult> {
-    if (signal.aborted) {
-      return {
-        callId: call.callId,
-        name: call.name,
-        ok: false,
-        content: "Tool execution cancelled",
-        error: "Tool execution cancelled",
-        cancelled: true,
-      };
-    }
+    if (signal.aborted) return cancelledResult(call);
 
     const registered = this.registry.get(call.name);
     if (!registered) {
@@ -218,8 +310,9 @@ export class ToolExecutor {
       };
     }
 
+    const raced = abortRace(signal);
     try {
-      const res: ToolExecutionResult = await registered.execute(parsed.data, {
+      const run: Promise<ToolExecutionResult> = registered.execute(parsed.data, {
         session,
         signal,
         callId: call.callId,
@@ -230,14 +323,35 @@ export class ToolExecutor {
           ? (stream, text) => onCallOutput(call.callId, stream, text)
           : undefined,
       });
+      // A tool that ignores the signal keeps running, but the run no longer waits for it.
+      run.catch(() => undefined);
+      const res = await Promise.race([run, raced.promise]);
+      if (res === undefined) return cancelledResult(call);
 
+      const rendered = renderResult(registered.contract, res);
       const contentStr =
-        typeof res.data === "string"
+        rendered?.modelText ??
+        (typeof res.data === "string"
           ? res.data
           : res.data !== undefined
             ? JSON.stringify(res.data)
-            : (res.error ?? "");
-      const capped = await capToolOutput(contentStr, session);
+            : (res.error ?? ""));
+      let capped = await capToolOutput(contentStr, session, this.maxOutputBytes);
+      if (res.ok && SYNTAX_CHECKED_TOOLS.has(call.name)) {
+        // A broken file is reported in the same result, so the model fixes it in its next step.
+        const problems = await syntaxProblems(projectRoot, call.name, call.args);
+        if (problems.length > 0) {
+          capped = {
+            ...capped,
+            content: [
+              capped.content,
+              "",
+              "SYNTAX_CHECK: the file you wrote has a problem. Fix it now.",
+              ...problems,
+            ].join("\n"),
+          };
+        }
+      }
 
       return {
         callId: call.callId,
@@ -247,9 +361,12 @@ export class ToolExecutor {
         error: res.error,
         code: res.code,
         artifactId: capped.artifactId ?? res.artifactId,
+        ...(rendered?.summary ? { summary: rendered.summary } : {}),
+        ...(res.images && res.images.length > 0 ? { images: res.images } : {}),
       };
     } catch (err: unknown) {
-      const errorMsg = (err as Error).message || String(err);
+      if (signal.aborted) return cancelledResult(call);
+      const errorMsg = (err as Error | null | undefined)?.message || String(err);
       return {
         callId: call.callId,
         name: call.name,
@@ -258,6 +375,8 @@ export class ToolExecutor {
         error: errorMsg,
         code: "TOOL_FAILED",
       };
+    } finally {
+      raced.stop();
     }
   }
 }

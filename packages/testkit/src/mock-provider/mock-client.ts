@@ -120,6 +120,9 @@ export function createScriptedModelClient(
   const seed = options.seed ?? scenario.seed ?? 42;
   const idGen = createDeterministicIdGenerator(seed);
   let turnCount = 0;
+  // Faults fail a request without using up a scripted answer, so a retry gets the
+  // answer the failed request was meant for.
+  let scriptIndex = 0;
 
   return {
     async *stream(req: NormalizedRequest, signal?: AbortSignal): AsyncIterable<StreamEvent> {
@@ -140,7 +143,22 @@ export function createScriptedModelClient(
       const fault = scenario.faults?.find((f) => f.atTurn === currentTurn || f.at === currentTurn);
 
       if (fault) {
-        const kind = fault.kind;
+        const kind =
+          fault.kind ??
+          (fault.error?.status === 429
+            ? "http429"
+            : fault.error?.status === 401
+              ? "http401"
+              : fault.error?.status === 400
+                ? "http400"
+                : fault.error?.status !== undefined && fault.error.status >= 500
+                  ? "http500"
+                  : undefined);
+        if (kind === undefined) {
+          throw new Error(
+            `Scenario fault at turn ${currentTurn} has no kind and no known error.status.`,
+          );
+        }
         if (kind === "http429") {
           const retryAfterMs = fault.retryAfterMs ?? fault.error?.retryAfterMs ?? 1000;
           throw createRylowError({
@@ -266,7 +284,8 @@ export function createScriptedModelClient(
 
       // 2. Resolve turn script
       const turns = scenario.turns ?? scenario.steps ?? [];
-      const turnScript = turns[currentTurn - 1];
+      const turnScript = turns[scriptIndex];
+      scriptIndex++;
 
       // Script exhausted
       if (!turnScript) {
@@ -359,7 +378,7 @@ export function createScriptedModelClient(
             yield {
               type: "tool_call.end",
               index: toolCallIndex,
-              args: call.args,
+              args: valid ? call.args : null,
               argsRaw: rawJson,
               valid,
             };
@@ -368,7 +387,7 @@ export function createScriptedModelClient(
               type: "tool_call",
               id: callId,
               name: call.name,
-              args: call.args,
+              args: valid ? call.args : {},
             });
 
             toolCallIndex++;
@@ -405,8 +424,15 @@ export function createScriptedModelClient(
       for (const m of req.messages) {
         for (const b of m.content) {
           if (b.type === "text") totalChars += b.text.length;
+          else if (b.type === "tool_call")
+            totalChars += b.name.length + JSON.stringify(b.args).length;
+          else if (b.type === "tool_result") {
+            totalChars +=
+              typeof b.content === "string" ? b.content.length : JSON.stringify(b.content).length;
+          }
         }
       }
+      for (const t of req.tools) totalChars += JSON.stringify(t).length;
       return Math.max(1, Math.ceil(totalChars / 4));
     },
   };

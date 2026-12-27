@@ -21,6 +21,7 @@ export const listDirInputSchema = z.object({
   maxEntries: z
     .number()
     .int()
+    .min(1)
     .max(2000)
     .default(500)
     .describe("Maximum entries to return (default 500)."),

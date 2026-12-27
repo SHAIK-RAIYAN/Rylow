@@ -7,7 +7,8 @@ import {
   PROVIDER_ENV_VARS,
   ProviderRegistry,
 } from "@rylow/ai";
-import { computeProjectId } from "@rylow/core";
+import { computeProjectId, WorkspaceTrustStore } from "@rylow/core";
+import { canonicalWorkspaceRoot } from "@rylow/sandbox";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runHeadless } from "../src/headless/runner.js";
 import {
@@ -356,7 +357,15 @@ describe("rylow run with a bare model id (P03-T03)", () => {
 describe("system prompt reaches the model (P03-T04)", () => {
   it("headless sends the real prompt with OS, shell and AGENTS.md", async () => {
     const ws = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-prompt-e2e-"));
+    const trustHome = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-prompt-e2e-home-"));
+    vi.stubEnv("RYLOW_HOME", trustHome);
     try {
+      // Repository instructions load only for a folder the user trusts.
+      const trustStore = new WorkspaceTrustStore({
+        trustFilePath: path.join(trustHome, "trust.json"),
+      });
+      await trustStore.load();
+      await trustStore.trust(canonicalWorkspaceRoot(ws));
       await fs.writeFile(path.join(ws, "AGENTS.md"), "PROMPT_E2E_MARKER\n", "utf8");
       const systems: string[] = [];
       const modelClient = {
@@ -398,6 +407,8 @@ describe("system prompt reaches the model (P03-T04)", () => {
       expect(sent).toContain("PROMPT_E2E_MARKER");
       expect(sent).toContain("# Approval mode: ask");
     } finally {
+      vi.unstubAllEnvs();
+      await fs.rm(trustHome, { recursive: true, force: true });
       await fs.rm(ws, { recursive: true, force: true });
     }
   });

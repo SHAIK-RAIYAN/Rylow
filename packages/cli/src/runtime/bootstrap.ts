@@ -33,6 +33,7 @@ import {
   Orchestrator,
   PolicyEngine,
   type PolicyRule,
+  pruneSessions,
   RepoMapIndex,
   type SandboxContext,
   SessionIndexer,
@@ -53,6 +54,7 @@ import {
 } from "@rylow/protocol";
 import {
   canonicalWorkspaceRoot,
+  configureAudit,
   defaultRedactor,
   pruneTrash,
   type ResolvedSandbox,
@@ -179,10 +181,13 @@ export interface Runtime {
    * one the loop summarizes with the run's own model.
    */
   contextDeps(): {
+    resolveModel: (ref: string) => ModelInfo | undefined;
     contextSettings: ContextBudgeterSettings;
     summarizer?: SummarizerFn;
     sessionIndex?: SqliteSessionIndex;
     repoMap?: () => Promise<string | undefined>;
+    /** Model fallback chain (settings routing.fallback) and how to resolve its refs. */
+    fallbackModels?: string[];
   };
   /**
    * Subagent orchestrator behind delegate/agent_wait/agent_cancel; undefined when
@@ -198,11 +203,15 @@ export interface Runtime {
   /** Persistent recall index (~/.rylow/index.db); undefined when node:sqlite/FTS5 is unavailable. */
   sessionIndex: SqliteSessionIndex | undefined;
   /**
-   * Summarizes older turns of the current session with the summarizer model
-   * (settings.model.summarize, else `model`). Returns a one-line result.
-   * Throws when the summarizer call fails; the history is then unchanged.
+   * Compacts the history now (/compact) with the summarizer model (settings.model.summarize,
+   * else `model`) and returns a one-line result. `signal` aborts the summarizer request
+   * (Ctrl+C); the history is then left unchanged and the call rejects.
    */
-  compactNow(opts: { model?: string | undefined; focus?: string | undefined }): Promise<string>;
+  compactNow(opts: {
+    model?: string | undefined;
+    focus?: string | undefined;
+    signal?: AbortSignal | undefined;
+  }): Promise<string>;
   /** The real system prompt (OS, shell, AGENTS.md, skills, memory, mode rules). */
   systemPrompt: string;
   /**
@@ -349,11 +358,6 @@ export async function resolveModel(input: {
   return (await resolveStartup({ ...input, detector })).model;
 }
 
-/**
- * Builds the runtime shared by interactive and headless mode: loads settings,
- * resolves model/mode/effort/theme, and constructs the model client, tool registry,
- * session store, checkpoint manager and system prompt.
- */
 let redactionWired = false;
 
 /**
@@ -369,7 +373,45 @@ export function wireCredentialRedaction(): void {
   });
 }
 
+/**
+ * Builds the runtime shared by interactive and headless mode: loads settings,
+ * resolves model/mode/effort/theme, and constructs the model client, tool registry,
+ * session store, checkpoint manager and system prompt.
+ */
 export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime> {
+  // Everything this call opens, so a failure part-way closes it instead of leaking
+  // the session lock, the SQLite handle and MCP/LSP child processes.
+  const opened: OpenedResources = {};
+  try {
+    return await createRuntimeInner(opts, opened);
+  } catch (err) {
+    try {
+      opened.index?.close();
+    } catch {
+      // already closed
+    }
+    await opened.prune;
+    await opened.built?.dispose().catch(() => undefined);
+    if (opened.session) {
+      opened.session.setOnAppended(undefined);
+      await opened.session.close().catch(() => undefined);
+    }
+    throw err;
+  }
+}
+
+interface OpenedResources {
+  session?: SessionStore | undefined;
+  index?: SqliteSessionIndex | undefined;
+  built?: { dispose: () => Promise<void> } | undefined;
+  /** Background session pruning; awaited on failure so no git process outlives the call. */
+  prune?: Promise<void> | undefined;
+}
+
+async function createRuntimeInner(
+  opts: CreateRuntimeOptions,
+  opened: OpenedResources,
+): Promise<Runtime> {
   const perf = opts.perf;
   const stopRuntimeTotal = perf?.startTimer("runtime_total");
   wireCredentialRedaction();
@@ -388,6 +430,9 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
   const trusted = opts.trusted ?? trustStore.isTrusted(workspaceRoot);
   const trustDecided = opts.trusted !== undefined || trustStore.hasDecision(workspaceRoot);
 
+  // A mode on the command line is checked first (a typo is a usage error), then fed to the
+  // loader's flags layer so an administrator's managed settings still override it.
+  if (flags.mode !== undefined) validateMode(flags.mode);
   const readSettings = (asTrusted: boolean) =>
     loadSettings({
       workspaceRoot,
@@ -395,6 +440,7 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
       env,
       managedPath: opts.managedSettingsPath,
       trusted: asTrusted,
+      flags: { mode: flags.mode, effort: flags.effort },
     });
   const stopSettings = perf?.startTimer("settings");
   const { settings, origins, warnings: settingsWarnings } = await readSettings(trusted);
@@ -415,12 +461,12 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
   // The schema defaults permissions.mode to "auto-edit"; only a mode the user
   // actually configured counts, otherwise the safe default is "ask".
   let mode = validateMode(
-    flags.mode ?? (isExplicit(origins, "permissions.mode") ? settings.permissions.mode : "ask"),
+    isExplicit(origins, "permissions.mode") ? settings.permissions.mode : "ask",
   );
   if (mode === "yolo" && !settings.permissions.allowYolo) {
     const message =
       "Mode 'yolo' is disabled. Set permissions.allowYolo=true in ~/.rylow/settings.json to enable it.";
-    if (flags.mode !== undefined) {
+    if (origins.get("permissions.mode")?.scope === "flags") {
       throw createRylowError({
         code: ErrorCode.CONFIG_INVALID,
         class: "config",
@@ -461,10 +507,12 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
   if (modelInfo) applyLocalModelFacts(modelInfo, registry, localDetector);
   stopModelInfo?.();
 
+  // Flag and RYLOW_EFFORT beat a saved model.effort; a saved top-level effort is the weakest.
+  const effortScope = origins.get("effort")?.scope;
   const effort =
-    flags.effort ??
-    settings.model.effort ??
-    (isExplicit(origins, "effort") ? settings.effort : undefined);
+    effortScope === "flags" || effortScope === "env"
+      ? settings.effort
+      : (settings.model.effort ?? (isExplicit(origins, "effort") ? settings.effort : undefined));
   const theme = flags.theme ?? settings.ui.theme;
 
   const modelClient =
@@ -473,48 +521,35 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
       registry,
       catalog,
       ...(opts.fetchFn ? { fetchFn: opts.fetchFn } : {}),
+      anthropicCacheTtl: settings.cache.anthropicTtl,
       connectTimeoutMs: settings.network.connectTimeoutMs,
       firstChunkTimeoutMs: settings.network.firstChunkTimeoutMs,
       idleTimeoutMs: settings.network.idleTimeoutMs,
       requestTimeoutMs: settings.network.requestTimeoutMs,
     });
 
+  configureAudit({ enabled: settings.audit.enabled, dir: path.join(rylowHome, "audit") });
+
   const projectId = computeProjectId(workspaceRoot);
 
   // Run independent startup operations in parallel: theme loading, sandbox probe,
   // session store opening/creation, and git branch detection.
+  const timed = <T>(name: string, fn: () => T | Promise<T>): Promise<T> =>
+    perf ? perf.measure(name, fn) : Promise.resolve(fn());
   const [userThemes, sandbox, openedSession, gitBranch] = await Promise.all([
-    perf?.measure("themes", () => loadUserThemes(rylowHome)) ??
-      Promise.resolve(loadUserThemes(rylowHome)),
-    perf?.measure("sandbox_probe", () =>
+    timed("themes", () => loadUserThemes(rylowHome)),
+    timed("sandbox_probe", () =>
       resolveSandbox({
         setting: settings.sandbox.enabled,
         network: settings.sandbox.network,
+        allowedHosts: settings.sandbox.allowedHosts,
+        provider: settings.sandbox.provider,
+        image: settings.sandbox.image,
       }),
-    ) ??
-      resolveSandbox({
-        setting: settings.sandbox.enabled,
-        network: settings.sandbox.network,
-      }),
-    perf
-      ? perf.measure("session_store", () =>
-          opts.session
-            ? Promise.resolve(opts.session)
-            : opts.resumeSessionId
-              ? SessionStore.open({
-                  projectId,
-                  sessionId: opts.resumeSessionId,
-                  baseDir: opts.sessionsBaseDir,
-                })
-              : SessionStore.create({
-                  projectRoot: workspaceRoot,
-                  model,
-                  mode,
-                  baseDir: opts.sessionsBaseDir,
-                }),
-        )
-      : opts.session
-        ? Promise.resolve(opts.session)
+    ),
+    timed("session_store", () =>
+      opts.session
+        ? opts.session
         : opts.resumeSessionId
           ? SessionStore.open({
               projectId,
@@ -527,8 +562,8 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
               mode,
               baseDir: opts.sessionsBaseDir,
             }),
-    perf?.measure("git_branch", () => currentGitBranch(workspaceRoot)) ??
-      currentGitBranch(workspaceRoot),
+    ),
+    timed("git_branch", () => currentGitBranch(workspaceRoot)),
   ]);
 
   settingsWarnings.push(...userThemes.warnings);
@@ -542,7 +577,33 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
     failClosed: sandbox.failClosed,
   };
   let session = openedSession;
-  const checkpoints = opts.checkpoints ?? new CheckpointManager({ workspaceRoot, projectId });
+  // A session the caller injected stays theirs to close.
+  if (openedSession !== opts.session) opened.session = openedSession;
+  const checkpoints =
+    opts.checkpoints ??
+    new CheckpointManager({
+      workspaceRoot,
+      projectId,
+      maxSizeMB: settings.checkpoints.maxSizeMB,
+      maxFileMB: settings.checkpoints.maxFileMB,
+      retentionDays: settings.checkpoints.retentionDays,
+    });
+  // Old sessions (and checkpoint history) are pruned in the background; never the current one.
+  // dispose() waits for it, so no git process outlives the runtime.
+  const sessionPrunePromise = pruneSessions({
+    baseDir: opts.sessionsBaseDir,
+    retentionDays: settings.sessions.retentionDays,
+    maxTotalMb: settings.sessions.maxTotalMb,
+    keepSessionIds: [session.sessionId],
+    checkpointManager: checkpoints,
+  })
+    .catch((err) =>
+      settingsWarnings.push(
+        `Could not prune old sessions: ${err instanceof Error ? err.message : String(err)}`,
+      ),
+    )
+    .then(() => undefined);
+  opened.prune = sessionPrunePromise;
 
   // Tools and subagents hold this stand-in, so they follow the session when /new or
   // /resume swaps it (see replaceSession); everything else reads the `session` variable.
@@ -564,6 +625,7 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
     if (SqliteSessionIndex.isAvailable()) {
       await fsp.mkdir(rylowHome, { recursive: true });
       sessionIndex = new SqliteSessionIndex(path.join(rylowHome, "index.db"));
+      opened.index = sessionIndex;
       new SessionIndexer(sessionIndex, session, (msg) => settingsWarnings.push(msg)).attach();
       indexerWarn = (msg) => settingsWarnings.push(msg);
     } else {
@@ -608,7 +670,9 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
         onWarning: (msg) => settingsWarnings.push(msg),
       });
   stopToolReg?.();
-  const toolRegistry = opts.toolRegistry ?? (built as NonNullable<typeof built>).registry;
+  opened.built = built;
+  const toolRegistry = opts.toolRegistry ?? built?.registry;
+  if (!toolRegistry) throw new Error("createToolRegistry returned no registry");
 
   // Subagents: a real orchestrator whose runner is a runAgent loop on the same model
   // client, policy and tool implementations as the main agent.
@@ -635,6 +699,7 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
         maxPerTask: agentSettings.maxPerTask,
         maxPerSession: agentSettings.maxPerSession,
         keepWorktrees: agentSettings.keepWorktrees,
+        rerunOnConflict: agentSettings.rerunOnConflict,
       },
       onWarning: (msg) => settingsWarnings.push(msg),
       runnerFn: createLoopSubagentRunner({
@@ -700,8 +765,28 @@ ${data?.rawTail ?? ""}`.trim(),
       },
     });
     for (const tool of createOrchestratorTools(orchestrator)) toolRegistry.register(tool);
+    // Subagent spend comes out of the same budget as the main run.
+    const costCap = settings.budget.maxCostUsd;
+    const tokenCap = settings.budget.maxTokens;
+    orchestrator.setRemainingBudget({
+      ...(costCap !== null ? { costUsd: costCap * settings.budget.subagentShare } : {}),
+      ...(typeof tokenCap === "number"
+        ? { tokens: Math.floor(tokenCap * settings.budget.subagentShare) }
+        : {}),
+    });
   }
 
+  // Trust can change mid-session (setTrusted); every prompt rebuild reads the current value.
+  const cancelLiveAgents = async (reason: string): Promise<void> => {
+    if (!orchestrator) return;
+    const live = orchestrator
+      .listAgents()
+      .filter((a) => ["pending", "ready", "running"].includes(String(a.status)))
+      .map((a) => a.id);
+    if (live.length > 0) await orchestrator.agentCancel({ ids: live, reason });
+  };
+
+  let trustedNow = trusted;
   const promptFor = async (m: ApprovalMode, ref: string, useStartupBranch = false) =>
     buildSystemPrompt(
       await gatherSystemPromptInput(
@@ -709,7 +794,12 @@ ${data?.rawTail ?? ""}`.trim(),
         m,
         ref,
         toolRegistry.listVisible().map((t) => t.contract.name),
-        useStartupBranch ? { hasGitBranch: true, gitBranch } : undefined,
+        {
+          ...(useStartupBranch ? { hasGitBranch: true, gitBranch } : {}),
+          // Repository instructions and memory facts load only for a trusted folder.
+          trusted: trustedNow,
+          contextWindow: resolveModelInfo(ref, catalog, registry)?.contextWindow ?? undefined,
+        },
       ),
     );
   // Ranked repo map for the prompt: built once per session, skipped for $HOME/root,
@@ -719,8 +809,23 @@ ${data?.rawTail ?? ""}`.trim(),
     workspaceRoot === canonicalWorkspaceRoot(os.homedir()) ||
     path.dirname(workspaceRoot) === workspaceRoot;
   let repoMapBuild: Promise<string | undefined> | undefined;
-  const repoMap = (): Promise<string | undefined> => {
-    if (isHomeOrRoot) return Promise.resolve(undefined);
+  const repoMap = async (hints?: {
+    workingSet: string[];
+    query: string;
+    maxTokens: number;
+  }): Promise<string | undefined> => {
+    if (isHomeOrRoot) return undefined;
+    if (repoMapBuild) {
+      // Indexed already: re-rank for this turn from the cache (no disk walk).
+      const first = await repoMapBuild;
+      if (!first || !hints) return first;
+      const r = repoMapIndex.rankFromCache({
+        maxTokens: hints.maxTokens,
+        workingSet: hints.workingSet,
+        query: hints.query,
+      });
+      return r.map || first;
+    }
     if (!repoMapBuild) {
       const ac = new AbortController();
       let timeoutResolve: ((value: undefined) => void) | undefined;
@@ -736,7 +841,9 @@ ${data?.rawTail ?? ""}`.trim(),
       repoMapBuild = Promise.race([
         repoMapIndex
           .buildRepoMap(workspaceRoot, {
-            maxTokens: 1500,
+            maxTokens: hints?.maxTokens ?? 1500,
+            workingSet: hints?.workingSet,
+            query: hints?.query,
             maxFiles: 2500,
             codeOnly: true,
             signal: ac.signal,
@@ -788,6 +895,7 @@ ${data?.rawTail ?? ""}`.trim(),
       } else {
         await trustStore.decline(workspaceRoot);
       }
+      trustedNow = value;
       runtime.trusted = value;
       runtime.trustDecided = true;
     },
@@ -832,6 +940,8 @@ ${data?.rawTail ?? ""}`.trim(),
       const info = ref ? runtime.modelInfoFor(ref) : undefined;
       return {
         contextSettings,
+        // Fallback models resolve to the same model facts the main model uses.
+        resolveModel: (ref: string) => resolveModelInfo(ref, catalog, registry),
         ...(info
           ? {
               summarizer: createModelSummarizer(modelClient, info, {
@@ -841,9 +951,21 @@ ${data?.rawTail ?? ""}`.trim(),
           : {}),
         ...(sessionIndex ? { sessionIndex } : {}),
         ...(ctx.repoMapInPrompt ? { repoMap } : {}),
+        ...(runtime.settings.routing.fallback.length > 0
+          ? {
+              fallbackModels: runtime.settings.routing.fallback,
+              resolveModel: (r: string) => resolveModelInfo(r, catalog, registry),
+            }
+          : {}),
       };
     },
-    async compactNow({ model: ref, focus }) {
+    async compactNow({ model: ref, focus, signal }) {
+      if (signal?.aborted)
+        throw createRylowError({
+          code: ErrorCode.CANCELLED,
+          class: "internal",
+          userMessage: "Cancelled.",
+        });
       const deps = runtime.contextDeps();
       const info = runtime.modelInfoFor(ref || runtime.model);
       if (!info)
@@ -854,15 +976,35 @@ ${data?.rawTail ?? ""}`.trim(),
         });
       const summarizer =
         deps.summarizer ??
-        createModelSummarizer(modelClient, info, { sessionId: session.sessionId });
-      const res = await compactSession({
+        createModelSummarizer(modelClient, info, { sessionId: session.sessionId, signal });
+      const compaction = compactSession({
         session,
         summarizer,
         workspaceRoot,
         recentTurns: 2,
         focus,
+        signal,
         emit: (data) => appendCompactedEvent(session, data),
       });
+      const res = await (signal
+        ? Promise.race([
+            compaction,
+            new Promise<never>((_, reject) => {
+              signal.addEventListener(
+                "abort",
+                () =>
+                  reject(
+                    createRylowError({
+                      code: ErrorCode.CANCELLED,
+                      class: "internal",
+                      userMessage: "Cancelled.",
+                    }),
+                  ),
+                { once: true },
+              );
+            }),
+          ])
+        : compaction);
       if (!res)
         return "Nothing to compact yet: the history is not longer than the turns kept verbatim.";
       const note = res.fallbackUsed
@@ -881,13 +1023,7 @@ ${data?.rawTail ?? ""}`.trim(),
       const previous = session;
       if (next === previous) return;
       // Helpers of the old chat write into its folder: stop them before it is closed.
-      if (orchestrator) {
-        const live = orchestrator
-          .listAgents()
-          .filter((a) => ["pending", "ready", "running"].includes(String(a.status)))
-          .map((a) => a.id);
-        if (live.length > 0) await orchestrator.agentCancel({ ids: live, reason: "Chat changed" });
-      }
+      await cancelLiveAgents("Chat changed");
       previous.setOnAppended(undefined);
       session = next;
       runtime.session = next;
@@ -905,23 +1041,21 @@ ${data?.rawTail ?? ""}`.trim(),
     },
     async dispose() {
       await trashPrunePromise;
+      await sessionPrunePromise;
       // Stop subagents first: they use the session and tools closed below.
-      if (orchestrator) {
-        const live = orchestrator
-          .listAgents()
-          .filter((a) => ["pending", "ready", "running"].includes(String(a.status)))
-          .map((a) => a.id);
-        if (live.length > 0) await orchestrator.agentCancel({ ids: live, reason: "Session ended" });
-      }
+      await cancelLiveAgents("Session ended");
       // Only close what this runtime opened; injected sessions belong to the caller.
-      await built?.dispose();
-      session.setOnAppended(undefined);
       try {
-        sessionIndex?.close();
-      } catch {
-        // already closed
+        await built?.dispose();
+      } finally {
+        session.setOnAppended(undefined);
+        try {
+          sessionIndex?.close();
+        } catch {
+          // already closed
+        }
+        if (session !== opts.session) await session.close();
       }
-      if (session !== opts.session) await session.close();
     },
   };
   stopRuntimeTotal?.();

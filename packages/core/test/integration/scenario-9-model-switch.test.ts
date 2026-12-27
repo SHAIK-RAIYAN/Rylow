@@ -204,7 +204,7 @@ describe("Integration Scenario 9: Model Switch Mid-Session (M2-T10)", () => {
     }
 
     // 4. Inspect the request sent to GPT-4o (Turn 2)
-    const turn2Req = capturedRequests[1];
+    const turn2Req = capturedRequests[capturedRequests.length - 1];
     expect(turn2Req).toBeDefined();
     if (!turn2Req) return;
 

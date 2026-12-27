@@ -13,7 +13,7 @@ export const ALLOWED_DEPENDENCIES = {
   // Optional native-dependency package; loaded lazily by the CLI only.
   voice: [],
   testkit: ["@rylow/protocol", "@rylow/ai", "@rylow/core"],
-  bench: ["@rylow/testkit", "@rylow/core", "@rylow/tui", "@rylow/protocol"],
+  bench: ["@rylow/ai", "@rylow/testkit", "@rylow/core", "@rylow/tui", "@rylow/protocol"],
   cli: [
     "@rylow/protocol",
     "@rylow/ai",

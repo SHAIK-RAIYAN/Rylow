@@ -9,6 +9,7 @@ import {
   type CheckpointManager,
   classifyPromptIntent,
   createModelReviewer,
+  createToolHooks,
   currentGitBranch,
   type Orchestrator,
   redactSecrets,
@@ -19,7 +20,12 @@ import {
 } from "@rylow/core";
 import { type ApprovalMode, isPerfDebugEnabled, PerfTrace, type RylowEvent } from "@rylow/protocol";
 import type { AskUserHandler } from "@rylow/tools";
-import { DIFF_PREVIEW_TOOLS, previewChange, previewWriteDiff } from "@rylow/tools";
+import {
+  DIFF_PREVIEW_TOOLS,
+  defaultShellJobs,
+  previewChange,
+  previewWriteDiff,
+} from "@rylow/tools";
 import {
   APPROVAL_DIFF_ROWS,
   type AutocompleteItem,
@@ -1176,7 +1182,7 @@ export class InteractiveApp {
     this.scheduleRender();
   }
 
-  /** Esc or Up on an empty prompt: the newest queued prompt comes back into the composer to edit. */
+  /** Up on an empty prompt: the newest queued prompt comes back into the composer to edit. */
   private takeLastQueued(): boolean {
     const c = this.state.composer;
     if (this.state.queuedPrompts.length === 0 || c.buffer !== "" || c.search) return false;
@@ -1416,10 +1422,14 @@ export class InteractiveApp {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       if (!fs.existsSync(file)) fs.writeFileSync(file, "{}\n", "utf8");
       await this.renderer.stop("suspend");
-      const result = spawnSync(`${editor} "${file}"`, { stdio: "inherit", shell: true });
-      await this.renderer.start({ mode: this.options.plain ? "inline" : "fullscreen" });
-      this.render();
-      return result.error ? `Could not start ${editor}: ${result.error.message}` : undefined;
+      try {
+        const result = spawnSync(`${editor} "${file}"`, { stdio: "inherit", shell: true });
+        return result.error ? `Could not start ${editor}: ${result.error.message}` : undefined;
+      } finally {
+        // The screen comes back even when the editor could not be run.
+        await this.renderer.start({ mode: this.options.plain ? "inline" : "fullscreen" });
+        this.render();
+      }
     } catch (err) {
       return err instanceof Error ? err.message : String(err);
     }
@@ -1814,7 +1824,8 @@ export class InteractiveApp {
 
     try {
       const intentRes = classifyPromptIntent(prompt);
-      if (intentRes.intent !== "greeting") {
+      const fastPath = this.runtime.settings.loop.greetingFastPath;
+      if (!fastPath || intentRes.intent !== "greeting") {
         const stopMcpWait = turnPerf.startTimer("mcp_wait");
         await this.runtime.waitForMcp();
         stopMcpWait();
@@ -1834,10 +1845,20 @@ export class InteractiveApp {
             ...this.ruleManager.getSessionRules(),
             ...(this.runtime.settings.permissions.rules ?? []),
           ],
+          routing: { fallback: this.runtime.settings.routing.fallback },
           isTrusted: this.runtime.trusted,
+          toolHooks: createToolHooks({
+            settings: this.runtime.settings.hooks,
+            workspaceRoot: this.workspaceRoot,
+            isTrusted: () => this.runtime.trusted,
+          }),
           sandbox: this.runtime.sandboxContext,
           allowYolo: this.runtime.settings.permissions.allowYolo,
           maxTurns: this.runtime.settings.budget.maxTurns,
+          maxWallClockMs: this.runtime.settings.budget.maxMinutes
+            ? this.runtime.settings.budget.maxMinutes * 60_000
+            : null,
+          maxTokens: this.runtime.settings.budget.maxTokens,
           maxCostUsd: this.runtime.settings.budget.maxCostUsd,
           checks: {
             verifyOnFinish: shellOnly ? false : this.runtime.settings.checks.verifyAfterEdit,
@@ -1847,7 +1868,23 @@ export class InteractiveApp {
           systemPrompt: this.runtime.systemPrompt,
           signal: controller.signal,
           perf: turnPerf,
-          greetingFastPath: true,
+          greetingFastPath: fastPath,
+          profile: this.runtime.settings.loop.profile,
+          canAskUser: true,
+          // Plain prompts typed while this turn runs steer it; slash commands wait their turn.
+          pendingUserMessages: () => {
+            const queue = this.state.queuedPrompts;
+            const take = queue.filter((p) => !/^[/!@]/.test(p));
+            if (take.length > 0) this.state.queuedPrompts = queue.filter((p) => /^[/!@]/.test(p));
+            // Background commands that ended on their own are reported to the model.
+            const notices = defaultShellJobs.drainNotices(this.runtime.session.sessionId);
+            return [...notices.map((n) => `[background job] ${n}`), ...take];
+          },
+          // Subagents spend from the same budget as this run.
+          extraSpend: () =>
+            this.runtime.orchestrator?.getSubagentSpend() ?? { tokens: 0, costUsd: 0 },
+          toolConcurrency: this.runtime.settings.tools.maxConcurrency,
+          toolOutputMaxBytes: this.runtime.settings.tools.maxOutputBytes,
           onEvent: (event: RylowEvent) => this.motion.route(event, applyEvent),
           onApprovalRequest: async (
             promptData: ToolApprovalPrompt,

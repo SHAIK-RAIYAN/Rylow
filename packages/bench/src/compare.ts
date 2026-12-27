@@ -3,10 +3,12 @@
  * Normative reference: docs/blueprint/quality/BENCHMARKS.md §8, §9
  */
 
+export type MetricValue = number | string | boolean | null;
+
 export interface MetricDelta {
   metric: string;
-  baseline: number | string | boolean;
-  current: number | string | boolean;
+  baseline: MetricValue;
+  current: MetricValue;
   delta?: number | undefined;
   deltaPercent?: number | undefined;
   status: "PASS" | "IMPROVED" | "REGRESSION" | "NEUTRAL";
@@ -18,69 +20,145 @@ export interface BenchmarkComparisonResult {
   currentName: string;
   deltas: MetricDelta[];
   hasRegressions: boolean;
+  /** Reasons the comparison itself is not trustworthy (empty baseline, other suite). */
+  problems: string[];
   summary: string;
 }
 
-/**
- * Determines whether a given metric's change is an improvement, regression, or neutral.
- */
-function evaluateMetricStatus(
-  metricName: string,
-  baselineVal: number,
-  currentVal: number,
-): "PASS" | "IMPROVED" | "REGRESSION" | "NEUTRAL" {
-  const diff = currentVal - baselineVal;
-  if (Math.abs(diff) < 0.0001) {
-    return "PASS";
-  }
+export interface CompareOptions {
+  /** Relative noise band for metrics without their own entry. Default 0.1 (10%). */
+  defaultTolerance?: number | undefined;
+  /** Relative noise band per metric name (full dotted name or last segment). */
+  tolerances?: Record<string, number> | undefined;
+}
 
-  // Lower is better metrics
-  if (
-    metricName.includes("duration") ||
-    metricName.includes("time") ||
-    metricName.includes("cost") ||
-    metricName.includes("unverifiedDone") ||
-    metricName.includes("conflictRate")
-  ) {
-    return diff < 0 ? "IMPROVED" : "REGRESSION";
-  }
+/** Identity or environment fields: shown, never gated. */
+const INFORMATIONAL =
+  /(^|\.)(timestamp|platform|seed|node|nodeVersion|sha|commit|model|date|runId)$/i;
+/** Wall-clock fields: a slower run is only NEUTRAL (never fails the gate), a faster one IMPROVED. */
+const TIMING = /(duration|elapsed|wall|latency|(^|\.)time|ms$)/i;
+const LOWER_IS_BETTER =
+  /(duration|elapsed|wall|latency|time|cost|token|unverifiedDone|conflictRate|error|trip|loop|turns|toolCalls)/i;
 
-  // Higher is better metrics (recall, exactness, retention, completion, speedup)
-  return diff > 0 ? "IMPROVED" : "REGRESSION";
+/** Noise bands by metric when the caller gives none: tool calls vary more than token counts. */
+const BUILT_IN_TOLERANCES: Record<string, number> = { toolCalls: 0.15 };
+
+/** Wall-clock noise is larger than counter noise. */
+const DEFAULT_TIMING_TOLERANCE = 0.25;
+
+function flatten(value: unknown, prefix: string, out: Map<string, MetricValue>): void {
+  if (value === null || value === undefined) return;
+  if (typeof value === "number") {
+    if (Number.isFinite(value)) out.set(prefix, value);
+    return;
+  }
+  if (typeof value === "boolean" || typeof value === "string") {
+    out.set(prefix, value);
+    return;
+  }
+  if (Array.isArray(value)) {
+    value.forEach((v, i) => {
+      flatten(v, `${prefix}[${i}]`, out);
+    });
+    return;
+  }
+  if (typeof value === "object") {
+    const obj = value as Record<string, unknown>;
+    // A PerfMetric ({measured, budget, ...}) is one metric: its measured value.
+    if (typeof obj.measured === "number") {
+      flatten(obj.measured, prefix, out);
+      return;
+    }
+    for (const [k, v] of Object.entries(obj)) {
+      flatten(v, prefix ? `${prefix}.${k}` : k, out);
+    }
+  }
+}
+
+function flattenMetrics(source: Record<string, unknown>): Map<string, MetricValue> {
+  const raw = (source.metrics as Record<string, unknown> | undefined) ?? source;
+  const out = new Map<string, MetricValue>();
+  flatten(raw, "", out);
+  return out;
+}
+
+function toleranceFor(metric: string, options: CompareOptions): number {
+  const last = metric.split(".").pop() ?? metric;
+  const own =
+    options.tolerances?.[metric] ?? options.tolerances?.[last] ?? BUILT_IN_TOLERANCES[last];
+  if (own !== undefined) return own;
+  if (TIMING.test(metric)) {
+    return Math.max(options.defaultTolerance ?? 0.1, DEFAULT_TIMING_TOLERANCE);
+  }
+  return options.defaultTolerance ?? 0.1;
+}
+
+function evaluateNumber(
+  metric: string,
+  base: number,
+  curr: number,
+  options: CompareOptions,
+): MetricDelta["status"] {
+  const diff = curr - base;
+  const scale = Math.max(Math.abs(base), Math.abs(curr));
+  const withinBand = scale === 0 || Math.abs(diff) / scale <= toleranceFor(metric, options);
+  // A move off an exact-zero counter (unverifiedDone 0 to 2) is real, not noise.
+  const offZero = base === 0 && diff !== 0 && !TIMING.test(metric) && scale >= 1;
+  if (withinBand && !offZero) return "PASS";
+  const better = LOWER_IS_BETTER.test(metric) ? diff < 0 : diff > 0;
+  if (better) return "IMPROVED";
+  return TIMING.test(metric) ? "NEUTRAL" : "REGRESSION";
 }
 
 /**
  * Compares two benchmark result objects (e.g. baseline and current run).
+ * Numbers use relative noise bands, booleans are true-is-good, strings and
+ * identity fields are informational, and a metric that vanished is a regression.
  */
 export function compareBenchmarkResults(
   baseline: Record<string, unknown>,
   current: Record<string, unknown>,
   baselineName = "baseline",
   currentName = "current",
+  options: CompareOptions = {},
 ): BenchmarkComparisonResult {
-  const suite = (current.suite as string) || (baseline.suite as string) || "unknown";
-  const baselineMetrics = (baseline.metrics as Record<string, unknown>) || baseline;
-  const currentMetrics = (current.metrics as Record<string, unknown>) || current;
+  const baseSuite = typeof baseline.suite === "string" ? baseline.suite : undefined;
+  const currSuite = typeof current.suite === "string" ? current.suite : undefined;
+  const suite = currSuite || baseSuite || "unknown";
+  const baseMetrics = flattenMetrics(baseline);
+  const currMetrics = flattenMetrics(current);
 
-  const allKeys = Array.from(
-    new Set([...Object.keys(baselineMetrics), ...Object.keys(currentMetrics)]),
-  );
+  const problems: string[] = [];
+  if (baseMetrics.size === 0) {
+    problems.push("The baseline has no metrics (missing or empty file).");
+  }
+  if (baseSuite && currSuite && baseSuite !== currSuite) {
+    problems.push(`The baseline is for suite '${baseSuite}' but this run is '${currSuite}'.`);
+  }
 
   const deltas: MetricDelta[] = [];
-  let hasRegressions = false;
+  const keys = [...new Set([...baseMetrics.keys(), ...currMetrics.keys()])];
+  for (const key of keys) {
+    const baseVal = baseMetrics.get(key);
+    const currVal = currMetrics.get(key);
 
-  for (const key of allKeys) {
-    const baseVal = baselineMetrics[key];
-    const currVal = currentMetrics[key];
-
+    if (baseVal === undefined || currVal === undefined) {
+      deltas.push({
+        metric: key,
+        baseline: baseVal ?? null,
+        current: currVal ?? null,
+        status: baseVal !== undefined ? "REGRESSION" : "NEUTRAL",
+      });
+      continue;
+    }
     if (typeof baseVal === "number" && typeof currVal === "number") {
       const diff = currVal - baseVal;
       const pct = baseVal !== 0 ? (diff / baseVal) * 100 : undefined;
-      const status = evaluateMetricStatus(key, baseVal, currVal);
-      if (status === "REGRESSION") {
-        hasRegressions = true;
-      }
-
+      const informational = INFORMATIONAL.test(key);
+      let status: MetricDelta["status"] = informational
+        ? "NEUTRAL"
+        : evaluateNumber(key, baseVal, currVal, options);
+      if (informational && diff === 0) status = "PASS";
       deltas.push({
         metric: key,
         baseline: baseVal,
@@ -89,34 +167,30 @@ export function compareBenchmarkResults(
         deltaPercent: pct !== undefined ? Number(pct.toFixed(1)) : undefined,
         status,
       });
-    } else if (baseVal !== undefined && currVal !== undefined) {
-      const matches = baseVal === currVal;
-      deltas.push({
-        metric: key,
-        baseline: baseVal as string | boolean,
-        current: currVal as string | boolean,
-        status: matches ? "PASS" : "REGRESSION",
-      });
-      if (!matches) {
-        hasRegressions = true;
-      }
+      continue;
     }
+    if (typeof baseVal === "boolean" && typeof currVal === "boolean") {
+      const status = baseVal === currVal ? "PASS" : currVal ? "IMPROVED" : "REGRESSION";
+      deltas.push({ metric: key, baseline: baseVal, current: currVal, status });
+      continue;
+    }
+    deltas.push({
+      metric: key,
+      baseline: baseVal,
+      current: currVal,
+      status: baseVal === currVal ? "PASS" : "NEUTRAL",
+    });
   }
 
-  const improvedCount = deltas.filter((d) => d.status === "IMPROVED").length;
-  const regressionCount = deltas.filter((d) => d.status === "REGRESSION").length;
-  const passCount = deltas.filter((d) => d.status === "PASS").length;
+  const count = (s: MetricDelta["status"]) => deltas.filter((d) => d.status === s).length;
+  const regressionCount = count("REGRESSION");
+  const hasRegressions = regressionCount > 0 || problems.length > 0;
+  const summary =
+    `Benchmark Comparison for suite '${suite}': ${count("PASS")} unchanged, ` +
+    `${count("IMPROVED")} improved, ${regressionCount} regressions.` +
+    (problems.length > 0 ? ` Problems: ${problems.join(" ")}` : "");
 
-  const summary = `Benchmark Comparison for suite '${suite}': ${passCount} unchanged, ${improvedCount} improved, ${regressionCount} regressions.`;
-
-  return {
-    suite,
-    baselineName,
-    currentName,
-    deltas,
-    hasRegressions,
-    summary,
-  };
+  return { suite, baselineName, currentName, deltas, hasRegressions, problems, summary };
 }
 
 /**
@@ -147,11 +221,14 @@ export function formatComparisonReport(comparison: BenchmarkComparisonResult): s
         ? "❌ REGRESSION"
         : d.status === "IMPROVED"
           ? "🚀 IMPROVED"
-          : "✓ PASS";
+          : d.status === "NEUTRAL"
+            ? "· NOTE"
+            : "✓ PASS";
 
     lines.push(`| ${d.metric} | ${d.baseline} | ${d.current} | ${deltaStr} | ${badge} |`);
   }
 
+  for (const problem of comparison.problems) lines.push(`\n> ${problem}`);
   lines.push("");
   lines.push(`**Summary:** ${comparison.summary}`);
 

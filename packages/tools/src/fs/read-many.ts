@@ -34,6 +34,7 @@ export const readManyInputSchema = z.object({
   maxTotalLines: z
     .number()
     .int()
+    .min(1)
     .max(6000)
     .default(3000)
     .describe("Line budget shared by all files (default 3000, max 6000)."),
@@ -61,7 +62,20 @@ export const readManyContract: ToolContract<ReadManyInput, ReadManyOutput> = def
   outputSchema: readManyOutputSchema,
   risk: "R0",
   concurrencySafe: true,
+  render: (data) => {
+    const text = data.files
+      .map((f) =>
+        "error" in f
+          ? `--- ${f.path}: ${f.error}`
+          : `--- ${f.path} lines ${f.startLine}-${f.endLine} of ${f.totalLines}\n${f.content}`,
+      )
+      .join("\n");
+    return { modelText: text, summary: `${data.files.length} file(s)` };
+  },
 });
+
+/** Total text one read_many call may return. */
+const MAX_READ_MANY_BYTES = 28_000;
 
 export async function executeReadMany(
   input: ReadManyInput,
@@ -69,10 +83,13 @@ export async function executeReadMany(
   options?: ExecuteReadFileOptions,
 ): Promise<ToolExecutionResult<ReadManyOutput>> {
   let linesRemaining = input.maxTotalLines;
+  // One byte budget for the whole call, below the executor's 32 KB cap, so the model gets
+  // every file whole instead of a result cut in the middle.
+  let bytesRemaining = MAX_READ_MANY_BYTES;
   const results: Array<ReadFileOutput | { path: string; error: string }> = [];
 
   for (const item of input.items) {
-    if (linesRemaining <= 0) {
+    if (linesRemaining <= 0 || bytesRemaining < 500) {
       results.push({
         path: item.path,
         error: "Budget exceeded: maximum total lines reached for read_many batch",
@@ -88,11 +105,16 @@ export async function executeReadMany(
         limit: itemLimit,
       },
       workspaceRoot,
-      options,
+      { ...options, maxBytes: bytesRemaining, allowImages: false },
     );
 
     if (fileRes.ok && fileRes.data) {
-      results.push(fileRes.data);
+      // Images are not inlined (base64 would flood the result): metadata only.
+      const { image: _image, ...rest } = fileRes.data;
+      results.push(
+        _image ? { ...rest, content: `${rest.content} Use read_file for a single image.` } : rest,
+      );
+      bytesRemaining -= Buffer.byteLength(rest.content, "utf8");
       const linesReturned = fileRes.data.endLine - fileRes.data.startLine + 1;
       linesRemaining -= Math.max(0, linesReturned);
     } else {

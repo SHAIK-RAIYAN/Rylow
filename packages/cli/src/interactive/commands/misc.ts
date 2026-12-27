@@ -637,7 +637,11 @@ export async function handleMiscCommand(
       }
       const facts = await detectInitFacts(state.workspaceRoot);
       const generated = renderAgentsMd(facts);
-      await fs.writeFile(agentsPath, generated, "utf-8");
+      try {
+        await fs.writeFile(agentsPath, generated, "utf-8");
+      } catch (err) {
+        return { handled: true, message: `✗ Could not write AGENTS.md: ${(err as Error).message}` };
+      }
       const rules = generated.split("\n").filter((l) => l.startsWith("- ")).length;
       return {
         handled: true,
