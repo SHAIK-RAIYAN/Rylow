@@ -1,3 +1,4 @@
+import type { BackgroundColor, ProbeResult } from "../caps/types.js";
 import type { Theme } from "../theme/tokens.js";
 export interface StyledSpan {
   text: string;
@@ -57,6 +58,8 @@ export type InputEvent =
   | { type: "mouse"; x: number; y: number; button: number; action: "down" | "up" | "wheel" }
   | { type: "focus"; focused: boolean };
 
+export type ScreenMode = "fullscreen" | "inline";
+
 export interface RendererOptions {
   stdout?: NodeJS.WritableStream | undefined;
   stdin?: NodeJS.ReadableStream | undefined;
@@ -67,6 +70,23 @@ export interface RendererOptions {
   reducedMotion?: boolean | undefined;
   /** Fullscreen: capture the mouse so the wheel scrolls the chat (default true; ui.mouse=false turns it off). */
   mouse?: boolean | undefined;
+  /**
+   * Run the one-shot, non-blocking capability probe after start (needs stdin
+   * on a TTY). Replies upgrade the caps later and never reach the input.
+   */
+  probe?: boolean | undefined;
+  /**
+   * Called with the terminal background when the probe reports it; returns the
+   * theme to switch to (for the "auto" theme), or undefined to keep the current one.
+   */
+  themeForBackground?: ((bg: BackgroundColor) => Theme | undefined) | undefined;
+  /**
+   * Fullscreen (alternate screen, default) or inline (the terminal's own
+   * scrollback). Used by start() when it is called without a mode.
+   */
+  screen?: ScreenMode | undefined;
+  /** Ask the terminal for focus events (?1004) so notify() can tell when it is unfocused. */
+  focusEvents?: boolean | undefined;
   /** Environment used to pick a renderer (default process.env); TERM=dumb gets the plain renderer. */
   env?: NodeJS.ProcessEnv | undefined;
 }
@@ -94,6 +114,21 @@ export interface Renderer {
    * example a resume hint). Null clears it. Plain text; it is sanitized.
    */
   setFinalLine?(text: string | null): void;
+  /** What the startup probe learned (undefined until it ends, or when it never ran). */
+  getProbeResult?(): ProbeResult | undefined;
+  /** Called once when the probe ends (reply or timeout); not called when it never runs. */
+  onProbe?(cb: (result: ProbeResult) => void): () => void;
+  /**
+   * Whether the terminal has focus. True until a focus-out event arrives, and
+   * always true where focus events are not available.
+   */
+  isFocused?(): boolean;
+  /**
+   * Asks for attention while the terminal is unfocused: OSC 9 where the
+   * terminal supports it, otherwise the bell. Does nothing while focused.
+   * The text is sanitized and kept to one short line.
+   */
+  notify?(text: string): void;
   /** Called once when stdin ends (EOF, closed pipe) after pending input was flushed. */
   onEof?(cb: () => void): () => void;
 }

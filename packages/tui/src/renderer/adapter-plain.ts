@@ -108,6 +108,14 @@ export class PlainRenderer implements Renderer {
     return 0;
   }
 
+  /** Linear output has no focus tracking: always focused. */
+  isFocused(): boolean {
+    return true;
+  }
+
+  /** Linear output never rings or pops notifications. */
+  notify(_text: string): void {}
+
   dispatchInput(ev: InputEvent): void {
     for (const listener of this.inputListeners) {
       try {

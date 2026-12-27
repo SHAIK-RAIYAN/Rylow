@@ -7,6 +7,7 @@ export * from "./adapter-pitui.js";
 export * from "./adapter-plain.js";
 export * from "./input.js";
 export * from "./interface.js";
+export * from "./notify.js";
 
 export type RendererKind = "auto" | "pi-tui" | "plain";
 

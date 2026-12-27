@@ -81,6 +81,8 @@ export interface InputDecoderOptions {
    * editing and echo and ends lines with LF, so every LF is Enter.
    */
   lineMode?: boolean | undefined;
+  /** Report CSI I / CSI O as focus events (only after asking the terminal for ?1004). */
+  focusEvents?: boolean | undefined;
 }
 
 interface PasteBuffer {
@@ -114,6 +116,7 @@ export class InputDecoder {
   private readonly now: () => number;
   private readonly ctrlBackspace: boolean;
   private readonly lineMode: boolean;
+  private readonly focusEvents: boolean;
 
   constructor(options: InputDecoderOptions = {}) {
     this.onTimeout = options.onTimeout;
@@ -122,6 +125,7 @@ export class InputDecoder {
     this.now = options.now ?? Date.now;
     this.ctrlBackspace = options.ctrlBackspace ?? false;
     this.lineMode = options.lineMode ?? false;
+    this.focusEvents = options.focusEvents ?? false;
   }
 
   feed(chunk: string | Buffer): InputEvent[] {
@@ -258,7 +262,7 @@ export class InputDecoder {
       const code = str.charCodeAt(i);
 
       if (code === 0x1b) {
-        const parsed = parseEscape(str, i, final, this.ctrlBackspace);
+        const parsed = parseEscape(str, i, final, this.ctrlBackspace, this.focusEvents);
         if (parsed === "incomplete") {
           this.pending = str.slice(i);
           return events;
@@ -364,7 +368,13 @@ function stringSequenceLength(str: string, i: number): number {
  * "incomplete" when the chunk ends mid-sequence, unless `final` is set, in
  * which case a lone ESC is the Esc key and ESC + char is Alt+char.
  */
-function parseEscape(str: string, i: number, final: boolean, ctrlBackspace = false): Parsed {
+function parseEscape(
+  str: string,
+  i: number,
+  final: boolean,
+  ctrlBackspace = false,
+  focusEvents = false,
+): Parsed {
   if (i + 1 >= str.length) {
     return final ? { event: key("escape"), length: 1 } : "incomplete";
   }
@@ -393,7 +403,7 @@ function parseEscape(str: string, i: number, final: boolean, ctrlBackspace = fal
       }
       return { event: x10Mouse(str, j + 1), length: j + 4 - i };
     }
-    return { event: csiEvent(params, str[j] ?? ""), length: j + 1 - i };
+    return { event: csiEvent(params, str[j] ?? "", focusEvents), length: j + 1 - i };
   }
 
   if (next === "]" || next === "P" || next === "X" || next === "^" || next === "_") {
@@ -417,7 +427,7 @@ function parseEscape(str: string, i: number, final: boolean, ctrlBackspace = fal
   // ESC followed by a whole escape sequence: Alt + that key (e.g. ESC ESC [ A
   // is Alt+Up). A second ESC alone is Alt+Esc.
   if (next === "\x1b") {
-    const inner = parseEscape(str, i + 1, final, ctrlBackspace);
+    const inner = parseEscape(str, i + 1, final, ctrlBackspace, focusEvents);
     if (inner === "incomplete") return "incomplete";
     const event = inner.event?.type === "key" ? { ...inner.event, alt: true } : inner.event;
     return { event, length: inner.length + 1 };
@@ -472,7 +482,7 @@ function x10Mouse(str: string, at: number): InputEvent | null {
 }
 
 /** Maps a complete CSI sequence (parameters + final byte) to a key event. */
-function csiEvent(params: string, finalByte: string): InputEvent | null {
+function csiEvent(params: string, finalByte: string, focusEvents = false): InputEvent | null {
   // SGR mouse tracking: CSI < button ; x ; y M (press/wheel) or m (release)
   if (params.startsWith("<") && (finalByte === "M" || finalByte === "m")) {
     const mParts = params.slice(1).split(";");
@@ -487,6 +497,14 @@ function csiEvent(params: string, finalByte: string): InputEvent | null {
   }
 
   const parts = params.split(";");
+
+  // Focus reporting (?1004): CSI I (in) and CSI O (out).
+  if (focusEvents && params === "" && (finalByte === "I" || finalByte === "O")) {
+    return { type: "focus", focused: finalByte === "I" };
+  }
+
+  // Windows Terminal / ConPTY win32-input-mode: CSI Vk ; Sc ; Uc ; Kd ; Cs ; Rc _
+  if (finalByte === "_") return win32Event(parts);
 
   if (finalByte === "u") {
     // Kitty keyboard protocol: CSI codepoint[:alternates] ; modifiers[:event] u
@@ -541,6 +559,67 @@ function csiEvent(params: string, finalByte: string): InputEvent | null {
     default:
       return null;
   }
+}
+
+/** Virtual-key codes (win32-input-mode) that are keys without a character. */
+const WIN32_VK_KEYS: Record<number, KeyName> = {
+  8: "backspace",
+  9: "tab",
+  13: "enter",
+  27: "escape",
+  33: "pageup",
+  34: "pagedown",
+  35: "end",
+  36: "home",
+  37: "left",
+  38: "up",
+  39: "right",
+  40: "down",
+  45: "insert",
+  46: "delete",
+};
+
+/**
+ * Decodes one win32-input-mode record: Vk (virtual key), Sc (scan code), Uc
+ * (Unicode char, 0 for none), Kd (1 down, 0 up), Cs (control key state), Rc
+ * (repeat count). Key releases, bare modifiers and lone surrogate halves mean
+ * nothing here and are dropped; a repeat count above 1 is a single event.
+ */
+function win32Event(parts: string[]): InputEvent | null {
+  const num = (i: number, dflt: number): number => {
+    const n = Number.parseInt(parts[i] ?? "", 10);
+    return Number.isFinite(n) ? n : dflt;
+  };
+  const vk = num(0, 0);
+  const uc = num(2, 0);
+  const down = num(3, 1) !== 0;
+  const cs = num(4, 0);
+  if (!down) return null;
+  const rightAlt = (cs & 0x01) !== 0;
+  const leftAlt = (cs & 0x02) !== 0;
+  const rightCtrl = (cs & 0x04) !== 0;
+  const leftCtrl = (cs & 0x08) !== 0;
+  const shift = (cs & 0x10) !== 0;
+  const ctrl = leftCtrl || rightCtrl;
+  const alt = leftAlt || rightAlt;
+  const named = WIN32_VK_KEYS[vk];
+
+  if (uc === 0) {
+    // No character: a navigation key, or a bare modifier (Shift, Ctrl, Alt, Caps Lock, ...).
+    if (!named || named === "enter" || named === "escape") return null;
+    return key(named, { shift, ctrl, alt });
+  }
+  if (uc === 13) return key("enter", { shift, ctrl, alt, text: "\n" });
+  if (uc === 27) return key("escape", { alt });
+  if (uc === 8 || uc === 127) return key("backspace", { ctrl, alt });
+  if (uc === 9) return key("tab", { shift, alt });
+  if (uc >= 1 && uc <= 26) {
+    return key("char", { ctrl: true, alt, text: String.fromCharCode(96 + uc) });
+  }
+  if (uc < 32 || (uc >= 0xd800 && uc <= 0xdfff) || uc > 0x10ffff) return null;
+  // AltGr reports as Ctrl+Alt and still types its character.
+  const altGr = rightAlt || (ctrl && alt);
+  return key("char", { alt: alt && !altGr, text: String.fromCodePoint(uc) });
 }
 
 /** Key event for a kitty / modifyOtherKeys codepoint with modifiers. */
