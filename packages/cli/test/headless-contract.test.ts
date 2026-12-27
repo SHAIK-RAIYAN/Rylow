@@ -86,8 +86,8 @@ describe("headless --json event contract", () => {
   });
   afterEach(async () => {
     vi.unstubAllEnvs();
-    await fs.rm(home, { recursive: true, force: true });
-    await fs.rm(ws, { recursive: true, force: true });
+    await fs.rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await fs.rm(ws, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
   it("every line is a valid event and the last is exactly one run.result", async () => {
@@ -172,7 +172,13 @@ describe("headless --json event contract", () => {
       handleSignals: true,
       io: cap.io,
     });
-    setTimeout(() => process.emit("SIGTERM"), 50);
+    // The handler is installed once the runtime is up: signal only after that.
+    const poll = setInterval(() => {
+      if (process.listenerCount("SIGTERM") > before) {
+        clearInterval(poll);
+        setTimeout(() => process.emit("SIGTERM"), 20);
+      }
+    }, 10);
     const res = await run;
     expect(res.exitCode).toBe(130);
     expect(process.listenerCount("SIGTERM")).toBe(before);

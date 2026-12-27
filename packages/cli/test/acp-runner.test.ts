@@ -32,8 +32,8 @@ describe("acp turn runner", () => {
   });
   afterEach(async () => {
     vi.unstubAllEnvs();
-    await fs.rm(home, { recursive: true, force: true });
-    await fs.rm(ws, { recursive: true, force: true });
+    await fs.rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await fs.rm(ws, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
   it("runs the real agent loop instead of echoing the prompt", async () => {

@@ -24,8 +24,8 @@ describe("settings that the runtime must read", () => {
   afterEach(async () => {
     for (const rt of runtimes.splice(0)) await rt.dispose();
     vi.unstubAllEnvs();
-    await fs.rm(home, { recursive: true, force: true });
-    await fs.rm(ws, { recursive: true, force: true });
+    await fs.rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await fs.rm(ws, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
   async function boot(
