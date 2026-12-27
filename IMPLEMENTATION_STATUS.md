@@ -42,6 +42,7 @@ Status: **Real** = implemented and tested, **Partial** = works with a stated gap
 | Context: compaction, recall, budgeter | Unverified | P10 with scripted models | No 30+ turn run with a real model (KI-013). |
 | Subagents, `/review` | Unverified | P11 with scripted models | No real-model run (KI-016). Design limits in KI-017 to KI-019, KI-021. |
 | Slash commands (30) and onboarding | Real (fake models) | P13 tests | Listed in `guide/USAGE.md`, generated from the autocomplete registry. |
+| Provider layer v2 (UX3-B3) | Real, offline-tested | `packages/ai/src/error-taxonomy.ts`, `breaker.ts`, `untrusted.ts`, `codecs/*` | Error classes, mid-stream restart, fallback chain with circuit breaker, structured output, images, thinking modes, countTokens (Anthropic). Not run against real providers. Fallback is not wired into the CLI yet (KI-034). |
 | User docs | Real | `guide/*.md`, sync test | Tables generated from code. Prose reviewed by hand, not by a user. |
 | Release (0.2.0-alpha.1) | Not done | n/a | P14-T08 needs owner approval: version bump, tag, push, publish. |
 
