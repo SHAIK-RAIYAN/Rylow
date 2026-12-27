@@ -38,6 +38,8 @@ export interface OllamaChatRequest {
     function: { name: string; description?: string; parameters: unknown };
   }>;
   stream: true;
+  /** Thinking: off (false), on (true) or a level for models that take one (gpt-oss). */
+  think?: boolean | "low" | "medium" | "high" | undefined;
   options: Record<string, number | string[]>;
 }
 
@@ -97,13 +99,44 @@ export function buildOllamaChatRequest(
   if (chat.top_p !== undefined) options.top_p = chat.top_p;
   if (chat.stop && chat.stop.length > 0) options.stop = chat.stop;
 
+  // /effort reaches Ollama as `think`, for thinking models only.
+  const think = req.model.caps.reasoning ? ollamaThink(req.effort) : undefined;
+
   return {
     model: req.model.id,
     messages,
     ...(chat.tools ? { tools: chat.tools } : {}),
     stream: true,
+    ...(think !== undefined ? { think } : {}),
     options,
   };
+}
+
+function ollamaThink(effort: NormalizedRequest["effort"]): OllamaChatRequest["think"] {
+  switch (effort) {
+    case undefined:
+      return undefined;
+    case "minimal":
+    case "low":
+      return "low";
+    case "medium":
+      return "medium";
+    default:
+      return "high";
+  }
+}
+
+/** HTTP status an Ollama in-stream error stands for: most are deterministic, not transient. */
+function ollamaErrorStatus(message: string): number {
+  if (/not found/i.test(message)) return 404;
+  if (
+    /does not support|doesn'?t support|not support|out of memory|requires more (system )?memory|unable to load|failed to load|invalid|too large/i.test(
+      message,
+    )
+  ) {
+    return 400;
+  }
+  return 500;
 }
 
 async function* ndjsonLines(body: AsyncIterable<Uint8Array | string>): AsyncGenerator<string> {
@@ -148,7 +181,7 @@ export async function* parseOllamaChatStream(
     }
     if (typeof chunk.error === "string") {
       throw classifyProviderError(
-        { status: 500, message: chunk.error },
+        { status: ollamaErrorStatus(chunk.error), message: chunk.error },
         {
           provider,
           model: options.model,

@@ -120,14 +120,19 @@ export function convertOllamaTagToModelInfo(tag: OllamaModelTag): ModelInfo {
     lowerName.includes("mistral") ||
     lowerName.includes("hermes") ||
     lowerName.includes("deepseek") ||
-    lowerName.includes("command");
+    lowerName.includes("command") ||
+    lowerName.includes("gpt-oss") ||
+    lowerName.includes("gemma3") ||
+    lowerName.includes("phi4") ||
+    lowerName.includes("granite");
 
   return {
     id: name,
     name: displayName,
     provider: "ollama",
     family: "openai-chat",
-    contextWindow: 128000,
+    // Rylow asks Ollama for this window (num_ctx), whatever the model could do.
+    contextWindow: 32768,
     maxOutput: 4096,
     caps: {
       tools: supportsTools,
@@ -149,11 +154,13 @@ export function convertOllamaTagToModelInfo(tag: OllamaModelTag): ModelInfo {
 export async function fetchOllamaModels(
   baseUrl = "http://localhost:11434",
   fetchFn: typeof fetch = globalThis.fetch,
+  headers: Record<string, string> = {},
 ): Promise<ModelInfo[]> {
   const host = baseUrl.replace(/\/v1\/?$/, "").replace(/\/+$/, "");
   const tagsUrl = `${host}/api/tags`;
 
-  const res = await fetchFn(tagsUrl);
+  // Ollama Cloud needs the Bearer key here too.
+  const res = await fetchFn(tagsUrl, { headers, signal: AbortSignal.timeout(15_000) });
   if (!res.ok) {
     throw new Error(`Failed to fetch Ollama models from ${tagsUrl}: HTTP ${res.status}`);
   }
