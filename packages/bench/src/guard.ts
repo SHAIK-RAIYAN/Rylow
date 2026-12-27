@@ -20,11 +20,16 @@ export interface CostGuardEvaluation {
 
 const LOCAL_FREE_PREFIXES = ["mock/", "ollama/", "llamacpp/", "vllm/", "lmstudio/", "local/"];
 
+/** Suites that never call a model: free whatever --model says. */
+const OFFLINE_SUITES = new Set(["startup", "render", "memory", "streaming", "perf", "tui-s1"]);
+
 /**
  * Checks whether a given model reference is a local/free model or a paid hosted model.
  */
 export function isPaidModelRef(modelRef: string): boolean {
   const normalized = modelRef.trim().toLowerCase();
+  // OpenRouter ":free" ids cost nothing (rate limited, but $0).
+  if (normalized.endsWith(":free")) return false;
   for (const prefix of LOCAL_FREE_PREFIXES) {
     if (normalized.startsWith(prefix)) {
       return false;
@@ -37,7 +42,7 @@ export function isPaidModelRef(modelRef: string): boolean {
  * Estimates nominal benchmark cost per suite for hosted models.
  */
 export function estimateSuiteCostUsd(suite: string, modelRef: string, runs = 1): number {
-  if (!isPaidModelRef(modelRef)) {
+  if (!isPaidModelRef(modelRef) || OFFLINE_SUITES.has(suite)) {
     return 0;
   }
 
@@ -55,17 +60,15 @@ export function estimateSuiteCostUsd(suite: string, modelRef: string, runs = 1):
     case "edit":
       costPerRun = 0.25;
       break;
+    case "swe-mini":
+      // ~8 tiny tasks, a few turns each
+      costPerRun = 0.3;
+      break;
     case "recovery":
       costPerRun = 0.35;
       break;
     case "tools-schema":
       costPerRun = 0.15;
-      break;
-    case "startup":
-    case "render":
-    case "memory":
-    case "streaming":
-      costPerRun = 0; // these performance suites are offline
       break;
     default:
       costPerRun = 0.5;
@@ -78,10 +81,27 @@ export function estimateSuiteCostUsd(suite: string, modelRef: string, runs = 1):
  * Evaluates whether a benchmark run is allowed or blocked by the cost guard.
  */
 export function evaluateCostGuard(options: CostGuardOptions): CostGuardEvaluation {
-  const isPaid = isPaidModelRef(options.modelRef);
   const runs = options.runs ?? 1;
-  const estimatedCost = estimateSuiteCostUsd(options.suite, options.modelRef, runs);
   const maxCost = options.maxCostUsd ?? 1.0;
+  // A typo like "--max-cost 1usd" gives NaN, which would pass every comparison: refuse it.
+  if (!Number.isFinite(maxCost) || maxCost <= 0) {
+    return {
+      allowed: false,
+      isPaid: isPaidModelRef(options.modelRef),
+      estimatedCostUsd: 0,
+      reason: "Invalid --max-cost: use a positive number of dollars, e.g. --max-cost 1.5.",
+    };
+  }
+  if (!Number.isFinite(runs) || runs <= 0 || !Number.isInteger(runs)) {
+    return {
+      allowed: false,
+      isPaid: isPaidModelRef(options.modelRef),
+      estimatedCostUsd: 0,
+      reason: "Invalid --runs: use a whole number above 0.",
+    };
+  }
+  const estimatedCost = estimateSuiteCostUsd(options.suite, options.modelRef, runs);
+  const isPaid = estimatedCost > 0;
 
   if (!isPaid) {
     return {

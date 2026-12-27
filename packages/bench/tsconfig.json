@@ -6,10 +6,21 @@
     "tsBuildInfoFile": "../../.tsbuild/bench.tsbuildinfo"
   },
   "references": [
-    { "path": "../testkit" },
-    { "path": "../core" },
-    { "path": "../tui" },
-    { "path": "../protocol" }
+    {
+      "path": "../ai"
+    },
+    {
+      "path": "../testkit"
+    },
+    {
+      "path": "../core"
+    },
+    {
+      "path": "../tui"
+    },
+    {
+      "path": "../protocol"
+    }
   ],
   "include": ["src/**/*"]
 }

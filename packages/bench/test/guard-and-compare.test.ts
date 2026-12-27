@@ -92,7 +92,7 @@ describe("Benchmark Cost Guard & Comparative Reporting (M5-T10)", () => {
           filesChangedExactness: 1.0,
           taskStateRetention: 1.0,
           recallAt10: 1.0,
-          durationMs: 3200, // lower duration is IMPROVED
+          durationMs: 2000, // clearly lower duration is IMPROVED
         },
       };
 
@@ -109,7 +109,7 @@ describe("Benchmark Cost Guard & Comparative Reporting (M5-T10)", () => {
       const durationDelta = comparison.deltas.find((d) => d.metric === "durationMs");
       expect(durationDelta).toBeDefined();
       expect(durationDelta?.status).toBe("IMPROVED");
-      expect(durationDelta?.delta).toBe(-400);
+      expect(durationDelta?.delta).toBe(-1600);
 
       const exactnessDelta = comparison.deltas.find((d) => d.metric === "filesChangedExactness");
       expect(exactnessDelta?.status).toBe("PASS");
@@ -147,6 +147,87 @@ describe("Benchmark Cost Guard & Comparative Reporting (M5-T10)", () => {
       const report = formatComparisonReport(comparison);
       expect(report).toContain("REGRESSIONS DETECTED");
       expect(report).toContain("❌ REGRESSION");
+    });
+  });
+
+  describe("noise bands and structural metrics", () => {
+    it("treats timing jitter as noise and a slower run as a note, never a failure", () => {
+      const base = { suite: "longctx", metrics: { durationMs: 1000, recallAt10: 1 } };
+      const jitter = compareBenchmarkResults(base, {
+        suite: "longctx",
+        metrics: { durationMs: 1100, recallAt10: 1 },
+      });
+      expect(jitter.hasRegressions).toBe(false);
+      expect(jitter.deltas.find((d) => d.metric === "durationMs")?.status).toBe("PASS");
+      const slow = compareBenchmarkResults(base, {
+        suite: "longctx",
+        metrics: { durationMs: 5000, recallAt10: 1 },
+      });
+      expect(slow.hasRegressions).toBe(false);
+      expect(slow.deltas.find((d) => d.metric === "durationMs")?.status).toBe("NEUTRAL");
+    });
+
+    it("compares PerfMetric objects and arrays by value, not by reference", () => {
+      const make = () => ({
+        suite: "perf",
+        metrics: {
+          P5: { id: "P5", measured: 12, budget: 20, hardFail: 60, unit: "ms", passed: true },
+          retentionPerCycle: [1, 1, 0.9],
+        },
+      });
+      const same = compareBenchmarkResults(
+        JSON.parse(JSON.stringify(make())),
+        JSON.parse(JSON.stringify(make())),
+      );
+      expect(same.hasRegressions).toBe(false);
+      const worse = make();
+      worse.metrics.retentionPerCycle = [1, 1, 0.5];
+      expect(compareBenchmarkResults(make(), worse).hasRegressions).toBe(true);
+    });
+
+    it("fails on an empty baseline, a baseline of another suite, and a dropped metric", () => {
+      const current = { suite: "longctx", metrics: { recallAt10: 1 } };
+      expect(compareBenchmarkResults({}, current).hasRegressions).toBe(true);
+      expect(
+        compareBenchmarkResults({ suite: "multiagent", metrics: { recallAt10: 1 } }, current)
+          .problems[0],
+      ).toContain("multiagent");
+      const dropped = compareBenchmarkResults(
+        { suite: "longctx", metrics: { recallAt10: 1, extra: 3 } },
+        current,
+      );
+      expect(dropped.deltas.find((d) => d.metric === "extra")?.status).toBe("REGRESSION");
+    });
+
+    it("treats false to true as an improvement and true to false as a regression", () => {
+      const up = compareBenchmarkResults(
+        { suite: "s", metrics: { noEventLost: false } },
+        { suite: "s", metrics: { noEventLost: true } },
+      );
+      expect(up.deltas[0]?.status).toBe("IMPROVED");
+      expect(up.hasRegressions).toBe(false);
+      const down = compareBenchmarkResults(
+        { suite: "s", metrics: { noEventLost: true } },
+        { suite: "s", metrics: { noEventLost: false } },
+      );
+      expect(down.hasRegressions).toBe(true);
+    });
+  });
+
+  describe("cost guard input checks and free detection", () => {
+    it("refuses NaN, zero and negative --max-cost and --runs", () => {
+      const base = { modelRef: "openai/gpt-4o", suite: "edit", allowPaid: true };
+      expect(evaluateCostGuard({ ...base, maxCostUsd: Number("1usd") }).allowed).toBe(false);
+      expect(evaluateCostGuard({ ...base, maxCostUsd: -1 }).allowed).toBe(false);
+      expect(evaluateCostGuard({ ...base, runs: Number("x") }).allowed).toBe(false);
+      expect(evaluateCostGuard({ ...base, runs: 0 }).allowed).toBe(false);
+    });
+
+    it("treats :free ids and offline suites as free", () => {
+      expect(isPaidModelRef("openrouter/qwen/qwen3-coder:free")).toBe(false);
+      const perf = evaluateCostGuard({ modelRef: "openai/gpt-5", suite: "perf" });
+      expect(perf.allowed).toBe(true);
+      expect(perf.estimatedCostUsd).toBe(0);
     });
   });
 });
