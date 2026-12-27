@@ -4,7 +4,9 @@ import {
   createComposerState,
   getComposerCursorPosition,
 } from "../src/components/composer.js";
+import { PiTuiRenderer } from "../src/renderer/adapter-pitui.js";
 import { decodeInput } from "../src/renderer/input.js";
+import { ttyCaps } from "./helpers/virtual-term.js";
 
 const ESC = "\x1b";
 const csiU = (...p: string[]) => `${ESC}[${p.join(";")}u`;
@@ -111,5 +113,72 @@ describe("composer ghost text", () => {
     state.ghost = " X";
     const mid = composerComponent.render(state, { width: 60, caps: { unicode: "full" } } as never);
     expect((mid[1] ?? []).map((s) => s.text).join("")).toContain("ab X cd");
+  });
+});
+
+describe("renderer key reports (setKeyReports)", () => {
+  const capture = () => {
+    let out = "";
+    const stdout = {
+      write: (s: string) => {
+        out += s;
+        return true;
+      },
+    } as unknown as NodeJS.WritableStream;
+    return { stdout, get: () => out, clear: () => (out = "") };
+  };
+
+  it("pushes flags 1|2|8|16 on request and pops them again, leaving the base flags alone", async () => {
+    const c = capture();
+    const r = new PiTuiRenderer(ttyCaps({ kittyKeyboard: true }), { stdout: c.stdout });
+    await r.start({ mode: "fullscreen" });
+    expect(c.get()).toContain(`${ESC}[>1u`);
+    expect(c.get()).not.toContain(`${ESC}[>27u`);
+    c.clear();
+    expect(r.setKeyReports(true)).toBe(true);
+    expect(c.get()).toBe(`${ESC}[>27u`);
+    c.clear();
+    expect(r.setKeyReports(true)).toBe(true);
+    expect(c.get()).toBe("");
+    expect(r.setKeyReports(false)).toBe(true);
+    expect(c.get()).toBe(`${ESC}[<u`);
+    c.clear();
+    r.setKeyReports(false);
+    expect(c.get()).toBe("");
+    await r.stop();
+  });
+
+  it("pops the extra entry on exit, and again pushes it when the terminal is re-entered", async () => {
+    const c = capture();
+    const r = new PiTuiRenderer(ttyCaps({ kittyKeyboard: true }), { stdout: c.stdout });
+    await r.start({ mode: "fullscreen" });
+    r.setKeyReports(true);
+    c.clear();
+    await r.stop("suspend");
+    // Two pops: the report flags and the base flags.
+    expect(c.get().split(`${ESC}[<u`).length - 1).toBe(2);
+    c.clear();
+    await r.start({ mode: "fullscreen" });
+    expect(c.get()).toContain(`${ESC}[>1u`);
+    expect(c.get()).toContain(`${ESC}[>27u`);
+    c.clear();
+    await r.stop();
+    expect(c.get().split(`${ESC}[<u`).length - 1).toBe(2);
+  });
+
+  it("says no where the terminal has no kitty keyboard support or is GNU screen", async () => {
+    const c = capture();
+    const plain = new PiTuiRenderer(ttyCaps({ kittyKeyboard: false }), { stdout: c.stdout });
+    await plain.start({ mode: "fullscreen" });
+    expect(plain.setKeyReports(true)).toBe(false);
+    expect(c.get()).not.toContain(`${ESC}[>27u`);
+    await plain.stop();
+    const d = capture();
+    const screen = new PiTuiRenderer(ttyCaps({ kittyKeyboard: true, multiplexer: "screen" }), {
+      stdout: d.stdout,
+    });
+    await screen.start({ mode: "fullscreen" });
+    expect(screen.setKeyReports(true)).toBe(false);
+    await screen.stop();
   });
 });

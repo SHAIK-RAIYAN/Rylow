@@ -240,7 +240,8 @@ export class VoiceController {
       // A release is never typing.
       return true;
     }
-    if (!s.enabled) return false;
+    // First-time setup runs before voice is on; Esc must still cancel its download.
+    if (!s.enabled && this.ui.phase !== "setup") return false;
 
     if (this.ui.error) {
       // Any key clears the last error row (the key itself still works).
