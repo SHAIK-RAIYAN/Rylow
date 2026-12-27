@@ -414,7 +414,7 @@ describe("openai-responses codec (M3-T01)", () => {
         (e): e is Extract<StreamEvent, { type: "usage" }> => e.type === "usage",
       );
       expect(usageEvent).toBeDefined();
-      expect(usageEvent?.usage.inputTokens).toBe(100);
+      expect(usageEvent?.usage.inputTokens).toBe(80);
       expect(usageEvent?.usage.outputTokens).toBe(50);
       expect(usageEvent?.usage.cacheReadTokens).toBe(20);
       expect(usageEvent?.usage.reasoningTokens).toBe(15);

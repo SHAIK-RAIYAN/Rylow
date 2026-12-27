@@ -320,7 +320,7 @@ describe("google-genai codec (M3-T05)", () => {
         (e): e is Extract<StreamEvent, { type: "usage" }> => e.type === "usage",
       );
       expect(usage).toBeDefined();
-      expect(usage?.usage.inputTokens).toBe(45);
+      expect(usage?.usage.inputTokens).toBe(35);
       // P06-T07: outputTokens includes thoughtsTokenCount (12 + 8).
       expect(usage?.usage.outputTokens).toBe(20);
       expect(usage?.usage.cacheReadTokens).toBe(10);

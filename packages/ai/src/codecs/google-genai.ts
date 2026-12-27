@@ -721,7 +721,8 @@ export async function* parseGeminiStream(
   // Emit usage first: a blocked or malformed turn is still billed.
   // candidatesTokenCount excludes thinking; thoughts are billed as output.
   const usage: Usage = {
-    inputTokens,
+    // promptTokenCount includes cached content: report only the uncached part.
+    inputTokens: Math.max(0, inputTokens - (cacheReadTokens ?? 0)),
     outputTokens: outputTokens + (reasoningTokens ?? 0),
     ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
     ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),

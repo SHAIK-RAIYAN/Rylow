@@ -551,12 +551,10 @@ export class UsageMeter {
 }
 
 /**
- * Prices one `usage` event. Usage is first normalized to the catalog's
- * convention (input = uncached input tokens):
- * - OpenAI (Chat / Responses) and Gemini report input tokens INCLUDING cached
- *   ones, so cache reads are subtracted. Gemini output already includes
- *   thought tokens (the codec adds them).
- * - Anthropic reports input EXCLUDING cache reads and writes.
+ * Prices one `usage` event. Codecs already normalize usage so `inputTokens` is the
+ * uncached input (see `Usage`); cache reads and writes are priced at their own rates.
+ * Gemini output already includes thought tokens (the codec adds them). `family` is
+ * kept for callers and no longer changes the result.
  * Returns costUsd undefined when the model has no pricing (the status line
  * then shows "$?" instead of a misleading $0.00).
  */
@@ -573,11 +571,15 @@ export function priceUsage(
     return { costUsd: usage.costUsd, costSource: usage.costSource ?? "provider-reported" };
   }
   const cacheRead = usage.cacheReadTokens ?? 0;
-  const inclusive = family !== "anthropic-messages";
-  const input = inclusive ? Math.max(0, usage.inputTokens - cacheRead) : usage.inputTokens;
+  void family;
   const result = calculateTokenCost(
     model,
-    { input, output: usage.outputTokens, cacheRead, cacheWrite: usage.cacheWriteTokens ?? 0 },
+    {
+      input: usage.inputTokens,
+      output: usage.outputTokens,
+      cacheRead,
+      cacheWrite: usage.cacheWriteTokens ?? 0,
+    },
     { referenceDate: options?.referenceDate },
   );
   return {

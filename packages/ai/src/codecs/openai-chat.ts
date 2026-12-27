@@ -661,7 +661,8 @@ export async function* parseOpenAIChatStream(
           : undefined;
 
       finalUsage = {
-        inputTokens,
+        // prompt_tokens includes cached reads (and OpenRouter cache writes): report only the rest.
+        inputTokens: Math.max(0, inputTokens - (cacheReadTokens ?? 0) - (cacheWriteTokens ?? 0)),
         outputTokens,
         ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
         ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),

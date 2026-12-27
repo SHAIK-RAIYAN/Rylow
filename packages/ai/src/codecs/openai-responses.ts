@@ -773,9 +773,19 @@ export async function* parseOpenAIResponsesStream(
               ? outDetails.reasoning_tokens
               : undefined;
 
+          const cacheWriteTokens =
+            typeof inDetails?.cache_write_tokens === "number"
+              ? inDetails.cache_write_tokens
+              : undefined;
+
           finalUsage = {
-            inputTokens,
+            // input_tokens includes cached reads and writes: report only the rest.
+            inputTokens: Math.max(
+              0,
+              inputTokens - (cacheReadTokens ?? 0) - (cacheWriteTokens ?? 0),
+            ),
             outputTokens,
+            ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
             ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
             ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
           };

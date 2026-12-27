@@ -140,6 +140,13 @@ export type StopReason =
   | "cancelled"
   | "error";
 
+/**
+ * Token usage of one request, the same for every provider:
+ * `inputTokens` is the UNCACHED input; cache reads and writes are counted apart in
+ * `cacheReadTokens` / `cacheWriteTokens`. Prompt size = input + cacheRead + cacheWrite.
+ * Codecs normalize: OpenAI, OpenRouter and Gemini report the prompt count including cached
+ * tokens, so the codec subtracts them; Anthropic already excludes them.
+ */
 export interface Usage {
   inputTokens: number;
   outputTokens: number;
