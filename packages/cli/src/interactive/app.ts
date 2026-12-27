@@ -48,7 +48,6 @@ import {
   SPINNER_INTERVAL_MS,
   selectorComponent,
   shortenHome,
-  type ThemeResolver,
   themeNeedsBackground,
   toolCardComponent,
 } from "@rylow/tui";
@@ -217,7 +216,11 @@ export class InteractiveApp {
       reducedMotion: ui.reducedMotion,
       // ui.mouse: false turns mouse capture off (so the terminal's own selection works).
       mouse: ui.mouse !== false,
+      // TERM=dumb (and other env-driven choices) are read from the app environment.
+      env,
     });
+    // stdin closed (pipe ended, terminal gone): leave cleanly instead of hanging.
+    this.renderer.onEof?.(() => this.exit(0));
     this.animate = rendererKind === "pi-tui" && !screenReader;
 
     const session = this.runtime.session;
@@ -1540,25 +1543,14 @@ export class InteractiveApp {
   }
 
   /**
-   * After the terminal is restored: the fullscreen transcript goes into normal
-   * scrollback (so nothing is lost), then how to come back to this session.
+   * The line printed after the transcript on exit: how to come back to this
+   * session. The renderer prints the fullscreen transcript into normal
+   * scrollback itself (so it is never printed twice) and then this line.
+   * Renderers without setFinalLine get it written after they stop.
    */
-  private printExitSummary(): void {
-    if (!this.state) return;
-    const stdout = (this.options.io?.stdout ?? process.stdout) as { write: (s: string) => unknown };
-    const out: string[] = [];
-    if (!this.options.plain) {
-      const resolver = (
-        this.renderer as unknown as { getResolver?: () => ThemeResolver }
-      ).getResolver?.();
-      for (const line of this.state.committedLines) {
-        out.push(resolver ? resolver.formatLine(line) : line.map((s) => s.text).join(""));
-      }
-    }
-    if (this.promptsSent > 0) {
-      out.push("", `Resume this session: rylow resume ${shortSessionId(this.state.sessionId)}`);
-    }
-    if (out.length > 0) stdout.write(`${out.join("\n")}\n`);
+  private exitLine(): string | null {
+    if (!this.state || this.promptsSent === 0) return null;
+    return `Resume this session: rylow resume ${shortSessionId(this.state.sessionId)}`;
   }
 
   exit(code = 0): void {
@@ -1573,9 +1565,20 @@ export class InteractiveApp {
     this.noticeTimer = undefined;
     // Abort a running turn and answer anything still waiting on the user.
     this.interrupt();
+    const line = this.exitLine();
+    const viaRenderer = typeof this.renderer.setFinalLine === "function";
+    if (viaRenderer) this.renderer.setFinalLine?.(line);
     this.renderer
       .stop()
-      .then(() => this.printExitSummary())
+      .then(() => {
+        if (viaRenderer || !line) return;
+        const stdout = (this.options.io?.stdout ?? process.stdout) as {
+          write: (s: string) => unknown;
+        };
+        stdout.write(`
+${line}
+`);
+      })
       .then(() => this.runtime?.dispose())
       .catch((err) => {
         const stderr = (this.options.io?.stderr ?? process.stderr) as {

@@ -1,4 +1,4 @@
-import { type Line, lineWidth, type RenderCtx, stringWidth, truncateLine } from "@rylow/tui";
+import { type Line, type RenderCtx, renderWelcomeBox, stringWidth } from "@rylow/tui";
 
 export interface WelcomeOptions {
   /** Working folder, already shortened (`~/proj`). */
@@ -43,37 +43,14 @@ export function welcomeBox(options: WelcomeOptions, ctx: RenderCtx, plain = fals
       ],
     ];
   }
-  const star = ascii ? "*" : "✻";
-  const rows: Line[] = [
-    [
-      { text: `${star} `, style: "accent" },
-      { text: "Welcome to ", style: "text" },
-      { text: "Rylow", style: "accent" },
-    ],
-    [],
-    [{ text: `  ${hint}`, style: options.hasModel ? "text.subtle" : "status.segment.ctx.warn" }],
-    [{ text: `  cwd: ${where}`, style: "text.subtle" }],
-  ];
-  const limit = Math.max(20, ctx.width - 1);
-  const inner = Math.min(limit - 4, Math.max(40, ...rows.map((r) => lineWidth(r))));
-  const h = ascii ? "-" : "─";
-  const v = ascii ? "|" : "│";
-  const tl = ascii ? "+" : "╭";
-  const tr = ascii ? "+" : "╮";
-  const bl = ascii ? "+" : "╰";
-  const br = ascii ? "+" : "╯";
-  const out: Line[] = [[{ text: `${tl}${h.repeat(inner + 2)}${tr}`, style: "border" }]];
-  for (const row of rows) {
-    const fit = truncateLine(row, inner);
-    const pad = " ".repeat(Math.max(0, inner - lineWidth(fit)));
-    out.push([
-      { text: `${v} `, style: "border" },
-      ...fit,
-      { text: `${pad} ${v}`, style: "border" },
-    ]);
-  }
-  out.push([{ text: `${bl}${h.repeat(inner + 2)}${br}`, style: "border" }]);
-  return out;
+  // One box implementation for the whole app: the theme package draws it
+  // (fits 40 columns, cuts long paths in the middle, ASCII fallback).
+  return renderWelcomeBox({
+    cwd: where,
+    model: options.hasModel ? "set" : undefined,
+    cols: ctx.width,
+    ascii,
+  });
 }
 
 /** The big wordmark, shown only inside the first-run wizard. */

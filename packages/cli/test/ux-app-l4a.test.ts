@@ -839,8 +839,8 @@ describe("InteractiveApp (L4a)", () => {
       await until(() => !a.getState().isRunning);
       expect(client.requests).toHaveLength(0); // no model was called
       const out = committed(a);
-      expect(out).toContain("› !echo hello-from-bang > bang.txt");
-      expect(out).toMatch(/✓ shell +echo hello-from-bang > bang.txt/);
+      expect(out).toContain("> !echo hello-from-bang > bang.txt");
+      expect(out).toMatch(/● Bash echo hello-from-bang > bang.txt/);
       expect((await fs.readFile(path.join(tmpDir, "bang.txt"), "utf8")).trim()).toBe(
         "hello-from-bang",
       );
