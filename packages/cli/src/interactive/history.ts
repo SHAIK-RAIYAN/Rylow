@@ -107,11 +107,15 @@ export function appendHistory(
     fs.mkdirSync(path.dirname(file.path), { recursive: true });
     const entry: HistoryLine = { ws: file.workspace, text, ts: now };
     fs.appendFileSync(file.path, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
-    compactIfLarge(file);
-    return undefined;
   } catch (err) {
     return `Could not save prompt history: ${err instanceof Error ? err.message : String(err)}`;
   }
+  try {
+    compactIfLarge(file);
+  } catch {
+    // The prompt is saved; a compaction that failed (a busy file, a full disk) is tried again later.
+  }
+  return undefined;
 }
 
 /** True when this process now holds the lock file kept next to the history while it is compacted. */

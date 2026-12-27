@@ -1068,7 +1068,7 @@ export class InteractiveApp {
     this.scheduleRender();
   }
 
-  /** Esc or Up on an empty prompt: the newest queued prompt comes back into the composer to edit. */
+  /** Up on an empty prompt: the newest queued prompt comes back into the composer to edit. */
   private takeLastQueued(): boolean {
     const c = this.state.composer;
     if (this.state.queuedPrompts.length === 0 || c.buffer !== "" || c.search) return false;
@@ -1307,10 +1307,14 @@ export class InteractiveApp {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       if (!fs.existsSync(file)) fs.writeFileSync(file, "{}\n", "utf8");
       await this.renderer.stop("suspend");
-      const result = spawnSync(`${editor} "${file}"`, { stdio: "inherit", shell: true });
-      await this.renderer.start({ mode: this.options.plain ? "inline" : "fullscreen" });
-      this.render();
-      return result.error ? `Could not start ${editor}: ${result.error.message}` : undefined;
+      try {
+        const result = spawnSync(`${editor} "${file}"`, { stdio: "inherit", shell: true });
+        return result.error ? `Could not start ${editor}: ${result.error.message}` : undefined;
+      } finally {
+        // The screen comes back even when the editor could not be run.
+        await this.renderer.start({ mode: this.options.plain ? "inline" : "fullscreen" });
+        this.render();
+      }
     } catch (err) {
       return err instanceof Error ? err.message : String(err);
     }

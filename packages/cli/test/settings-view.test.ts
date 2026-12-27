@@ -591,3 +591,46 @@ describe("settings files", () => {
     expect(saved.context).toEqual({ compactAt: 0.6 });
   });
 });
+
+describe("a failing live hook (UX4-UI-03)", () => {
+  it("puts the running settings back and saves nothing", async () => {
+    const { service, settings } = await setup();
+    const was = settings.web.allowKeylessSearch;
+    registerOption({
+      id: "web.allowKeylessSearch",
+      section: "voice",
+      label: "Failing toggle",
+      hint: "Test only.",
+      kind: "bool",
+      key: "web.allowKeylessSearch",
+      live: async (_host, value) => {
+        if (value !== was) throw new Error("hook failed");
+      },
+    });
+    try {
+      const res = await service.apply(
+        [{ key: "web.allowKeylessSearch", value: !was }],
+        "user",
+        "user",
+      );
+      expect(res.ok).toBe(false);
+      expect(res.message).toContain("hook failed");
+      expect(settings.web.allowKeylessSearch).toBe(was);
+      expect(await readUserSettings(h.home())).toEqual({});
+    } finally {
+      unregisterOption("web.allowKeylessSearch");
+    }
+  });
+});
+
+describe("file rows (UX4-UI-06)", () => {
+  it("shows ~ only for a path inside the home folder, not a sibling that shares its prefix", async () => {
+    const os = await import("node:os");
+    const { service } = await setup();
+    const env = { ...service.env(), userFile: `${os.homedir()}-other${path.sep}settings.json` };
+    const row = optionsOf("advanced", env).find((o) => o.id === "files.user");
+    expect(row?.value?.(env)).not.toContain("~");
+    const inside = { ...env, userFile: path.join(os.homedir(), ".rylow", "settings.json") };
+    expect(row?.value?.(inside)).toBe("~/.rylow/settings.json");
+  });
+});
