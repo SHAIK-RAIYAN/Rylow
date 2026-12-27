@@ -16,8 +16,10 @@
  *
  * Rows that depend on runtime data (the list of providers) come from registerDynamic().
  */
+import * as os from "node:os";
 import type { Settings } from "@rylow/protocol";
-import { type ThemeSwatch, themePickerEntries } from "@rylow/tui";
+import { shortenHome, type ThemeSwatch, themePickerEntries } from "@rylow/tui";
+import { MODE_DESCRIPTIONS, VALID_MODES } from "../commands/shared.js";
 import type { InteractiveState } from "../types.js";
 
 export type SectionId =
@@ -260,13 +262,12 @@ function parsePercent(text: string): unknown {
 }
 
 function modeChoices(env: SettingsEnv): Choice[] {
-  const all: Choice[] = [
-    { value: "plan", label: "plan", hint: "Read and plan only. No edits, no commands." },
-    { value: "ask", label: "ask", hint: "Ask before every edit and command." },
-    { value: "auto-edit", label: "auto-edit", hint: "Edit files freely. Ask before commands." },
-    { value: "auto", label: "auto", hint: "Run safe actions. Ask before risky ones." },
-    { value: "yolo", label: "yolo", hint: "Never ask. Use with care." },
-  ];
+  // The same names and descriptions /mode and /help show.
+  const all: Choice[] = VALID_MODES.map((m) => ({
+    value: m,
+    label: m,
+    hint: MODE_DESCRIPTIONS[m],
+  }));
   return env.settings.permissions.allowYolo ? all : all.filter((c) => c.value !== "yolo");
 }
 
@@ -728,6 +729,6 @@ function effortChoices(env: SettingsEnv): Choice[] {
 }
 
 function shorten(file: string): string {
-  const home = process.env.USERPROFILE ?? process.env.HOME ?? "";
-  return home && file.startsWith(home) ? `~${file.slice(home.length).replace(/\\/g, "/")}` : file;
+  const short = shortenHome(file, os.homedir());
+  return short.startsWith("~") ? short.replaceAll("\\", "/") : short;
 }

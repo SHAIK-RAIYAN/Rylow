@@ -622,3 +622,15 @@ describe("a failing live hook (UX4-UI-03)", () => {
     }
   });
 });
+
+describe("file rows (UX4-UI-06)", () => {
+  it("shows ~ only for a path inside the home folder, not a sibling that shares its prefix", async () => {
+    const os = await import("node:os");
+    const { service } = await setup();
+    const env = { ...service.env(), userFile: `${os.homedir()}-other${path.sep}settings.json` };
+    const row = optionsOf("advanced", env).find((o) => o.id === "files.user");
+    expect(row?.value?.(env)).not.toContain("~");
+    const inside = { ...env, userFile: path.join(os.homedir(), ".rylow", "settings.json") };
+    expect(row?.value?.(inside)).toBe("~/.rylow/settings.json");
+  });
+});

@@ -374,10 +374,7 @@ export class SettingsView {
             void this.preview(opt, item.value);
           }
         : undefined,
-      onCancel:
-        opt.preview && original
-          ? () => void this.preview(opt, original.value)
-          : undefined,
+      onCancel: opt.preview && original ? () => void this.preview(opt, original.value) : undefined,
       onPick: (item) => this.save(opt, item.value),
     };
     this.focus = "choice";
