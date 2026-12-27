@@ -378,7 +378,7 @@ describe("welcome box", () => {
 
   it("says what to do when no model is set", () => {
     const joined = text(renderWelcomeBox({ cwd: "~", cols: 80 })).join("\n");
-    expect(joined).toContain("No model yet · type /setup to choose one");
+    expect(joined).toContain("No model yet · type /connect to add one");
   });
 
   it("an explicit hint replaces the default", () => {
@@ -413,7 +413,7 @@ describe("welcome box", () => {
 
   it("falls back to a short hint on a 40-column terminal instead of cutting words", () => {
     const rows = text(renderWelcomeBox({ cwd: "~", cols: 40 })).join("\n");
-    expect(rows).toContain("No model · /setup");
+    expect(rows).toContain("No model · /connect");
     const withModel = text(renderWelcomeBox({ cwd: "~", model: "m", cols: 40 })).join("\n");
     expect(withModel).toContain("/help · /model");
   });

@@ -34,7 +34,7 @@ export function welcomeBox(options: WelcomeOptions, ctx: RenderCtx, plain = fals
   const where = options.branch ? `${options.cwd} · ${options.branch}` : options.cwd;
   const hint = options.hasModel
     ? "/help for help · /model to switch model"
-    : "No model yet · type /setup to choose one";
+    : "No model yet · type /connect to add one";
   if (plain) {
     return [
       [

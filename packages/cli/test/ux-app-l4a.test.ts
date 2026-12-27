@@ -410,7 +410,7 @@ describe("welcome box and help text (spec: startup, /help)", () => {
 
   it("says /setup when there is no model, and is one line in plain mode and ASCII in --ascii", () => {
     const noModel = text(welcomeBox({ cwd: "~/p", hasModel: false }, rctx()));
-    expect(noModel).toContain("No model yet · type /setup to choose one");
+    expect(noModel).toContain("No model yet · type /connect to add one");
     expect(noModel).not.toContain("run rylow");
     const plain = welcomeBox({ cwd: "C:\\Users\\me\\proj", hasModel: true }, rctx(), true);
     expect(plain).toHaveLength(1);

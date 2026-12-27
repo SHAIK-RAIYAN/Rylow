@@ -482,7 +482,7 @@ describe("onboarding wizard (P13)", () => {
     void a.start();
     await waitSelector(a, "Get started");
     const text = scrollback(a);
-    expect(text).toContain("No model yet · type /setup to choose one");
+    expect(text).toContain("No model yet · type /connect to add one");
     expect(text).not.toContain('Run "rylow"');
   });
 });
