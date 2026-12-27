@@ -1,23 +1,53 @@
 import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { isSecretPath, redactSecrets } from "@rylow/sandbox";
 import { type MemoryFact, type MemoryFactAnchor, MemoryFactSchema } from "./types.js";
 
+/**
+ * Value-shaped credentials only: the words "token" or "secret" alone are normal
+ * in coding facts ("use estimateTokens for token budgets", "never commit secrets").
+ */
 const SECRET_PATTERNS = [
-  /api[_-]?key/i,
-  /secret/i,
-  /token/i,
-  /bearer\s+[a-zA-Z0-9_.-]{10,}/i,
-  /sk-[a-zA-Z0-9]{20,}/i,
-  /ghp_[a-zA-Z0-9]{20,}/i,
-  /aws_[a-zA-Z0-9_]{10,}/i,
+  /\bbearer\s+[a-zA-Z0-9_.~+/-]{10,}/i,
+  /\bsk-[a-zA-Z0-9_-]{20,}/i,
+  /\bgh[pousr]_[a-zA-Z0-9]{20,}/,
+  /\bgithub_pat_[a-zA-Z0-9_]{20,}/,
+  /\bAKIA[0-9A-Z]{16}\b/,
+  /\bxox[abprs]-[a-zA-Z0-9-]{10,}/,
+  /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\./,
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+  // name = value assignments with a long value: API_KEY=abc123..., "password": "hunter2hunter2"
+  /\b(?:api[_-]?key|secret|token|passwd|password|aws_[a-z_]+)["']?\s*[:=]\s*["']?[A-Za-z0-9_\-+/.=]{12,}/i,
 ];
 
 export function containsSecretPattern(text: string): boolean {
   for (const pat of SECRET_PATTERNS) {
     if (pat.test(text)) return true;
   }
-  return false;
+  // The sandbox detectors know more key shapes than the list above.
+  return redactSecrets(text) !== text;
+}
+
+/** Largest anchored file that is read to compute a hash. */
+const MAX_ANCHOR_BYTES = 2 * 1024 * 1024;
+
+/** Serializes read-modify-write cycles on one facts file within this process. */
+const writeQueues = new Map<string, Promise<unknown>>();
+function withFactsLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const prev = writeQueues.get(key) ?? Promise.resolve();
+  const next = prev.then(fn, fn);
+  const tail = next.catch(() => undefined);
+  writeQueues.set(key, tail);
+  void tail.then(() => {
+    if (writeQueues.get(key) === tail) writeQueues.delete(key);
+  });
+  return next;
+}
+
+interface FactLine {
+  raw: string;
+  fact: MemoryFact | null;
 }
 
 export function generateMemoryFactId(): string {
@@ -45,6 +75,8 @@ export class ProjectMemoryManager {
    */
   static async computeFileHash(filePath: string, lines?: [number, number]): Promise<string | null> {
     try {
+      const stat = await fs.stat(filePath);
+      if (!stat.isFile() || stat.size > MAX_ANCHOR_BYTES) return null;
       const content = await fs.readFile(filePath, "utf-8");
       if (lines) {
         const lineArr = content.split("\n").slice(lines[0] - 1, lines[1]);
@@ -60,46 +92,68 @@ export class ProjectMemoryManager {
    * Loads all facts from .rylow/memory/facts.jsonl
    */
   static async loadFacts(workspaceRoot: string): Promise<MemoryFact[]> {
+    const lines = await ProjectMemoryManager.readFactLines(workspaceRoot);
+    return lines.flatMap((l) => (l.fact ? [l.fact] : []));
+  }
+
+  /** Every non-empty line of facts.jsonl, with its parsed fact (null when unreadable). */
+  private static async readFactLines(workspaceRoot: string): Promise<FactLine[]> {
     const factsPath = ProjectMemoryManager.getFactsPath(workspaceRoot);
+    let content: string;
     try {
-      const content = await fs.readFile(factsPath, "utf-8");
-      const facts: MemoryFact[] = [];
-      for (const line of content.split("\n")) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-        try {
-          const parsed = JSON.parse(trimmed);
-          const valid = MemoryFactSchema.parse(parsed);
-          facts.push(valid);
-        } catch {
-          // ignore corrupted lines
-        }
-      }
-      return facts;
+      content = await fs.readFile(factsPath, "utf-8");
     } catch {
       return [];
     }
+    const out: FactLine[] = [];
+    for (const line of content.split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      let fact: MemoryFact | null = null;
+      try {
+        fact = MemoryFactSchema.parse(JSON.parse(trimmed));
+      } catch {
+        // Kept verbatim on rewrite: hand edits and newer-schema lines are not ours to delete.
+      }
+      out.push({ raw: trimmed, fact });
+    }
+    return out;
   }
 
   /**
-   * Saves or updates a fact in .rylow/memory/facts.jsonl
+   * Saves or updates a fact in .rylow/memory/facts.jsonl. Lines this version
+   * cannot parse are preserved, writes are atomic (tmp + rename) and
+   * serialized within the process.
    */
   static async saveFact(workspaceRoot: string, fact: MemoryFact): Promise<MemoryFact> {
+    const parsed = MemoryFactSchema.safeParse(fact);
+    if (!parsed.success) {
+      const tooLong = parsed.error.issues.some((i) => i.code === "too_big");
+      throw new Error(
+        tooLong
+          ? "MEMORY_TOO_LONG: a fact's text or rationale exceeds 1000 characters"
+          : `MEMORY_INVALID: ${parsed.error.issues[0]?.message ?? "invalid fact"}`,
+      );
+    }
     const memoryDir = ProjectMemoryManager.getMemoryDir(workspaceRoot);
     await fs.mkdir(memoryDir, { recursive: true });
-
-    const facts = await ProjectMemoryManager.loadFacts(workspaceRoot);
-    const existingIndex = facts.findIndex((f) => f.id === fact.id);
-
-    if (existingIndex >= 0) {
-      facts[existingIndex] = fact;
-    } else {
-      facts.push(fact);
-    }
-
     const factsPath = ProjectMemoryManager.getFactsPath(workspaceRoot);
-    const serialized = `${facts.map((f) => JSON.stringify(f)).join("\n")}\n`;
-    await fs.writeFile(factsPath, serialized, "utf-8");
+
+    await withFactsLock(factsPath, async () => {
+      const lines = await ProjectMemoryManager.readFactLines(workspaceRoot);
+      const serializedFact = JSON.stringify(fact);
+      const idx = lines.findIndex((l) => l.fact?.id === fact.id);
+      if (idx >= 0) lines[idx] = { raw: serializedFact, fact };
+      else lines.push({ raw: serializedFact, fact });
+      const tmp = `${factsPath}.${process.pid}.${Date.now().toString(36)}.tmp`;
+      await fs.writeFile(tmp, `${lines.map((l) => l.raw).join("\n")}\n`, "utf-8");
+      try {
+        await fs.rename(tmp, factsPath);
+      } catch (err) {
+        await fs.rm(tmp, { force: true });
+        throw err;
+      }
+    });
     return fact;
   }
 
@@ -146,6 +200,11 @@ export class ProjectMemoryManager {
         const fullPath = path.isAbsolute(anc.path)
           ? anc.path
           : path.resolve(workspaceRoot, anc.path);
+        // Anchors are workspace files only, never secrets or outside paths.
+        const relToRoot = path.relative(path.resolve(workspaceRoot), fullPath);
+        if (relToRoot.startsWith("..") || path.isAbsolute(relToRoot) || isSecretPath(fullPath)) {
+          continue;
+        }
         const hash = await ProjectMemoryManager.computeFileHash(fullPath, anc.lines);
         if (hash) {
           resolvedAnchors.push({
@@ -196,6 +255,18 @@ export class ProjectMemoryManager {
       verifiedAt: now,
     };
 
+    // Validate before anything is written: an over-long fact would be saved
+    // and then silently dropped on the next load.
+    const checked = MemoryFactSchema.safeParse(fact);
+    if (!checked.success) {
+      const tooLong = checked.error.issues.some((i) => i.code === "too_big");
+      throw new Error(
+        tooLong
+          ? "MEMORY_TOO_LONG: text exceeds 1000 characters; shorten it and try again"
+          : `MEMORY_INVALID: ${checked.error.issues[0]?.message ?? "invalid fact"}`,
+      );
+    }
+
     // If supersedes is specified, mark old fact superseded
     if (input.supersedes && accepted) {
       const allFacts = await ProjectMemoryManager.loadFacts(workspaceRoot);
@@ -226,6 +297,11 @@ export class ProjectMemoryManager {
       throw new Error(`Memory fact '${factId}' not found`);
     }
 
+    if (fact.status !== "proposed") {
+      throw new Error(
+        `Memory fact '${factId}' is ${fact.status}; only a proposed fact can be accepted`,
+      );
+    }
     fact.status = "active";
     fact.verifiedAt = new Date().toISOString();
 
@@ -259,6 +335,32 @@ export class ProjectMemoryManager {
     fact.status = "rejected";
     await ProjectMemoryManager.saveFact(workspaceRoot, fact);
     return fact;
+  }
+
+  /**
+   * Active facts that are safe to show the model: anchored facts whose file
+   * changed are left out (read only; the file is not modified).
+   */
+  static async filterFreshFacts(workspaceRoot: string, facts: MemoryFact[]): Promise<MemoryFact[]> {
+    const fresh: MemoryFact[] = [];
+    for (const fact of facts) {
+      let stale = false;
+      for (const anchor of fact.anchors) {
+        const full = path.resolve(workspaceRoot, anchor.path);
+        const rel = path.relative(path.resolve(workspaceRoot), full);
+        if (rel.startsWith("..") || path.isAbsolute(rel)) {
+          stale = true;
+          break;
+        }
+        const current = await ProjectMemoryManager.computeFileHash(full, anchor.lines);
+        if (!current || current !== anchor.hash) {
+          stale = true;
+          break;
+        }
+      }
+      if (!stale) fresh.push(fact);
+    }
+    return fresh;
   }
 
   /**

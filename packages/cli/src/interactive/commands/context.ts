@@ -316,6 +316,7 @@ export async function handleContextCommand(
           };
         }
         let importedCount = 0;
+        let skippedCount = 0;
         let negative = false;
         for (const line of content.split(/\r?\n/)) {
           const trimmedLine = line.trim();
@@ -337,16 +338,16 @@ export async function handleContextCommand(
               autoAccept: false,
             });
             importedCount++;
-          } catch (err) {
-            return {
-              handled: true,
-              message: `✗ Stopped after ${importedCount}: ${(err as Error).message}`,
-            };
+          } catch {
+            // One bad line (secret-shaped or too long) must not stop the rest.
+            skippedCount++;
           }
         }
         return {
           handled: true,
-          message: `Imported ${importedCount} proposed fact(s) from AGENTS.md (review with /memory).`,
+          message: `Imported ${importedCount} proposed fact(s) from AGENTS.md${
+            skippedCount > 0 ? `, skipped ${skippedCount}` : ""
+          } (review with /memory).`,
         };
       }
 
