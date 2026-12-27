@@ -64,12 +64,12 @@ describe("tool card output preview (P05-T09)", () => {
 
     const frame = buildFrame(state, ctx);
     const text = frame.live.map((l) => l.map((s) => s.text).join(""));
-    const cardStart = text.findIndex((t) => t.includes("shell") || t.includes("Run"));
+    const cardStart = text.findIndex((t) => t.includes("Bash"));
     expect(cardStart).toBeGreaterThanOrEqual(0);
     expect(text.slice(cardStart + 1, cardStart + 4)).toEqual([
-      "   │ line 47",
-      "   │ line 48",
-      "   │ line 49",
+      "  ⎿ line 47",
+      "     line 48",
+      "     line 49",
     ]);
     for (const line of [...frame.live, ...frame.committed]) {
       for (const span of line) {

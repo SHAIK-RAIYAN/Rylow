@@ -215,10 +215,10 @@ describe("Prompt 6 — Agent Execution Feedback & Error Handling", () => {
       );
 
       const text = lines.map((l) => l.map((s) => s.text).join("")).join("");
-      // P12-T03 card: "{glyph} {name}  {path}  · {summary}   {elapsed}".
-      expect(text).toContain("read_file  src/interactive/app.ts");
-      expect(text).toContain("592 lines");
-      expect(text).toContain("0.1s");
+      // Card: "● {Verb} {path}" and a "⎿ {summary}" row; a quick call shows no time.
+      expect(text).toContain("● Read src/interactive/app.ts");
+      expect(text).toContain("⎿ 592 lines");
+      expect(text).not.toContain("0.1s");
     });
   });
 

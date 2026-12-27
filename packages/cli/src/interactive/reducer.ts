@@ -181,7 +181,11 @@ function ensureBlank(state: InteractiveState): void {
  * the next paragraph, the next turn) starts clean.
  */
 function commitAssistantText(state: InteractiveState, text: string, renderCtx: RenderCtx): void {
-  const lines = assistantMessageComponent.render({ content: text }, renderCtx);
+  // Only the first paragraph of a streamed answer carries the "●" bullet.
+  const lines = assistantMessageComponent.render(
+    { content: text, continuation: state.streamHeaderCommitted === true },
+    renderCtx,
+  );
   if (lines.length === 0) return;
   if (!state.streamHeaderCommitted) {
     ensureBlank(state);
@@ -540,7 +544,10 @@ export function buildFrame(state: InteractiveState, renderCtx: RenderCtx): Frame
   //    region fits on screen (finished paragraphs are already committed).
   if (state.currentAssistantStreaming) {
     const body = assistantMessageComponent.render(
-      { content: state.currentAssistantStreaming },
+      {
+        content: state.currentAssistantStreaming,
+        continuation: state.streamHeaderCommitted === true,
+      },
       renderCtx,
     );
     const rows = renderCtx.rows ?? 24;

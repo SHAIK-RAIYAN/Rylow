@@ -24,7 +24,7 @@ const result = (id: string, role: string): SubagentResult => ({
 });
 
 describe("/agents shows live state (P11-T05)", () => {
-  it("lists id, role, status, truncated task, turns, tokens, cost and elapsed; the status line counts running agents", async () => {
+  it("lists one line per agent with status, truncated task, elapsed and cost; the status line counts running agents", async () => {
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-agents-live-"));
     try {
       let release: (() => void) | undefined;
@@ -59,21 +59,18 @@ describe("/agents shows live state (P11-T05)", () => {
 
       const running = await executeSlashCommand("/agents", app.getState());
       const text = running.message ?? "";
-      expect(text).toContain("2 active");
-      expect(text).toContain("[explore]");
-      expect(text).toContain("[review]");
-      expect(text).toContain("Status:   running (tool: grep)");
-      expect(text).toContain("turns: 2");
-      expect(text).toContain("tokens: 700");
-      expect(text).toContain("elapsed:");
+      expect(text).toContain("2 running");
+      expect(text).toContain("Review the diff now");
+      expect(text).toContain("Summarize the package.");
+      expect(text).toMatch(/running · \d+s · grep/);
       expect(text).toContain("…"); // the 200-character task is truncated
       expect(text).not.toContain("x".repeat(100));
 
       release?.();
       await orchestrator.agentWait({});
       const done = await executeSlashCommand("/agents", app.getState());
-      expect(done.message).toContain("Status:   completed");
-      expect(done.message).toContain("turns: 4");
+      expect(done.message).toContain("done");
+      expect(done.message).toContain("2 done");
       expect(done.message).toContain("$0.01");
       expect(orchestrator.getRunningCount()).toBe(0);
       app.render();

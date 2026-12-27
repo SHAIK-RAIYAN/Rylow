@@ -199,7 +199,9 @@ describe("the composer stays visible while a turn runs (P12-T07)", () => {
     expect(text).toContain("Enter to queue · Esc to interrupt");
     expect(frame.cursor).not.toBeNull();
     const idle = buildFrame(stateWith(false), rctx);
-    expect(idle.live.map((l) => l.map((s) => s.text).join("")).join("\n")).toContain("Ask rylow");
+    expect(idle.live.map((l) => l.map((s) => s.text).join("")).join("\n")).toContain(
+      "Ask anything",
+    );
   });
 
   it("hides it again while an approval card asks", () => {
@@ -214,7 +216,7 @@ describe("the composer stays visible while a turn runs (P12-T07)", () => {
     const text = buildFrame(s, rctx)
       .live.map((l) => l.map((x) => x.text).join(""))
       .join("\n");
-    expect(text).toContain("Approve shell command?");
+    expect(text).toContain("Run command?");
     expect(text).not.toContain("Enter to queue");
   });
 });
