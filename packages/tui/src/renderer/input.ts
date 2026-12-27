@@ -307,6 +307,13 @@ export class InputDecoder {
         continue;
       }
 
+      if (code === 0) {
+        // NUL: Ctrl+Space in terminals without the kitty protocol.
+        events.push(key("char", { ctrl: true, text: " " }));
+        i++;
+        continue;
+      }
+
       if (code < 32) {
         // Remaining C0 controls (NUL, FS..US) carry no key meaning here.
         i++;
@@ -510,7 +517,16 @@ function csiEvent(params: string, finalByte: string, focusEvents = false): Input
     // Kitty keyboard protocol: CSI codepoint[:alternates] ; modifiers[:event] u
     const cp = Number.parseInt((parts[0] ?? "").split(":")[0] ?? "", 10);
     if (!Number.isFinite(cp)) return null;
-    return codepointEvent(cp, modifiers((parts[1] ?? "").split(":")[0] || "1"));
+    // CSI cp[:shifted[:base]] ; mods[:event] [; text[:text...]] u
+    const cpParts = (parts[0] ?? "").split(":");
+    const modParts = (parts[1] ?? "").split(":");
+    const event = modParts[1];
+    return codepointEvent(cp, modifiers(modParts[0] || "1"), {
+      kind: event === "3" ? "release" : event === "2" ? "repeat" : "press",
+      shifted: Number.parseInt(cpParts[1] ?? "", 10),
+      text: textParam(parts[2]),
+      kitty: true,
+    });
   }
 
   if (finalByte === "~") {
@@ -622,19 +638,59 @@ function win32Event(parts: string[]): InputEvent | null {
   return key("char", { alt: alt && !altGr, text: String.fromCodePoint(uc) });
 }
 
+/** The associated-text field of a kitty key event (flag 16): codepoints joined by ":". */
+function textParam(param: string | undefined): string | undefined {
+  if (!param) return undefined;
+  let out = "";
+  for (const part of param.split(":")) {
+    const cp = Number.parseInt(part, 10);
+    if (!Number.isFinite(cp) || cp < 32 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff))
+      continue;
+    out += String.fromCodePoint(cp);
+  }
+  return out === "" ? undefined : out;
+}
+
+/** What a kitty `CSI u` event adds to its codepoint and modifiers. */
+interface CodepointExtras {
+  kind?: KeyEvent["kind"];
+  /** Alternate "shifted key" codepoint (flag 4), NaN when absent. */
+  shifted?: number;
+  /** Associated text (flag 16). */
+  text?: string | undefined;
+  kitty?: boolean;
+}
+
 /** Key event for a kitty / modifyOtherKeys codepoint with modifiers. */
 function codepointEvent(
   cp: number,
   mods: Pick<KeyEvent, "shift" | "alt" | "ctrl" | "meta">,
+  extras: CodepointExtras = {},
 ): InputEvent | null {
+  const meta: Partial<KeyEvent> = {
+    kind: extras.kind ?? "press",
+    ...(extras.kitty ? { kitty: true } : {}),
+  };
   const name = kittyCodepointToKey(cp);
-  if (name === "enter") return key("enter", { ...mods, text: "\n" });
-  if (name !== "char") return key(name, mods);
+  if (name === "enter") return key("enter", { ...mods, ...meta, text: "\n" });
+  if (name !== "char") return key(name, { ...mods, ...meta });
   // Unmapped functional keys live in the Unicode private use area: never insert them.
   if (cp >= 0xe000 && cp <= 0xf8ff) return null;
-  const text = String.fromCodePoint(cp);
+  // With "report all keys" (flag 8) every typed character arrives this way. The associated
+  // text, when the terminal sends it, is exactly what the key types (layout, shift, dead keys).
+  // Without it, a shifted key is its alternate codepoint or the upper-cased letter.
+  const typing = !mods.ctrl && !mods.alt && !mods.meta;
+  let text = String.fromCodePoint(cp);
+  if (typing && extras.text !== undefined) text = extras.text;
+  else if (typing && mods.shift) {
+    const sh = extras.shifted;
+    text =
+      sh !== undefined && Number.isFinite(sh) && sh >= 32
+        ? String.fromCodePoint(sh)
+        : text.toUpperCase();
+  }
   // Ctrl+letter is reported lower-case, like the legacy control bytes.
-  return key("char", { ...mods, text: mods.ctrl ? text.toLowerCase() : text });
+  return key("char", { ...mods, ...meta, text: mods.ctrl ? text.toLowerCase() : text });
 }
 
 function kittyCodepointToKey(cp: number): KeyName {

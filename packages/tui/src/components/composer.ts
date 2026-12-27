@@ -52,6 +52,30 @@ export interface ComposerState {
   clock?: (() => number) | undefined;
   /** Reverse history search (Ctrl+R) in progress. */
   search?: HistorySearch | undefined;
+  /**
+   * Gray text shown at the cursor that is not in the buffer (live speech partials). It is replaced
+   * on every update and never submitted; the cursor is drawn after it.
+   */
+  ghost?: string | undefined;
+}
+
+/** What is drawn: the buffer with the ghost text inserted at the cursor. */
+interface View {
+  buffer: string;
+  cursor: number;
+  /** [start, end) of the ghost text in `buffer`. */
+  ghost?: [number, number] | undefined;
+}
+
+function viewOf(state: ComposerState): View {
+  const g = state.ghost;
+  if (!g || state.search) return { buffer: state.buffer, cursor: state.cursor };
+  const at = Math.min(state.cursor, state.buffer.length);
+  return {
+    buffer: state.buffer.slice(0, at) + g + state.buffer.slice(at),
+    cursor: at + g.length,
+    ghost: [at, at + g.length],
+  };
 }
 
 /** State of the Ctrl+R reverse incremental search. */
@@ -429,7 +453,7 @@ function geometryOf(state: ComposerState, ctx?: RenderCtx): Geometry {
 
 function layoutOf(state: ComposerState, ctx?: RenderCtx): VisualLine[] {
   const g = geometryOf(state, ctx);
-  return splitIntoVisualLines(state.buffer, g.innerWidth, g.prefixWidth, CONT_PREFIX_WIDTH);
+  return splitIntoVisualLines(viewOf(state).buffer, g.innerWidth, g.prefixWidth, CONT_PREFIX_WIDTH);
 }
 
 /**
@@ -440,20 +464,21 @@ export function getComposerCursorPosition(
   ctx?: RenderCtx,
 ): { row: number; col: number } | null {
   const g = geometryOf(state, ctx);
+  const view = viewOf(state);
 
   if (ctx?.density === "compact") {
-    if (!state.buffer) return { row: 0, col: g.prefixWidth };
+    if (!view.buffer) return { row: 0, col: g.prefixWidth };
     const visualLines = layoutOf(state, ctx);
-    const { visualRow, visualCol } = getCursorVisualPosition(visualLines, state.cursor);
+    const { visualRow, visualCol } = getCursorVisualPosition(visualLines, view.cursor);
     const prefixW = visualRow === 0 ? g.prefixWidth : CONT_PREFIX_WIDTH;
     return { row: visualRow, col: prefixW + visualCol };
   }
 
   // Bordered Box
-  if (!state.buffer) return { row: 1, col: 2 + g.prefixWidth };
+  if (!view.buffer) return { row: 1, col: 2 + g.prefixWidth };
 
   const visualLines = layoutOf(state, ctx);
-  const { visualRow, visualCol } = getCursorVisualPosition(visualLines, state.cursor);
+  const { visualRow, visualCol } = getCursorVisualPosition(visualLines, view.cursor);
   const scrollOffset = effectiveScroll(
     state.scrollOffset ?? 0,
     visualRow,
@@ -599,8 +624,8 @@ interface StyleRange {
 }
 
 /** Spans of the buffer that get their own style: paste chips, a leading /command, @file mentions. */
-function highlightRanges(state: ComposerState): StyleRange[] {
-  const buffer = state.buffer;
+function highlightRanges(state: ComposerState, view: View = viewOf(state)): StyleRange[] {
+  const buffer = view.buffer;
   const out: StyleRange[] = [];
   for (const [start, end] of chipRanges(buffer)) out.push({ start, end, style: "prompt.chip" });
   if (!state.shellMode) {
@@ -611,6 +636,21 @@ function highlightRanges(state: ComposerState): StyleRange[] {
   for (const m of buffer.matchAll(/(^|\s)(@"[^"\n]+"|@[^\s@"]+)/g)) {
     const start = (m.index ?? 0) + (m[1]?.length ?? 0);
     out.push({ start, end: start + (m[2]?.length ?? 0), style: "accent.secondary" });
+  }
+  if (view.ghost) {
+    // The ghost text is gray whatever it touches: it cuts the ranges it overlaps.
+    const [gs, ge] = view.ghost;
+    const cut: StyleRange[] = [];
+    for (const r of out) {
+      if (r.end <= gs || r.start >= ge) cut.push(r);
+      else {
+        if (r.start < gs) cut.push({ ...r, end: gs });
+        if (r.end > ge) cut.push({ ...r, start: ge });
+      }
+    }
+    cut.push({ start: gs, end: ge, style: "text.subtle" });
+    cut.sort((a, b) => a.start - b.start);
+    return cut;
   }
   out.sort((a, b) => a.start - b.start);
   return out;
@@ -681,12 +721,13 @@ export const composerComponent: Component<ComposerState> = {
     const borderH = isAscii ? "-" : "─";
     const borderV = isAscii ? "|" : "│";
 
-    const ranges = state.buffer ? highlightRanges(state) : [];
+    const view = viewOf(state);
+    const ranges = view.buffer ? highlightRanges(state, view) : [];
 
     // No cursor glyph is drawn: the renderer places the hardware cursor at
     // getComposerCursorPosition, so there is exactly one cursor.
     if (ctx?.density === "compact") {
-      if (!state.buffer) {
+      if (!view.buffer) {
         return [fitPrompt(symbol, symbolStyle, hint, Math.max(1, width - 1))];
       }
       return layoutOf(state, ctx).map((v, i) => [
@@ -697,7 +738,7 @@ export const composerComponent: Component<ComposerState> = {
 
     // Bordered Box rendering
     const visualLines = layoutOf(state, ctx);
-    const { visualRow } = getCursorVisualPosition(visualLines, state.cursor);
+    const { visualRow } = getCursorVisualPosition(visualLines, view.cursor);
     const maxVisible = composerMaxRows(state, ctx);
 
     // Rendering never writes to the state: the first visible row is derived here
@@ -730,7 +771,7 @@ export const composerComponent: Component<ComposerState> = {
       ],
     ];
 
-    if (!state.buffer) {
+    if (!view.buffer) {
       // The symbol and the hint are cut to the box: the right border never moves.
       const prompt = fitPrompt(symbol, symbolStyle, hint, innerWidth);
       const padding = " ".repeat(Math.max(0, innerWidth - lineWidth(prompt)));
@@ -793,7 +834,7 @@ export const composerComponent: Component<ComposerState> = {
 function syncScroll(state: ComposerState, ctx?: RenderCtx): void {
   if (ctx?.density === "compact") return;
   const visualLines = layoutOf(state, ctx);
-  const { visualRow } = getCursorVisualPosition(visualLines, state.cursor);
+  const { visualRow } = getCursorVisualPosition(visualLines, viewOf(state).cursor);
   state.scrollOffset = effectiveScroll(
     state.scrollOffset ?? 0,
     visualRow,
