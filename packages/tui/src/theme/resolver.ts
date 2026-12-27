@@ -1,7 +1,7 @@
 import { stringWidth } from "../components/utils.js";
 import type { Line, StyledSpan } from "../renderer/interface.js";
 import { toAscii } from "./ascii.js";
-import { formatAnsiClose, formatAnsiOpen } from "./palette.js";
+import { formatAnsiClose, formatAnsiOpen, resolveColorRgb } from "./palette.js";
 import { getTheme } from "./themes/index.js";
 import type { Theme, TokenName, TokenStyle } from "./tokens.js";
 
@@ -90,6 +90,11 @@ export class ThemeResolver {
   }
 
   private resolveSingle(styleRef: string): TokenStyle | null {
+    // Motion styles: "mix:a>b@n/m" (colour n/m of the way from token a to token b) and
+    // "fade:s@n/m" (style s drawn n/m of the way from the background to its colour).
+    if (styleRef.startsWith("mix:") || styleRef.startsWith("fade:")) {
+      return this.resolveMotion(styleRef);
+    }
     // At 16 colors or fewer the theme's ansi16 override wins: hex tokens
     // quantize badly to the 16 ANSI slots, so a theme names ANSI colors itself.
     if (this.colorDepth <= 4 && this.theme.ansi16) {
@@ -122,6 +127,43 @@ export class ThemeResolver {
     if (styleRef === "border" || styleRef === "border.default") return { dim: true };
 
     return null;
+  }
+
+  private fgRgb(style: TokenStyle | null): { r: number; g: number; b: number } | null {
+    return style?.fg ? resolveColorRgb(style.fg, this.theme.palette) : null;
+  }
+
+  private resolveMotion(ref: string): TokenStyle | null {
+    const m = /^(mix|fade):(.+)@(\d+)\/(\d+)$/.exec(ref);
+    if (!m) return null;
+    const level = Math.min(1, Math.max(0, Number(m[3]) / Math.max(1, Number(m[4]))));
+    const hex = (c: { r: number; g: number; b: number }): string =>
+      `#${[c.r, c.g, c.b].map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}`;
+    const lerp = (
+      a: { r: number; g: number; b: number },
+      b: { r: number; g: number; b: number },
+    ): string =>
+      hex({
+        r: a.r + (b.r - a.r) * level,
+        g: a.g + (b.g - a.g) * level,
+        b: a.b + (b.b - a.b) * level,
+      });
+    if (m[1] === "mix") {
+      const [from, to] = (m[2] as string).split(">");
+      const a = this.resolveStyle(from);
+      const b = this.resolveStyle(to);
+      const ca = this.fgRgb(a);
+      const cb = this.fgRgb(b);
+      if (!ca || !cb) return b ?? a;
+      return { ...(b ?? {}), fg: lerp(ca, cb) };
+    }
+    const base =
+      this.resolveStyle((m[2] as string).replace(/~/g, "+")) ?? this.resolveStyle("text");
+    const fg = this.fgRgb(base) ?? this.fgRgb(this.resolveStyle("text"));
+    const bgStyle = this.resolveStyle("bg");
+    const bg = bgStyle?.bg ? resolveColorRgb(bgStyle.bg, this.theme.palette) : null;
+    if (!base || !fg || !bg) return base;
+    return { ...base, fg: lerp(bg, fg) };
   }
 
   /**

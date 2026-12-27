@@ -1,6 +1,7 @@
+import { flashStyle, SCANNER_CELLS, scannerSpans } from "../motion/fx.js";
 import type { Line, StyledSpan } from "../renderer/interface.js";
 import { diffViewComponent } from "./diff-view.js";
-import { formatElapsed } from "./spinner.js";
+import { formatElapsed, formatWholeSeconds, spinnerGlyph } from "./spinner.js";
 import type { Component, RenderCtx } from "./types.js";
 import { lineWidth, stringWidth, truncateLine, truncateMiddle } from "./utils.js";
 
@@ -36,6 +37,9 @@ export interface ToolCardProps {
   /** Print the approval key hints under the card (the approval card normally owns them). */
   showApprovalKeys?: boolean | undefined;
 }
+
+/** A running tool this long gets an indeterminate scanner (or a spinner) on its row. */
+export const SCANNER_AFTER_MS = 3000;
 
 /** Rows of output a collapsed card shows, the summary row included. */
 export const COLLAPSED_OUTPUT_ROWS = 3;
@@ -285,18 +289,37 @@ export const toolCardComponent: Component<ToolCardProps> = {
     const expanded = props.expanded === true;
 
     const meta = props.state === "running" ? RUNNING : (GLYPHS[props.state] ?? GLYPHS.queued);
-    const glyph = ascii ? meta.ascii : meta.unicode;
+    const motion = ctx.motion;
+    const running = props.state === "running";
+    const long = motion !== undefined && running && (props.elapsedMs ?? 0) >= SCANNER_AFTER_MS;
+    const bar = long && motion?.scanner === "bar";
+    // Long-running without colors: a plain spinner stands in for the dot.
+    const spin = long && motion?.scanner === "spinner" ? spinnerGlyph(ctx) : "";
+    const glyph = spin || (ascii ? meta.ascii : meta.unicode);
+    // A finished glyph eases from bright to its colour (see ctx.fx.flash).
+    const glyphStyle =
+      motion && ctx.fx?.flash !== undefined && !running && props.state !== "queued"
+        ? flashStyle(meta.token, ctx.fx.flash, motion)
+        : meta.token;
 
     // Header: "● Verb arg" with the time on the right once it is worth saying.
+    // With motion the live time counts whole seconds (it updates once a second) and appears
+    // after the first; the final time keeps its tenth.
     const showTime =
       props.elapsedMs !== undefined &&
-      (props.state === "running" || (props.state !== "queued" && props.elapsedMs >= 2000)) &&
+      (running
+        ? !motion || props.elapsedMs >= 1000
+        : props.state !== "queued" && props.elapsedMs >= 2000) &&
       props.state !== "awaiting-approval";
-    const time = showTime ? formatElapsed(props.elapsedMs ?? 0) : "";
+    const time = showTime
+      ? motion && running
+        ? formatWholeSeconds(props.elapsedMs ?? 0)
+        : formatElapsed(props.elapsedMs ?? 0)
+      : "";
     const timeCols = time ? stringWidth(time) + 2 : 0;
 
     const left: Line = [
-      { text: `${glyph} `, style: meta.token },
+      { text: `${glyph} `, style: glyphStyle },
       { text: toolVerb(props.name), style: "tool.name" },
     ];
     const tail: Line = [];
@@ -307,7 +330,8 @@ export const toolCardComponent: Component<ToolCardProps> = {
       );
     }
     const arg = argText(props);
-    const fixed = lineWidth(left) + lineWidth(tail) + timeCols + (arg ? 1 : 0);
+    const scanCols = bar ? SCANNER_CELLS + 1 : 0;
+    const fixed = lineWidth(left) + lineWidth(tail) + timeCols + scanCols + (arg ? 1 : 0);
     const argRoom = Math.max(0, total - fixed);
     let argShown = "";
     if (arg && argRoom >= 4) {
@@ -320,6 +344,7 @@ export const toolCardComponent: Component<ToolCardProps> = {
     const header: Line = [...left];
     if (argShown) header.push({ text: ` ${argShown}`, style: "tool.args" });
     header.push(...tail);
+    if (bar) header.push({ text: " " }, ...scannerSpans(ctx.fx?.scanStep ?? 0, ascii));
     if (time) {
       const gap = Math.max(1, total - lineWidth(header) - stringWidth(time));
       header.push({ text: " ".repeat(gap) }, { text: time, style: "text.subtle" });

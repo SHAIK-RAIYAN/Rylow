@@ -39,13 +39,14 @@ import {
   isKnownCommand,
   type Line,
   lineWidth,
+  type MotionProfile,
   type RenderCtx,
   type Renderer,
+  resolveMotionProfile,
   resolveScreenMode,
   rylowDarkTheme,
   type SelectorItem,
   type SelectorState,
-  SPINNER_INTERVAL_MS,
   selectorComponent,
   shortenHome,
   themeNeedsBackground,
@@ -71,6 +72,7 @@ import {
   loadHistory,
   sanitizeHistoryText,
 } from "./history.js";
+import { MotionDriver } from "./motion.js";
 import { runOnboardingWizard, shouldRunOnboarding } from "./onboarding.js";
 import {
   buildFrame,
@@ -81,6 +83,7 @@ import {
   resumeTimer,
   toggleToolOutput,
   toToolCardProps,
+  workingMs,
 } from "./reducer.js";
 import { createShellOnceClient } from "./shell-turn.js";
 import type { InteractiveAppOptions, InteractiveState, SelectorOptions } from "./types.js";
@@ -128,8 +131,8 @@ export class InteractiveApp {
   private inputModalResolve?: ((val: string | null) => void) | undefined;
   private removeProcessHandlers?: (() => void) | undefined;
   private agentsTimer?: ReturnType<typeof setInterval> | undefined;
-  /** Animation ticker: runs only while a turn is in progress and the UI animates. */
-  private ticker?: ReturnType<typeof setInterval> | undefined;
+  /** Everything that moves: one clock, the working row, text pacing, transitions (motion.ts). */
+  private motion!: MotionDriver;
   private noticeTimer?: ReturnType<typeof setTimeout> | undefined;
   /** Prompt history on disk (~/.rylow/history.jsonl, per workspace). */
   private history?: HistoryFile | undefined;
@@ -367,6 +370,19 @@ export class InteractiveApp {
       tick: 0,
     };
 
+    this.motion = new MotionDriver(
+      this.motionProfile(),
+      {
+        state: this.state,
+        renderCtx: this.renderCtx,
+        requestRender: () => this.scheduleRender(),
+        isBackpressured: () => this.renderer.isBackpressured?.() ?? false,
+        workingMs: () => workingMs(this.state, this.now()),
+      },
+      { maxFps: ui.maxFps, fullscreen: !this.options.plain },
+    );
+    this.state.onBlockCommitted = (block, kind) => this.motion.transitionIn(block, kind);
+
     // Listen to resize
     this.renderer.onResize((size) => {
       this.renderCtx.width = size.cols;
@@ -455,26 +471,35 @@ export class InteractiveApp {
     return this.options.clock ? this.options.clock() : Date.now();
   }
 
+  /** The motion profile for this terminal: ui.motion, env flags, SSH, screen reader, colors. */
+  private motionProfile(): MotionProfile {
+    const ui = this.runtime.settings.ui;
+    const env = this.options.io?.env ?? process.env;
+    const caps = this.renderer.caps;
+    const detected = detectCaps(env, { isTTY: true });
+    return resolveMotionProfile({
+      setting: ui.motion,
+      legacyReduced: ui.reducedMotion,
+      env,
+      caps,
+      linear: !this.animate,
+      conhost: detected.windowsConsole === "conhost",
+    });
+  }
+
   /**
-   * Starts the animation ticker: it bumps the spinner frame and redraws, and
-   * runs only while a turn is in progress. With reduced motion the spinner is
-   * still, so it ticks once a second, just enough to keep the timers moving.
-   * No ticker at all where nothing redraws live (plain output, screen readers).
+   * Starts the working animations (spinner, shimmer, 1 Hz timer) on the one
+   * animation clock. They run only while a turn is in progress and the UI
+   * animates; plain output and screen readers have none.
    */
   private startTicker(): void {
-    if (this.ticker || this.isExiting || !this.animate) return;
-    const ms = this.renderCtx.reducedMotion ? 1000 : SPINNER_INTERVAL_MS;
-    this.ticker = setInterval(() => {
-      this.state.tick = (this.state.tick ?? 0) + 1;
-      this.renderCtx.tick = this.state.tick;
-      this.scheduleRender();
-    }, ms);
-    this.ticker.unref();
+    if (this.isExiting || !this.animate) return;
+    this.motion.setProfile(this.motionProfile());
+    this.motion.startWorking();
   }
 
   private stopTicker(): void {
-    if (this.ticker) clearInterval(this.ticker);
-    this.ticker = undefined;
+    this.motion?.stopWorking();
   }
 
   /** Shows a short message above the status line for `ms`; it never enters scrollback. */
@@ -514,7 +539,10 @@ export class InteractiveApp {
     this.state.status.subagents = this.orchestrator()?.getRunningCount() ?? 0;
     // While a turn runs the ticker redraws (and so recounts) anyway; background agents
     // that outlive it get the slow poll, which stops with them.
-    if (this.state.status.subagents > 0 && !this.ticker) this.ensureAgentsPoll();
+    if (this.state.status.subagents > 0 && !this.motion?.isWorking) {
+      this.ensureAgentsPoll();
+    }
+    this.motion?.sync();
     const frame = buildFrame(this.state, this.renderCtx);
     this.renderer.render(frame);
     // While scrolled up the renderer keeps the same content on screen as the history
@@ -587,6 +615,8 @@ export class InteractiveApp {
    */
   handleInput(ev: InputEvent): void {
     if (this.isExiting) return;
+    // A blurred terminal gets no decorative animation until it is focused again.
+    if (ev.type === "focus") this.motion.setFocused(ev.focused);
 
     // Handle Ctrl+C
     if (ev.type === "key" && ev.key === "char" && ev.ctrl && ev.text === "c") {
@@ -1228,6 +1258,23 @@ export class InteractiveApp {
     // this turn's clean-up.
     const controller = new AbortController();
     this.activeAbortController = controller;
+    // Applies one agent event to the state. Text deltas arrive through the motion driver,
+    // which may delay them (pacing) but never reorders them.
+    const applyEvent = (event: RylowEvent): void => {
+      reduceEvent(this.state, event, this.renderCtx);
+      if (event.type === "tool.started" && event.data.name === "shell") {
+        this.branchMayHaveChanged = true;
+      }
+      // A write's diff is computed from the file before the tool writes it
+      // (synchronously, so it cannot race the write).
+      if (event.type === "tool.proposed" && event.data.name === "write_file") {
+        const card = this.state.activeToolCards.get(event.data.callId);
+        const diff = previewWriteDiff(event.data.args, this.workspaceRoot);
+        if (card && diff) card.diff = redactSecrets(diff);
+      }
+      this.scheduleRender();
+    };
+
     this.startTicker();
     this.scheduleRender();
 
@@ -1259,20 +1306,7 @@ export class InteractiveApp {
           },
           systemPrompt: this.runtime.systemPrompt,
           signal: controller.signal,
-          onEvent: (event: RylowEvent) => {
-            reduceEvent(this.state, event, this.renderCtx);
-            if (event.type === "tool.started" && event.data.name === "shell") {
-              this.branchMayHaveChanged = true;
-            }
-            // A write's diff is computed from the file before the tool writes it
-            // (synchronously, so it cannot race the write).
-            if (event.type === "tool.proposed" && event.data.name === "write_file") {
-              const card = this.state.activeToolCards.get(event.data.callId);
-              const diff = previewWriteDiff(event.data.args, this.workspaceRoot);
-              if (card && diff) card.diff = redactSecrets(diff);
-            }
-            this.scheduleRender();
-          },
+          onEvent: (event: RylowEvent) => this.motion.route(event, applyEvent),
           onApprovalRequest: async (
             promptData: ToolApprovalPrompt,
           ): Promise<ToolApprovalResponse> => {
@@ -1412,6 +1446,8 @@ export class InteractiveApp {
    * cards are closed as interrupted (or failed when the turn ended another way).
    */
   private settleLiveRegion(interrupted: boolean): void {
+    // Text still queued for pacing is shown before the live region is settled.
+    this.motion?.flushStream();
     const state = this.state;
     if (state.currentAssistantStreaming.trim().length > 0) {
       // The cut-off text continues the answer already on screen: no second "●".
@@ -1648,6 +1684,7 @@ export class InteractiveApp {
     this.removeProcessHandlers = undefined;
     this.stopAgentsPoll();
     this.stopTicker();
+    this.motion?.dispose();
     if (this.noticeTimer) clearTimeout(this.noticeTimer);
     this.noticeTimer = undefined;
     // Abort a running turn and answer anything still waiting on the user.

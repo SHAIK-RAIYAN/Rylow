@@ -4,6 +4,7 @@ import type { ApprovalMode, RiskLevel } from "@rylow/protocol";
 import type {
   AutocompleteState,
   ComposerState,
+  HistoryBlock,
   InputModalState,
   Line,
   SelectorItem,
@@ -130,6 +131,10 @@ export interface InteractiveState {
   lastContextTokens?: number | undefined;
   /** Clock for elapsed times; tests inject a fake one (default Date.now). */
   now?: (() => number) | undefined;
+  /** Called with each block committed from a tool call, to ease it in (motion.ts). */
+  onBlockCommitted?:
+    | ((block: HistoryBlock, kind: { fade?: boolean; flash?: boolean }) => void)
+    | undefined;
   /** Animation frame counter for spinners; bumped by the app ticker. */
   tick?: number | undefined;
   /** When the model turn in progress started (for the elapsed time on the lifecycle line). */

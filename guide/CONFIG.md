@@ -83,6 +83,7 @@ Generated from the settings schema (`npm run gen:guide`). Nested keys are writte
 | `ui.hyperlinks` | "auto" \| "on" \| "off" | `"auto"` |
 | `ui.screenReader` | "auto" \| "on" \| "off" | `"auto"` |
 | `ui.reducedMotion` | boolean | `false` |
+| `ui.motion` | "full" \| "reduced" \| "off" | `"full"` |
 | `ui.colors.accent` | string \| null |  |
 | `ui.colors.text` | string \| null |  |
 | `ui.colors.subtle` | string \| null |  |

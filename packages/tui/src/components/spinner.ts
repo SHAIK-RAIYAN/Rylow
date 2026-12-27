@@ -1,4 +1,5 @@
-import type { Line } from "../renderer/interface.js";
+import { shimmerSpans, stallStyle } from "../motion/fx.js";
+import type { Line, StyledSpan } from "../renderer/interface.js";
 import type { RenderCtx } from "./types.js";
 import { lineWidth, truncateLine } from "./utils.js";
 
@@ -16,7 +17,17 @@ export const SPINNER_INTERVAL_MS = 80;
  * test that fixes `tick` gets a fixed frame. With reduced motion the glyph
  * never changes.
  */
-export function spinnerGlyph(ctx: Pick<RenderCtx, "tick" | "reducedMotion" | "caps">): string {
+export function spinnerGlyph(
+  ctx: Pick<RenderCtx, "tick" | "reducedMotion" | "caps" | "motion">,
+): string {
+  if (ctx.motion) {
+    const kind = ctx.motion.spinner;
+    if (kind === "none") return "";
+    if (kind === "static") return SPINNER_STATIC;
+    const frames = kind === "line" ? SPINNER_FRAMES_ASCII : SPINNER_FRAMES_UNICODE;
+    const t = Math.max(0, Math.floor(ctx.tick ?? 0));
+    return frames[t % frames.length] ?? SPINNER_STATIC;
+  }
   if (ctx.reducedMotion) return SPINNER_STATIC;
   const frames = ctx.caps.unicode === "ascii" ? SPINNER_FRAMES_ASCII : SPINNER_FRAMES_UNICODE;
   const tick = Math.max(0, Math.floor(ctx.tick ?? 0));
@@ -101,7 +112,11 @@ export function renderSpinnerLine(props: SpinnerLineProps, ctx: RenderCtx): Line
     return truncateLine(build(false), max);
   }
   let glyph: string;
-  if (ascii) glyph = spinnerGlyph(ctx);
+  if (ctx.motion) {
+    // Static: the brand glyph (ASCII: a dot). None: no glyph, the row starts with the label.
+    glyph =
+      ctx.motion.spinner === "static" && !ascii ? WORKING_FRAMES_UNICODE[0] : spinnerGlyph(ctx);
+  } else if (ascii) glyph = spinnerGlyph(ctx);
   else if (ctx.reducedMotion) glyph = WORKING_FRAMES_UNICODE[0];
   else {
     const tick = Math.max(0, Math.floor(ctx.tick ?? 0));
@@ -110,9 +125,10 @@ export function renderSpinnerLine(props: SpinnerLineProps, ctx: RenderCtx): Line
   const hint = props.hint ?? "esc to interrupt";
   const label = `${props.label ?? "Working"}…`;
   const dot = ascii ? "-" : "·";
+  const labelSpans = styledLabel(label, ctx);
   const build = (withTime: boolean, withHint: boolean): Line => [
-    { text: `${glyph} `, style: "spinner" },
-    { text: label, style: "text.muted" },
+    ...(glyph ? [{ text: `${glyph} `, style: "spinner" }] : []),
+    ...labelSpans,
     ...(withTime ? [{ text: ` ${time}`, style: "text.subtle" }] : []),
     ...(withHint && hint ? [{ text: ` ${dot} ${hint}`, style: "text.subtle" }] : []),
   ];
@@ -125,4 +141,24 @@ export function renderSpinnerLine(props: SpinnerLineProps, ctx: RenderCtx): Line
     if (lineWidth(line) <= max) return line;
   }
   return truncateLine(build(false, false), max);
+}
+
+/**
+ * The working label: a shimmer band sweeping across it while all is well, or
+ * drifting toward the warning colour once the stream went quiet. With neither
+ * (reduced motion, 16 colors, NO_COLOR) it is the plain muted label.
+ */
+function styledLabel(label: string, ctx: RenderCtx): StyledSpan[] {
+  const motion = ctx.motion;
+  const depth = ctx.caps.colorDepth;
+  const stall = ctx.fx?.stall ?? 0;
+  if (motion && stall > 0 && depth > 0) {
+    // 16 colors: no ramp, a switch once past halfway.
+    const style = depth === 4 ? (stall > 0.5 ? "warning" : "text.muted") : stallStyle(stall);
+    return [{ text: label, style }];
+  }
+  if (motion && ctx.fx?.shimmerStep !== undefined && motion.shimmer !== "none" && depth >= 8) {
+    return shimmerSpans(label, ctx.fx.shimmerStep, motion);
+  }
+  return [{ text: label, style: "text.muted" }];
 }

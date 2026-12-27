@@ -19,12 +19,13 @@ import type { InteractiveState } from "./types.js";
 
 /** Rendering context kept with a block: everything but what the renderer decides at draw time. */
 function creationCtx(ctx: RenderCtx): RenderCtx {
-  return { ...ctx };
+  // The live animation state (shimmer, stall) belongs to the frame, not to the block.
+  return { ...ctx, fx: undefined };
 }
 
 /** Draw-time context: the creation context with the renderer's width, size, caps and theme. */
 function drawCtx(base: RenderCtx, at: RenderCtx): RenderCtx {
-  return { ...base, width: at.width, rows: at.rows, theme: at.theme, caps: at.caps };
+  return { ...base, width: at.width, rows: at.rows, theme: at.theme, caps: at.caps, fx: at.fx };
 }
 
 /**
