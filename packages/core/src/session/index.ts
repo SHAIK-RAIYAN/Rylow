@@ -3,6 +3,8 @@ export * from "./checkpoints.js";
 export * from "./fold.js";
 export * from "./index-sqlite.js";
 export * from "./indexer.js";
+export * from "./lock.js";
+export * from "./manage.js";
 export * from "./resume.js";
 export * from "./snapshot.js";
 export * from "./store.js";

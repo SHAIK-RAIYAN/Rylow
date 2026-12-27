@@ -1,3 +1,4 @@
+export * from "./agent-defs.js";
 export * from "./dag.js";
 export * from "./loop-runner.js";
 export * from "./merge.js";

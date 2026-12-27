@@ -497,6 +497,32 @@
       ],
       "additionalProperties": false
     },
+    "sessions": {
+      "default": {
+        "retentionDays": 30,
+        "maxTotalMb": 2048
+      },
+      "type": "object",
+      "properties": {
+        "retentionDays": {
+          "default": 30,
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "maxTotalMb": {
+          "default": 2048,
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "retentionDays",
+        "maxTotalMb"
+      ],
+      "additionalProperties": false
+    },
     "agents": {
       "default": {
         "enabled": true,
@@ -505,6 +531,7 @@
         "maxPerTask": 6,
         "maxPerSession": 30,
         "keepWorktrees": false,
+        "rerunOnConflict": true,
         "background": false,
         "backgroundTimeoutSec": 7200
       },
@@ -542,6 +569,10 @@
           "default": false,
           "type": "boolean"
         },
+        "rerunOnConflict": {
+          "default": true,
+          "type": "boolean"
+        },
         "background": {
           "default": false,
           "type": "boolean"
@@ -560,6 +591,7 @@
         "maxPerTask",
         "maxPerSession",
         "keepWorktrees",
+        "rerunOnConflict",
         "background",
         "backgroundTimeoutSec"
       ],
@@ -1421,6 +1453,7 @@
     "checks",
     "loop",
     "memory",
+    "sessions",
     "agents",
     "budget",
     "routing",

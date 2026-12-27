@@ -85,7 +85,9 @@ export const DEFAULT_PATTERNS: SecretPattern[] = [
     name: "URI_PASSWORD",
     // userinfo is scheme://user:password@ . A port followed by a later "@" (for example
     // https://registry.npmjs.org:443/@types/node) has a "/" before the "@", so it is not userinfo.
-    regex: /([a-z][a-z0-9+.-]*:\/\/[^:/\s@]*:)([^\s/]+)(@)/gi,
+    // The lookbehind lets a match start only at the beginning of a scheme-like run: without it
+    // a long run of letters is rescanned from every position (quadratic time).
+    regex: /((?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/[^:/\s@]*:)([^\s/]+)(@)/gi,
     replace: (_match, p1, _pass, p3) => `${p1}[REDACTED:PASSWORD]${p3}`,
   },
 ];

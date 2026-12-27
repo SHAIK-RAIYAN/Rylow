@@ -31,6 +31,8 @@ Status: **Real** = implemented and tested, **Partial** = works with a stated gap
 | Agent loop, approvals, sessions | Real (fake models) | P04 tests | No real provider run. |
 
 | Agent loop, approvals, sessions | Real (fake models) | P04 tests, `loop-hardening.test.ts` | No real provider run. Loop hardening in DEC-0122; open items in KI-034. |
+
+| Session log durability, subagent budgets and worktrees | Real (fake models, real git) | `session-durability.test.ts`, `orchestrator-b6.test.ts` (UX3-B6, DEC-0122) | Per-event write, single-writer lock, redaction at write, token budgets enforced while running, dirty-tree worktree base. Named agents and .rylow/agents/*.md, merge ladder with rebase and one re-run, session fork/rewind/retention (DEC-0123). Host wiring gaps in KI-034. |
 | TUI renderer, input, resize, Ctrl+C | Partial | P05 golden frames on xterm headless | Real terminals not seen. Kitty keyboard and bracketed paste on Windows raw mode not verified (KI-022). |
 | TUI design, themes, markdown, diff view | Partial | P12 golden frames | In-house syntax highlighter (KI-023). Never viewed in Windows Terminal/iTerm (KI-022). |
 | Providers and codecs (19 providers, 4 codecs) | Unverified | P06 tests with recorded/scripted streams | No real provider call. Catalog edge cases in KI-005. |

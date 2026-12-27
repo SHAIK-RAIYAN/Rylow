@@ -1,14 +1,16 @@
 import { existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import process from "node:process";
 import { generateEventId, type RylowEvent } from "@rylow/protocol";
-import { computeProjectId, SessionStore } from "./store.js";
+import { WorktreeManager } from "../orchestrator/worktree.js";
+import { computeProjectId, defaultSessionsDir, SessionStore } from "./store.js";
 
 export interface ResumeSessionOptions {
   projectRoot: string;
   sessionId?: string | undefined;
   baseDir?: string | undefined;
+  /** settings.agents.worktreeDir, when the subagent worktrees live somewhere else. */
+  worktreeDir?: string | undefined;
   onWarning?: ((msg: string) => void) | undefined;
 }
 
@@ -21,6 +23,8 @@ export interface ResumeSessionResult {
   session: SessionStore;
   interruptedToolCalls: InterruptedToolCall[];
   resumedEventId: string;
+  /** Subagents that were still running when the session died; now recorded as interrupted. */
+  interruptedAgents: string[];
 }
 
 /**
@@ -61,13 +65,7 @@ export async function resolveLatestSessionId(
   projectRoot: string,
   baseDir?: string | undefined,
 ): Promise<string> {
-  const rootSessionsDir =
-    baseDir ??
-    path.join(
-      process.env.RYLOW_HOME ||
-        path.join(process.env.USERPROFILE || process.env.HOME || ".", ".rylow"),
-      "sessions",
-    );
+  const rootSessionsDir = baseDir ?? defaultSessionsDir();
 
   const projectId = computeProjectId(projectRoot);
   const projectSessionsDir = path.join(rootSessionsDir, projectId);
@@ -83,15 +81,16 @@ export async function resolveLatestSessionId(
     throw new Error(`No previous sessions found for workspace '${projectRoot}'.`);
   }
 
-  // Rank by mtime of events.jsonl
-  let latestSessionId = sessionDirs[0] ?? "";
+  // Rank by mtime of events.jsonl. A session that holds only session.started
+  // (opened and quit) is skipped, like the picker does.
+  let latestSessionId = "";
   let latestMtime = 0;
 
   for (const id of sessionDirs) {
     const eventsPath = path.join(projectSessionsDir, id, "events.jsonl");
     try {
       const stat = await fs.stat(eventsPath);
-      if (stat.mtimeMs > latestMtime) {
+      if (stat.mtimeMs > latestMtime && (await hasConversation(eventsPath))) {
         latestMtime = stat.mtimeMs;
         latestSessionId = id;
       }
@@ -100,7 +99,27 @@ export async function resolveLatestSessionId(
     }
   }
 
+  if (!latestSessionId) {
+    throw new Error(`No previous sessions found for workspace '${projectRoot}'.`);
+  }
   return latestSessionId;
+}
+
+/** True when the log holds a user prompt or a turn (reads only the first 64 KB). */
+async function hasConversation(eventsPath: string): Promise<boolean> {
+  const handle = await fs.open(eventsPath, "r");
+  try {
+    const buf = Buffer.alloc(65536);
+    const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
+    const head = buf.toString("utf8", 0, bytesRead);
+    return (
+      head.includes('"type":"user.message"') ||
+      head.includes('"type":"turn.started"') ||
+      bytesRead === buf.length
+    );
+  } finally {
+    await handle.close();
+  }
 }
 
 /**
@@ -125,7 +144,9 @@ export async function resumeSession(options: ResumeSessionOptions): Promise<Resu
   const lastEventId = lastEvent?.id ?? generateEventId();
 
   // Find any dangling tool calls from a previous crash (e.g. kill -9 during tool.started)
-  const interrupted = findInterruptedToolCalls(events);
+  const interrupted = findInterruptedToolCalls(events).filter(
+    (c) => !session.skippedSettledCallIds.has(c.callId),
+  );
 
   for (const call of interrupted) {
     const failEvent: RylowEvent = {
@@ -144,6 +165,27 @@ export async function resumeSession(options: ResumeSessionOptions): Promise<Resu
     };
     await session.append(failEvent);
   }
+
+  // Subagents that never reported back: the process that ran them is gone.
+  const orphans = Object.values(session.getState().agents)
+    .filter((a) => a.status === "running")
+    .map((a) => a.id);
+  for (const agentId of orphans) {
+    await session.append({
+      v: 1,
+      id: generateEventId(),
+      ts: new Date().toISOString(),
+      session: sessionId,
+      agent: "main",
+      type: "agent.failed",
+      data: {
+        agentId,
+        error:
+          "INTERRUPTED: the session ended while this subagent was running. Its unmerged changes were not kept.",
+      },
+    } as RylowEvent);
+  }
+  if (orphans.length > 0) await cleanOrphanWorktrees(options, sessionId, new Set(orphans));
 
   // Append session.resumed event
   const resumeEvent: RylowEvent = {
@@ -164,8 +206,30 @@ export async function resumeSession(options: ResumeSessionOptions): Promise<Resu
   return {
     session,
     interruptedToolCalls: interrupted,
+    interruptedAgents: orphans,
     resumedEventId: resumeEvent.id,
   };
+}
+
+/** Removes the worktrees of interrupted subagents, and any other worktree leaked by a dead process. */
+async function cleanOrphanWorktrees(
+  options: ResumeSessionOptions,
+  sessionId: string,
+  orphanIds: ReadonlySet<string>,
+): Promise<void> {
+  try {
+    const manager = new WorktreeManager(options.projectRoot, options.worktreeDir);
+    for (const wt of await manager.listWorktrees()) {
+      if (wt.agentId && orphanIds.has(wt.agentId) && wt.sessionId === sessionId) {
+        await manager.removeWorktree(wt.path, wt.agentId);
+      }
+    }
+    await manager.pruneWorktrees();
+  } catch (err) {
+    options.onWarning?.(
+      `Could not clean up subagent worktrees: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
 }
 
 /** One row of the session picker: what the person needs to recognise a session. */
@@ -189,13 +253,7 @@ export async function listProjectSessions(
   projectRoot: string,
   options: { baseDir?: string | undefined; limit?: number | undefined; excludeId?: string } = {},
 ): Promise<SessionListing[]> {
-  const rootSessionsDir =
-    options.baseDir ??
-    path.join(
-      process.env.RYLOW_HOME ||
-        path.join(process.env.USERPROFILE || process.env.HOME || ".", ".rylow"),
-      "sessions",
-    );
+  const rootSessionsDir = options.baseDir ?? defaultSessionsDir();
   const projectDir = path.join(rootSessionsDir, computeProjectId(projectRoot));
   let ids: string[];
   try {
@@ -206,13 +264,25 @@ export async function listProjectSessions(
     return [];
   }
 
-  const rows: SessionListing[] = [];
+  // Newest first by file time, then read only as many logs as it takes to fill the list.
+  const limit = options.limit ?? 20;
+  const stats: Array<{ id: string; mtimeMs: number }> = [];
   for (const id of ids) {
+    try {
+      const st = await fs.stat(path.join(projectDir, id, "events.jsonl"));
+      stats.push({ id, mtimeMs: Number(st.mtimeMs) });
+    } catch {
+      // no log: nothing to resume
+    }
+  }
+  stats.sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+  const rows: SessionListing[] = [];
+  for (const { id, mtimeMs } of stats) {
+    if (rows.length >= limit) break;
     const eventsPath = path.join(projectDir, id, "events.jsonl");
-    let stat: Awaited<ReturnType<typeof fs.stat>>;
     let raw: string;
     try {
-      stat = await fs.stat(eventsPath);
       raw = await fs.readFile(eventsPath, "utf8");
     } catch {
       continue;
@@ -237,8 +307,7 @@ export async function listProjectSessions(
       }
     }
     if (turns === 0 && !firstPrompt) continue;
-    rows.push({ id, updatedAt: Number(stat.mtimeMs), firstPrompt, turns, model });
+    rows.push({ id, updatedAt: mtimeMs, firstPrompt, turns, model });
   }
-  rows.sort((a, b) => b.updatedAt - a.updatedAt);
-  return rows.slice(0, options.limit ?? 20);
+  return rows;
 }

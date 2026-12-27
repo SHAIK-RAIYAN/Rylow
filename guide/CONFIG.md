@@ -64,12 +64,15 @@ Generated from the settings schema (`npm run gen:guide`). Nested keys are writte
 | `loop.greetingFastPath` | boolean | `true` |
 | `loop.profile` | "auto" \| "small" \| "full" | `"auto"` |
 | `memory.autoAccept` | boolean | `false` |
+| `sessions.retentionDays` | integer | `30` |
+| `sessions.maxTotalMb` | integer | `2048` |
 | `agents.enabled` | boolean | `true` |
 | `agents.maxConcurrent` | integer | `3` |
 | `agents.maxDepth` | integer | `1` |
 | `agents.maxPerTask` | integer | `6` |
 | `agents.maxPerSession` | integer | `30` |
 | `agents.keepWorktrees` | boolean | `false` |
+| `agents.rerunOnConflict` | boolean | `true` |
 | `agents.background` | boolean | `false` |
 | `agents.backgroundTimeoutSec` | integer | `7200` |
 | `budget.maxCostUsd` | number \| null | `null` |

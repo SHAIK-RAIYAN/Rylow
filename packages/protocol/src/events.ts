@@ -47,6 +47,32 @@ export const sessionEndedEventSchema = z.object({
   }),
 });
 
+const modeSchema = z.enum(["plan", "ask", "auto-edit", "auto", "yolo"]);
+
+/** The approval mode changed during the session (so resume restores the latest one). */
+export const modeChangedEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("mode.changed"),
+  data: z.object({
+    previousMode: modeSchema.optional(),
+    newMode: modeSchema,
+  }),
+});
+
+/** A session was created from another one (fork, or rewind to an earlier user turn). */
+export const sessionForkedEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("session.forked"),
+  data: z.object({
+    fromSessionId: z.string(),
+    /** Last event copied from the source session (all of it when absent). */
+    atEventId: eventIdSchema.optional(),
+    kind: z.enum(["fork", "rewind"]),
+    /** Rewind only: the file checkpoint that was restored, when there was one. */
+    restoredCheckpointId: z.string().optional(),
+  }),
+});
+
 // 2. Turn events
 export const turnStartedEventSchema = z.object({
   ...eventEnvelopeBase,
@@ -517,6 +543,8 @@ export const rylowEventSchema = z.discriminatedUnion("type", [
   sessionStartedEventSchema,
   sessionResumedEventSchema,
   sessionEndedEventSchema,
+  modeChangedEventSchema,
+  sessionForkedEventSchema,
   turnStartedEventSchema,
   turnCompletedEventSchema,
   userMessageEventSchema,

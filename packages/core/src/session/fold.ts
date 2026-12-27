@@ -155,6 +155,8 @@ export function isSafeCompactionCut(
 /**
  * Apply a single event to a session state (in-place mutation on working copy).
  */
+const MODES: ReadonlySet<string> = new Set(["plan", "ask", "auto-edit", "auto", "yolo"]);
+
 export function applyEvent(state: SessionState, event: RylowEvent): void {
   state.lastEventId = event.id;
   state.meta.updatedAt = event.ts;
@@ -174,9 +176,18 @@ export function applyEvent(state: SessionState, event: RylowEvent): void {
       state.meta.createdAt = event.ts;
       state.meta.status = "active";
       state.model.main = event.data.model;
-      state.mode = (event.data.mode as ApprovalMode) || "ask";
+      // An unknown string (written by a newer Rylow, or by hand) must never loosen the mode.
+      state.mode = MODES.has(event.data.mode) ? (event.data.mode as ApprovalMode) : "ask";
       break;
     }
+
+    case "mode.changed": {
+      state.mode = event.data.newMode;
+      break;
+    }
+
+    case "session.forked":
+      break;
 
     case "session.resumed": {
       state.meta.status = "active";
@@ -324,7 +335,8 @@ export function applyEvent(state: SessionState, event: RylowEvent): void {
     case "agent.completed": {
       const agt = state.agents[event.data.agentId];
       if (agt) {
-        agt.status = "completed";
+        // A partial result is reported as status "failure": do not show it as completed.
+        agt.status = event.data.status === "failure" ? "failed" : "completed";
         agt.resultEventId = event.id;
       }
       break;
