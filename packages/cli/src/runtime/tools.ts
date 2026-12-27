@@ -198,7 +198,7 @@ export function createDefaultToolRegistry(opts: DefaultToolRegistryOptions = {})
     contract: shellContract,
     execute: (input, ctx) =>
       executeShell(input, ctx.projectRoot, {
-        sessionId: ctx.session.sessionId,
+        sessionId: ctx.session?.sessionId,
         signal: ctx.signal,
         onOutput: ctx.onOutput,
         ...sandboxRunOptions(opts.sandbox),
@@ -353,7 +353,7 @@ export function createDefaultToolRegistry(opts: DefaultToolRegistryOptions = {})
             }) => {
               const res = ctx.sessionIndex?.searchRecall({
                 ...opts,
-                sessionId: ctx.session.sessionId,
+                sessionId: ctx.session?.sessionId,
               });
               return res ?? { hits: [] };
             },
