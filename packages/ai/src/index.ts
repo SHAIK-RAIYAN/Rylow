@@ -30,3 +30,4 @@ export * from "./routing/index.js";
 export * from "./sse.js";
 export * from "./startup-choice.js";
 export * from "./types.js";
+export * from "./volatile-context.js";

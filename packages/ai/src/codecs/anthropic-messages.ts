@@ -21,6 +21,7 @@ import type {
   ToolChoice,
   Usage,
 } from "../types.js";
+import { isVolatileContextText } from "../volatile-context.js";
 import { parseToolArgs } from "./openai-chat.js";
 
 export interface AnthropicCacheControl {
@@ -380,6 +381,9 @@ function applyCacheBreakpoints(payload: AnthropicRequestPayload): void {
     }
     for (let j = turn.content.length - 1; j >= 0; j--) {
       const b = turn.content[j];
+      // The per-turn volatile context block changes every request: the
+      // breakpoint goes on the last stable block before it.
+      if (b?.type === "text" && isVolatileContextText(b.text)) continue;
       if (b && (b.type === "text" || b.type === "tool_result")) {
         lastUserBlock = b;
         break;
