@@ -53,3 +53,19 @@ This adds a line like `Signed-off-by: Your Name <you@example.com>` to the commit
 
 By contributing, you agree that your contributions are licensed under the
 [GNU AGPL-3.0](./LICENSE), the same license as the project.
+
+## Pull request titles and releases
+
+Pull requests are squash-merged, so the PR title becomes the commit on `main`. It must follow
+Conventional Commits, because it decides the next version:
+
+| Title starts with | Release |
+| :-- | :-- |
+| `feat:` | new minor version |
+| `fix:`, `perf:`, `revert:` | new patch version |
+| `feat!:` or a `BREAKING CHANGE:` footer | new major version (minor while 0.x) |
+| `docs:`, `test:`, `refactor:`, `ci:`, `chore:` … | no release |
+
+After a merge to `main`, CI runs every check and then publishes the new version to npm, tags it and
+creates a GitHub Release. Nobody edits the version by hand; it comes from the git tags
+(`scripts/release.mjs`).

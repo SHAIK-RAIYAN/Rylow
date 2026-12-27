@@ -14,7 +14,7 @@ metadata:
 
 ## Read first
 1. `packages/cli/package.json` (`bin`, `files`, `engines`, `optionalDependencies`) and `packages/cli/tsdown.config.ts`
-2. `scripts/pack-smoke.mjs` and `.github/workflows/` (`ci.yml`, `platform.yml`, `release.yml`)
+2. `scripts/pack-smoke.mjs` and `.github/workflows/ci.yml` and `scripts/release.mjs`
 3. `DECISIONS.md` (bundling and dependency decisions)
 
 ## Facts (checked 2026-11-15; the command lines were re-checked 2026-12-13)
@@ -25,11 +25,11 @@ metadata:
 
 ## Workflow
 1. Keep the published package to one bundle. Workspace packages and pure-JS deps are bundled. The only optional native dependency is `@napi-rs/keyring`. Nothing is fetched at install or first run except the model catalog refresh (`rylow model refresh`, opt-out with `RYLOW_OFFLINE=1`). tree-sitter was removed (DEC-0097); `repo_map` is regex-based.
-2. Any dependency change: check unpacked size with `npm pack --dry-run --json` (10 MB budget, enforced in release.yml), and add a license entry to `DECISIONS.md`.
+2. Any dependency change: check unpacked size with `npm pack --dry-run --json` (10 MB budget, enforced by `scripts/pack-smoke.mjs`), and add a license entry to `DECISIONS.md`.
 3. Startup: use lazy `import()` for everything not needed by the current command. Measure with `npm run bench -- startup` (build first). No CI job enforces a startup regression gate; compare by hand and record the numbers in the PR.
-4. CI: `ci.yml` runs lint, check:deps, typecheck, build and the full test suite on ubuntu, macos and windows × Node 22.19.0 and 24. `platform.yml` runs `scripts/pack-smoke.mjs` on ubuntu, macos and windows × Node 22, 24 and 26, plus a Bun job on the same three systems that installs the **packed tarball** (`npx --package`, `bunx --package`, `npm i -g --ignore-scripts`, then `rylow doctor --json`). None of these workflows has been seen running on a real runner from this repair; only Windows was run locally.
+4. CI: one workflow, `ci.yml`. Pull requests: lint, check:deps, typecheck, build, tests and `scripts/pack-smoke.mjs` on ubuntu (Node 24); tests on windows and macos (Node 24) and ubuntu (Node 22.19.0, the engines floor); a Bun smoke on ubuntu; the PR title must be a Conventional Commit.
 5. Updates: a cached "update available" notice (opt-out `update.checkOnStartup=false` or `RYLOW_NO_UPDATE_CHECK=1`). `rylow update --check` checks for a newer release. Never self-modify files inside `node_modules` ad hoc.
-6. Release: `release.yml` runs on a `v*` tag, repeats the gates, publishes with provenance to the `next` dist-tag for a prerelease version (to `latest` for a stable one), then a follow-up step points `latest` at the prerelease. That step needs an `NPM_TOKEN` repository secret, because trusted publishing only authorizes `npm publish`. Never push a tag or publish without the owner's explicit go-ahead.
+6. Release: on every push to `main`, after all checks pass, `scripts/release.mjs` works out the next version from Conventional Commits since the last tag (feat = minor, fix/perf/revert = patch, breaking = major, minor while 0.x; other types = no release), the build uses it, `npm publish` runs through npm Trusted Publishing (or an `NPM_TOKEN` secret), then the tag and GitHub Release are created. CI never commits; versions live in tags.
 
 ## Constraints
 - No postinstall scripts. Installs must work with `--ignore-scripts`.
