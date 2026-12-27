@@ -5,7 +5,13 @@ import * as path from "node:path";
 import * as readline from "node:readline";
 import { promisify } from "node:util";
 import { defineToolContract, type ToolContract, type ToolExecutionResult } from "@rylow/protocol";
-import { canonicalWorkspaceRoot, isSecretPath, resolveInJail, walkFiles } from "@rylow/sandbox";
+import {
+  canonicalWorkspaceRoot,
+  isSecretPath,
+  redactSecrets,
+  resolveInJail,
+  walkFiles,
+} from "@rylow/sandbox";
 import picomatch from "picomatch";
 import { z } from "zod";
 import { isBinaryBuffer } from "../fs/diff-util.js";
@@ -61,6 +67,8 @@ export const grepOutputSchema = z.object({
   engine: z.enum(["ripgrep", "js"]),
   results: z.array(grepResultItemSchema),
   truncated: z.boolean(),
+  /** Set when files were left out, for example because they were too large. */
+  note: z.string().optional(),
 });
 export type GrepOutput = z.infer<typeof grepOutputSchema>;
 
@@ -72,6 +80,25 @@ export const grepContract: ToolContract<GrepInput, GrepOutput> = defineToolContr
   outputSchema: grepOutputSchema,
   risk: "R0",
   concurrencySafe: true,
+  render: (data) => {
+    const lines = data.results.map((r) =>
+      r.count !== undefined
+        ? `${r.path}: ${r.count}`
+        : r.line !== undefined
+          ? `${r.path}:${r.line}: ${r.text ?? ""}`
+          : r.path,
+    );
+    const notes = [
+      data.truncated ? "results truncated: narrow the path or pattern" : "",
+      data.note ?? "",
+    ].filter(Boolean);
+    const header = `${data.results.length} result(s)${notes.length ? ` | ${notes.join(" | ")}` : ""}`;
+    return {
+      modelText:
+        data.results.length === 0 ? `${header} (no matches)` : `${header}\n${lines.join("\n")}`,
+      summary: header,
+    };
+  },
 });
 
 /** Directories never searched, regardless of .gitignore. */
@@ -111,7 +138,11 @@ class ResultSink {
 
 /** Files are read and matched this many at a time in the JS engine. */
 const JS_READ_CONCURRENCY = 8;
-const JS_MAX_FILE_BYTES = 1024 * 1024;
+const JS_MAX_FILE_BYTES = 16 * 1024 * 1024;
+
+interface GrepStats {
+  skippedLarge: number;
+}
 
 function compilePattern(input: GrepInput): RegExp {
   const flags = input.caseInsensitive ? "i" : "";
@@ -131,11 +162,15 @@ async function grepFile(
   input: GrepInput,
   pattern: RegExp,
   workspaceRoot: string,
+  stats: GrepStats,
 ): Promise<GrepResultItem[]> {
   let buf: Buffer;
   try {
     const stat = await fs.stat(fullPath);
-    if (stat.size > JS_MAX_FILE_BYTES) return [];
+    if (stat.size > JS_MAX_FILE_BYTES) {
+      stats.skippedLarge++;
+      return [];
+    }
     buf = await fs.readFile(fullPath);
   } catch {
     return [];
@@ -161,7 +196,7 @@ async function grepFile(
   }
   return [...include]
     .sort((a, b) => a - b)
-    .map((i) => ({ path: relPath, line: i + 1, text: lines[i] ?? "" }));
+    .map((i) => ({ path: relPath, line: i + 1, text: redactSecrets(lines[i] ?? "") }));
 }
 
 /**
@@ -171,14 +206,22 @@ export async function executeJsGrep(
   input: GrepInput,
   searchDir: string,
   workspaceRoot: string,
+  signal?: AbortSignal,
 ): Promise<GrepOutput> {
   const pattern = compilePattern(input);
+  const stats: GrepStats = { skippedLarge: 0 };
   const sink = new ResultSink(input.maxResults ?? 200);
-  const globMatcher = input.glob ? picomatch(input.glob, { dot: true, matchBase: true }) : null;
+  // A glob with a slash is matched against the workspace-relative path (as ripgrep does from the
+  // workspace root); a bare one such as *.ts matches the file name at any depth.
+  const globMatcher = input.glob
+    ? picomatch(input.glob, { dot: true, matchBase: !input.glob.includes("/") })
+    : null;
 
   let batch: string[] = [];
   const flush = async (): Promise<boolean> => {
-    const perFile = await Promise.all(batch.map((f) => grepFile(f, input, pattern, workspaceRoot)));
+    const perFile = await Promise.all(
+      batch.map((f) => grepFile(f, input, pattern, workspaceRoot, stats)),
+    );
     batch = [];
     for (const items of perFile) {
       for (const item of items) if (!sink.push(item)) return false;
@@ -192,6 +235,7 @@ export async function executeJsGrep(
   } else {
     const walkOptions = { skipDirs: ALWAYS_SKIP, skipSecrets: true };
     await walkFiles(searchDir, workspaceRoot, walkOptions, async (fullPath) => {
+      if (signal?.aborted) return false;
       if (globMatcher) {
         const rel = path.relative(workspaceRoot, fullPath).replace(/\\/g, "/");
         if (!globMatcher(rel) && !globMatcher(path.basename(fullPath))) return true;
@@ -202,7 +246,16 @@ export async function executeJsGrep(
   }
   if (!sink.full && batch.length > 0) await flush();
 
-  return { engine: "js", results: sink.results, truncated: sink.truncated };
+  const note =
+    stats.skippedLarge > 0
+      ? `${stats.skippedLarge} file(s) over 16 MB were not searched.`
+      : undefined;
+  return {
+    engine: "js",
+    results: sink.results,
+    truncated: sink.truncated,
+    ...(note ? { note } : {}),
+  };
 }
 
 interface RipgrepJsonLine {
@@ -217,9 +270,21 @@ interface RipgrepJsonLine {
 /**
  * Streams ripgrep output line by line. `onLine` returns false to stop early, which kills rg.
  */
-function runRipgrep(args: string[], onLine: (line: string) => boolean): Promise<void> {
+function runRipgrep(
+  args: string[],
+  cwd: string,
+  signal: AbortSignal | undefined,
+  onLine: (line: string) => boolean,
+): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = spawn("rg", args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    // cwd is the workspace root so --glob patterns match workspace-relative paths, like
+    // the JS engine does. signal kills rg when the turn is cancelled.
+    const child = spawn("rg", args, {
+      cwd,
+      signal,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
     let stopped = false;
     let stderr = "";
     child.stderr.on("data", (chunk: Buffer) => {
@@ -237,10 +302,13 @@ function runRipgrep(args: string[], onLine: (line: string) => boolean): Promise<
         child.kill();
       }
     });
-    child.on("error", reject);
+    child.on("error", (err) => {
+      if (signal?.aborted) resolve();
+      else reject(err);
+    });
     child.on("close", (code) => {
       // 0 = matches, 1 = no matches; anything else is an error unless we stopped rg ourselves.
-      if (stopped || code === 0 || code === 1) resolve();
+      if (stopped || signal?.aborted || code === 0 || code === 1) resolve();
       else reject(new Error(`ripgrep failed (exit ${code}): ${stderr.trim()}`));
     });
   });
@@ -253,9 +321,13 @@ export async function executeRipgrep(
   input: GrepInput,
   searchDir: string,
   workspaceRoot: string,
+  signal?: AbortSignal,
 ): Promise<GrepOutput> {
   const maxResults = input.maxResults ?? 200;
-  const args = ["--no-require-git", "--with-filename", "--max-count", String(maxResults)];
+  // --hidden: same as the JS engine (.github/, dotfile configs). --max-count is per file, so
+  // it only bounds content mode; counts and file lists must see every match.
+  const args = ["--no-require-git", "--with-filename", "--hidden"];
+  if (input.mode === "content") args.push("--max-count", String(maxResults));
   if (input.mode === "files") args.push("--files-with-matches");
   else if (input.mode === "count") args.push("--count");
   else args.push("--json");
@@ -265,14 +337,15 @@ export async function executeRipgrep(
   if (input.glob) args.push("--glob", input.glob);
   if (input.mode === "content" && input.context > 0) args.push("-C", String(input.context));
 
-  for (const dir of ALWAYS_SKIP) args.push("--glob", `!${dir}/**`);
+  for (const dir of ALWAYS_SKIP) args.push("--glob", `!**/${dir}/**`);
   // Secret files are excluded here and filtered again below with isSecretPath.
   for (const secret of [".env*", "*.key", "*.pem", ".npmrc", "id_rsa*", "id_ed25519*"]) {
     args.push("--glob", `!${secret}`);
   }
 
   // -e keeps a pattern that starts with '-' from being read as a flag.
-  args.push("-e", input.pattern, "--", searchDir);
+  const relSearch = path.relative(workspaceRoot, searchDir) || ".";
+  args.push("-e", input.pattern, "--", relSearch);
 
   const sink = new ResultSink(maxResults);
   const toRel = (rawPath: string): string | undefined => {
@@ -281,7 +354,7 @@ export async function executeRipgrep(
     return path.relative(workspaceRoot, fullPath).replace(/\\/g, "/");
   };
 
-  await runRipgrep(args, (line) => {
+  await runRipgrep(args, workspaceRoot, signal, (line) => {
     if (input.mode === "files") {
       const rel = toRel(line);
       return rel === undefined || sink.push({ path: rel });
@@ -303,7 +376,7 @@ export async function executeRipgrep(
     return sink.push({
       path: rel,
       line: parsed.data?.line_number,
-      text: parsed.data?.lines?.text?.replace(/\r?\n$/, ""),
+      text: redactSecrets(parsed.data?.lines?.text ?? "").replace(/\r?\n$/, ""),
     });
   });
 
@@ -314,6 +387,8 @@ export async function executeRipgrep(
 
 export interface ExecuteGrepOptions {
   forceEngine?: "ripgrep" | "js" | undefined;
+  /** Cancels the search (kills ripgrep, stops the directory walk). */
+  signal?: AbortSignal | undefined;
 }
 
 export async function executeGrep(
@@ -350,14 +425,17 @@ export async function executeGrep(
 
   try {
     const data = useRg
-      ? await executeRipgrep(input, check.resolvedPath, root)
-      : await executeJsGrep(input, check.resolvedPath, root);
+      ? await executeRipgrep(input, check.resolvedPath, root, options?.signal)
+      : await executeJsGrep(input, check.resolvedPath, root, options?.signal);
     return { ok: true, data };
   } catch (err: unknown) {
     // If ripgrep failed unexpectedly and wasn't forced, fall back to the JS engine.
     if (!useRg || forceEngine === "ripgrep") return failed(err);
     try {
-      return { ok: true, data: await executeJsGrep(input, check.resolvedPath, root) };
+      return {
+        ok: true,
+        data: await executeJsGrep(input, check.resolvedPath, root, options?.signal),
+      };
     } catch (jsErr: unknown) {
       return failed(jsErr);
     }

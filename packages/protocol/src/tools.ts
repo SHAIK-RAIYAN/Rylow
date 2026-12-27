@@ -24,6 +24,16 @@ export interface ToolContract<TInput = unknown, TOutput = unknown> {
    * then only needs to be permissive and the server validates the details.
    */
   jsonSchema?: Record<string, unknown> | undefined;
+  /**
+   * Turns a result into what the model reads. Without it the executor sends
+   * JSON.stringify(data). Text tools (shell, read_file, grep, diffs) render plain text
+   * with a one-line header, so the output budget cuts readable text, never JSON.
+   * `summary` is one short line for the UI card.
+   */
+  render?(
+    data: TOutput,
+    info: { ok: boolean; error?: string | undefined },
+  ): { modelText: string; summary?: string | undefined };
 }
 
 export const toolDescriptorSchema = z.object({

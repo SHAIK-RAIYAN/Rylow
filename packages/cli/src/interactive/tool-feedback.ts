@@ -1,4 +1,5 @@
 import { diffStats } from "@rylow/tui";
+import { contentText, describeRenderedText } from "./rendered-feedback.js";
 export interface ToolResultCard {
   /** Short result text for the card header ("84 lines", "+3 −1", "exit 0"). */
   summary?: string | undefined;
@@ -39,7 +40,7 @@ export function parseToolData(content: unknown): Record<string, unknown> | undef
  */
 export function describeToolResult(name: string, content: unknown): ToolResultCard {
   const d = parseToolData(content);
-  if (!d) return {};
+  if (!d) return describeRenderedText(name, contentText(content));
   const num = (k: string): number | undefined =>
     typeof d[k] === "number" ? (d[k] as number) : undefined;
   switch (name) {

@@ -47,6 +47,16 @@ export const gitDiffContract: ToolContract<GitDiffInput, GitDiffOutput> = define
   outputSchema: gitDiffOutputSchema,
   risk: "R0",
   concurrencySafe: true,
+  render: (data) => {
+    const added = data.files.reduce((n, f) => n + f.added, 0);
+    const removed = data.files.reduce((n, f) => n + f.removed, 0);
+    const header = `${data.files.length} file(s) changed, +${added} -${removed}${data.truncated ? " | diff truncated" : ""}`;
+    const stat = data.files.map((f) => `${f.path} +${f.added} -${f.removed}`).join("\n");
+    return {
+      modelText: data.diff ? `${header}\n${data.diff}` : `${header}\n${stat || "(no changes)"}`,
+      summary: header,
+    };
+  },
 });
 
 export async function executeGitDiff(

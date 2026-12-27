@@ -24,4 +24,6 @@ export * from "./search/grep.js";
 export * from "./search/recall.js";
 export * from "./search/repo-map.js";
 export * from "./search/semantic.js";
+export * from "./shell/job-tools.js";
+export * from "./shell/jobs.js";
 export * from "./shell/shell.js";

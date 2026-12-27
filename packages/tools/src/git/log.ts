@@ -37,6 +37,15 @@ export const gitLogContract: ToolContract<GitLogInput, GitLogOutput> = defineToo
   outputSchema: gitLogOutputSchema,
   risk: "R0",
   concurrencySafe: true,
+  render: (data) => ({
+    modelText:
+      data.commits.length === 0
+        ? "(no commits)"
+        : data.commits
+            .map((c) => `${c.sha.slice(0, 10)} ${c.date.slice(0, 10)} ${c.author} ${c.subject}`)
+            .join("\n"),
+    summary: `${data.commits.length} commit(s)`,
+  }),
 });
 
 export async function executeGitLog(

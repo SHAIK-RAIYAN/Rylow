@@ -5,7 +5,7 @@ import { defineToolContract, type ToolContract, type ToolExecutionResult } from 
 import { canonicalWorkspaceRoot, moveToTrash } from "@rylow/sandbox";
 import { z } from "zod";
 import { resolveEntry } from "./entry-path.js";
-import { defaultReadTracker, type ReadTracker } from "./read-tracker.js";
+import { type ReadTracker, trackerForRoot } from "./read-tracker.js";
 
 export const movePathInputSchema = z.object({
   from: z.string().describe("Workspace-relative path of the file or directory to move."),
@@ -156,7 +156,7 @@ export async function executeMovePath(
     await fs.rm(from.path, { recursive: true, force: true });
   }
 
-  const tracker = options?.readTracker ?? defaultReadTracker;
+  const tracker = options?.readTracker ?? trackerForRoot(workspaceRoot);
   tracker.remove(from.rel);
 
   return {

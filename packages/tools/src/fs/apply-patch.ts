@@ -22,7 +22,7 @@ import {
   restoreRegionEols,
 } from "./diff-util.js";
 import { findLineBlock, indentDelta, MATCH_TIERS, reindent } from "./match-tiers.js";
-import { defaultReadTracker, type ReadTracker } from "./read-tracker.js";
+import { type ReadTracker, trackerForRoot } from "./read-tracker.js";
 
 export const applyPatchInputSchema = z.object({
   patch: z
@@ -493,7 +493,7 @@ export async function executeApplyPatch(
     return fail("INVALID_PATCH", "INVALID_PATCH: No valid patch envelope or unified diff found");
   }
 
-  const tracker = options?.readTracker ?? defaultReadTracker;
+  const tracker = options?.readTracker ?? trackerForRoot(workspaceRoot);
   const root = canonicalWorkspaceRoot(workspaceRoot);
   const files = new Map<string, VirtualFile>();
   const keyOf = (rel: string) => (process.platform === "win32" ? rel.toLowerCase() : rel);

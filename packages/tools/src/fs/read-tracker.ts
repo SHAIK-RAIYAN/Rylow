@@ -1,3 +1,5 @@
+import { canonicalWorkspaceRoot } from "@rylow/sandbox";
+
 export interface ReadRecord {
   path: string;
   sha256: string;
@@ -35,3 +37,19 @@ export class ReadTracker {
 }
 
 export const defaultReadTracker = new ReadTracker();
+
+const trackers = new Map<string, ReadTracker>();
+
+/**
+ * Read tracker for a workspace root. Subagents run in-process with their own worktree as
+ * root, so records for `src/a.ts` there never mix with the parent workspace's `src/a.ts`.
+ */
+export function trackerForRoot(workspaceRoot: string): ReadTracker {
+  const key = keyOf(canonicalWorkspaceRoot(workspaceRoot));
+  let t = trackers.get(key);
+  if (!t) {
+    t = new ReadTracker();
+    trackers.set(key, t);
+  }
+  return t;
+}

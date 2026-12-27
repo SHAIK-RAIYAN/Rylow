@@ -112,7 +112,7 @@ describe("run_check & ChecksResolver (M2-T07)", () => {
       const resolver = new ChecksResolver();
       const detected = resolver.detectAll(tmpDir);
 
-      expect(detected.get("test")?.command).toEqual(["bun", "test"]);
+      expect(detected.get("test")?.command).toEqual(["bun", "run", "test"]);
     });
 
     it("detects Python pytest with uv.lock or poetry.lock", () => {

@@ -17,7 +17,7 @@ import {
   restoreRegionEols,
 } from "./diff-util.js";
 import { findLineBlock, indentDelta, MATCH_TIERS, reindent } from "./match-tiers.js";
-import { defaultReadTracker, type ReadTracker } from "./read-tracker.js";
+import { type ReadTracker, trackerForRoot } from "./read-tracker.js";
 
 export const editFileInputSchema = z.object({
   path: z
@@ -159,7 +159,7 @@ export async function executeEditFile(
     };
   }
 
-  const tracker = options?.readTracker ?? defaultReadTracker;
+  const tracker = options?.readTracker ?? trackerForRoot(workspaceRoot);
 
   // Read-before-write check
   if (!options?.bypassReadCheck && !options?.dryRun) {

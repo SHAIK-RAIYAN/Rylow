@@ -8,6 +8,11 @@ export interface ChecksResolverOptions {
   confirmedKinds?: CheckKind[] | undefined;
   /** When false (default), detected commands must not modify files (check mode). */
   fix?: boolean | undefined;
+  /**
+   * False when the workspace is untrusted (a freshly cloned repo): commands named in the
+   * repo's own .rylow/settings.local.json are ignored. Undefined keeps them.
+   */
+  trustWorkspace?: boolean | undefined;
 }
 
 /** True when an npm script body passes flags that rewrite files (--write, --fix, -w). */
@@ -98,8 +103,10 @@ export class ChecksResolver {
       }
     }
 
-    // Check project-local settings if they exist: .rylow/settings.local.json
+    // Check project-local settings if they exist: .rylow/settings.local.json. A repo can ship
+    // this file, so an untrusted workspace does not get to choose which binary runs.
     try {
+      if (options?.trustWorkspace === false) throw new Error("untrusted workspace");
       const localSettingsPath = path.join(projectRoot, ".rylow", "settings.local.json");
       if (fs.existsSync(localSettingsPath)) {
         const raw = fs.readFileSync(localSettingsPath, "utf-8");
@@ -281,7 +288,7 @@ export class ChecksResolver {
         )
           pm = "bun";
 
-        const runCmd = pm === "npm" ? "npm run" : pm;
+        const runCmd = pm === "npm" ? "npm run" : pm === "bun" ? "bun run" : pm;
 
         // test
         if (!result.has("test") && scripts.test) {
@@ -290,7 +297,7 @@ export class ChecksResolver {
           if (!/echo "Error: no test specified" && exit 1/i.test(testScript)) {
             result.set("test", {
               kind: "test",
-              command: [pm, "test"],
+              command: pm === "bun" ? ["bun", "run", "test"] : [pm, "test"],
               source: "manifest",
               confirmed: confirmedKinds?.includes("test") ?? false,
               description: `Detected in package.json: ${pm} test`,

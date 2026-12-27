@@ -5,7 +5,7 @@ import { defineToolContract, type ToolContract, type ToolExecutionResult } from 
 import { canonicalWorkspaceRoot, moveToTrash } from "@rylow/sandbox";
 import { z } from "zod";
 import { resolveEntry } from "./entry-path.js";
-import { defaultReadTracker, type ReadTracker } from "./read-tracker.js";
+import { type ReadTracker, trackerForRoot } from "./read-tracker.js";
 
 export const deletePathInputSchema = z.object({
   path: z
@@ -115,7 +115,7 @@ export async function executeDeletePath(
   // Move to .rylow/trash/
   const trashDest = await moveToTrash(workspaceRoot, targetPath);
 
-  const tracker = options?.readTracker ?? defaultReadTracker;
+  const tracker = options?.readTracker ?? trackerForRoot(workspaceRoot);
   tracker.remove(relPath);
 
   const relTrashed = path

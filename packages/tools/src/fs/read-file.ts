@@ -7,8 +7,8 @@ import { defineToolContract, type ToolContract, type ToolExecutionResult } from 
 import { canonicalWorkspaceRoot, isSecretPath, redactSecrets, resolveInJail } from "@rylow/sandbox";
 import picomatch from "picomatch";
 import { z } from "zod";
-import { isBinaryBuffer, stripUtf8Bom } from "./diff-util.js";
-import { defaultReadTracker, type ReadTracker } from "./read-tracker.js";
+import { isBinaryBuffer } from "./diff-util.js";
+import { type ReadTracker, trackerForRoot } from "./read-tracker.js";
 
 export const readFileInputSchema = z.object({
   path: z
@@ -31,7 +31,7 @@ export const readFileOutputSchema = z.object({
   startLine: z.number(),
   endLine: z.number(),
   content: z.string(),
-  encoding: z.enum(["utf8", "utf16le", "latin1"]),
+  encoding: z.enum(["utf8", "utf16le", "utf16be", "latin1"]),
   sha256: z.string(),
   image: z
     .object({
@@ -45,12 +45,25 @@ export type ReadFileOutput = z.infer<typeof readFileOutputSchema>;
 export const readFileContract: ToolContract<ReadFileInput, ReadFileOutput> = defineToolContract({
   name: "read_file",
   description:
-    "Reads a text file with each line prefixed by its number and a tab (leave these prefixes out when editing). Returns the first 2000 lines unless offset/limit are given; files over 10 MB are streamed. Secret files (.env, private keys, credential files) are blocked. Images are returned as images.",
+    "Reads a text file with each line prefixed by its number and a tab (leave these prefixes out when editing). Returns the first 2000 lines unless offset/limit are given; files over 10 MB are streamed. Output is capped at about 25 KB and ends with a note telling you which offset to continue from. Secret files (.env, private keys, credential files) are blocked. Image files return their size only (the model cannot see pixels through this tool).",
   inputSchema: readFileInputSchema,
   outputSchema: readFileOutputSchema,
   risk: "R0",
   concurrencySafe: true,
+  render: (data) => renderReadFile(data),
 });
+
+/** Plain text for the model: no base64, no JSON wrapper. */
+export function renderReadFile(data: ReadFileOutput): { modelText: string; summary: string } {
+  const range = data.image
+    ? data.content
+    : `${data.path} lines ${data.startLine}-${data.endLine} of ${data.totalLines}`;
+  const enc = data.encoding === "utf8" ? "" : ` | ${data.encoding} (read only; edits are refused)`;
+  return {
+    modelText: data.image ? data.content : `${range}${enc}\n${data.content}`,
+    summary: range,
+  };
+}
 
 export interface ExecuteReadFileOptions {
   readTracker?: ReadTracker | undefined;
@@ -61,12 +74,46 @@ export interface ExecuteReadFileOptions {
    * model to read (settings.permissions.allowSecretRead). Everything else secret is blocked.
    */
   allowSecretRead?: string[] | undefined;
+  /** Byte budget for this read's text (default 25 KB); read_many shares one budget. */
+  maxBytes?: number | undefined;
 }
 
 /** Files above this size are streamed line by line instead of loaded into memory. */
 export const LARGE_FILE_BYTES = 10 * 1024 * 1024;
 const DEFAULT_LINE_LIMIT = 2000;
 const MAX_LINE_CHARS = 2000;
+/** One read returns at most this many bytes of text, so the executor never cuts its middle. */
+const MAX_READ_BYTES = 25_000;
+
+/** Decodes by BOM and validity: UTF-8 (default), UTF-16 with BOM, else Latin-1. */
+function decodeText(buf: Buffer): { content: string; encoding: ReadFileOutput["encoding"] } {
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
+    return { content: new TextDecoder("utf-16le").decode(buf.subarray(2)), encoding: "utf16le" };
+  }
+  if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
+    return { content: new TextDecoder("utf-16be").decode(buf.subarray(2)), encoding: "utf16be" };
+  }
+  try {
+    const hasBom = buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf;
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(hasBom ? buf.subarray(3) : buf);
+    return { content: text, encoding: "utf8" };
+  } catch {
+    return { content: buf.toString("latin1"), encoding: "latin1" };
+  }
+}
+
+/** Keeps leading lines while they fit the byte budget (always at least one line). */
+function fitLines(lines: string[], maxBytes: number): string[] {
+  let used = 0;
+  const out: string[] = [];
+  for (const line of lines) {
+    const size = Buffer.byteLength(line, "utf8") + 1;
+    if (out.length > 0 && used + size > maxBytes) break;
+    out.push(line);
+    used += size;
+  }
+  return out;
+}
 
 const IMAGE_TYPES: Record<string, string> = {
   ".png": "image/png",
@@ -221,7 +268,9 @@ export async function executeReadFile(
   }
 
   const head = isLarge ? await readHead(effectivePath, 8000) : await fs.readFile(effectivePath);
-  if (isBinaryBuffer(head)) {
+  // UTF-16 files are full of NUL bytes: decide the encoding before the binary check.
+  const headText = decodeText(head);
+  if (headText.encoding === "utf8" && isBinaryBuffer(head)) {
     return {
       ok: false,
       error: `BINARY_FILE: '${input.path}' appears to be a binary file`,
@@ -242,7 +291,9 @@ export async function executeReadFile(
       sha256,
     } = await readLargeWindow(effectivePath, startLine, limit));
   } else {
-    const rawLines = stripUtf8Bom(head).content.split(/\r?\n/);
+    const rawLines = headText.content.split(/\r?\n/);
+    // A final newline ends the last line; it does not start another one.
+    if (rawLines.length > 1 && rawLines[rawLines.length - 1] === "") rawLines.pop();
     totalLines = rawLines.length;
     selectedLines = rawLines
       .slice(startLine - 1, startLine - 1 + limit)
@@ -250,13 +301,24 @@ export async function executeReadFile(
     sha256 = createHash("sha256").update(head).digest("hex");
   }
 
-  const endLine = Math.min(startLine + limit - 1, totalLines);
-  let content = redactSecrets(selectedLines.join("\n"));
-  if (isLarge && endLine < totalLines) {
-    content += `\n[large file: ${sizeMb} MB, ${totalLines} lines; showing lines ${startLine}-${endLine}. Use offset/limit to read other parts.]`;
+  if (startLine > totalLines && !(totalLines === 1 && startLine === 1)) {
+    return {
+      ok: false,
+      error: `OFFSET_PAST_END: '${input.path}' has ${totalLines} lines; offset ${startLine} is past the end.`,
+      code: "OFFSET_PAST_END",
+    };
   }
 
-  (options?.readTracker ?? defaultReadTracker).record(relPath, sha256, stat.mtimeMs);
+  // One byte budget per read, so the executor never has to cut the middle out of a file.
+  const kept = fitLines(selectedLines, options?.maxBytes ?? MAX_READ_BYTES);
+  const endLine = Math.min(startLine + kept.length - 1, totalLines);
+  let content = redactSecrets(kept.join("\n"));
+  if (endLine < totalLines) {
+    const big = isLarge ? `large file: ${sizeMb} MB, ` : "";
+    content += `\n[${big}showing lines ${startLine}-${endLine} of ${totalLines}; continue with offset ${endLine + 1}]`;
+  }
+
+  (options?.readTracker ?? trackerForRoot(workspaceRoot)).record(relPath, sha256, stat.mtimeMs);
 
   return {
     ok: true,
@@ -266,7 +328,7 @@ export async function executeReadFile(
       startLine,
       endLine,
       content,
-      encoding: "utf8",
+      encoding: headText.encoding,
       sha256,
     },
   };

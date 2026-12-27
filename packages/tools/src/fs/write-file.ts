@@ -14,7 +14,7 @@ import {
   introducesRedactionPlaceholder,
   REDACTED_WRITE_ERROR,
 } from "./diff-util.js";
-import { defaultReadTracker, type ReadTracker } from "./read-tracker.js";
+import { type ReadTracker, trackerForRoot } from "./read-tracker.js";
 
 export const writeFileInputSchema = z.object({
   path: z
@@ -81,7 +81,7 @@ export async function executeWriteFile(
     };
   }
 
-  const tracker = options?.readTracker ?? defaultReadTracker;
+  const tracker = options?.readTracker ?? trackerForRoot(workspaceRoot);
   const targetPath = check.resolvedPath;
   const relPath = path
     .relative(canonicalWorkspaceRoot(workspaceRoot), targetPath)

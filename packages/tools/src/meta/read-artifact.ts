@@ -35,7 +35,15 @@ export const readArtifactContract: ToolContract<ReadArtifactInput, ReadArtifactO
     outputSchema: readArtifactOutputSchema,
     risk: "R0",
     concurrencySafe: true,
+    render: (data) => {
+      const header = `${data.id} lines ${data.startLine}-${data.endLine} of ${data.totalLines}`;
+      const more =
+        data.endLine < data.totalLines ? `\n[continue with offset ${data.endLine + 1}]` : "";
+      return { modelText: `${header}\n${data.content}${more}`, summary: header };
+    },
   });
+
+const MAX_PAGE_BYTES = 28_000;
 
 export interface ReadArtifactContext {
   readArtifact: (id: string) => Promise<Buffer>;
@@ -58,7 +66,16 @@ export async function executeReadArtifact(
   const lines = buf.toString("utf8").split(/\r?\n/);
   const startLine = input.offset ?? 1;
   const limit = input.limit ?? 500;
-  const endLine = Math.min(startLine + limit - 1, lines.length);
+  let endLine = Math.min(startLine + limit - 1, lines.length);
+  // Stay inside the executor's output budget so a page is never cut in the middle.
+  let used = 0;
+  for (let i = startLine - 1; i < endLine; i++) {
+    used += Buffer.byteLength(lines[i] ?? "", "utf8") + 1;
+    if (used > MAX_PAGE_BYTES && i >= startLine) {
+      endLine = i;
+      break;
+    }
+  }
   return {
     ok: true,
     data: {
