@@ -137,6 +137,8 @@ export class RequestGuard {
       this.totalTimedOut = true;
       this.controller.abort(this.totalTimeoutError());
     }, this.totalMs);
+    // The deadline alone must not keep the process alive.
+    this.totalTimer.unref?.();
   }
 
   private clearTotalTimer(): void {
@@ -188,17 +190,18 @@ export class RequestGuard {
       while (true) {
         const timeoutMs = sawFirstChunk ? this.idleMs : this.firstChunkMs;
         let timer: ReturnType<typeof setTimeout> | undefined;
+        // Checked before the idle timer exists: a timer left armed here would later reject
+        // a promise nobody listens to.
+        if (this.totalTimedOut) {
+          this.clearTotalTimer();
+          throw this.totalTimeoutError();
+        }
         const idle = new Promise<never>((_, reject) => {
           timer = setTimeout(
             () => reject(sawFirstChunk ? this.idleError() : this.firstChunkTimeoutError()),
             timeoutMs,
           );
         });
-        const onTotalAbort = this.totalTimedOut ? Promise.reject(this.totalTimeoutError()) : null;
-        if (onTotalAbort) {
-          this.clearTotalTimer();
-          throw await onTotalAbort;
-        }
         const next = it.next();
         // If the watchdog wins, the abandoned read may reject later on abort.
         next.catch(() => {});
