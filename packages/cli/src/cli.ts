@@ -15,36 +15,148 @@ export interface CliIO extends DoctorIO {
 }
 
 export function formatHelp(): string {
-  return `Rylow — Fast, Beautiful, Resilient Terminal AI Coding Agent
+  return `Rylow: a terminal coding agent. Describe a change; it reads, edits and runs your project, and asks before risky steps.
 
 Usage:
-  rylow [command] [flags]
+  rylow                      Start the interactive app
+  rylow "fix the tests"      Start with a first prompt
+  rylow run "<prompt>"       Run once without the interface (scripts, CI)
+  rylow <command> --help     Help for one command
+
+Common flags:
+  -p "<prompt>"              Run once and print the answer
+  --model <provider/model>   Model to use, e.g. google/gemini-2.5-flash
+  --mode <mode>              Approval mode: ask, plan, auto-edit, auto, yolo
+  --effort <level>           Reasoning effort: minimal, low, medium, high, max
+  --theme <name>             Color theme: auto, dark, light, safe, nord, ...
+  --yes                      (run) Approve actions without asking
+  --json                     Output responses or diagnostics as JSON
+  --plain                    No colors, animation or boxes (screen readers)
+  --ascii                    Draw with plain ASCII characters only
+  -v, --version              Show the version
+  -h, --help                 Show this help
 
 Commands:
-  run [prompt]               Run coding agent in headless or interactive mode
-  run --background [prompt]  Start a detached background session
-  resume [session-id]        Resume a previous session, or attach to a running background one
-  auth [status|login|logout] Manage API keys, credentials, and OS keychain storage
-  provider [list]            Inspect and list configured AI LLM providers and endpoints
-  model [list|info|set|refresh] Inspect, select, and refresh AI model catalog
+  run [prompt]               Run the agent once, or in the background (--background)
+  resume [session-id]        Resume a previous session
+  auth [status|login|logout] Manage API keys and credentials
+  provider [list]            List and test AI providers
+  model [list|info|set|refresh] Inspect and choose models
   mcp [list|add|remove|test|import|presets] Manage MCP servers
   skills [list|install|remove|update|trust|block|validate] Manage agent skills
   completion <bash|zsh|fish|powershell> Print a shell completion script
-  acp                        Run as an Agent Client Protocol (ACP) server over stdio
+  acp                        Run as an Agent Client Protocol server over stdio
   bench [list|ci|<suite>]    Run offline benchmark suites
-  update [--check]           Check for a newer Rylow release
-  uninstall [--purge]        Show uninstall steps and optionally remove saved data
-  doctor                     Probe and report terminal capabilities and system diagnostics
+  update [--check]           Check for a newer release
+  uninstall [--purge]        Show uninstall steps, optionally remove saved data
+  doctor                     Check the terminal and system setup
 
-Flags:
-  -v, --version              Show Rylow version
-  -h, --help                 Show command help
-  --json                     Output responses or diagnostics in JSON format
-  --stdin                    (run) Read the prompt text from piped stdin
-  --stream                   (run --json) Also emit assistant.delta events
-  --plain                    Disable colors, animations, and alternate screen
-  --ascii                    Draw with plain ASCII characters only
+A prompt that starts with "-":  rylow run -- "- add docs"
 `;
+}
+
+/** Help for one command: what it does and how to call it. */
+const COMMAND_HELP: Record<string, string> = {
+  run: `rylow run [prompt] [flags]
+
+Run the agent once without the interface and print the answer.
+
+  --stdin          Read the prompt (or extra context) from piped input
+  --background     Start a detached session and print its id
+  --model <id>     Model to use
+  --mode <mode>    Approval mode: ask, plan, auto-edit, auto, yolo
+  --effort <level> Reasoning effort
+  --yes            Approve actions without asking
+  --json           JSON events instead of text (--stream adds streamed text)
+`,
+  resume: `rylow resume [session-id]
+
+Continue a previous session in the interactive app, or attach to a background one.
+Without an id, the latest session of this folder is used (--last).
+`,
+  provider: `rylow provider [list|show|test|add|remove] [id]
+
+List the AI providers, show one, or test that its endpoint answers.
+  rylow provider test <id> [--allow-paid] [--json] [--model <name>]
+`,
+  model: `rylow model [list|info|set|refresh]
+
+Inspect the model catalog and choose the default model.
+  rylow model list           Models by provider
+  rylow model info <id>      Details of one model
+  rylow model set <id>       Make a model the default
+  rylow model refresh        Update the catalog from the providers
+`,
+  skills: `rylow skills [list|install|remove|update|trust|block|validate] [name]
+
+Manage agent skills (reusable instructions the agent can load).
+`,
+  completion: `rylow completion <bash|zsh|fish|powershell>
+
+Print a shell completion script to source from your shell profile.
+`,
+  acp: `rylow acp
+
+Run Rylow as an Agent Client Protocol server over stdio, for editors that speak ACP.
+`,
+  bench: `rylow bench [list|ci|<suite>]
+
+Run the offline benchmark suites; they never call a model.
+`,
+  update: `rylow update [--check]
+
+Check whether a newer release is available (--check prints only the result).
+`,
+  uninstall: `rylow uninstall [--purge]
+
+Show how to remove Rylow; --purge also removes saved settings and sessions.
+`,
+  doctor: `rylow doctor [--json]
+
+Check the terminal (colors, unicode, keyboard) and the system setup.
+`,
+};
+
+/** Commands that print their own, more detailed help for --help. */
+const SELF_DOCUMENTED = new Set(["auth", "mcp"]);
+
+/** Edit distance counting a swap of two adjacent letters as one edit. */
+export function editDistance(a: string, b: string): number {
+  const rows: number[][] = [];
+  for (let x = 0; x <= a.length; x++) {
+    rows.push(Array.from({ length: b.length + 1 }, (_, y) => (x === 0 ? y : y === 0 ? x : 0)));
+  }
+  const at = (x: number, y: number): number => rows[x]?.[y] ?? 0;
+  for (let x = 1; x <= a.length; x++) {
+    for (let y = 1; y <= b.length; y++) {
+      const cost = a[x - 1] === b[y - 1] ? 0 : 1;
+      let v = Math.min(at(x - 1, y) + 1, at(x, y - 1) + 1, at(x - 1, y - 1) + cost);
+      if (x > 1 && y > 1 && a[x - 1] === b[y - 2] && a[x - 2] === b[y - 1]) {
+        v = Math.min(v, at(x - 2, y - 2) + 1);
+      }
+      (rows[x] as number[])[y] = v;
+    }
+  }
+  return at(a.length, b.length);
+}
+
+/**
+ * The known command a lone word was probably meant to be, or undefined. Only a
+ * single lowercase word that is one edit away (two for long words) counts, so
+ * ordinary prompts such as "hello" never match.
+ */
+export function suggestCommand(word: string, known: Iterable<string>): string | undefined {
+  if (!/^[a-z][a-z-]{2,}$/.test(word)) return undefined;
+  const limit = word.length >= 6 ? 2 : 1;
+  let best: { name: string; distance: number } | undefined;
+  for (const name of known) {
+    if (name.startsWith("__")) continue;
+    const distance = editDistance(word, name);
+    if (distance > 0 && distance <= limit && (!best || distance < best.distance)) {
+      best = { name, distance };
+    }
+  }
+  return best?.name;
 }
 
 type CommandRoute = (parsed: ParsedArgs, io: CliIO) => Promise<number>;
@@ -135,7 +247,15 @@ export async function runCli(
   const isTTY = Boolean(
     env.RYLOW_TEST_TTY === "1" || (stdout as unknown as { isTTY?: boolean }).isTTY,
   );
-  const parsed = parseArgs(rawArgs);
+  // Everything after "--" is prompt text, even when it starts with "-".
+  const dashIdx = rawArgs.indexOf("--");
+  const afterDashes = dashIdx >= 0 ? rawArgs.slice(dashIdx + 1) : [];
+  const parsed = parseArgs(dashIdx >= 0 ? rawArgs.slice(0, dashIdx) : rawArgs);
+  const forcedPrompt = afterDashes.length > 0 ? afterDashes.join(" ") : undefined;
+  if (forcedPrompt !== undefined && !parsed.command && parsed.flags.p === undefined) {
+    // rylow -- "- add docs": the prompt goes to the interactive app (or a headless run without a TTY).
+    parsed.command = "run";
+  }
 
   if (parsed.flags.version || parsed.command === "version") {
     stdout.write(`rylow ${RYLOW_VERSION}\n`);
@@ -143,6 +263,19 @@ export async function runCli(
   }
 
   if (parsed.flags.help || parsed.command === "help") {
+    // rylow <command> --help: that command's help, never the global one.
+    const topic = parsed.command === "help" ? parsed.positionals[0] : parsed.command;
+    if (topic && topic !== "help") {
+      if (SELF_DOCUMENTED.has(topic) && parsed.flags.help) {
+        const route = COMMAND_ROUTES[topic];
+        if (route) return route(parsed, io);
+      }
+      const text = COMMAND_HELP[topic];
+      if (text) {
+        stdout.write(text);
+        return 0;
+      }
+    }
     stdout.write(formatHelp());
     return 0;
   }
@@ -154,11 +287,13 @@ export async function runCli(
       return runBackgroundSession(parsed, io);
     }
     let prompt =
-      typeof parsed.flags.p === "string"
-        ? parsed.flags.p
-        : [parsed.command === "run" ? "" : parsed.command, ...parsed.positionals]
-            .filter(Boolean)
-            .join(" ");
+      forcedPrompt !== undefined
+        ? forcedPrompt
+        : typeof parsed.flags.p === "string"
+          ? parsed.flags.p
+          : [parsed.command === "run" ? "" : parsed.command, ...parsed.positionals]
+              .filter(Boolean)
+              .join(" ");
     const stderr = io.stderr ?? process.stderr;
     const modeFlag = parsed.flags.mode;
     if (modeFlag !== undefined && !MODE_NAMES.includes(modeFlag as ApprovalMode)) {
@@ -231,6 +366,18 @@ ${piped}`
     return runInternalBackgroundWorker(sessionId, parsed, io);
   }
 
+  // A lone word that is a typo of a command ("rylow modle") must not start a paid run.
+  if (parsed.command && !KNOWN_COMMANDS.has(parsed.command)) {
+    const guess = suggestCommand(parsed.command, KNOWN_COMMANDS);
+    if (guess) {
+      const word = [parsed.command, ...parsed.positionals].join(" ");
+      (io.stderr ?? process.stderr).write(
+        `Unknown command: ${parsed.command}\nDid you mean 'rylow ${guess}'? To use it as a prompt instead: rylow run "${word}"\n`,
+      );
+      return 2;
+    }
+  }
+
   // If command is not a known subcommand but TTY is active, treat as initial prompt: rylow "prompt"
   if (parsed.command && !KNOWN_COMMANDS.has(parsed.command)) {
     if (isTTY) {
@@ -256,8 +403,11 @@ ${piped}`
     }
   }
 
-  stdout.write(`Unknown command: ${parsed.command}\nRun 'rylow --help' for usage.\n`);
-  return 1;
+  const word = [parsed.command, ...parsed.positionals].join(" ");
+  (io.stderr ?? process.stderr).write(
+    `Unknown command: ${parsed.command}\nRun 'rylow --help' for usage, or send it as a prompt: rylow run "${word}"\n`,
+  );
+  return 2;
 }
 
 // Auto-run if executed as CLI entry point
