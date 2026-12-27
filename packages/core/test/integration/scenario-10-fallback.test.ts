@@ -1,7 +1,12 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { ModelClient, NormalizedRequest, StreamEvent } from "@rylow/ai";
+import {
+  type ModelClient,
+  type NormalizedRequest,
+  type StreamEvent,
+  sharedBreaker,
+} from "@rylow/ai";
 import { runAgent, SessionStore, ToolRegistry } from "@rylow/core";
 import { ErrorCode, type RylowEvent } from "@rylow/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -12,6 +17,8 @@ describe("Integration Scenario 10: Provider Fallback on 429 Storm & 400 Repair (
   let sessionsBaseDir: string;
 
   beforeEach(async () => {
+    // The circuit breaker is process-wide: a model tripped by one scenario must not skip the next.
+    sharedBreaker.reset();
     tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-scenario-10-"));
     workspaceRoot = path.join(tmpDir, "workspace");
     sessionsBaseDir = path.join(tmpDir, "sessions");
