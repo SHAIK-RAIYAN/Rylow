@@ -90,6 +90,12 @@ export interface Renderer {
    */
   getMaxScroll?(): number;
   /**
+   * Scroll offset (chat rows above the bottom) the last frame was drawn at. While the view is
+   * scrolled up the renderer keeps the same content on top as history grows or reflows, so this
+   * can differ from the Frame.scrollOffset that was passed in; callers mirror it back.
+   */
+  getScrollOffset?(): number;
+  /**
    * One line printed after the transcript when fullscreen is left (for
    * example a resume hint). Null clears it. Plain text; it is sanitized.
    */

@@ -43,7 +43,7 @@ describe("spinner animation on a virtual terminal (P12-T05)", () => {
   it("each tick redraws the one spinner row with the next frame", async () => {
     const rows = await animate("full", {}, 9);
     expect(rows.map((r) => r.slice(0, 1))).toEqual([..."✻✽✶✳✢✳✶✽✻"]);
-    expect(rows[0]).toBe("✻ Working… (0s · esc to interrupt)");
+    expect(rows[0]).toBe("✻ Working… 0s · esc to interrupt");
   });
 
   it("ASCII frames are | / - \\", async () => {
@@ -54,7 +54,7 @@ describe("spinner animation on a virtual terminal (P12-T05)", () => {
   it("reduced motion draws the same glyph on every tick (the timer text still moves)", async () => {
     const rows = await animate("full", { reducedMotion: true }, 14);
     expect(new Set(rows.map((r) => r.slice(0, 1)))).toEqual(new Set(["✻"]));
-    expect(rows[0]).toContain("(0s");
-    expect(rows[13]).toContain("(1s");
+    expect(rows[0]).toContain("Working… 0s");
+    expect(rows[13]).toContain("Working… 1s");
   });
 });

@@ -13,7 +13,7 @@ export interface StatusLineProps {
   isFree?: boolean | undefined;
   gitBranch?: string | undefined;
   subagents?: number | undefined;
-  /** A turn is running: the left hint says "esc to interrupt". */
+  /** A turn is running: the working row owns "esc to interrupt", so the left hint stays empty. */
   running?: boolean | undefined;
   /** Replaces the left hint ("? for shortcuts"), e.g. "Enter to queue" or "Press Ctrl+C again to exit". */
   hint?: string | undefined;
@@ -76,7 +76,7 @@ export const statusLineComponent: Component<StatusLineProps> = {
     const name = shortModelName(props.model);
     const pct = props.contextPercent === undefined ? undefined : Math.round(props.contextPercent);
     const cost = formatCost(props);
-    const hintText = props.hint ?? (props.running ? "esc to interrupt" : "? for shortcuts");
+    const hintText = props.hint ?? (props.running ? "" : "? for shortcuts");
 
     // Everything but the mode is optional. When the row is too narrow, segments
     // go in DROP_ORDER (the hint on the left before cost and context, the model
@@ -85,9 +85,11 @@ export const statusLineComponent: Component<StatusLineProps> = {
     const build = (step: number): { left: StyledSpan[]; right: StyledSpan[] } => {
       const dropped = new Set<string>(DROP_ORDER.slice(0, step));
       const left: StyledSpan[] = [{ text: " " }];
-      if (!dropped.has("hint")) left.push({ text: hintText, style: "text.subtle" });
+      if (!dropped.has("hint") && hintText) left.push({ text: hintText, style: "text.subtle" });
       if (!dropped.has("branch") && props.gitBranch && total >= 100) {
-        left.push(sep, { text: props.gitBranch, style: "status.segment.git" });
+        // With no hint on the left the branch stands alone, without a leading dot.
+        if (hintText && !dropped.has("hint")) left.push(sep);
+        left.push({ text: props.gitBranch, style: "status.segment.git" });
       }
       const right: StyledSpan[] = [];
       const add = (...spans: StyledSpan[]) => {

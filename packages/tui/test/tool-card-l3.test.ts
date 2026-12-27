@@ -263,16 +263,16 @@ describe("tool card states", () => {
 });
 
 describe("spinner line", () => {
-  it("reads '✻ Working… (12s · esc to interrupt)'", () => {
+  it("reads '✻ Working… 12s · esc to interrupt'", () => {
     const row = linesToString([renderSpinnerLine({ elapsedMs: 12_345 }, ctx())]);
-    expect(row).toBe("✻ Working… (12s · esc to interrupt)");
+    expect(row).toBe("✻ Working… 12s · esc to interrupt");
     const quiet = renderSpinnerLine({ elapsedMs: 0, label: "Thinking", hint: "" }, ctx());
-    expect(linesToString([quiet])).toBe("✻ Thinking… (0s)");
+    expect(linesToString([quiet])).toBe("✻ Thinking… 0s");
   });
 
-  it("paused shows ⏸ Waiting for your approval with the time frozen", () => {
+  it("paused shows ⏸ Waiting for approval with the time frozen", () => {
     const row = linesToString([renderSpinnerLine({ elapsedMs: 12_000, paused: true }, ctx())]);
-    expect(row).toBe("⏸ Waiting for your approval (12s)");
+    expect(row).toBe("⏸ Waiting for approval · 12s");
     // The same elapsed value in, the same row out, whatever the tick.
     const at = (tick: number) =>
       linesToString([renderSpinnerLine({ elapsedMs: 5000, paused: true }, ctx(80, { tick }))]);
@@ -334,6 +334,6 @@ describe("spinner line width safety", () => {
   });
   it("keeps the full text when it fits", () => {
     const s = linesToString([renderSpinnerLine({ elapsedMs: 12000 }, sctx(80, "full"))]);
-    expect(s).toContain("Working… (12s · esc to interrupt)");
+    expect(s).toContain("Working… 12s · esc to interrupt");
   });
 });

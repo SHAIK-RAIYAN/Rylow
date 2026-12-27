@@ -78,22 +78,27 @@ export function formatWholeSeconds(ms: number): string {
 }
 
 /**
- * The status row of a running turn: `✻ Working… (12s · esc to interrupt)`.
- * Paused (waiting for the user) it reads `⏸ Waiting for your approval` with
- * the elapsed time frozen in dim text after it.
+ * The status row of a running turn: `✻ Working… 1m 05s · esc to interrupt`.
+ * Paused (waiting for the user) it reads `⏸ Waiting for approval · 12s` with
+ * the elapsed time frozen. Too narrow: the timer goes first, then the hint,
+ * then the label is clipped; the row never overflows.
  */
 export function renderSpinnerLine(props: SpinnerLineProps, ctx: RenderCtx): Line {
   const ascii = ctx.caps.unicode === "ascii";
   const time = formatWholeSeconds(props.elapsedMs);
+  const max = Math.max(1, ctx.width);
   if (props.paused) {
-    const pausedLine: Line = [
+    const label = `Waiting for ${props.pausedFor ?? "approval"}`;
+    const build = (withTime: boolean): Line => [
       { text: `${ascii ? PAUSED_GLYPH_ASCII : PAUSED_GLYPH_UNICODE} `, style: "tool.approval" },
-      { text: `Waiting for ${props.pausedFor ?? "your approval"}`, style: "text.muted" },
-      { text: ` (${time})`, style: "text.subtle" },
+      { text: label, style: "text.muted" },
+      ...(withTime ? [{ text: ` ${ascii ? "-" : "·"} ${time}`, style: "text.subtle" }] : []),
     ];
-    return lineWidth(pausedLine) <= Math.max(1, ctx.width)
-      ? pausedLine
-      : truncateLine(pausedLine, Math.max(1, ctx.width));
+    for (const withTime of [true, false]) {
+      const line = build(withTime);
+      if (lineWidth(line) <= max) return line;
+    }
+    return truncateLine(build(false), max);
   }
   let glyph: string;
   if (ascii) glyph = spinnerGlyph(ctx);
@@ -104,22 +109,19 @@ export function renderSpinnerLine(props: SpinnerLineProps, ctx: RenderCtx): Line
   }
   const hint = props.hint ?? "esc to interrupt";
   const label = `${props.label ?? "Working"}…`;
-  const build = (withHint: boolean, withLabel: boolean): Line => [
+  const dot = ascii ? "-" : "·";
+  const build = (withTime: boolean, withHint: boolean): Line => [
     { text: `${glyph} `, style: "spinner" },
-    ...(withLabel ? [{ text: label, style: "text.muted" }] : []),
-    {
-      text: `${withLabel ? " " : ""}(${time}${withHint && hint ? ` · ${hint}` : ""})`,
-      style: "text.subtle",
-    },
+    { text: label, style: "text.muted" },
+    ...(withTime ? [{ text: ` ${time}`, style: "text.subtle" }] : []),
+    ...(withHint && hint ? [{ text: ` ${dot} ${hint}`, style: "text.subtle" }] : []),
   ];
-  // Too narrow: drop the hint, then the label; never overflow the row.
-  const max = Math.max(1, ctx.width);
-  for (const [h, l] of [
+  for (const [t, h] of [
     [true, true],
     [false, true],
     [false, false],
   ] as const) {
-    const line = build(h, l);
+    const line = build(t, h);
     if (lineWidth(line) <= max) return line;
   }
   return truncateLine(build(false, false), max);

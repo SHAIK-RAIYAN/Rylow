@@ -1,1 +1,1 @@
- esc to interrupt  2 agents · claude-sonnet-5-5 · high · ask · 23% ctx · $0.04 
+                   2 agents · claude-sonnet-5-5 · high · ask · 23% ctx · $0.04 

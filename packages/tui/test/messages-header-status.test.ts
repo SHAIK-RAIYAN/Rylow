@@ -169,8 +169,10 @@ describe("status line (P12-T06)", () => {
   });
 
   it("shows the hint on the left and model · mode · ctx · cost on the right", () => {
+    // While a turn runs the working row owns "esc to interrupt": the left hint is empty.
     const row = linesToString(statusLineComponent.render(props, ctx(100)));
-    expect(row.startsWith(" esc to interrupt")).toBe(true);
+    expect(row).not.toContain("interrupt");
+    expect(row.startsWith(" main")).toBe(false);
     expect(row.trimEnd().endsWith("claude-sonnet-5-5 · high · ask · 23% ctx · $0.04")).toBe(true);
     const idle = linesToString(statusLineComponent.render({ ...props, running: false }, ctx(100)));
     expect(idle.startsWith(" ? for shortcuts")).toBe(true);

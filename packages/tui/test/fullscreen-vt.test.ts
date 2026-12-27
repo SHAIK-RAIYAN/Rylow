@@ -99,8 +99,16 @@ describe("PiTuiRenderer fullscreen mode", () => {
     await vt.flush();
     screen = vt.screen();
     expect(screen[0]).toBe("message-10");
-    expect(screen[5]).toContain("↓ 5 new lines · End to jump to latest");
+    expect(screen[5]).toContain("↓ End to jump to latest");
     expect(screen[9]).toBe(" status");
+
+    // New rows arrive while scrolled up: the view stays on message-10 and the hint counts them.
+    committed.push([{ text: "message-21" }], [{ text: "message-22" }], [{ text: "message-23" }]);
+    r.render({ committed, live, cursor: { row: 1, col: 4 }, scrollOffset: r.getScrollOffset() });
+    await vt.flush();
+    screen = vt.screen();
+    expect(screen[0]).toBe("message-10");
+    expect(screen[5]).toContain("↓ 3 new lines · End to jump to latest");
 
     await r.stop("exit");
   });

@@ -192,6 +192,9 @@ describe("scroll viewport (TUI-RENDERER-07, getMaxScroll, hint)", () => {
       await r.start({ mode: "fullscreen" });
       const committed = Array.from({ length: 30 }, (_, i) => text(`row-${i}`));
       r.render({ committed, live: [text("> ")], scrollOffset: 3 });
+      // The hint counts rows that arrived after the person scrolled up.
+      for (let i = 0; i < 3; i++) committed.push(text(`late-${i}`));
+      r.render({ committed, live: [text("> ")], scrollOffset: r.getScrollOffset() });
       await vt.flush();
       expect(vt.viewport()[8]).toContain(expected);
       await r.stop();
