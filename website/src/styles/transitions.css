@@ -1,0 +1,278 @@
+/* Transitions from transitions.dev (Jakub Antalik; free for use in products, see
+   https://transitions.dev/terms.html), adapted to the site's tokens and both themes:
+   16 tabs sliding, 53 copy to clipboard, 04 text states swap, 36 number subtle change,
+   18 texts reveal. Selectors and timings kept as shipped; colours mapped to our tokens. */
+
+:root {
+  --tabs-dur: 250ms;
+  --tabs-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --copy-dur: 300ms;
+  --copy-scale: 0.25;
+  --copy-blur: 4px;
+  --copy-text: 180ms;
+  --copy-tip: 240ms;
+  --copy-revert: 1500ms;
+  --copy-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --text-swap-dur: 150ms;
+  --text-swap-translate-y: 4px;
+  --text-swap-blur: 2px;
+  --text-swap-ease: ease-in-out;
+  --subtle-dur: 455ms;
+  --subtle-distance: 0.14em;
+  --subtle-blur: 0.042em;
+  --subtle-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --stagger-dur: 500ms;
+  --stagger-distance: 12px;
+  --stagger-stagger: 40ms;
+  --stagger-blur: 3px;
+  --stagger-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ---------- 16 tabs sliding ---------- */
+.t-tabs {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--bg-sunken);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.t-tab {
+  position: relative;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  height: 26px;
+  padding: 0 10px;
+  font: 500 13px/1 var(--font-sans);
+  color: var(--ink-3);
+  cursor: pointer;
+  border-radius: 7px;
+  z-index: 1;
+  transition: color var(--tabs-dur) var(--tabs-ease);
+}
+.t-tab:not([aria-selected="true"]):hover,
+.t-tab[aria-selected="true"] {
+  color: var(--ink);
+}
+.t-tabs-pill {
+  position: absolute;
+  top: 3px;
+  left: 0;
+  height: 26px;
+  width: 0;
+  background: var(--bg-raised);
+  border-radius: 7px;
+  box-shadow: 0 0 0 1px var(--line-strong), 0 1px 2px oklch(0 0 0 / 0.08);
+  transform: translateX(0);
+  transition:
+    transform var(--tabs-dur) var(--tabs-ease),
+    width var(--tabs-dur) var(--tabs-ease);
+  will-change: transform, width;
+  z-index: 0;
+  pointer-events: none;
+}
+[data-theme="dark"] .t-tabs-pill {
+  background: var(--bg-hover);
+}
+@media (prefers-reduced-motion: reduce) {
+  .t-tabs-pill,
+  .t-tab {
+    transition: none !important;
+  }
+}
+
+/* ---------- 53 copy to clipboard ---------- */
+.t-copy {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.t-copy-btn {
+  position: relative;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, transform 150ms var(--ease-out);
+}
+.t-copy-btn:hover {
+  background: var(--bg-hover);
+  color: var(--ink);
+}
+.t-copy-btn:active {
+  transform: scale(0.96);
+}
+.t-copy-btn svg {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 15px;
+  height: 15px;
+  transform-origin: center;
+  transition:
+    opacity var(--copy-dur) var(--copy-ease),
+    transform var(--copy-dur) var(--copy-ease),
+    filter var(--copy-dur) var(--copy-ease);
+}
+.t-copy-icon,
+.t-copy[data-state="copied"] .t-copy-check {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+  filter: blur(0);
+}
+.t-copy-check,
+.t-copy[data-state="copied"] .t-copy-icon {
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(var(--copy-scale));
+  filter: blur(var(--copy-blur));
+}
+.t-copy[data-state="copied"] .t-copy-btn {
+  color: var(--ink);
+}
+.t-copy-tip {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  box-sizing: border-box;
+  width: var(--tip-w, auto);
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  overflow: hidden;
+  font: 500 12px/1 var(--font-sans);
+  white-space: nowrap;
+  pointer-events: none;
+  background: var(--ink);
+  color: var(--ink-inverse);
+  box-shadow: 0 4px 12px oklch(0 0 0 / 0.16);
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 150ms var(--copy-ease),
+    visibility 0s linear 150ms,
+    width var(--copy-tip) var(--copy-ease);
+}
+.t-copy-tip[data-state="open"] {
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity 150ms var(--copy-ease) 50ms,
+    visibility 0s linear 50ms,
+    width var(--copy-tip) var(--copy-ease);
+}
+.t-copy[data-state="copied"] .t-copy-tip[data-state="open"] {
+  transition:
+    opacity 150ms var(--copy-ease),
+    visibility 0s linear,
+    width var(--copy-tip) var(--copy-ease);
+}
+.t-copy-tip span {
+  display: inline-block;
+  transition:
+    opacity var(--copy-text) var(--copy-ease),
+    filter var(--copy-text) var(--copy-ease);
+}
+.t-copy-tip span.is-swap {
+  opacity: 0;
+  filter: blur(2px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .t-copy-btn svg,
+  .t-copy-tip,
+  .t-copy-tip span {
+    transition-property: opacity, visibility !important;
+  }
+  .t-copy-btn svg {
+    transform: translate(-50%, -50%) !important;
+    filter: none !important;
+  }
+  .t-copy-tip span.is-swap {
+    filter: none;
+  }
+}
+
+/* ---------- 04 text states swap ---------- */
+.t-text-swap {
+  display: inline-block;
+  transform: translateY(0);
+  filter: blur(0);
+  opacity: 1;
+  transition:
+    transform var(--text-swap-dur) var(--text-swap-ease),
+    filter var(--text-swap-dur) var(--text-swap-ease),
+    opacity var(--text-swap-dur) var(--text-swap-ease);
+  will-change: transform, filter, opacity;
+}
+.t-text-swap.is-exit {
+  transform: translateY(calc(var(--text-swap-translate-y) * -1));
+  filter: blur(var(--text-swap-blur));
+  opacity: 0;
+}
+.t-text-swap.is-enter-start {
+  transform: translateY(var(--text-swap-translate-y));
+  filter: blur(var(--text-swap-blur));
+  opacity: 0;
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .t-text-swap {
+    transition: none !important;
+  }
+}
+
+/* ---------- 36 number subtle change ---------- */
+.t-subtle-number {
+  display: inline-flex;
+  align-items: baseline;
+  font-variant-numeric: tabular-nums;
+}
+.t-subtle-slot {
+  position: relative;
+  display: inline-block;
+}
+.t-subtle-new {
+  display: inline-block;
+}
+.t-subtle-old {
+  position: absolute;
+  inset: 0;
+  text-align: center;
+  pointer-events: none;
+}
+.t-subtle-number.is-animating .t-subtle-new {
+  animation: t-subtle-in var(--subtle-dur) var(--subtle-ease) both;
+}
+.t-subtle-number.is-animating .t-subtle-old {
+  animation: t-subtle-out var(--subtle-dur) var(--subtle-ease) both;
+}
+@keyframes t-subtle-in {
+  from {
+    transform: translateY(calc(var(--subtle-distance) * var(--subtle-dir, 1)));
+    opacity: 0;
+    filter: blur(var(--subtle-blur));
+  }
+}
+@keyframes t-subtle-out {
+  to {
+    transform: translateY(calc(var(--subtle-distance) * var(--subtle-dir, 1) * -1));
+    opacity: 0;
+    filter: blur(var(--subtle-blur));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .t-subtle-number .t-subtle-new {
+    animation: none !important;
+  }
+  .t-subtle-number .t-subtle-old {
+    display: none;
+  }
+}

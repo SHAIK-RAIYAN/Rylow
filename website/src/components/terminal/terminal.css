@@ -1,0 +1,153 @@
+/* Character grid for captured Rylow frames. Every cell is 1ch wide and 1.25em tall. Box and
+   block characters are drawn with CSS on their cell (lines meet across rows, block letters have
+   no gaps); other non-ASCII glyphs are centred in a fixed cell so fallback fonts never shift. */
+.term-screen {
+  --term-line: 1.25em;
+  --term-stroke: max(1px, 0.075em);
+  font-family: var(--font-term, var(--font-geist-mono)), ui-monospace, monospace;
+  font-size: var(--term-size, 13px);
+  line-height: var(--term-line);
+  white-space: pre;
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
+  letter-spacing: 0;
+}
+.term-row {
+  height: var(--term-line);
+  overflow: hidden;
+}
+
+.tc {
+  display: inline-block;
+  position: relative;
+  width: 1ch;
+  height: var(--term-line);
+  vertical-align: top;
+  text-align: center;
+  overflow: visible;
+}
+
+/* ---- block elements: filled with the cell's colour ---- */
+.tc-d.full {
+  background: currentColor;
+}
+.tc-d.top {
+  background: linear-gradient(currentColor 0 50%, transparent 50%);
+}
+.tc-d.bot {
+  background: linear-gradient(transparent 50%, currentColor 50%);
+}
+.tc-d.left {
+  background: linear-gradient(to right, currentColor 0 50%, transparent 50%);
+}
+.tc-d.right {
+  background: linear-gradient(to right, transparent 50%, currentColor 50%);
+}
+
+/* ---- box drawing: strokes on pseudo elements, centred in the cell ---- */
+.tc-d.h::before,
+.tc-d.v::after,
+.tc-d.vr::before,
+.tc-d.vl::before,
+.tc-d.hd::after,
+.tc-d.hu::after {
+  content: "";
+  position: absolute;
+  background: currentColor;
+}
+.tc-d.h::before {
+  left: 0;
+  right: 0;
+  top: calc(50% - var(--term-stroke) / 2);
+  height: var(--term-stroke);
+}
+.tc-d.v::after {
+  top: 0;
+  bottom: 0;
+  left: calc(50% - var(--term-stroke) / 2);
+  width: var(--term-stroke);
+}
+.tc-d.vr::before {
+  left: 50%;
+  right: 0;
+  top: calc(50% - var(--term-stroke) / 2);
+  height: var(--term-stroke);
+}
+.tc-d.vl::before {
+  left: 0;
+  right: 50%;
+  top: calc(50% - var(--term-stroke) / 2);
+  height: var(--term-stroke);
+}
+.tc-d.hd::after {
+  top: 50%;
+  bottom: 0;
+  left: calc(50% - var(--term-stroke) / 2);
+  width: var(--term-stroke);
+}
+.tc-d.hu::after {
+  top: 0;
+  bottom: 50%;
+  left: calc(50% - var(--term-stroke) / 2);
+  width: var(--term-stroke);
+}
+
+/* Corners: one quarter-box with two borders; rounded unless .sq. */
+.tc-d.tl::before,
+.tc-d.tr::before,
+.tc-d.bl::before,
+.tc-d.br::before,
+.tc-d.elbow::before {
+  content: "";
+  position: absolute;
+  border: 0 solid currentColor;
+  box-sizing: border-box;
+}
+.tc-d.tl::before {
+  left: calc(50% - var(--term-stroke) / 2);
+  top: calc(50% - var(--term-stroke) / 2);
+  right: 0;
+  bottom: 0;
+  border-left-width: var(--term-stroke);
+  border-top-width: var(--term-stroke);
+  border-top-left-radius: 0.45em;
+}
+.tc-d.tr::before {
+  right: calc(50% - var(--term-stroke) / 2);
+  top: calc(50% - var(--term-stroke) / 2);
+  left: 0;
+  bottom: 0;
+  border-right-width: var(--term-stroke);
+  border-top-width: var(--term-stroke);
+  border-top-right-radius: 0.45em;
+}
+.tc-d.bl::before {
+  left: calc(50% - var(--term-stroke) / 2);
+  bottom: calc(50% - var(--term-stroke) / 2);
+  right: 0;
+  top: 0;
+  border-left-width: var(--term-stroke);
+  border-bottom-width: var(--term-stroke);
+  border-bottom-left-radius: 0.45em;
+}
+.tc-d.br::before {
+  right: calc(50% - var(--term-stroke) / 2);
+  bottom: calc(50% - var(--term-stroke) / 2);
+  left: 0;
+  top: 0;
+  border-right-width: var(--term-stroke);
+  border-bottom-width: var(--term-stroke);
+  border-bottom-right-radius: 0.45em;
+}
+.tc-d.sq::before {
+  border-radius: 0 !important;
+}
+/* ⎿: the tool-result elbow, a short corner in the upper half of the cell. */
+.tc-d.elbow::before {
+  left: calc(50% - var(--term-stroke) / 2);
+  top: 0;
+  right: 15%;
+  bottom: 45%;
+  border-left-width: var(--term-stroke);
+  border-bottom-width: var(--term-stroke);
+}

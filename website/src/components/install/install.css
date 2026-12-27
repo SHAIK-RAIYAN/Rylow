@@ -1,0 +1,138 @@
+/* The install box and its "built live" sequence.
+   draft (0 to 1000ms): content hidden, dashed outlines draw in part by part with their px sizes.
+   fill (1000 to 1900ms): the box surface and each part cross-blur in (transitions.dev stagger).
+   done: scaffolding gone. Reduced motion never enters draft. */
+
+.install-box {
+  border-radius: 16px;
+  background: var(--bg-raised);
+  box-shadow: 0 0 0 1px var(--line), var(--shadow-raised);
+  transition: background-color 300ms var(--ease-out), box-shadow 300ms var(--ease-out);
+}
+
+.install-box[data-phase="idle"],
+.install-box[data-phase="draft"] {
+  background: transparent;
+  box-shadow: 0 0 0 1px transparent;
+}
+.install-box[data-phase="idle"] .install-part,
+.install-box[data-phase="draft"] .install-part {
+  opacity: 0;
+}
+.install-box[data-phase="fill"] .install-part {
+  animation: install-in var(--stagger-dur) var(--stagger-ease) both;
+  animation-delay: calc(var(--i, 0) * 70ms + 120ms);
+}
+@keyframes install-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+    filter: blur(var(--stagger-blur));
+  }
+}
+
+.scaffold-part {
+  position: absolute;
+  border-radius: 9px;
+  outline: 1px dashed color-mix(in oklab, var(--violet) 70%, transparent);
+  outline-offset: 0;
+  animation: scaffold-draw 420ms var(--ease-out) both;
+  animation-delay: var(--d);
+}
+.scaffold-part.is-box {
+  border-radius: 16px;
+  outline-style: solid;
+  outline-color: color-mix(in oklab, var(--violet) 55%, transparent);
+  background: color-mix(in oklab, var(--violet) 5%, transparent);
+}
+/* Corner handles on the box, like a selection in a design tool. */
+.scaffold-part.is-box::before,
+.scaffold-part.is-box::after {
+  content: "";
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  background: var(--bg);
+  border: 1px solid var(--violet);
+  border-radius: 1.5px;
+}
+.scaffold-part.is-box::before {
+  left: -3.5px;
+  top: -3.5px;
+}
+.scaffold-part.is-box::after {
+  right: -3.5px;
+  bottom: -3.5px;
+}
+.scaffold-label {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 4px);
+  padding: 1px 5px;
+  border-radius: 4px;
+  font: 500 10.5px/1.4 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--violet);
+  background: var(--violet-soft);
+  white-space: nowrap;
+  animation: scaffold-label 300ms var(--ease-out) both;
+  animation-delay: calc(var(--d) + 180ms);
+}
+.scaffold-part[data-label="tl"] .scaffold-label {
+  right: auto;
+  left: 0;
+}
+.scaffold-part[data-label="br"] .scaffold-label {
+  bottom: auto;
+  top: calc(100% + 4px);
+}
+.scaffold-part.is-box .scaffold-label {
+  right: auto;
+  left: 0;
+  bottom: auto;
+  top: calc(100% + 6px);
+  color: var(--ink-inverse);
+  background: var(--violet);
+}
+/* Outlines draw in from the left edge: a clip reveal, no layout. */
+@keyframes scaffold-draw {
+  from {
+    clip-path: inset(-32px 100% -32px -48px);
+    opacity: 0.4;
+  }
+  to {
+    clip-path: inset(-32px -48px -32px -48px);
+    opacity: 1;
+  }
+}
+@keyframes scaffold-label {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+}
+
+.install-box[data-phase="fill"] .install-scaffold {
+  animation: scaffold-out 400ms var(--ease-out) 500ms both;
+}
+@keyframes scaffold-out {
+  to {
+    opacity: 0;
+  }
+}
+
+/* The line under the box (live installs, rebuild) waits for the box to finish. */
+.install-meta {
+  transition: opacity 300ms var(--ease-out);
+}
+.install-meta[data-phase="idle"],
+.install-meta[data-phase="draft"] {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .install-box .install-part {
+    animation: none !important;
+    opacity: 1 !important;
+  }
+}

@@ -6,7 +6,8 @@ import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
 import "@/components/icons/icons.css";
-import { Background } from "@/components/layout/background";
+import "@/styles/transitions.css";
+import "@/components/terminal/terminal.css";
 import { Footer } from "@/components/layout/footer";
 import { Navbar } from "@/components/layout/navbar";
 import { SmoothScroll } from "@/components/motion/smooth-scroll";
@@ -74,7 +75,6 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           Skip to content
         </a>
         <SmoothScroll>
-          <Background />
           <Navbar />
           <div id="main">{children}</div>
           <Footer />

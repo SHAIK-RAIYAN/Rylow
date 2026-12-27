@@ -1,3 +1,4 @@
+import { InstallBox } from "@/components/install/install-box";
 import { Page } from "@/components/motion/page";
 
 export default function Home() {
@@ -8,6 +9,9 @@ export default function Home() {
         Rylow is an open-source coding agent. It reads your code, <span className="text-ink">makes the change</span>{" "}
         and <span className="text-ink">asks before anything risky</span>.
       </p>
+      <div className="mt-10">
+        <InstallBox />
+      </div>
       <div className="h-[140vh]" />
     </Page>
   );
