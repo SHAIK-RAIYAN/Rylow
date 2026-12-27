@@ -28,6 +28,19 @@ interface Job extends ShellJobInfo {
   statusCursor: number;
   done: Promise<void>;
   killRequested: boolean;
+  sessionId: string | undefined;
+  /** Queue a completion notice when the job ends (true once it runs in the background). */
+  notify: boolean;
+  result?: ProcessRunResult | undefined;
+}
+
+export interface JobStartOptions {
+  /** Session the job belongs to; completion notices are queued per session. */
+  sessionId?: string | undefined;
+  /** Queue a completion notice when it ends. Default true; foreground-first jobs pass false. */
+  notify?: boolean | undefined;
+  /** Extra live-output listener (the foreground tool card). */
+  onOutput?: ((stream: "stdout" | "stderr", text: string) => void) | undefined;
 }
 
 export type JobRunner = (
@@ -36,18 +49,22 @@ export type JobRunner = (
 ) => Promise<ProcessRunResult>;
 
 /**
- * Table of long-running shell commands started with `background: true`. Each job streams
- * its (already redacted) output into a bounded buffer the model reads with shell_status or
- * shell_output, and can be stopped with shell_kill.
+ * Table of long-running shell commands. Each job streams its (already redacted) output into a
+ * bounded buffer the model reads with shell_status or shell_output, and can be stopped with
+ * shell_kill. When a job that runs in the background ends by itself, a notice is queued for its
+ * session: the agent loop calls `drainNotices(sessionId)` at the start of a turn and injects the
+ * strings as a system note, so the model does not have to poll.
  */
 export class ShellJobs {
   private readonly jobs = new Map<string, Job>();
+  private readonly notices = new Map<string, string[]>();
   private counter = 0;
 
   /** Starts a job. Returns an error string when too many jobs are already running. */
   start(
     command: string,
     run: JobRunner,
+    opts: JobStartOptions = {},
   ): { ok: true; job: ShellJobInfo } | { ok: false; error: string } {
     const running = [...this.jobs.values()].filter((j) => j.state === "running").length;
     if (running >= MAX_RUNNING_JOBS) {
@@ -71,6 +88,8 @@ export class ShellJobs {
       buffer: "",
       statusCursor: 0,
       killRequested: false,
+      sessionId: opts.sessionId,
+      notify: opts.notify ?? true,
       done: Promise.resolve(),
     };
     const append = (text: string) => {
@@ -83,24 +102,84 @@ export class ShellJobs {
         job.droppedChars += drop;
       }
     };
-    job.done = run(controller.signal, (_stream, text) => append(text)).then(
+    job.done = run(controller.signal, (stream, text) => {
+      append(text);
+      opts.onOutput?.(stream, text);
+    }).then(
       (res) => {
+        job.result = res;
         job.state = job.killRequested ? "killed" : "exited";
         job.exitCode = res.exitCode;
         job.signal = res.signal;
         job.endedAt = Date.now();
         if (!res.ok && res.error) append(`\n[${res.error}]\n`);
         else if (res.timedOut) append("\n[timed out]\n");
+        this.noticeEnd(job);
       },
       (err: unknown) => {
         job.state = job.killRequested ? "killed" : "exited";
         job.endedAt = Date.now();
         append(`\n[failed: ${(err as Error).message}]\n`);
+        this.noticeEnd(job);
       },
     );
     this.jobs.set(job.id, job);
     this.evict();
     return { ok: true, job: this.info(job) };
+  }
+
+  private noticeEnd(job: Job): void {
+    if (!job.notify || job.killRequested) return;
+    const secs = Math.round(((job.endedAt ?? Date.now()) - job.startedAt) / 1000);
+    const how = job.exitCode === null ? "stopped" : `exited with code ${job.exitCode}`;
+    const cmd = job.command.length > 80 ? `${job.command.slice(0, 77)}...` : job.command;
+    const key = job.sessionId ?? "";
+    const q = this.notices.get(key) ?? [];
+    q.push(
+      `Background command ${job.id} (${cmd}) ${how} after ${secs}s. Read its output with shell_output ${job.id}.`,
+    );
+    this.notices.set(key, q);
+  }
+
+  /**
+   * Returns and clears the completion notices queued for a session. The agent loop injects
+   * them as a system note at the start of the next turn.
+   */
+  drainNotices(sessionId?: string): string[] {
+    const key = sessionId ?? "";
+    const q = this.notices.get(key) ?? [];
+    this.notices.delete(key);
+    return q;
+  }
+
+  /** Waits until the job ends or `ms` pass. */
+  async waitFor(
+    id: string,
+    ms: number,
+  ): Promise<{ ended: boolean; result?: ProcessRunResult | undefined }> {
+    const job = this.jobs.get(id);
+    if (!job) return { ended: true };
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<"timeout">((resolve) => {
+      timer = setTimeout(() => resolve("timeout"), ms);
+      timer.unref?.();
+    });
+    const outcome = await Promise.race([job.done.then(() => "done" as const), timeout]);
+    if (timer) clearTimeout(timer);
+    return outcome === "done" ? { ended: true, result: job.result } : { ended: false };
+  }
+
+  /** Turns on the completion notice for a job that was started in the foreground. */
+  markBackground(id: string): void {
+    const job = this.jobs.get(id);
+    if (job) job.notify = true;
+  }
+
+  /** Last `lines` lines of a job's output so far. */
+  tail(id: string, lines: number): string {
+    const job = this.jobs.get(id);
+    if (!job) return "";
+    return job.buffer.split("\n").slice(-lines).join("\n");
   }
 
   private evict(): void {

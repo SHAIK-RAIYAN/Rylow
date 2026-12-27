@@ -1,3 +1,4 @@
+import * as path from "node:path";
 import {
   defineToolContract,
   type RiskLevel,
@@ -6,6 +7,7 @@ import {
 } from "@rylow/protocol";
 import {
   type ClassifierOptions,
+  canonicalWorkspaceRoot,
   classifyCommand,
   getShellInfo,
   type ProcessRunResult,
@@ -13,7 +15,8 @@ import {
   type SandboxProvider,
 } from "@rylow/sandbox";
 import { z } from "zod";
-import { defaultShellJobs, type ShellJobs } from "./jobs.js";
+import { cwdAfterCommand, defaultShellCwd, jailedRelDir, type ShellCwdStore } from "./cwd.js";
+import { defaultShellJobs, type JobRunner, type ShellJobs } from "./jobs.js";
 
 /** Human name of the shell that string commands really run in on this host. */
 function shellLabel(): string {
@@ -50,10 +53,10 @@ export const shellInputSchema = z.object({
     .optional()
     .describe("Extra environment variables for this command."),
   background: z
-    .boolean()
+    .union([z.boolean(), z.literal("auto")])
     .optional()
     .describe(
-      "Start the command and return at once with a job id (dev servers, watchers). Read it with shell_status or shell_output, stop it with shell_kill.",
+      "true: start the command and return at once with a job id (dev servers, watchers). 'auto': wait up to the timeout, then leave it running as a job instead of killing it. Dev servers and watchers (npm run dev, --watch) already behave like 'auto'. Read a job with shell_status or shell_output, stop it with shell_kill.",
     ),
   inactivityTimeoutMs: z
     .number()
@@ -78,6 +81,8 @@ export const shellOutputSchema = z.object({
   hint: z.string().optional(),
   /** Set when the command was started with background: true. */
   jobId: z.string().optional(),
+  /** Workspace-relative directory the command ran in, when not the workspace root. */
+  cwd: z.string().optional(),
 });
 export type ShellOutput = z.infer<typeof shellOutputSchema>;
 
@@ -190,6 +195,7 @@ export function renderShell(data: ShellOutput): { modelText: string; summary: st
     data.sandboxed ? "sandboxed" : "unsandboxed",
   ];
   if (data.truncated) parts.push("output truncated");
+  if (data.cwd) parts.push(`cwd ${data.cwd}`);
   const header = parts.join(" | ");
   const out = data.stdout.replace(/\s+$/, "");
   const err = data.stderr.replace(/\s+$/, "");
@@ -230,6 +236,10 @@ export interface ExecuteShellOptions {
   onOutput?: ((stream: "stdout" | "stderr", text: string) => void) | undefined;
   /** Job table for background commands (default: the process-wide table). */
   jobs?: ShellJobs | undefined;
+  /** Session id: the shell keeps its directory per session, and job notices are queued per session. */
+  sessionId?: string | undefined;
+  /** Directory store (default: process-wide). */
+  cwdStore?: ShellCwdStore | undefined;
 }
 
 function toOutput(runRes: ProcessRunResult, hint?: string): ShellOutput {
@@ -246,6 +256,22 @@ function toOutput(runRes: ProcessRunResult, hint?: string): ShellOutput {
   };
 }
 
+/** Commands that normally never exit on their own: dev servers and watchers. */
+const SERVER_LIKE =
+  /(\b(npm|pnpm|yarn|bun)\s+(run\s+)?(dev|serve|start|watch)\b|--watch\b|\bnext\s+dev\b|\bvite(\s+dev|\s+serve)?\s*$|\bnodemon\b|\bwebpack(-dev-server|\s+serve)\b|\bhttp-server\b|http\.server\b|\buvicorn\b|\bflask\s+run\b|\brails\s+s(erver)?\b|\bphp\s+-S\b|\bjekyll\s+serve\b|\bng\s+serve\b)/i;
+
+/** True when a command looks like a server or watcher. */
+export function looksLikeServer(command: string | string[]): boolean {
+  const text = Array.isArray(command) ? command.join(" ") : command;
+  return SERVER_LIKE.test(text);
+}
+
+/** How long a server-like command is watched before it moves to the background. */
+const SERVER_SETTLE_MS = 20_000;
+
+/** Last lines of output handed back when a command moves to the background. */
+const BACKGROUND_TAIL_LINES = 20;
+
 export async function executeShell(
   input: ShellInput,
   workspaceRoot: string,
@@ -260,9 +286,24 @@ export async function executeShell(
     };
   }
 
+  // The shell keeps its directory between calls of a session (a `cd` that succeeded). An
+  // explicit cwd on the call opts out: it is used as given and the session directory is
+  // left alone.
+  const sessionId = options?.sessionId;
+  const store = options?.cwdStore ?? defaultShellCwd;
+  let carried = !input.cwd && sessionId ? store.get(sessionId, workspaceRoot) : "";
+  if (carried) {
+    const root = canonicalWorkspaceRoot(workspaceRoot);
+    if (jailedRelDir(path.resolve(root, carried), workspaceRoot) === undefined) {
+      if (sessionId) store.clear(sessionId, workspaceRoot);
+      carried = "";
+    }
+  }
+  const effectiveCwd = input.cwd ?? (carried || undefined);
+
   const baseRun = {
     command: input.command,
-    cwd: input.cwd,
+    cwd: effectiveCwd,
     workspaceRoot,
     env: input.env,
     envPassthrough: options?.envPassthrough,
@@ -272,17 +313,38 @@ export async function executeShell(
     sandboxNetwork: options?.sandboxNetwork,
   };
 
-  if (input.background) {
-    const jobs = options?.jobs ?? defaultShellJobs;
-    const label = Array.isArray(input.command) ? input.command.join(" ") : input.command;
-    const started = jobs.start(label, (signal, onOutput) =>
-      runProcess({
-        ...baseRun,
-        timeoutMs: input.timeoutMs ?? 1_800_000,
-        signal,
-        onOutput,
-      }),
-    );
+  /** Records the directory a successful command left the shell in; returns the cwd to show. */
+  const settleCwd = (runRes: ProcessRunResult): string | undefined => {
+    const root = canonicalWorkspaceRoot(workspaceRoot);
+    const start = path.resolve(root, effectiveCwd ?? ".");
+    let abs = start;
+    if (
+      typeof input.command === "string" &&
+      runRes.ok &&
+      !runRes.timedOut &&
+      runRes.exitCode === 0
+    ) {
+      const after = cwdAfterCommand(input.command, start);
+      if (after && jailedRelDir(after, workspaceRoot) !== undefined) {
+        abs = after;
+        if (!input.cwd && sessionId) {
+          store.set(sessionId, workspaceRoot, jailedRelDir(after, workspaceRoot) ?? "");
+        }
+      }
+    }
+    const rel = path.relative(root, abs).replace(/\\/g, "/");
+    return rel === "" ? undefined : rel;
+  };
+
+  const jobs = options?.jobs ?? defaultShellJobs;
+  const label = Array.isArray(input.command) ? input.command.join(" ") : input.command;
+  const runJob =
+    (timeoutMs: number): JobRunner =>
+    (signal, onOutput) =>
+      runProcess({ ...baseRun, timeoutMs, signal, onOutput });
+
+  if (input.background === true) {
+    const started = jobs.start(label, runJob(input.timeoutMs ?? 1_800_000), { sessionId });
     if (!started.ok) return { ok: false, error: started.error, code: "TOO_MANY_JOBS" };
     return {
       ok: true,
@@ -296,9 +358,64 @@ export async function executeShell(
         durationMs: 0,
         sandboxed: options?.sandboxed ?? false,
         jobId: started.job.id,
-        hint: `Use shell_status ${started.job.id} to check on it, shell_output to read more, shell_kill to stop it. You do not need to poll.`,
+        hint: `Use shell_status ${started.job.id} to check on it, shell_output to read more, shell_kill to stop it. You will get a note when it ends; you do not need to poll.`,
       },
     };
+  }
+
+  // Auto-background: run as a job, and when it is still going after the wait, leave it
+  // running instead of killing it at the timeout.
+  const autoWaitMs =
+    input.background === "auto"
+      ? (input.timeoutMs ?? 120_000)
+      : input.background === undefined && looksLikeServer(input.command)
+        ? Math.min(input.timeoutMs ?? 120_000, SERVER_SETTLE_MS)
+        : undefined;
+  if (autoWaitMs !== undefined) {
+    const started = jobs.start(label, runJob(1_800_000), {
+      sessionId,
+      notify: false,
+      onOutput: options?.onOutput,
+    });
+    if (!started.ok) return { ok: false, error: started.error, code: "TOO_MANY_JOBS" };
+    const id = started.job.id;
+    const onAbort = () => void jobs.kill(id);
+    options?.signal?.addEventListener("abort", onAbort, { once: true });
+    let waited: Awaited<ReturnType<ShellJobs["waitFor"]>>;
+    try {
+      waited = await jobs.waitFor(id, autoWaitMs);
+    } finally {
+      options?.signal?.removeEventListener("abort", onAbort);
+    }
+    if (!waited.ended) {
+      jobs.markBackground(id);
+      const secs = Math.round(autoWaitMs / 1000);
+      return {
+        ok: true,
+        data: {
+          exitCode: null,
+          signal: null,
+          timedOut: false,
+          stdout: jobs.tail(id, BACKGROUND_TAIL_LINES),
+          stderr: "",
+          truncated: false,
+          durationMs: autoWaitMs,
+          sandboxed: options?.sandboxed ?? false,
+          jobId: id,
+          hint: `Still running after ${secs}s, so it was moved to the background as ${id} (output above is the last lines). Use shell_status ${id} or shell_output, shell_kill to stop it. You will get a note when it ends.`,
+        },
+      };
+    }
+    const res = waited.result;
+    if (!res) return { ok: false, error: "Process execution failed", code: "PROCESS_FAILED" };
+    if (!res.ok && !res.timedOut) {
+      return {
+        ok: false,
+        error: res.error || res.stderr || "Process execution failed",
+        code: res.code || "PROCESS_FAILED",
+      };
+    }
+    return { ok: true, data: { ...toOutput(res, res.hint), cwd: settleCwd(res) } };
   }
 
   // Inactivity timeout: abort the run when nothing is printed for a while.
@@ -370,5 +487,5 @@ export async function executeShell(
     };
   }
 
-  return { ok: true, data: toOutput(runRes, runRes.hint) };
+  return { ok: true, data: { ...toOutput(runRes, runRes.hint), cwd: settleCwd(runRes) } };
 }
