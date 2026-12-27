@@ -84,15 +84,21 @@ describe("persisted theme, mode and effort (P03-T07)", () => {
     await executeSlashCommand("/mode plan", stateFor(rt));
     expect((await boot()).mode).toBe("ask");
 
-    const s1 = stateFor(rt, ["auto-edit", "session"]);
+    // One list answers both questions: this chat only, or this chat and my default.
+    const s1 = stateFor(rt, ["auto-edit"]);
     await executeSlashCommand("/mode", s1);
     expect(s1.mode).toBe("auto-edit");
     expect((await boot()).mode).toBe("ask");
 
-    const s2 = stateFor(rt, ["plan", "remember"]);
+    const s2 = stateFor(rt, ["save:plan"]);
     const res = await executeSlashCommand("/mode", s2);
     expect(res.message).toContain("saved as default");
     expect((await boot()).mode).toBe("plan");
+
+    const s3 = stateFor(rt);
+    const flagged = await executeSlashCommand("/mode auto-edit --save", s3);
+    expect(flagged.message).toContain("saved as default");
+    expect((await boot()).mode).toBe("auto-edit");
   });
 
   it("updateUserSettings merges deeply and reports write errors", async () => {

@@ -16,8 +16,7 @@ describe("/agents Slash Command & Monitor UI (M4-T03)", () => {
 
       const res = await executeSlashCommand("/agents", app.getState());
       expect(res.handled).toBe(true);
-      expect(res.message).toContain("Subagents Monitor:");
-      expect(res.message).toContain("No active or completed subagents in this session.");
+      expect(res.message).toBe("No helper agents in this chat.");
       expect(app.getState().status.subagents).toBe(0);
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true });
@@ -109,13 +108,17 @@ describe("/agents Slash Command & Monitor UI (M4-T03)", () => {
 
       const res = await executeSlashCommand("/agents", app.getState());
       expect(res.handled).toBe(true);
-      // One line per agent: number, glyph, what it does, status word, time, cost.
-      expect(res.message).toContain("Subagents Monitor (1 running, 1 done):");
-      expect(res.message).toMatch(
-        /1\. \[~\] .*running · \d+s · \$0\.03 · read_file {2}\(agt_explore_1\)/,
+      expect(res.message).toContain("Helper agents: 1 working, 1 finished");
+      expect(res.message).toContain(
+        "1. ● explore · working (using read_file) · 3 turns · 3,500 tokens · $0.03",
       );
-      expect(res.message).toMatch(/2\. \[v\] Review changes {2}done · \d+s · \$0\.05/);
-      expect(res.message).not.toContain("Keybindings");
+      expect(res.message).toContain("Map dependencies");
+      expect(res.message).toContain("2. ✓ review · done · 4 turns · 5,000 tokens · $0.05");
+      expect(res.message).toContain("Stop one with /agents cancel <number>.");
+      // Plain words: no internal ids and no model names.
+      expect(res.message).not.toContain("agt_");
+      expect(res.message).not.toContain("anthropic/");
+      expect((res.message ?? "").split("\n").length).toBeLessThanOrEqual(8);
 
       expect(app.getState().status.subagents).toBe(1);
     } finally {
@@ -171,8 +174,8 @@ describe("/agents Slash Command & Monitor UI (M4-T03)", () => {
 
       const res = await executeSlashCommand("/agents list", app.getState());
       expect(res.handled).toBe(true);
+      expect(res.message).toContain("test · ");
       expect(res.message).toContain("Run sanity tests");
-      expect(res.message).toMatch(/1\. \[.\] Run sanity tests/);
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true });
     }
@@ -212,7 +215,7 @@ describe("/agents Slash Command & Monitor UI (M4-T03)", () => {
       // 1. Missing id
       const errRes = await executeSlashCommand("/agents cancel", app.getState());
       expect(errRes.handled).toBe(true);
-      expect(errRes.message).toContain("Usage: /agents cancel <agent-id>");
+      expect(errRes.message).toContain("Usage: /agents cancel <number>");
 
       // 2. Cancel non-existent
       const notFoundRes = await executeSlashCommand(
@@ -220,19 +223,26 @@ describe("/agents Slash Command & Monitor UI (M4-T03)", () => {
         app.getState(),
       );
       expect(notFoundRes.handled).toBe(true);
-      expect(notFoundRes.message).toContain(
-        "No active or recognized subagent found with ID 'agt_nonexistent'.",
-      );
+      expect(notFoundRes.message).toContain("No running helper matches 'agt_nonexistent'.");
 
       // 3. Cancel active agent
-      const cancelRes = await executeSlashCommand("/agents cancel agt_to_cancel", app.getState());
+      const cancelRes = await executeSlashCommand("/agents cancel 1", app.getState());
       expect(cancelRes.handled).toBe(true);
-      expect(cancelRes.message).toContain("Subagent 'agt_to_cancel' cancelled.");
+      expect(cancelRes.message).toContain("Stopped explore.");
 
       // Check monitor now reports cancelled
       const listRes = await executeSlashCommand("/agents", app.getState());
-      expect(listRes.message).toContain("Long running exploration");
-      expect(listRes.message).toContain("cancelled");
+      expect(listRes.message).toContain("explore · stopped");
+
+      // A helper that already stopped cannot be cancelled again, and no event is faked.
+      const again = await executeSlashCommand("/agents cancel agt_to_cancel", app.getState());
+      expect(again.message).toContain("already finished");
+      // Nothing is written to the chat log for a helper that was not running.
+      const cancelEvents = app
+        .getState()
+        .session.getEvents()
+        .filter((e) => e.type === "agent.cancelled");
+      expect(cancelEvents).toHaveLength(0);
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true });
     }

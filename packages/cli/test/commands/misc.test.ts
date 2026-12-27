@@ -29,7 +29,11 @@ describe("/init (P13)", () => {
   it("creates AGENTS.md when there is none", async () => {
     const rt = await h.boot();
     await executeSlashCommand("/init", h.stateFor(rt));
-    expect(await fs.readFile(path.join(h.ws(), "AGENTS.md"), "utf8")).toContain("## Commands");
+    const written = await fs.readFile(path.join(h.ws(), "AGENTS.md"), "utf8");
+    // Nothing to detect in an empty folder: no guessed commands.
+    expect(written).toContain("## Always");
+    expect(written).not.toContain("## Commands");
+    expect(written).not.toContain("npm");
   });
 });
 
@@ -91,7 +95,7 @@ describe("/help <command> (P13)", () => {
     for (const input of ["/help model", "/help /model"]) {
       const res = await executeSlashCommand(input, h.stateFor(rt));
       expect(res.message).toContain("/model [id]");
-      expect(res.message).toContain("Select or switch LLM model");
+      expect(res.message).toContain("Choose the AI model");
     }
     const unknown = await executeSlashCommand("/help nonsense", h.stateFor(rt));
     expect(unknown.message).toContain("Unknown help topic");

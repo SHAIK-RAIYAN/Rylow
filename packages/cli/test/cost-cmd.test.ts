@@ -31,9 +31,7 @@ describe("/cost slash command (M3-T12)", () => {
 
     const result = await executeSlashCommand("/cost", state);
     expect(result.handled).toBe(true);
-    expect(result.message).toContain("Rylow Session Usage & Cost Summary");
-    expect(result.message).toContain("Totals:");
-    expect(result.message).toContain("Turns:           0 / 80");
+    expect(result.message).toBe("Nothing spent yet in this chat.");
   });
 
   it("aggregates usage records from session events and calculates cache hit rate", async () => {
@@ -110,10 +108,12 @@ describe("/cost slash command (M3-T12)", () => {
 
     const result = await executeSlashCommand("/cost", state);
     expect(result.handled).toBe(true);
-    expect(result.message).toContain("anthropic/claude-opus-5-5");
-    expect(result.message).toContain("Turns:           2 / 80");
-    expect(result.message).toContain("$0.2000 / $2.00");
-    // Cache hit rate: (30000 + 40000) / (20000 + 10000 + 30000 + 40000) = 70000 / 100000 = 70%
-    expect(result.message).toContain("Cache Hit Rate:  70%");
+    expect(result.message).toContain("This chat: $0.20 · 103,000 tokens · 2 requests");
+    // Share of the input that was already cached: 70000 / (30000 + 70000) = 70%
+    expect(result.message).toContain("70% of what was sent had been seen before");
+    // A few plain lines, none of the old table or jargon.
+    expect((result.message ?? "").split("\n").length).toBeLessThanOrEqual(8);
+    expect(result.message).not.toContain("Cache Hit Rate");
+    expect(result.message).not.toContain("=====");
   });
 });

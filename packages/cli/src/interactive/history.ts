@@ -72,16 +72,36 @@ export function looksSecret(text: string): boolean {
 }
 
 /**
+ * What may be remembered of a submitted line, or undefined when nothing may.
+ * `/login <provider> <key>` keeps only the provider: a key typed on the command
+ * line must never reach the history file or the Up-arrow list, whatever its format.
+ * Empty, oversized and secret-looking lines are dropped.
+ */
+export function sanitizeHistoryText(text: string): string | undefined {
+  if (!text.trim() || text.length > MAX_ENTRY_CHARS) return undefined;
+  const [first = "", second] = text.trim().split(/\s+/);
+  if (first.toLowerCase() === "/login") {
+    const provider = second && !second.startsWith("--") ? second : undefined;
+    return provider && !looksSecret(provider) ? `/login ${provider}` : "/login";
+  }
+  return looksSecret(text) ? undefined : text;
+}
+
+/** Per-file bookkeeping so the history file is not re-read on every submission. */
+const compactState = new Map<string, { lines: number; threshold: number }>();
+
+/**
  * Appends one prompt to the history file. Returns an error message when it
  * could not be saved (the caller shows it once); a secret-looking, empty or
  * oversized entry is skipped on purpose and is not an error.
  */
 export function appendHistory(
   file: HistoryFile,
-  text: string,
+  rawText: string,
   now = Date.now(),
 ): string | undefined {
-  if (!text.trim() || text.length > MAX_ENTRY_CHARS || looksSecret(text)) return undefined;
+  const text = sanitizeHistoryText(rawText);
+  if (text === undefined) return undefined;
   try {
     fs.mkdirSync(path.dirname(file.path), { recursive: true });
     const entry: HistoryLine = { ws: file.workspace, text, ts: now };
@@ -93,23 +113,96 @@ export function appendHistory(
   }
 }
 
-/** Keeps the last HISTORY_LIMIT entries of every workspace once the file grows large. */
-function compactIfLarge(file: HistoryFile): void {
-  // Minimum valid JSONL entry (`{"ws":"","text":"","ts":0}\n`) is 30 bytes,
-  // so smaller files cannot reach COMPACT_AT_LINES and need not be read.
-  if (fs.statSync(file.path).size < COMPACT_AT_LINES * 30) return;
-  const raw = fs.readFileSync(file.path, "utf8");
-  if (raw.split("\n").length < COMPACT_AT_LINES) return;
-  const kept = new Map<string, HistoryLine[]>();
-  for (const l of parseLines(raw)) {
-    const list = kept.get(l.ws) ?? [];
-    list.push(l);
-    kept.set(l.ws, list);
+/** True when this process now holds the lock file kept next to the history while it is compacted. */
+function acquireLock(lock: string): boolean {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      fs.closeSync(fs.openSync(lock, "wx"));
+      return true;
+    } catch {
+      try {
+        // A lock older than 30 s belongs to a crashed instance.
+        if (Date.now() - fs.statSync(lock).mtimeMs < 30_000) return false;
+        fs.rmSync(lock, { force: true });
+      } catch {
+        return false;
+      }
+    }
   }
-  const all = [...kept.values()]
-    .flatMap((list) => list.slice(-HISTORY_LIMIT))
-    .sort((a, b) => a.ts - b.ts);
-  const tmp = `${file.path}.tmp`;
-  fs.writeFileSync(tmp, `${all.map((l) => JSON.stringify(l)).join("\n")}\n`, { mode: 0o600 });
-  fs.renameSync(tmp, file.path);
+  return false;
+}
+
+/**
+ * Keeps the last HISTORY_LIMIT entries of every workspace once the file grows
+ * large. The file is read once per process; after that the line count is
+ * tracked in memory, and the next compaction waits until the file has grown
+ * 500 lines past what compaction left (many workspaces keep it above the base
+ * threshold, which would otherwise rewrite the file on every submission).
+ */
+function compactIfLarge(file: HistoryFile): void {
+  let st = compactState.get(file.path);
+  if (st) {
+    st.lines += 1;
+  } else {
+    // Minimum valid JSONL entry (`{"ws":"","text":"","ts":0}\n`) is 30 bytes,
+    // so smaller files cannot reach COMPACT_AT_LINES and need not be read.
+    const size = fs.statSync(file.path).size;
+    const lines =
+      size < COMPACT_AT_LINES * 30 ? 0 : fs.readFileSync(file.path, "utf8").split("\n").length;
+    st = { lines, threshold: COMPACT_AT_LINES };
+    compactState.set(file.path, st);
+  }
+  if (st.lines < st.threshold) return;
+  const kept = compactHistoryFile(file.path);
+  if (kept < 0) {
+    // Another instance is compacting: look again after a few more entries.
+    st.threshold = st.lines + 50;
+    return;
+  }
+  st.lines = kept;
+  st.threshold = Math.max(COMPACT_AT_LINES, kept + 500);
+}
+
+/**
+ * Rewrites the file with the last HISTORY_LIMIT entries of each workspace.
+ * Safe next to other Rylow instances: a lock file keeps two compactions apart,
+ * the temp name is unique, and lines other instances appended while it ran are
+ * copied over before the swap. Returns the number of lines kept, or -1 when
+ * another instance holds the lock.
+ */
+export function compactHistoryFile(
+  filePath: string,
+  /** Test seam: runs between reading the file and writing its replacement. */
+  afterRead?: () => void,
+): number {
+  const lock = `${filePath}.lock`;
+  if (!acquireLock(lock)) return -1;
+  const tmp = `${filePath}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+  try {
+    const before = fs.readFileSync(filePath);
+    const kept = new Map<string, HistoryLine[]>();
+    for (const l of parseLines(before.toString("utf8"))) {
+      const list = kept.get(l.ws) ?? [];
+      list.push(l);
+      kept.set(l.ws, list);
+    }
+    const all = [...kept.values()]
+      .flatMap((list) => list.slice(-HISTORY_LIMIT))
+      .sort((a, b) => a.ts - b.ts);
+    afterRead?.();
+    fs.writeFileSync(tmp, all.map((l) => `${JSON.stringify(l)}\n`).join(""), { mode: 0o600 });
+    // Lines other instances appended since the read are carried over. A line the
+    // read cut in half was skipped above, so the carried part starts at its beginning.
+    const now = fs.readFileSync(filePath);
+    if (now.length > before.length) {
+      const from =
+        before[before.length - 1] === 0x0a ? before.length : before.lastIndexOf(0x0a) + 1;
+      fs.appendFileSync(tmp, now.subarray(from));
+    }
+    fs.renameSync(tmp, filePath);
+    return all.length;
+  } finally {
+    fs.rmSync(tmp, { force: true });
+    fs.rmSync(lock, { force: true });
+  }
 }

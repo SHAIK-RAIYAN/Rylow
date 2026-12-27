@@ -384,7 +384,14 @@ export const usageRecordedEventSchema = z.object({
     inputTokens: z.number(),
     outputTokens: z.number(),
     cachedInputTokens: z.number().optional(),
+    cacheWriteTokens: z.number().optional(),
+    reasoningTokens: z.number().optional(),
     costUsd: z.number().optional(),
+    costSource: z.enum(["catalog", "provider-reported", "unknown", "free"]).optional(),
+    /** Model that served the request ("provider/model-id"), so /cost can attribute it. */
+    model: z.string().optional(),
+    /** "main" for the chat's own requests, else the helper's role. */
+    role: z.string().optional(),
   }),
 });
 

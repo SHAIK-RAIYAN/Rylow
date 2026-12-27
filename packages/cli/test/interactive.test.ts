@@ -415,7 +415,8 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
         const prevSessionId = app.getState().sessionId;
         const res = await executeSlashCommand("/new", app.getState());
         expect(res.handled).toBe(true);
-        expect(res.message).toContain("Started new session:");
+        expect(res.message).toContain("Started a new chat");
+        expect(res.message).not.toContain(prevSessionId);
         expect(app.getState().sessionId).not.toBe(prevSessionId);
         // Scrollback is kept and marked, so the renderer keeps writing new lines (P05-T05).
         const committed = app.getState().committedLines;
@@ -469,7 +470,7 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
         // 1. Initial state without tasks
         const resEmpty = await executeSlashCommand("/tasks", app.getState());
         expect(resEmpty.handled).toBe(true);
-        expect(resEmpty.message).toContain("No tasks or objective in session ledger yet.");
+        expect(resEmpty.message).toBe("No plan yet. Ask Rylow to make a plan.");
 
         // 2. Set plan items and objective via session
         const sessionState = app.getState().session.getState();
@@ -490,10 +491,13 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
 
         const resPopulated = await executeSlashCommand("/tasks", app.getState());
         expect(resPopulated.handled).toBe(true);
-        expect(resPopulated.message).toContain("Task Ledger");
-        expect(resPopulated.message).toContain("Migrate database schema");
-        expect(resPopulated.message).toContain("[✓] t1: Create migration scripts");
-        expect(resPopulated.message).toContain("[◐] t2: Run integration checks");
+        expect(resPopulated.message).toContain("Goal: Migrate database schema");
+        expect(resPopulated.message).toContain("✓ Create migration scripts");
+        expect(resPopulated.message).toContain("● Run integration checks");
+        // No ledger version, task ids or evidence ids.
+        expect(resPopulated.message).not.toContain("t1");
+        expect(resPopulated.message).not.toContain("evt_01");
+        expect(resPopulated.message).not.toContain("Ledger");
       } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });
       }
@@ -508,11 +512,11 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
 
         const res = await executeSlashCommand("/context", app.getState());
         expect(res.handled).toBe(true);
-        expect(res.message).toContain("Context Budget & Manifest:");
-        expect(res.message).toContain("Effective Budget:");
-        expect(res.message).toContain("Utilization:");
-        expect(res.message).toContain("Sections");
-        expect(res.message).toContain("system");
+        // Sized for the active model, a few plain lines, no cache-tier labels.
+        expect(res.message).toMatch(/Context: \d+% full \(/);
+        expect(res.message).toContain("Biggest parts:");
+        expect(res.message).not.toMatch(/\[(prefix|semi|none)\]/);
+        expect((res.message ?? "").split("\n").length).toBeLessThanOrEqual(8);
       } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });
       }
@@ -584,15 +588,17 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
         // 3. Search for planted fact via /recall
         const resHit = await executeSlashCommand("/recall ERR_POSTGRES_DEADLOCK", app.getState());
         expect(resHit.handled).toBe(true);
-        expect(resHit.message).toContain("Recall search results");
-        expect(resHit.message).toContain("evt_rec_02");
+        expect(resHit.message).toContain("Found 1 match");
+        expect(resHit.message).not.toContain("evt_rec_02");
+        expect(resHit.message).not.toContain("score");
         expect(resHit.message).toContain("ERR_POSTGRES_DEADLOCK");
 
         // 4. Search with --around mode
         const resAround = await executeSlashCommand("/recall --around evt_rec_01", app.getState());
         expect(resAround.handled).toBe(true);
-        expect(resAround.message).toContain("evt_rec_01");
-        expect(resAround.message).toContain("neighboring context events");
+        expect(resAround.message).toContain("Around that result");
+        expect(resAround.message).toContain("lodash");
+        expect(resAround.message).not.toContain("evt_rec_01");
       } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });
       }
@@ -626,7 +632,13 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
 
         const res = await executeSlashCommand("/undo", app.getState(), cm);
         expect(res.handled).toBe(true);
-        expect(res.message).toContain("Restored workspace to checkpoint");
+        // It shows what will change and waits for a yes.
+        expect(res.message).toContain("This will restore");
+        expect(res.message).toContain("/undo yes");
+        expect(await fs.readFile(testFile, "utf8")).toBe("version 2");
+        const done = await executeSlashCommand("/undo yes", app.getState(), cm);
+        expect(done.message).toContain("Restored 1 file");
+        expect(done.message).not.toContain("ckpt_");
 
         // Verify file reverted to version 1
         const restoredContent = await fs.readFile(testFile, "utf8");

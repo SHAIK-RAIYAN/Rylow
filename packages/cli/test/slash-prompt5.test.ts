@@ -304,7 +304,11 @@ describe("Prompt 5 — Slash Commands, Selectors, and Help", () => {
           app.getState(),
         );
         expect(resUpdate.handled).toBe(true);
-        expect(resUpdate.message).toContain("Default model set to: google/gemini-2.5-pro");
+        // The same path as /model: validated, switched and saved.
+        expect(resUpdate.message).toContain("Active model switched to: google/gemini-2.5-pro");
+        const bad = await executeSlashCommand("/settings model nonsense", app.getState());
+        expect(bad.message).toContain("Unknown model 'nonsense'");
+        expect(app.getState().model).toBe("google/gemini-2.5-pro");
       } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });
       }
