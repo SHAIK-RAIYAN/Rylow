@@ -81,21 +81,25 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
   const def = resolvedProvider.def;
   const quirks = def.quirks ?? {};
 
-  return {
-    async *stream(req: NormalizedRequest, signal?: AbortSignal): AsyncIterable<StreamEvent> {
-      const baseHeaders: Record<string, string> = {
-        "Content-Type": "application/json",
-        "User-Agent": getRylowUserAgent(),
-        ...resolvedProvider.headers,
-      };
-
-      if (resolvedProvider.apiKey) {
-        if (def.authType === "bearer" || def.authType === "none") {
-          baseHeaders.Authorization = `Bearer ${resolvedProvider.apiKey}`;
-        } else if (def.authType === "header") {
-          baseHeaders[def.authHeader ?? "x-api-key"] = resolvedProvider.apiKey;
-        }
+  const makeBaseHeaders = (): Record<string, string> => {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      "User-Agent": getRylowUserAgent(),
+      ...resolvedProvider.headers,
+    };
+    if (resolvedProvider.apiKey) {
+      if (def.authType === "bearer" || def.authType === "none") {
+        headers.Authorization = `Bearer ${resolvedProvider.apiKey}`;
+      } else if (def.authType === "header") {
+        headers[def.authHeader ?? "x-api-key"] = resolvedProvider.apiKey;
       }
+    }
+    return headers;
+  };
+
+  const client: ModelClient = {
+    async *stream(req: NormalizedRequest, signal?: AbortSignal): AsyncIterable<StreamEvent> {
+      const baseHeaders = makeBaseHeaders();
 
       // Prepare wire request with provider prefix stripped (e.g. google/gemini-2.5-flash -> gemini-2.5-flash)
       const targetModelId = options.modelId ?? cleanModelId(req.model.id, def.id);
@@ -113,7 +117,8 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
         def.id === "ollama" ||
         def.id === "llamacpp" ||
         def.id === "vllm" ||
-        def.id === "lmstudio";
+        def.id === "lmstudio" ||
+        def.authType === "none";
       const perf = getRequestPerf(req);
       perf?.setMeta("provider", def.id);
       perf?.setMeta("model", req.model.id);
@@ -307,6 +312,40 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
       throw new Error(`Protocol family '${def.family}' is not supported yet`);
     },
   };
+
+  // Anthropic offers a free token-count endpoint; other families have none Rylow can call.
+  if (def.family === "anthropic-messages") {
+    client.countTokens = async (req: NormalizedRequest): Promise<number> => {
+      const targetModelId = options.modelId ?? cleanModelId(req.model.id, def.id);
+      const { model, messages, system, tools, tool_choice, thinking } = buildAnthropicRequest(
+        { ...req, model: { ...req.model, id: targetModelId } },
+        quirks,
+      );
+      const res = await fetchFn(`${def.baseUrl.replace(/\/+$/, "")}/messages/count_tokens`, {
+        method: "POST",
+        headers: { ...makeBaseHeaders(), "anthropic-version": "2023-06-01" },
+        body: JSON.stringify({
+          model,
+          messages,
+          ...(system ? { system } : {}),
+          ...(tools ? { tools, ...(tool_choice ? { tool_choice } : {}) } : {}),
+          ...(thinking ? { thinking } : {}),
+        }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!res.ok) {
+        const bodyText = await res.text();
+        throw withRetryAfter(parseAnthropicError(res, bodyText), res.headers, bodyText);
+      }
+      const json = (await res.json()) as { input_tokens?: unknown };
+      if (typeof json.input_tokens !== "number") {
+        throw new Error("count_tokens returned no input_tokens");
+      }
+      return json.input_tokens;
+    };
+  }
+
+  return client;
 }
 
 export interface AutoModelClientOptions {
@@ -334,97 +373,104 @@ export function createAutoModelClient(options: AutoModelClientOptions = {}): Mod
   const catalog = options.catalog ?? new ModelCatalog();
   const fetchFn = options.fetchFn ?? globalThis.fetch;
 
-  return {
-    async *stream(req: NormalizedRequest, signal?: AbortSignal): AsyncIterable<StreamEvent> {
-      const modelRef = req.model.id;
-      let providerId: string | undefined;
-      // Provider-native model id sent on the wire. Only a registered provider
-      // prefix is stripped; any other slashes belong to the model id
-      // (e.g. "hf.co/user/model:Q4", "accounts/fireworks/models/x").
-      let nativeModelId = modelRef;
+  /** Resolves provider, credentials and the provider-native model id of a request. */
+  const prepare = async (req: NormalizedRequest) => {
+    const modelRef = req.model.id;
+    let providerId: string | undefined;
+    // Provider-native model id sent on the wire. Only a registered provider
+    // prefix is stripped; any other slashes belong to the model id
+    // (e.g. "hf.co/user/model:Q4", "accounts/fireworks/models/x").
+    let nativeModelId = modelRef;
 
-      const slashIdx = modelRef.indexOf("/");
-      const prefix = slashIdx > 0 ? modelRef.slice(0, slashIdx).toLowerCase() : undefined;
-      if (prefix && registry.has(prefix)) {
-        providerId = prefix === "gemini" ? "google" : prefix;
-        nativeModelId = modelRef.slice(slashIdx + 1);
+    const slashIdx = modelRef.indexOf("/");
+    const prefix = slashIdx > 0 ? modelRef.slice(0, slashIdx).toLowerCase() : undefined;
+    if (prefix && registry.has(prefix)) {
+      providerId = prefix === "gemini" ? "google" : prefix;
+      nativeModelId = modelRef.slice(slashIdx + 1);
+    } else {
+      // A bare id ("gpt-6.2-sol", "kimi-k3.1-pro") is looked up in the
+      // catalog first; prefix heuristics are only a fallback.
+      const mInfo = catalog.getModel(modelRef) ?? catalog.findByBareId(modelRef);
+      if (mInfo?.provider) {
+        providerId = mInfo.provider;
+      } else if (modelRef.startsWith("claude")) {
+        providerId = "anthropic";
+      } else if (/^(gpt|o\d|codex)/.test(modelRef)) {
+        providerId = "openai";
+      } else if (modelRef.startsWith("kimi") || modelRef.startsWith("moonshot")) {
+        providerId = "moonshot";
+      } else if (modelRef.startsWith("glm")) {
+        providerId = "zai";
+      } else if (modelRef.startsWith("gemini")) {
+        providerId = "google";
+      } else if (modelRef.startsWith("deepseek")) {
+        providerId = "deepseek";
+      } else if (modelRef.startsWith("qwen")) {
+        providerId = "qwen";
+      } else if (modelRef.startsWith("mistral")) {
+        providerId = "mistral";
+      } else if (modelRef.startsWith("grok")) {
+        providerId = "xai";
       } else {
-        // A bare id ("gpt-6.2-sol", "kimi-k3.1-pro") is looked up in the
-        // catalog first; prefix heuristics are only a fallback.
-        const mInfo = catalog.getModel(modelRef) ?? catalog.findByBareId(modelRef);
-        if (mInfo?.provider) {
-          providerId = mInfo.provider;
-        } else if (modelRef.startsWith("claude")) {
-          providerId = "anthropic";
-        } else if (/^(gpt|o\d|codex)/.test(modelRef)) {
-          providerId = "openai";
-        } else if (modelRef.startsWith("kimi") || modelRef.startsWith("moonshot")) {
-          providerId = "moonshot";
-        } else if (modelRef.startsWith("glm")) {
-          providerId = "zai";
-        } else if (modelRef.startsWith("gemini")) {
-          providerId = "google";
-        } else if (modelRef.startsWith("deepseek")) {
-          providerId = "deepseek";
-        } else if (modelRef.startsWith("qwen")) {
-          providerId = "qwen";
-        } else if (modelRef.startsWith("mistral")) {
-          providerId = "mistral";
-        } else if (modelRef.startsWith("grok")) {
-          providerId = "xai";
-        } else {
-          providerId = "ollama";
-        }
-        // An Ollama tag ("qwen2.5-coder:7b", "gpt-oss:20b") is local whatever its name starts with.
-        if (modelRef.includes(":") && !mInfo?.provider) providerId = "ollama";
+        providerId = "ollama";
       }
+      // An Ollama tag ("qwen2.5-coder:7b", "gpt-oss:20b") is local whatever its name starts with.
+      if (modelRef.includes(":") && !mInfo?.provider) providerId = "ollama";
+    }
 
-      // Async resolution also reads keys saved to the OS keychain or
-      // ~/.rylow/credentials.json (via /login, onboarding, `rylow auth login`).
-      const resolved = await registry.resolveProviderAsync(providerId);
-      const def = registry.get(providerId ?? "");
-      // Keyless providers (local servers, custom LAN endpoints) declare authType "none".
-      const isLocal =
-        providerId === "ollama" ||
-        providerId === "llamacpp" ||
-        providerId === "vllm" ||
-        providerId === "lmstudio" ||
-        def?.authType === "none";
-      const provName = def?.name ?? providerId ?? "AI";
+    // Async resolution also reads keys saved to the OS keychain or
+    // ~/.rylow/credentials.json (via /login, onboarding, `rylow auth login`).
+    const resolved = await registry.resolveProviderAsync(providerId);
+    const def = registry.get(providerId ?? "");
+    // Keyless providers (local servers, custom LAN endpoints) declare authType "none".
+    const isLocal =
+      providerId === "ollama" ||
+      providerId === "llamacpp" ||
+      providerId === "vllm" ||
+      providerId === "lmstudio" ||
+      def?.authType === "none";
+    const provName = def?.name ?? providerId ?? "AI";
 
-      // Missing credentials are an error, never an assistant answer: the loop must
-      // stop with a failure and headless must exit non-zero.
-      if (!resolved || (!resolved.apiKey && !isLocal)) {
-        const envName =
-          def?.apiKeyEnv ?? PROVIDER_ENV_VARS[providerId]?.[0] ?? "the provider's API key variable";
+    // Missing credentials are an error, never an assistant answer: the loop must
+    // stop with a failure and headless must exit non-zero.
+    if (!resolved || (!resolved.apiKey && !isLocal)) {
+      const envName =
+        def?.apiKeyEnv ?? PROVIDER_ENV_VARS[providerId]?.[0] ?? "the provider's API key variable";
+      throw createRylowError({
+        code: ErrorCode.PROVIDER_AUTH_MISSING,
+        class: "auth",
+        retryable: false,
+        userMessage: `No API key for ${providerId}. Run "rylow auth login ${providerId}" or set ${envName}.`,
+        hint: `In the TUI, run /login ${providerId} or switch models with /model.`,
+        cause: { message: `No credentials found for ${provName}`, provider: providerId },
+      });
+    }
+
+    // Local servers have no fixed default model: "default" (or nothing) means
+    // the first model the server reports.
+    if (isLocal && (nativeModelId === "" || nativeModelId === "default")) {
+      const served = await firstServedModel(resolved.def, fetchFn, resolved.headers).catch(
+        () => undefined,
+      );
+      if (!served) {
         throw createRylowError({
-          code: ErrorCode.PROVIDER_AUTH_MISSING,
-          class: "auth",
+          code: ErrorCode.UNAVAILABLE,
+          class: "provider",
           retryable: false,
-          userMessage: `No API key for ${providerId}. Run "rylow auth login ${providerId}" or set ${envName}.`,
-          hint: `In the TUI, run /login ${providerId} or switch models with /model.`,
-          cause: { message: `No credentials found for ${provName}`, provider: providerId },
+          userMessage: `No model is loaded on the local ${provName} server at ${resolved.def.baseUrl}.`,
+          hint: "Load a model on the server, then pick it with /model.",
+          cause: { message: "models endpoint listed no models", provider: providerId },
         });
       }
+      nativeModelId = served;
+    }
 
-      // Local servers have no fixed default model: "default" (or nothing) means
-      // the first model the server reports.
-      if (isLocal && (nativeModelId === "" || nativeModelId === "default")) {
-        const served = await firstServedModel(resolved.def, fetchFn, resolved.headers).catch(
-          () => undefined,
-        );
-        if (!served) {
-          throw createRylowError({
-            code: ErrorCode.UNAVAILABLE,
-            class: "provider",
-            retryable: false,
-            userMessage: `No model is loaded on the local ${provName} server at ${resolved.def.baseUrl}.`,
-            hint: "Load a model on the server, then pick it with /model.",
-            cause: { message: "models endpoint listed no models", provider: providerId },
-          });
-        }
-        nativeModelId = served;
-      }
+    return { providerId, resolved, nativeModelId, isLocal, provName };
+  };
+
+  return {
+    async *stream(req: NormalizedRequest, signal?: AbortSignal): AsyncIterable<StreamEvent> {
+      const { providerId, resolved, nativeModelId, isLocal, provName } = await prepare(req);
 
       const client = createHttpModelClient({
         resolvedProvider: resolved,
@@ -473,6 +519,23 @@ export function createAutoModelClient(options: AutoModelClientOptions = {}): Mod
         }
         throw err;
       }
+    },
+    async countTokens(req: NormalizedRequest): Promise<number> {
+      const { resolved, nativeModelId } = await prepare(req);
+      const inner = createHttpModelClient({
+        resolvedProvider: resolved,
+        fetchFn,
+        modelId: nativeModelId,
+      });
+      if (!inner.countTokens) {
+        throw createRylowError({
+          code: ErrorCode.UNAVAILABLE,
+          class: "provider",
+          retryable: false,
+          userMessage: `${resolved.def.name} has no token counting endpoint.`,
+        });
+      }
+      return inner.countTokens(req);
     },
   };
 }
