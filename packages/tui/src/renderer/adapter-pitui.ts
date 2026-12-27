@@ -69,6 +69,8 @@ export class PiTuiRenderer implements Renderer {
       theme: options.theme,
       colorDepth: this.caps.colorDepth,
       unicode: this.caps.unicode,
+      // NO_COLOR removes colors only: keep bold, underline and the inverse cursor.
+      attributes: caps.isTTY && Boolean(process.env.NO_COLOR),
     });
     this.size = {
       cols: options.cols ?? (process.stdout?.columns || 80),

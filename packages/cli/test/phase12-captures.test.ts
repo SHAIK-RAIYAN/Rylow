@@ -151,7 +151,7 @@ describe("exit gate 2-4: themes, custom theme, ui.colors", () => {
     for (const [name, rgb] of [
       ["nord", sgr(0x88, 0xc0, 0xd0)],
       ["tokyo-night", sgr(0xbb, 0x9a, 0xf7)],
-      ["solarized-dark", sgr(0x2a, 0xa1, 0x98)],
+      ["solarized-dark", sgr(0x4b, 0xca, 0xbf)],
     ] as const) {
       clearRaw();
       await type(app, `/theme ${name}`);

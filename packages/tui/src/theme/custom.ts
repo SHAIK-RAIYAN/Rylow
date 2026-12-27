@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { type UiColors, userThemeFileSchema } from "@rylow/protocol";
+import { resolveColorRgb } from "./palette.js";
 import { getBuiltInTheme, getTheme } from "./themes/index.js";
 import { isTokenName, type Theme, type TokenName, type TokenStyle } from "./tokens.js";
 
@@ -54,10 +55,35 @@ export function loadUserThemes(rylowHome: string): UserThemeLoad {
       continue;
     }
     const tokens: Partial<Record<TokenName, TokenStyle>> = {};
+    // Palette names this theme can use: its own, plus a built-in parent's. A
+    // custom parent is only known later, so its names are not checked here.
+    const parent = spec.extends ? getBuiltInTheme(spec.extends) : undefined;
+    const checkRefs = !spec.extends || parent !== undefined;
+    const known = { ...(parent?.palette ?? {}), ...(spec.palette ?? {}) };
+    const badColor = (value: string | undefined | null): boolean => {
+      if (!value || value === "none" || value === "default") return false;
+      if (value.startsWith("$") && !checkRefs && !(value.slice(1) in known)) return false;
+      return resolveColorRgb(value, known) === null;
+    };
+    for (const [pname, pvalue] of Object.entries(spec.palette ?? {})) {
+      if (badColor(pvalue)) {
+        out.warnings.push(
+          `Theme ${spec.name}: palette color "${pname}" is "${pvalue}", which is not a color (use #RRGGBB, #RGB or an ANSI color name); ignored.`,
+        );
+      }
+    }
     for (const [name, style] of Object.entries(spec.tokens ?? {})) {
       if (!isTokenName(name)) {
         out.warnings.push(`Theme ${spec.name}: unknown token "${name}" ignored.`);
         continue;
+      }
+      for (const side of ["fg", "bg"] as const) {
+        const value = style[side];
+        if (badColor(value)) {
+          out.warnings.push(
+            `Theme ${spec.name}: token "${name}" ${side} "${value}" is not a color (use #RRGGBB, a $palette name or an ANSI color name); no color is drawn.`,
+          );
+        }
       }
       tokens[name] = style;
     }
@@ -120,6 +146,7 @@ export function resolveThemeChain(theme: Theme, lookup: ThemeLookup): Theme {
     palette: { ...root.palette },
     tokens: { ...root.tokens },
     ansi16: root.ansi16 ? { ...root.ansi16 } : undefined,
+    ansi256: root.ansi256 ? { ...root.ansi256 } : undefined,
     extends: null,
   };
   for (let i = chain.length - 2; i >= 0; i--) {
@@ -130,7 +157,11 @@ export function resolveThemeChain(theme: Theme, lookup: ThemeLookup): Theme {
       // A token the child restyles must also reach 16-color terminals.
       for (const name of Object.keys(t.tokens)) delete merged.ansi16[name as TokenName];
     }
+    if (merged.ansi256) {
+      for (const name of Object.keys(t.tokens)) delete merged.ansi256[name as TokenName];
+    }
     if (t.ansi16) merged.ansi16 = { ...(merged.ansi16 ?? {}), ...t.ansi16 };
+    if (t.ansi256) merged.ansi256 = { ...(merged.ansi256 ?? {}), ...t.ansi256 };
   }
   return merged;
 }
@@ -143,6 +174,12 @@ const AUTO_PAIRS: Record<string, { dark: string; light: string }> = {
   "solarized-dark": { dark: "solarized-dark", light: "solarized-light" },
   "solarized-light": { dark: "solarized-dark", light: "solarized-light" },
 };
+
+/** The twin pair of a theme name; aliases such as "dark" and "light" resolve to their canonical name first. */
+function autoPairFor(name: string): { dark: string; light: string } | undefined {
+  const key = name.toLowerCase().trim();
+  return AUTO_PAIRS[key] ?? AUTO_PAIRS[getBuiltInTheme(key)?.name ?? ""];
+}
 
 export type Appearance = "dark" | "light";
 
@@ -178,6 +215,7 @@ export function applyColorOverrides(theme: Theme, colors: UiColors | undefined):
   if (!colors) return theme;
   const tokens = { ...theme.tokens };
   const ansi16 = theme.ansi16 ? { ...theme.ansi16 } : undefined;
+  const ansi256 = theme.ansi256 ? { ...theme.ansi256 } : undefined;
   let changed = false;
   for (const [key, value] of Object.entries(colors) as [
     keyof UiColors,
@@ -189,15 +227,17 @@ export function applyColorOverrides(theme: Theme, colors: UiColors | undefined):
     for (const name of target.fg ?? []) {
       tokens[name] = { ...(tokens[name] ?? {}), fg: value };
       if (ansi16) delete ansi16[name];
+      if (ansi256) delete ansi256[name];
       changed = true;
     }
     for (const name of target.bg ?? []) {
       tokens[name] = { ...(tokens[name] ?? {}), bg: value };
       if (ansi16) delete ansi16[name];
+      if (ansi256) delete ansi256[name];
       changed = true;
     }
   }
-  return changed ? { ...theme, tokens, ansi16 } : theme;
+  return changed ? { ...theme, tokens, ansi16, ansi256 } : theme;
 }
 
 export interface BuildThemeOptions {
@@ -219,7 +259,8 @@ export function themeNeedsBackground(
   name: string | undefined,
   custom: readonly Theme[] = [],
 ): boolean {
-  const wanted = (name ?? "").trim().toLowerCase();
+  // No theme named means the default, which is "auto".
+  const wanted = (name ?? "").trim().toLowerCase() || "auto";
   if (wanted === "auto") return true;
   return custom.some((t) => t.name.toLowerCase() === wanted && t.appearance === "auto");
 }
@@ -231,7 +272,7 @@ export function themeNeedsBackground(
  */
 export function buildTheme(name: string | undefined, opts: BuildThemeOptions = {}): BuiltTheme {
   const lookup = makeThemeLookup(opts.custom);
-  const wanted = (name ?? "rylow-dark").trim() || "rylow-dark";
+  const wanted = (name ?? "auto").trim() || "auto";
   const appearance = appearanceFromBackground(opts.background);
   let warning: string | undefined;
 
@@ -248,7 +289,7 @@ export function buildTheme(name: string | undefined, opts: BuildThemeOptions = {
 
   // appearance "auto" on a custom theme: swap its parent for the light/dark twin.
   if (base.appearance === "auto" && base.extends) {
-    const pair = AUTO_PAIRS[base.extends.toLowerCase()];
+    const pair = autoPairFor(base.extends);
     if (pair) base = { ...base, extends: pair[appearance] };
   }
 

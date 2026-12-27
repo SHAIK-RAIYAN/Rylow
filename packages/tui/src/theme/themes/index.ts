@@ -31,6 +31,8 @@ const BUILT_IN_THEMES: Record<string, Theme> = {
   "solarized-light": solarizedLightTheme,
   "high-contrast": highContrastTheme,
   contrast: highContrastTheme,
+  /** Colorblind-safe: the high-contrast theme (blue for success, red plus symbols for errors). */
+  safe: highContrastTheme,
 };
 
 /** A built-in theme by name or alias, or undefined. */

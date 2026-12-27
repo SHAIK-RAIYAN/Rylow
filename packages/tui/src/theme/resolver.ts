@@ -16,6 +16,8 @@ export interface ThemeResolverOptions {
   theme?: Theme | string | undefined;
   colorDepth?: 0 | 4 | 8 | 24 | undefined;
   unicode?: "full" | "basic" | "ascii" | undefined;
+  /** At color depth 0, still emit bold/underline/inverse (NO_COLOR on a real TTY). */
+  attributes?: boolean | undefined;
 }
 
 /**
@@ -26,6 +28,7 @@ export class ThemeResolver {
   private theme: Theme;
   private colorDepth: 0 | 4 | 8 | 24;
   private unicode: "full" | "basic" | "ascii";
+  private attributes: boolean;
 
   constructor(options: ThemeResolverOptions = {}) {
     this.theme =
@@ -34,6 +37,7 @@ export class ThemeResolver {
         : (options.theme ?? getTheme("rylow-dark"));
     this.colorDepth = options.colorDepth ?? 24;
     this.unicode = options.unicode ?? "full";
+    this.attributes = options.attributes ?? false;
   }
 
   getColorDepth(): 0 | 4 | 8 | 24 {
@@ -86,6 +90,11 @@ export class ThemeResolver {
       if (a16) return a16;
     }
 
+    if (this.colorDepth === 8 && this.theme.ansi256) {
+      const a256 = this.theme.ansi256[styleRef as TokenName];
+      if (a256) return a256;
+    }
+
     const token = this.theme.tokens[styleRef as TokenName];
     if (token) return token;
 
@@ -123,8 +132,8 @@ export class ThemeResolver {
       return cleanText;
     }
 
-    const open = formatAnsiOpen(style, this.colorDepth, this.theme.palette);
-    const close = formatAnsiClose(style, this.colorDepth, keepBg !== undefined);
+    const open = formatAnsiOpen(style, this.colorDepth, this.theme.palette, this.attributes);
+    const close = formatAnsiClose(style, this.colorDepth, keepBg !== undefined, this.attributes);
 
     if (!open && !close) {
       return cleanText;

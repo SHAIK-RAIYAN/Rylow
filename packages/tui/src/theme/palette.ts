@@ -72,29 +72,44 @@ export function resolveColorRgb(color: string, palette: Record<string, string> =
   return null;
 }
 
+const CUBE_LEVELS = [0, 95, 135, 175, 215, 255] as const;
+
+function nearestCubeLevel(v: number): number {
+  let best = 0;
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < CUBE_LEVELS.length; i++) {
+    const d = Math.abs(v - (CUBE_LEVELS[i] as number));
+    if (d < bestDist) {
+      bestDist = d;
+      best = i;
+    }
+  }
+  return best;
+}
+
 /**
- * Quantizes an RGB color to the standard 256-color xterm palette index.
+ * Quantizes an RGB color to the standard 256-color xterm palette index (16-255).
+ * Like xterm and tmux, it picks the nearest of the 6x6x6 cube color and the
+ * nearest step of the 24-step gray ramp (8, 18 ... 238), so a slightly bluish
+ * dark gray stays a gray instead of jumping to a saturated cube hue.
  */
 export function rgbTo256(r: number, g: number, b: number): number {
-  // Check grayscale range first
-  if (r === g && g === b) {
-    if (r < 8) return 16;
-    if (r > 248) return 231;
-    return Math.round(((r - 8) / 247) * 23) + 232;
-  }
+  const ci = nearestCubeLevel(r);
+  const cj = nearestCubeLevel(g);
+  const ck = nearestCubeLevel(b);
+  const cr = CUBE_LEVELS[ci] as number;
+  const cg = CUBE_LEVELS[cj] as number;
+  const cb = CUBE_LEVELS[ck] as number;
+  const cubeIndex = 16 + 36 * ci + 6 * cj + ck;
 
-  // 6x6x6 color cube: steps at 0, 95, 135, 175, 215, 255
-  const toStep = (v: number): number => {
-    if (v < 48) return 0;
-    if (v < 115) return 1;
-    return Math.min(5, Math.floor((v - 35) / 40));
-  };
+  const avg = (r + g + b) / 3;
+  const step = Math.min(23, Math.max(0, Math.round((avg - 8) / 10)));
+  const gv = 8 + step * 10;
+  const grayIndex = 232 + step;
 
-  const cr = toStep(r);
-  const cg = toStep(g);
-  const cb = toStep(b);
-
-  return 16 + 36 * cr + 6 * cg + cb;
+  const dist = (x: number, y: number, z: number): number =>
+    (r - x) * (r - x) + (g - y) * (g - y) + (b - z) * (b - z);
+  return dist(gv, gv, gv) < dist(cr, cg, cb) ? grayIndex : cubeIndex;
 }
 
 /**
@@ -118,17 +133,48 @@ export function rgbToAnsi16(r: number, g: number, b: number): number {
   return closestCode;
 }
 
+/** Index 0-15 of a named ANSI color in the 256-color table. */
+function ansiNameIndex(entry: { code: number }): number {
+  return entry.code >= 90 ? entry.code - 90 + 8 : entry.code - 30;
+}
+
+function colorCodes(
+  color: string,
+  background: boolean,
+  colorDepth: 4 | 8 | 24,
+  palette: Record<string, string>,
+): string | null {
+  // A named ANSI color stays a palette slot at every depth, so the user's
+  // terminal color scheme decides the shade.
+  const named = ANSI16_COLORS[color];
+  if (named) {
+    if (colorDepth === 8) return `${background ? 48 : 38};5;${ansiNameIndex(named)}`;
+    return `${background ? named.code + 10 : named.code}`;
+  }
+  const rgb = resolveColorRgb(color, palette);
+  if (!rgb) return null;
+  if (colorDepth === 24) return `${background ? 48 : 38};2;${rgb.r};${rgb.g};${rgb.b}`;
+  if (colorDepth === 8) return `${background ? 48 : 38};5;${rgbTo256(rgb.r, rgb.g, rgb.b)}`;
+  const code = rgbToAnsi16(rgb.r, rgb.g, rgb.b);
+  return `${background ? code + 10 : code}`;
+}
+
 /**
  * Builds ANSI open sequence for a TokenStyle based on detected color depth.
+ * At color depth 0 no colors are emitted. Text attributes (bold, underline,
+ * inverse ...) are emitted only with `attributes`, which a real TTY under
+ * NO_COLOR sets so emphasis and the cursor survive; plain and piped output
+ * leaves it off and carries no escapes at all.
  */
 export function formatAnsiOpen(
   style: TokenStyle,
   colorDepth: 0 | 4 | 8 | 24,
   palette: Record<string, string> = {},
+  attributes = false,
 ): string {
+  if (colorDepth === 0 && !attributes) return "";
   const codes: string[] = [];
 
-  // Text formatting
   if (style.bold) codes.push("1");
   if (style.dim) codes.push("2");
   if (style.italic) codes.push("3");
@@ -136,37 +182,13 @@ export function formatAnsiOpen(
   if (style.inverse) codes.push("7");
   if (style.strikethrough) codes.push("9");
 
-  // Colors (only if colorDepth > 0)
-  if (colorDepth > 0) {
-    // Foreground
-    if (style.fg) {
-      const rgb = resolveColorRgb(style.fg, palette);
-      if (rgb) {
-        if (colorDepth === 24) {
-          codes.push(`38;2;${rgb.r};${rgb.g};${rgb.b}`);
-        } else if (colorDepth === 8) {
-          codes.push(`38;5;${rgbTo256(rgb.r, rgb.g, rgb.b)}`);
-        } else if (colorDepth === 4) {
-          codes.push(`${rgbToAnsi16(rgb.r, rgb.g, rgb.b)}`);
-        }
-      }
-    }
-
-    // Background
-    if (style.bg) {
-      const rgb = resolveColorRgb(style.bg, palette);
-      if (rgb) {
-        if (colorDepth === 24) {
-          codes.push(`48;2;${rgb.r};${rgb.g};${rgb.b}`);
-        } else if (colorDepth === 8) {
-          codes.push(`48;5;${rgbTo256(rgb.r, rgb.g, rgb.b)}`);
-        } else if (colorDepth === 4) {
-          const fgCode = rgbToAnsi16(rgb.r, rgb.g, rgb.b);
-          const bgCode = fgCode >= 90 ? fgCode + 10 : fgCode + 10;
-          codes.push(`${bgCode}`);
-        }
-      }
-    }
+  if (style.fg && colorDepth !== 0) {
+    const c = colorCodes(style.fg, false, colorDepth, palette);
+    if (c) codes.push(c);
+  }
+  if (style.bg && colorDepth !== 0) {
+    const c = colorCodes(style.bg, true, colorDepth, palette);
+    if (c) codes.push(c);
   }
 
   if (codes.length === 0) return "";
@@ -174,13 +196,15 @@ export function formatAnsiOpen(
 }
 
 /**
- * Returns ANSI reset sequence when formatting was applied.
+ * Returns ANSI reset sequence when formatting was applied (never at depth 0).
  */
 export function formatAnsiClose(
   style: TokenStyle,
   colorDepth: 0 | 4 | 8 | 24,
   keepBg = false,
+  attributes = false,
 ): string {
+  if (colorDepth === 0 && !attributes) return "";
   const hasFormatting =
     style.bold ||
     style.dim ||
@@ -188,12 +212,12 @@ export function formatAnsiClose(
     style.underline ||
     style.inverse ||
     style.strikethrough;
-  const hasColor = colorDepth > 0 && (style.fg || style.bg);
+  const hasColor = colorDepth !== 0 && (style.fg || style.bg);
 
   if (hasFormatting || hasColor) {
     // Intensity, italic, underline, inverse, strikethrough and foreground off;
     // the background stays so a filled row is not broken mid-line.
-    return keepBg ? "[22;23;24;27;29;39m" : "[0m";
+    return keepBg ? "\x1b[22;23;24;27;29;39m" : "\x1b[0m";
   }
   return "";
 }
