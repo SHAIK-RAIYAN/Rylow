@@ -173,12 +173,28 @@ const DIFF_MAX_BODY_LINES = 200;
  * Generates a unified diff (3 context lines per hunk) between oldStr and newStr.
  * Output is capped at ~200 body lines with a "… N more lines" marker.
  */
+/** Tags a last line with no newline after it; shown as git does ("\ No newline at end of file"). */
+const NO_EOL = "\u0000no-eol";
+
+/**
+ * Splits text into lines. A trailing newline ends the last line; it does not
+ * start an empty one (a 4-line file is 4 lines, not 5). A last line with no
+ * newline after it is tagged, so a newline-only change still shows up.
+ */
+function toDiffLines(text: string): string[] {
+  if (text === "") return [];
+  const lines = text.split("\n");
+  if (text.endsWith("\n")) lines.pop();
+  else lines[lines.length - 1] = `${lines[lines.length - 1]}${NO_EOL}`;
+  return lines;
+}
+
 export function generateUnifiedDiff(filePath: string, oldStr: string, newStr: string): string {
   const normOld = oldStr.replace(/\r\n/g, "\n");
   const normNew = newStr.replace(/\r\n/g, "\n");
   if (normOld === normNew) return "";
 
-  const edits = diffLines(normOld ? normOld.split("\n") : [], normNew ? normNew.split("\n") : []);
+  const edits = diffLines(toDiffLines(normOld), toDiffLines(normNew));
 
   // Group changed edit indices into hunks whose context windows touch.
   const groups: Array<[number, number]> = [];
@@ -210,7 +226,13 @@ export function generateUnifiedDiff(filePath: string, oldStr: string, newStr: st
     const hunk = [`@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`];
     for (let i = hs; i <= he; i++) {
       const edit = edits[i];
-      if (edit) hunk.push(`${edit.kind}${edit.line}`);
+      if (!edit) continue;
+      if (edit.line.endsWith(NO_EOL)) {
+        const text = edit.line.slice(0, -NO_EOL.length);
+        hunk.push(`${edit.kind}${text}`, "\\ No newline at end of file");
+      } else {
+        hunk.push(`${edit.kind}${edit.line}`);
+      }
     }
     if (bodyLines >= DIFF_MAX_BODY_LINES) {
       omitted += hunk.length;
