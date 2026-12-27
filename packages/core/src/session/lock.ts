@@ -38,6 +38,19 @@ export function sessionLockPath(sessionDir: string): string {
   return path.join(sessionDir, "session.lock");
 }
 
+/** Pid of the live process that holds the session (this one included), or undefined when it is free. */
+export async function sessionLockHolder(sessionDir: string): Promise<number | undefined> {
+  const lockPath = sessionLockPath(sessionDir);
+  if (held.has(lockPath)) return process.pid;
+  try {
+    const body = JSON.parse(await fs.readFile(lockPath, "utf8")) as Partial<LockBody>;
+    if (body.pid && body.host === os.hostname() && pidAlive(body.pid)) return body.pid;
+  } catch {
+    // no lock file, or an unreadable one: free
+  }
+  return undefined;
+}
+
 /**
  * Takes the single-writer lock of a session directory. A lock left by a dead
  * process (or another host's stale copy) is taken over. Returns a release function.

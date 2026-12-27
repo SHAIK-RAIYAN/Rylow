@@ -407,14 +407,44 @@ export class CheckpointManager {
   }
 
   /**
-   * Prunes older checkpoints if disk usage exceeds budget.
+   * Drops checkpoints older than retentionDays (the newest one is always kept) and frees
+   * their objects. The history is cut with a shallow boundary, so the commit ids of the
+   * checkpoints that stay do not change.
    */
   async prune(): Promise<void> {
     await this.init();
     try {
-      await this.execGit(["--git-dir", this.shadowGitDir, "gc", "--auto", "--prune=now"]);
+      const out = await this.execGit(["--git-dir", this.shadowGitDir, "log", "--format=%H %ct"]);
+      const commits = out
+        .split(/\r?\n/)
+        .map((l) => l.trim().split(" "))
+        .filter((p): p is [string, string] => p.length === 2 && Boolean(p[0]))
+        .map(([sha, ct]) => ({ sha, ts: Number(ct) * 1000 })); // newest first
+      const cutoff = Date.now() - this.retentionDays * 86_400_000;
+      if (commits.length > 1 && commits[0]) {
+        // Oldest commit still inside the window, or the newest one when all are older.
+        const inWindow = commits.filter((c) => c.ts >= cutoff);
+        const boundary = inWindow[inWindow.length - 1] ?? commits[0];
+        if (boundary.sha !== commits[commits.length - 1]?.sha) {
+          const shallowFile = path.join(this.shadowGitDir, "shallow");
+          const known = await fs.readFile(shallowFile, "utf8").catch(() => "");
+          if (!known.split(/\r?\n/).includes(boundary.sha)) {
+            await fs.writeFile(shallowFile, `${known}${boundary.sha}\n`, "utf8");
+          }
+          this.records = [];
+        }
+      }
+      await this.execGit([
+        "--git-dir",
+        this.shadowGitDir,
+        "reflog",
+        "expire",
+        "--expire=now",
+        "--all",
+      ]);
+      await this.execGit(["--git-dir", this.shadowGitDir, "gc", "--prune=now", "--quiet"]);
     } catch {
-      // ignore prune errors
+      // pruning is best effort
     }
   }
 }
