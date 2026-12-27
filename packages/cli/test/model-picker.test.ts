@@ -6,9 +6,7 @@ import {
   effortPickerItems,
   formatPriceShort,
   formatWindow,
-  localOllamaItems,
   modelListLines,
-  providerPickerItems,
 } from "../src/interactive/model-picker.js";
 
 const RETIRED = /gpt-4o|o3-mini|claude-3|grok-2\b|gemini-2\.[05]|deepseek-reasoner|deepseek-chat/;
@@ -42,16 +40,10 @@ describe("model pickers derive from the catalog (P06-T09)", () => {
     expect(items.find((i) => i.id.startsWith("anthropic/"))?.group).toBe("Not connected");
   });
 
-  it("plain /model list and /login providers carry no retired ids", () => {
+  it("plain /model list carries no retired ids", () => {
     const lines = modelListLines(catalog, registry).join("\n");
     expect(lines).not.toMatch(RETIRED);
     expect(lines).toContain(catalog.defaultFor("google"));
-
-    const providers = providerPickerItems(catalog, registry, () => false);
-    expect(providers.map((p) => p.id)).toContain("moonshot");
-    expect(providers.map((p) => p.id)).not.toContain("gemini");
-    expect(providers.map((p) => p.id)).not.toContain("ollama");
-    expect(providers.find((p) => p.id === "openai")?.description).toBe("Default: gpt-6.2-sol");
   });
 
   it("effort items come from the model's catalog mapping, default first", () => {
@@ -69,18 +61,6 @@ describe("model pickers derive from the catalog (P06-T09)", () => {
     expect(byId.low).toMatch(/faster|cheaper/i);
     expect(byId.max).toMatch(/slow|thorough/i);
     for (const i of opus) expect(i.description).not.toMatch(/=|Sends|effort_|reasoning_/);
-  });
-
-  it("lists installed Ollama models from /api/tags", async () => {
-    const fetchFn = (async () =>
-      new Response(JSON.stringify({ models: [{ name: "qwen3:8b" }] }))) as unknown as typeof fetch;
-    const items = await localOllamaItems(registry, fetchFn);
-    expect(items.map((i) => i.id)).toEqual(["ollama/qwen3:8b"]);
-
-    const down = (async () => {
-      throw new Error("ECONNREFUSED");
-    }) as unknown as typeof fetch;
-    expect(await localOllamaItems(registry, down)).toEqual([]);
   });
 });
 

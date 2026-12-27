@@ -63,7 +63,7 @@ export const NO_MODEL_MESSAGE =
 
 /** The same situation seen from inside the app, where "rylow" is already running. */
 export const NO_MODEL_TUI_MESSAGE =
-  "No model selected. Type /setup to choose one, or /model <provider/model>.";
+  "No model selected. Type /connect to add one, or /model <provider/model>.";
 
 export interface RuntimeFlags {
   model?: string | undefined;

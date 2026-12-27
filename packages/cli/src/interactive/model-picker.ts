@@ -1,6 +1,5 @@
 import {
   type FreeKind,
-  fetchOllamaModels,
   freeKindOf,
   getModelEffortInfo,
   type LocalServer,
@@ -256,53 +255,6 @@ export function modelListLines(catalog: ModelCatalog, registry: ProviderRegistry
     }
   }
   return lines;
-}
-
-/**
- * Provider choices for /login and onboarding: hosted providers, each described
- * by its recommended catalog model.
- */
-export function providerPickerItems(
-  catalog: ModelCatalog,
-  registry: ProviderRegistry,
-  hasKey: (providerId: string) => boolean,
-): SelectorItem<string>[] {
-  return hostedProviders(registry).map((def) => {
-    const ref = catalog.defaultFor(def.id);
-    const model = ref ? catalog.getModel(ref) : undefined;
-    const freeTier = model?.freeTier?.available ? " · free tier" : "";
-    return {
-      id: def.id,
-      label: def.name,
-      badge: hasKey(def.id) ? `ready${freeTier}` : freeTier.slice(3) || undefined,
-      description: ref ? `Default: ${bareId(ref)}` : undefined,
-    };
-  });
-}
-
-/**
- * Models installed on the local Ollama server, as picker items (1 s timeout).
- * Empty when Ollama is not reachable or has no models.
- */
-export async function localOllamaItems(
-  registry: ProviderRegistry,
-  fetchFn: typeof fetch = globalThis.fetch,
-): Promise<SelectorItem<string>[]> {
-  const def = registry.get("ollama");
-  if (!def) return [];
-  const timed: typeof fetch = (input, init) =>
-    fetchFn(input, { ...init, signal: AbortSignal.timeout(1000) });
-  try {
-    const models = await fetchOllamaModels(def.baseUrl, timed);
-    return models.map((m) => ({
-      id: `ollama/${m.id}`,
-      label: m.id ?? "",
-      badge: "local",
-      description: m.name !== m.id ? m.name : "Installed on the local Ollama server",
-    }));
-  } catch {
-    return [];
-  }
 }
 
 /** What each effort level costs and buys, in plain words (the native parameter stays in debug output). */

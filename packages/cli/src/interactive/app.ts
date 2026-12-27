@@ -1558,6 +1558,11 @@ export class InteractiveApp {
     return `Resume this session: rylow resume ${shortSessionId(this.state.sessionId)}`;
   }
 
+  /** True once the app is leaving (Ctrl+C, quit): flows that were waiting must not save anything. */
+  get exiting(): boolean {
+    return this.isExiting;
+  }
+
   exit(code = 0): void {
     if (this.isExiting) return;
     this.isExiting = true;

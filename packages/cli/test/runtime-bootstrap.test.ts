@@ -525,8 +525,8 @@ describe("settings warnings are visible (P03-T06)", () => {
 });
 
 describe("no-model messages (UX-COPY-10)", () => {
-  it("the in-app message points at /setup; only the command-line one says to run rylow", () => {
-    expect(NO_MODEL_TUI_MESSAGE).toContain("/setup");
+  it("the in-app message points at /connect; only the command-line one says to run rylow", () => {
+    expect(NO_MODEL_TUI_MESSAGE).toContain("/connect");
     expect(NO_MODEL_TUI_MESSAGE).not.toMatch(/run "?rylow"?/i);
     expect(NO_MODEL_MESSAGE).toContain("rylow");
   });
