@@ -233,3 +233,60 @@ describe("reasoning effort", () => {
     }
   });
 });
+
+describe("subagent spend", () => {
+  it("counts toward the cost limit", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-spend-"));
+    try {
+      const registry = new ToolRegistry();
+      registerFakeTool(registry, "read_file", "R0");
+      const client = new ScriptedClient([
+        { toolCalls: [{ id: "a", name: "read_file", args: { path: "1" } }], costUsd: 0.01 },
+        { text: "never" },
+      ]);
+      const session = await SessionStore.create({ projectRoot: dir, baseDir: dir });
+      const outcome = await runAgent(
+        {
+          prompt: "go",
+          projectRoot: dir,
+          session,
+          model: "mock/model",
+          maxCostUsd: 0.5,
+          extraSpend: () => ({ tokens: 0, costUsd: 0.6 }),
+        },
+        { modelClient: client, toolRegistry: registry },
+      );
+      expect(outcome.status).toBe("budget_exceeded");
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("counts toward the token limit", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-spend2-"));
+    try {
+      const registry = new ToolRegistry();
+      registerFakeTool(registry, "read_file", "R0");
+      const client = new ScriptedClient([
+        { toolCalls: [{ id: "a", name: "read_file", args: { path: "1" } }] },
+        { text: "summary of progress" },
+      ]);
+      const session = await SessionStore.create({ projectRoot: dir, baseDir: dir });
+      const outcome = await runAgent(
+        {
+          prompt: "go",
+          projectRoot: dir,
+          session,
+          model: "mock/model",
+          maxTokens: 1000,
+          extraSpend: () => ({ tokens: 5000, costUsd: 0 }),
+        },
+        { modelClient: client, toolRegistry: registry },
+      );
+      expect(outcome.status).toBe("needs_input");
+      expect(outcome.finalAnswer).toContain("token limit");
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});

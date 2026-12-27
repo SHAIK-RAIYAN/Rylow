@@ -359,6 +359,15 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
   let continuations = 0;
   // Provider-reported cost of this run so far (settings.budget.maxCostUsd).
   let runCostUsd = 0;
+  /** Subagent spend; a failing hook counts as none. */
+  const extra = () => {
+    try {
+      return input.extraSpend?.() ?? { tokens: 0, costUsd: 0 };
+    } catch {
+      return { tokens: 0, costUsd: 0 };
+    }
+  };
+  const totalCost = () => runCostUsd + extra().costUsd;
 
   // Classify conversational intent before building repo map or calling the provider.
   const intentResult = classifyPromptIntent(input.prompt);
@@ -1107,7 +1116,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
         limitHit = "time";
         break;
       }
-      if (input.maxTokens && runTokens > input.maxTokens) {
+      if (input.maxTokens && runTokens + extra().tokens > input.maxTokens) {
         limitHit = "tokens";
         break;
       }
@@ -1557,15 +1566,19 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
       // Cost budget: once exceeded, do no further work (a finished answer still counts).
       if (
         maxCostUsd !== null &&
-        runCostUsd > maxCostUsd &&
+        totalCost() > maxCostUsd &&
         (toolCallBlocks.length > 0 || hitOutputLimit)
       ) {
-        const stopMessage = `Stopped: this run cost $${runCostUsd.toFixed(4)}, over the $${maxCostUsd} limit (budget.maxCostUsd).`;
+        const stopMessage = `Stopped: this run cost $${totalCost().toFixed(4)}, over the $${maxCostUsd} limit (budget.maxCostUsd).`;
         await closeOpenCalls({
           code: ErrorCode.BUDGET_COST_EXCEEDED,
           error: `NOT_EXECUTED: ${stopMessage}`,
         });
-        await emitEvent("budget.exceeded", { metric: "cost", used: runCostUsd, limit: maxCostUsd });
+        await emitEvent("budget.exceeded", {
+          metric: "cost",
+          used: totalCost(),
+          limit: maxCostUsd,
+        });
         await emitEvent("turn.completed", { turnId: `turn_${turn}`, status: "error" });
         await session.fsync();
         return {
@@ -1850,7 +1863,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
       limitHit === "time"
         ? Date.now() - runStartedAt
         : limitHit === "tokens"
-          ? runTokens
+          ? runTokens + extra().tokens
           : maxTurns,
     limit:
       limitHit === "time"

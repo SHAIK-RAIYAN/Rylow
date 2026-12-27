@@ -104,6 +104,8 @@ export interface RunInput {
   maxWallClockMs?: number | null | undefined;
   /** Token cap of the run, input + output (settings.budget.maxTokens). */
   maxTokens?: number | null | undefined;
+  /** Spend of subagents this run started; counted against the cost and token limits. */
+  extraSpend?: (() => { tokens: number; costUsd: number }) | undefined;
   /** A person is watching and can answer a question (interactive app); headless and SDK runs stop instead. */
   canAskUser?: boolean | undefined;
   /** Model profile: auto picks by model size, small = reduced tools and compact prompt, full = off. */
