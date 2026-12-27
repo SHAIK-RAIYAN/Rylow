@@ -101,6 +101,7 @@ export interface AnthropicRequestPayload {
   thinking?:
     | {
         type: "adaptive" | "enabled";
+        budget_tokens?: number | undefined;
         display?: "summarized" | undefined;
       }
     | undefined;
@@ -117,7 +118,7 @@ export interface AnthropicRequestPayload {
  */
 export function encodeAnthropicHistory(
   messages: Message[],
-  _currentModel: ModelInfo,
+  currentModel: ModelInfo,
   _quirks: Quirks = {},
 ): AnthropicWireMessage[] {
   const wireTurns: AnthropicWireMessage[] = [];
@@ -174,10 +175,14 @@ export function encodeAnthropicHistory(
           // Thinking block replay (F5): blocks go back unchanged; the API drops,
           // unbilled, any block the current model cannot read. Only Anthropic
           // blocks are replayed: a signature from another provider means nothing here.
-          const fromAnthropic = b.provider === undefined || b.provider === "anthropic";
-          if (fromAnthropic && b.signature) {
+          // A block from this endpoint's own provider replays. A legacy block with no provider
+          // replays only when it carries a signature (only Anthropic issues those).
+          const target = currentModel.provider || "anthropic";
+          const sameProvider = b.provider === target;
+          const legacy = b.provider === undefined;
+          if ((sameProvider || legacy) && b.signature) {
             blocks.push({ type: "thinking", thinking: b.text ?? "", signature: b.signature });
-          } else if (fromAnthropic && b.opaque) {
+          } else if (sameProvider && b.opaque) {
             // redacted_thinking is stored as opaque data without a signature.
             blocks.push({ type: "redacted_thinking", data: b.opaque });
           }
@@ -334,14 +339,33 @@ export function buildAnthropicRequest(
     }
   }
 
-  // 3. Effort (F5): output_config.effort, sent only when the catalog maps the
-  // requested level to a native value; "minimal" is never sent. With no effort
-  // (or no mapping) nothing is sent and the model default applies. No thinking
-  // config is sent: current models run adaptive thinking by default and
-  // reject budget_tokens.
-  const effort = catalogEffortValue(req.model.caps.reasoning, req.effort, ["minimal"]);
-  if (effort) {
-    payload.output_config = { effort };
+  // 3. Effort and thinking (F5). Current models run adaptive thinking by default and take
+  // only output_config.effort, sent when the catalog maps the requested level to a native
+  // value ("minimal" is never sent; with no effort nothing is sent and the model default
+  // applies). The catalog's `thinking` mode adds the thinking config for the others:
+  // "adaptive" for models that think only when asked, "budget" for models that need
+  // thinking {type:"enabled", budget_tokens}. A forced tool choice rules thinking out.
+  const reasoningMap = req.model.caps.reasoning;
+  const thinkingMode =
+    typeof reasoningMap === "object" && reasoningMap !== null ? reasoningMap.thinking : undefined;
+  const forcedChoice =
+    payload.tool_choice !== undefined &&
+    (payload.tool_choice.type === "any" || payload.tool_choice.type === "tool");
+  let thinkingOn = false;
+  if (thinkingMode === "budget") {
+    const level = req.effort ?? (typeof reasoningMap === "object" ? reasoningMap?.default : null);
+    const budget = level ? thinkingBudgetFor(level, payload.max_tokens) : undefined;
+    if (budget !== undefined && !forcedChoice) {
+      payload.thinking = { type: "enabled", budget_tokens: budget };
+      thinkingOn = true;
+    }
+  } else {
+    const effort = catalogEffortValue(reasoningMap, req.effort, ["minimal"]);
+    if (effort) payload.output_config = { effort };
+    if (thinkingMode === "adaptive" && !forcedChoice) {
+      payload.thinking = { type: "adaptive" };
+      thinkingOn = true;
+    }
   }
 
   // 4. Stop sequences
@@ -350,12 +374,27 @@ export function buildAnthropicRequest(
   }
 
   // 5. Sampling params (F5: omitted on newer models where caps.samplingParams === false)
-  if (req.temperature !== undefined && req.model.caps.samplingParams !== false) {
+  if (req.temperature !== undefined && req.model.caps.samplingParams !== false && !thinkingOn) {
     payload.temperature = req.temperature;
   }
 
   applyCacheBreakpoints(payload);
   return payload;
+}
+
+/** Thinking token budget for an effort level, clamped to [1024, max_tokens - 1]. */
+function thinkingBudgetFor(level: string, maxTokens: number): number | undefined {
+  const table: Record<string, number> = {
+    minimal: 1024,
+    low: 2048,
+    medium: 8192,
+    high: 16384,
+    xhigh: 24576,
+    max: 32768,
+  };
+  const want = table[level];
+  if (want === undefined || maxTokens <= 1024) return undefined;
+  return Math.max(1024, Math.min(want, maxTokens - 1));
 }
 
 /** The API accepts at most this many cache_control breakpoints per request. */
@@ -437,9 +476,10 @@ type AnthropicBlockState =
  */
 export async function* parseAnthropicStream(
   byteStream: AsyncIterable<Uint8Array | string>,
-  options: { model: string; quirks?: Quirks | undefined },
+  options: { model: string; provider?: string | undefined; quirks?: Quirks | undefined },
 ): AsyncGenerator<StreamEvent, void, unknown> {
   const model = options.model;
+  const provider = options.provider ?? "anthropic";
   let stopReason: StopReason = "end_turn";
   let finalUsage: Usage | undefined;
   let sawMessageStop = false;
@@ -458,10 +498,10 @@ export async function* parseAnthropicStream(
           text: b.text,
           opaque: b.signature,
           signature: b.signature,
-          provider: "anthropic",
+          provider,
           model,
         }
-      : { type: "reasoning", opaque: b.data, provider: "anthropic", model };
+      : { type: "reasoning", opaque: b.data, provider, model };
 
   for await (const sse of parseSSEStream(byteStream)) {
     let parsed: Record<string, unknown>;
@@ -641,6 +681,19 @@ export async function* parseAnthropicStream(
         stopReason = "pause";
       } else if (rawStop === "stop_sequence") {
         stopReason = "stop_sequence";
+      } else if (rawStop === "model_context_window_exceeded") {
+        // The window ran out mid-answer: same as hitting the output limit (cut-off tool calls are invalid).
+        stopReason = "max_tokens";
+      } else if (rawStop === "schema_enforcement_failed") {
+        throw classifyProviderError(
+          { status: 400, message: "The model's output did not match the requested schema." },
+          { provider: "anthropic", model },
+        );
+      } else if (rawStop === "server_timeout") {
+        throw streamTruncatedError(provider);
+      } else if (rawStop !== undefined) {
+        // An unknown stop reason is an error, never a complete answer.
+        stopReason = "error";
       }
 
       const usageObj = parsed.usage as Record<string, unknown> | undefined;
@@ -763,9 +816,8 @@ export function parseAnthropicError(
     message = bodyText || res.statusText || `HTTP ${res.status}`;
   }
 
-  return classifyProviderError({
-    status: res.status,
-    message,
-    code: codeStr,
-  });
+  return classifyProviderError(
+    { status: res.status, message, code: codeStr },
+    { provider: "anthropic" },
+  );
 }

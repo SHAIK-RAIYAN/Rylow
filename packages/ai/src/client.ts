@@ -275,6 +275,7 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
 
         yield* parseAnthropicStream(body(res), {
           model: targetModelId,
+          provider: def.id,
           quirks,
         });
         return;

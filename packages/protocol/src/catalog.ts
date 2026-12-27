@@ -19,6 +19,12 @@ export const EffortMappingSchema = z.object({
   canDisable: z.boolean(),
   crossModelReplay: z.boolean().default(false),
   native: z.array(z.string()).optional(),
+  /**
+   * Anthropic only. "adaptive": send thinking {type:"adaptive"} (models where thinking is off
+   * until asked for). "budget": send thinking {type:"enabled", budget_tokens} sized from the
+   * effort (models without adaptive thinking). Absent: send no thinking config.
+   */
+  thinking: z.enum(["adaptive", "budget"]).optional(),
 });
 export type EffortMapping = z.infer<typeof EffortMappingSchema>;
 
