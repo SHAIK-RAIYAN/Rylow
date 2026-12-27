@@ -53,102 +53,165 @@ export const ACP_METHODS = {
   FS_WRITE_FILE: "fs/write_text_file",
 } as const;
 
-// --- ACP Schemas & Types ---
+// --- ACP v1 wire schemas (https://agentclientprotocol.com) ---
 
-export const acpClientInfoSchema = z.object({
-  name: z.string(),
-  version: z.string().optional(),
-});
-export type AcpClientInfo = z.infer<typeof acpClientInfoSchema>;
+export const ACP_PROTOCOL_VERSION = 1;
 
 export const acpInitializeParamsSchema = z.object({
   protocolVersion: z.number().optional().default(1),
-  clientInfo: acpClientInfoSchema.optional(),
-  clientCapabilities: z
-    .object({
-      fs: z.boolean().optional(),
-      terminal: z.boolean().optional(),
-    })
+  clientInfo: z
+    .object({ name: z.string(), title: z.string().optional(), version: z.string().optional() })
     .optional(),
+  clientCapabilities: z.record(z.string(), z.unknown()).optional(),
 });
 export type AcpInitializeParams = z.infer<typeof acpInitializeParamsSchema>;
 
-export const acpInitializeResultSchema = z.object({
-  protocolVersion: z.literal(1),
-  agentInfo: z.object({
-    name: z.string(),
-    version: z.string(),
+export interface AcpInitializeResult {
+  protocolVersion: number;
+  agentInfo: { name: string; title?: string; version: string };
+  agentCapabilities: {
+    loadSession: boolean;
+    promptCapabilities: { image: boolean; audio: boolean; embeddedContext: boolean };
+    mcpCapabilities: { http: boolean; sse: boolean };
+  };
+  authMethods: Array<{ id: string; name: string; description?: string }>;
+}
+
+export const acpAuthenticateParamsSchema = z.object({ methodId: z.string().optional() });
+
+/** ContentBlock: only the kinds a coding agent reads from a prompt. */
+export const acpContentBlockSchema = z.union([
+  z.object({ type: z.literal("text"), text: z.string() }),
+  z.object({
+    type: z.literal("resource_link"),
+    uri: z.string(),
+    name: z.string().optional(),
+    mimeType: z.string().optional(),
   }),
-  agentCapabilities: z.object({
-    loadSession: z.boolean(),
-    promptCapabilities: z.object({
-      image: z.boolean(),
-      embeddedContext: z.boolean(),
+  z.object({
+    type: z.literal("resource"),
+    resource: z.object({
+      uri: z.string(),
+      mimeType: z.string().optional(),
+      text: z.string().optional(),
+      blob: z.string().optional(),
     }),
   }),
-  authMethods: z.array(
-    z.object({
-      id: z.string(),
-      name: z.string(),
-      description: z.string(),
-    }),
-  ),
-});
-export type AcpInitializeResult = z.infer<typeof acpInitializeResultSchema>;
+  z.object({ type: z.enum(["image", "audio"]) }).passthrough(),
+]);
+export type AcpContentBlock = z.infer<typeof acpContentBlockSchema>;
 
 export const acpSessionNewParamsSchema = z.object({
   cwd: z.string(),
-  mcpServers: z.array(z.unknown()).optional(),
+  mcpServers: z.array(z.unknown()).optional().default([]),
 });
 export type AcpSessionNewParams = z.infer<typeof acpSessionNewParamsSchema>;
 
-export const acpSessionNewResultSchema = z.object({
-  sessionId: z.string(),
-});
-export type AcpSessionNewResult = z.infer<typeof acpSessionNewResultSchema>;
+export interface AcpSessionModeState {
+  currentModeId: string;
+  availableModes: Array<{ id: string; name: string; description?: string }>;
+}
+
+export interface AcpSessionNewResult {
+  sessionId: string;
+  modes: AcpSessionModeState;
+}
 
 export const acpSessionPromptParamsSchema = z.object({
   sessionId: z.string(),
-  prompt: z.union([
-    z.string(),
-    z.object({
-      content: z.array(
-        z.object({
-          type: z.string(),
-          text: z.string().optional(),
-        }),
-      ),
-    }),
-  ]),
+  // A plain string is accepted too, for simple clients and tests.
+  prompt: z.union([z.string(), z.array(acpContentBlockSchema)]),
 });
 export type AcpSessionPromptParams = z.infer<typeof acpSessionPromptParamsSchema>;
 
-export const acpSessionPromptResultSchema = z.object({
-  stopReason: z.enum(["end_turn", "cancelled", "max_tokens", "refusal"]),
-});
+export const acpStopReasonSchema = z.enum([
+  "end_turn",
+  "max_tokens",
+  "max_turn_requests",
+  "refusal",
+  "cancelled",
+]);
+export const acpSessionPromptResultSchema = z.object({ stopReason: acpStopReasonSchema });
 export type AcpSessionPromptResult = z.infer<typeof acpSessionPromptResultSchema>;
 
-export const acpSessionCancelParamsSchema = z.object({
-  sessionId: z.string(),
-});
+export const acpSessionCancelParamsSchema = z.object({ sessionId: z.string() });
 export type AcpSessionCancelParams = z.infer<typeof acpSessionCancelParamsSchema>;
 
-export const acpSessionSetModeParamsSchema = z.object({
-  sessionId: z.string(),
-  mode: z.enum(["plan", "ask", "auto-edit", "auto"]),
-});
+export const ACP_MODES = ["plan", "ask", "auto-edit", "auto"] as const;
+export const acpSessionSetModeParamsSchema = z
+  .object({
+    sessionId: z.string(),
+    modeId: z.enum(ACP_MODES).optional(),
+    // older Rylow clients sent "mode"
+    mode: z.enum(ACP_MODES).optional(),
+  })
+  .refine((v) => v.modeId !== undefined || v.mode !== undefined, { message: "modeId is required" });
 export type AcpSessionSetModeParams = z.infer<typeof acpSessionSetModeParamsSchema>;
 
 export const acpSessionLoadParamsSchema = z.object({
   sessionId: z.string(),
+  cwd: z.string().optional(),
+  mcpServers: z.array(z.unknown()).optional(),
 });
 export type AcpSessionLoadParams = z.infer<typeof acpSessionLoadParamsSchema>;
 
-export const acpSessionLoadResultSchema = z.object({
-  sessionId: z.string(),
-  replayed: z.number(),
+/** session/update payload (the `update` field). */
+export type AcpWireUpdate =
+  | {
+      sessionUpdate: "agent_message_chunk" | "agent_thought_chunk" | "user_message_chunk";
+      content: { type: "text"; text: string };
+    }
+  | {
+      sessionUpdate: "tool_call";
+      toolCallId: string;
+      title: string;
+      kind: string;
+      status: "pending" | "in_progress" | "completed" | "failed";
+      rawInput?: unknown;
+    }
+  | {
+      sessionUpdate: "tool_call_update";
+      toolCallId: string;
+      status?: "pending" | "in_progress" | "completed" | "failed";
+      content?: Array<{ type: "content"; content: { type: "text"; text: string } }>;
+      rawOutput?: unknown;
+    }
+  | {
+      sessionUpdate: "plan";
+      entries: Array<{ content: string; priority: "high" | "medium" | "low"; status: string }>;
+    };
+
+export interface AcpWireUpdateNotification {
+  sessionId: string;
+  update: AcpWireUpdate;
+}
+
+export type AcpPermissionOptionKind =
+  | "allow_once"
+  | "allow_always"
+  | "reject_once"
+  | "reject_always";
+
+export interface AcpWireRequestPermissionParams {
+  sessionId: string;
+  toolCall: {
+    toolCallId: string;
+    title?: string;
+    kind?: string;
+    status?: string;
+    rawInput?: unknown;
+  };
+  options: Array<{ optionId: string; name: string; kind: AcpPermissionOptionKind }>;
+}
+
+export const acpWireRequestPermissionResultSchema = z.object({
+  outcome: z.union([
+    z.object({ outcome: z.literal("cancelled") }),
+    z.object({ outcome: z.literal("selected"), optionId: z.string() }),
+  ]),
 });
-export type AcpSessionLoadResult = z.infer<typeof acpSessionLoadResultSchema>;
+
+// --- Internal turn API (what a turn runner sees; the server maps it to the wire above) ---
 
 export const acpRequestPermissionParamsSchema = z.object({
   sessionId: z.string(),
@@ -163,11 +226,10 @@ export const acpRequestPermissionParamsSchema = z.object({
 });
 export type AcpRequestPermissionParams = z.infer<typeof acpRequestPermissionParamsSchema>;
 
-export const acpRequestPermissionResultSchema = z.object({
-  outcome: z.enum(["approved", "rejected"]),
-  grantScope: z.enum(["once", "session"]).optional(),
-});
-export type AcpRequestPermissionResult = z.infer<typeof acpRequestPermissionResultSchema>;
+export interface AcpRequestPermissionResult {
+  outcome: "approved" | "rejected";
+  grantScope?: "once" | "session" | undefined;
+}
 
 export interface AcpUpdateNotification {
   sessionId: string;

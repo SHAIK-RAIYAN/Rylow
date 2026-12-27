@@ -4,17 +4,16 @@ import {
   ACP_METHODS,
   AcpAgentServer,
   type AcpInitializeResult,
-  type AcpRequestPermissionParams,
-  type AcpSessionLoadResult,
   type AcpSessionNewResult,
   type AcpSessionPromptResult,
   type AcpTurnRunner,
-  type AcpUpdateNotification,
+  type AcpWireRequestPermissionParams,
+  type AcpWireUpdateNotification,
   JSON_RPC_ERRORS,
   JsonRpcConnection,
 } from "../src/acp/index.js";
 
-describe("ACP (Agent Client Protocol) v1 Integration", () => {
+describe("ACP (Agent Client Protocol) v1 wire format", () => {
   function setupTestClientServer(turnRunner?: AcpTurnRunner) {
     const clientToServer = new PassThrough();
     const serverToClient = new PassThrough();
@@ -30,58 +29,76 @@ describe("ACP (Agent Client Protocol) v1 Integration", () => {
     return { server, client, clientToServer, serverToClient };
   }
 
-  it("handles initialize and advertises capabilities", async () => {
+  const newSession = (client: JsonRpcConnection) =>
+    client.sendRequest<AcpSessionNewResult>(ACP_METHODS.SESSION_NEW, {
+      cwd: "/work",
+      mcpServers: [],
+    });
+
+  it("initialize advertises only what is implemented", async () => {
     const { server, client } = setupTestClientServer();
 
     const res = await client.sendRequest<AcpInitializeResult>(ACP_METHODS.INITIALIZE, {
       protocolVersion: 1,
+      clientCapabilities: { fs: { readTextFile: true, writeTextFile: true }, terminal: false },
       clientInfo: { name: "zed", version: "0.140.0" },
     });
 
     expect(res.protocolVersion).toBe(1);
     expect(res.agentInfo.name).toBe("rylow-test");
-    expect(res.agentCapabilities.loadSession).toBe(true);
-    expect(res.agentCapabilities.promptCapabilities.embeddedContext).toBe(true);
+    expect(res.agentCapabilities.loadSession).toBe(false);
+    expect(res.agentCapabilities.promptCapabilities).toEqual({
+      image: false,
+      audio: false,
+      embeddedContext: true,
+    });
+    expect(res.agentCapabilities.mcpCapabilities).toEqual({ http: false, sse: false });
     expect(res.authMethods.length).toBeGreaterThan(0);
 
     server.close();
     client.close();
   });
 
-  it("handles authenticate by pointing to external CLI / env setup", async () => {
+  it("authenticate points to the CLI instead of taking keys", async () => {
     const { server, client } = setupTestClientServer();
-
-    const res = await client.sendRequest<{ success: boolean; message: string }>(
-      ACP_METHODS.AUTHENTICATE,
-      {},
+    await expect(client.sendRequest(ACP_METHODS.AUTHENTICATE, { methodId: "cli" })).rejects.toThrow(
+      /rylow auth login/,
     );
-    expect(res.success).toBe(false);
-    expect(res.message).toContain("rylow auth login");
-
     server.close();
     client.close();
   });
 
-  it("creates session, sets mode, and rejects yolo mode", async () => {
+  it("session/new returns the modes; set_mode takes modeId and rejects yolo", async () => {
     const { server, client } = setupTestClientServer();
-
-    const newRes = await client.sendRequest<AcpSessionNewResult>(ACP_METHODS.SESSION_NEW, {
-      cwd: "/workspace/project",
+    const updates: AcpWireUpdateNotification[] = [];
+    client.onNotification(ACP_METHODS.SESSION_UPDATE, (p) => {
+      updates.push(p as AcpWireUpdateNotification);
     });
-    expect(newRes.sessionId).toBeDefined();
 
-    // Valid modes: plan, ask, auto-edit, auto
-    const modeRes = await client.sendRequest<{ mode: string }>(ACP_METHODS.SESSION_SET_MODE, {
-      sessionId: newRes.sessionId,
-      mode: "ask",
+    const created = await newSession(client);
+    expect(created.sessionId).toBeDefined();
+    expect(created.modes.availableModes.map((m) => m.id)).toEqual([
+      "plan",
+      "ask",
+      "auto-edit",
+      "auto",
+    ]);
+    expect(created.modes.currentModeId).toBe("auto-edit");
+
+    await client.sendRequest(ACP_METHODS.SESSION_SET_MODE, {
+      sessionId: created.sessionId,
+      modeId: "ask",
     });
-    expect(modeRes.mode).toBe("ask");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(updates[0]?.update).toEqual({
+      sessionUpdate: "current_mode_update",
+      currentModeId: "ask",
+    });
 
-    // Invalid mode yolo must be rejected
     await expect(
       client.sendRequest(ACP_METHODS.SESSION_SET_MODE, {
-        sessionId: newRes.sessionId,
-        mode: "yolo",
+        sessionId: created.sessionId,
+        modeId: "yolo",
       }),
     ).rejects.toThrow();
 
@@ -89,170 +106,186 @@ describe("ACP (Agent Client Protocol) v1 Integration", () => {
     client.close();
   });
 
-  it("streams prompt updates, tool calls, and finishes with end_turn", async () => {
-    const updates: AcpUpdateNotification[] = [];
-
+  it("streams message chunks and tool calls as session/update with sessionUpdate kinds", async () => {
+    const updates: AcpWireUpdateNotification[] = [];
     const mockRunner: AcpTurnRunner = async (prompt, ctx) => {
-      // 1. Message delta
       ctx.emitUpdate({
         updateType: "agent_message_delta",
         delta: { text: `Thinking about: ${prompt}` },
       });
-
-      // 2. Tool call started
       ctx.emitUpdate({
         updateType: "tool_call_started",
-        toolCall: { id: "tc_1", name: "read_file", kind: "read", input: { path: "main.ts" } },
+        toolCall: { id: "tc_1", name: "read_file", input: { path: "main.ts" } },
       });
-
-      // 3. Tool call completed
       ctx.emitUpdate({
         updateType: "tool_call_completed",
         toolCall: { id: "tc_1", name: "read_file", output: "console.log(42);" },
       });
-
       return { stopReason: "end_turn" };
     };
-
     const { server, client } = setupTestClientServer(mockRunner);
-
-    client.onNotification(ACP_METHODS.SESSION_UPDATE, (params) => {
-      updates.push(params as AcpUpdateNotification);
+    client.onNotification(ACP_METHODS.SESSION_UPDATE, (p) => {
+      updates.push(p as AcpWireUpdateNotification);
     });
 
-    const sessionRes = await client.sendRequest<AcpSessionNewResult>(ACP_METHODS.SESSION_NEW, {
-      cwd: "/work",
+    const s = await newSession(client);
+    const res = await client.sendRequest<AcpSessionPromptResult>(ACP_METHODS.SESSION_PROMPT, {
+      sessionId: s.sessionId,
+      prompt: [{ type: "text", text: "inspect main.ts" }],
     });
-    const promptRes = await client.sendRequest<AcpSessionPromptResult>(ACP_METHODS.SESSION_PROMPT, {
-      sessionId: sessionRes.sessionId,
-      prompt: "inspect main.ts",
-    });
+    await new Promise((r) => setTimeout(r, 20));
 
-    expect(promptRes.stopReason).toBe("end_turn");
-    expect(updates.length).toBe(3);
-    expect(updates[0]?.updateType).toBe("agent_message_delta");
-    expect(updates[1]?.updateType).toBe("tool_call_started");
-    expect(updates[2]?.updateType).toBe("tool_call_completed");
+    expect(res.stopReason).toBe("end_turn");
+    expect(updates.map((u) => u.update.sessionUpdate)).toEqual([
+      "agent_message_chunk",
+      "tool_call",
+      "tool_call_update",
+    ]);
+    expect(updates[0]?.update).toEqual({
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "Thinking about: inspect main.ts" },
+    });
+    expect(updates[1]?.update).toMatchObject({
+      toolCallId: "tc_1",
+      title: "read_file",
+      kind: "read",
+      status: "in_progress",
+      rawInput: { path: "main.ts" },
+    });
+    expect(updates[2]?.update).toMatchObject({
+      toolCallId: "tc_1",
+      status: "completed",
+      content: [{ type: "content", content: { type: "text", text: "console.log(42);" } }],
+    });
 
     server.close();
     client.close();
   });
 
-  it("delegates approval request to client via session/request_permission", async () => {
-    let clientAskedForPermission = false;
+  it("turns embedded resources and links into prompt text", async () => {
+    let seen = "";
+    const { server, client } = setupTestClientServer(async (prompt) => {
+      seen = prompt;
+      return { stopReason: "end_turn" };
+    });
+    const s = await newSession(client);
+    await client.sendRequest(ACP_METHODS.SESSION_PROMPT, {
+      sessionId: s.sessionId,
+      prompt: [
+        { type: "text", text: "fix this" },
+        { type: "resource", resource: { uri: "file:///a.ts", text: "let a = 1;" } },
+        { type: "resource_link", uri: "file:///b.ts", name: "b.ts" },
+      ],
+    });
+    expect(seen).toContain("fix this");
+    expect(seen).toContain("let a = 1;");
+    expect(seen).toContain("file:///b.ts");
+    server.close();
+    client.close();
+  });
 
-    const mockRunner: AcpTurnRunner = async (_prompt, ctx) => {
-      const permResult = await ctx.requestPermission({
-        toolCall: {
-          id: "tc_rm",
-          name: "shell",
-          input: { command: "rm -rf dist" },
-          risk: "R3",
-          reason: "Destructive deletion",
-        },
+  it("asks the client with session/request_permission options and maps the answer", async () => {
+    let asked: AcpWireRequestPermissionParams | undefined;
+    const answers: string[] = [];
+    const { server, client } = setupTestClientServer(async (_p, ctx) => {
+      const r = await ctx.requestPermission({
+        toolCall: { id: "tc_rm", name: "shell", input: { command: "rm -rf dist" }, risk: "R3" },
         options: ["approve_once", "approve_session", "reject"],
       });
-
-      if (permResult.outcome === "approved") {
-        ctx.emitUpdate({
-          updateType: "tool_call_completed",
-          toolCall: { id: "tc_rm", name: "shell", output: "Cleaned dist" },
-        });
-      }
-
+      answers.push(`${r.outcome}:${r.grantScope ?? ""}`);
       return { stopReason: "end_turn" };
-    };
-
-    const { server, client } = setupTestClientServer(mockRunner);
-
-    // Client handles permission request from server
+    });
+    let optionToPick = "allow_always";
     client.onRequest(ACP_METHODS.REQUEST_PERMISSION, async (params: unknown) => {
-      clientAskedForPermission = true;
-      const p = params as AcpRequestPermissionParams;
-      expect(p.toolCall.name).toBe("shell");
-      expect(p.toolCall.risk).toBe("R3");
-      return { outcome: "approved", grantScope: "once" };
+      asked = params as AcpWireRequestPermissionParams;
+      return { outcome: { outcome: "selected", optionId: optionToPick } };
     });
 
-    const sessionRes = await client.sendRequest<AcpSessionNewResult>(ACP_METHODS.SESSION_NEW, {
-      cwd: "/work",
-    });
-    const promptRes = await client.sendRequest<AcpSessionPromptResult>(ACP_METHODS.SESSION_PROMPT, {
-      sessionId: sessionRes.sessionId,
-      prompt: "clean dist",
-    });
+    const s = await newSession(client);
+    await client.sendRequest(ACP_METHODS.SESSION_PROMPT, { sessionId: s.sessionId, prompt: "go" });
+    expect(asked?.toolCall).toMatchObject({ toolCallId: "tc_rm", title: "shell", kind: "execute" });
+    expect(asked?.options.map((o) => [o.optionId, o.kind])).toEqual([
+      ["allow_once", "allow_once"],
+      ["allow_always", "allow_always"],
+      ["reject_once", "reject_once"],
+    ]);
+    optionToPick = "reject_once";
+    await client.sendRequest(ACP_METHODS.SESSION_PROMPT, { sessionId: s.sessionId, prompt: "go" });
+    expect(answers).toEqual(["approved:session", "rejected:"]);
 
-    expect(clientAskedForPermission).toBe(true);
-    expect(promptRes.stopReason).toBe("end_turn");
+    server.close();
+    client.close();
+  });
 
+  it("a cancelled permission answer means rejected", async () => {
+    const answers: string[] = [];
+    const { server, client } = setupTestClientServer(async (_p, ctx) => {
+      answers.push(
+        (
+          await ctx.requestPermission({
+            toolCall: { id: "t", name: "shell", input: {} },
+            options: ["approve_once", "reject"],
+          })
+        ).outcome,
+      );
+      return { stopReason: "end_turn" };
+    });
+    client.onRequest(ACP_METHODS.REQUEST_PERMISSION, async () => ({
+      outcome: { outcome: "cancelled" },
+    }));
+    const s = await newSession(client);
+    await client.sendRequest(ACP_METHODS.SESSION_PROMPT, { sessionId: s.sessionId, prompt: "go" });
+    expect(answers).toEqual(["rejected"]);
     server.close();
     client.close();
   });
 
   it("handles mid-turn cancel via session/cancel notification", async () => {
-    const mockRunner: AcpTurnRunner = async (_prompt, ctx) => {
-      return new Promise<AcpSessionPromptResult>((_, reject) => {
-        ctx.signal.addEventListener("abort", () => {
-          reject(new Error("ABORTED"));
-        });
-      });
-    };
-
-    const { server, client } = setupTestClientServer(mockRunner);
-
-    const sessionRes = await client.sendRequest<AcpSessionNewResult>(ACP_METHODS.SESSION_NEW, {
-      cwd: "/work",
+    const { server, client } = setupTestClientServer(
+      (_prompt, ctx) =>
+        new Promise<AcpSessionPromptResult>((_, reject) => {
+          ctx.signal.addEventListener("abort", () => reject(new Error("ABORTED")));
+        }),
+    );
+    const s = await newSession(client);
+    const p = client.sendRequest<AcpSessionPromptResult>(ACP_METHODS.SESSION_PROMPT, {
+      sessionId: s.sessionId,
+      prompt: [{ type: "text", text: "long running task" }],
     });
-
-    // Start prompt without awaiting immediately
-    const promptPromise = client.sendRequest<AcpSessionPromptResult>(ACP_METHODS.SESSION_PROMPT, {
-      sessionId: sessionRes.sessionId,
-      prompt: "long running task",
-    });
-
-    // Send cancel notification
-    client.sendNotification(ACP_METHODS.SESSION_CANCEL, { sessionId: sessionRes.sessionId });
-
-    const result = await promptPromise;
-    expect(result.stopReason).toBe("cancelled");
-
+    client.sendNotification(ACP_METHODS.SESSION_CANCEL, { sessionId: s.sessionId });
+    expect((await p).stopReason).toBe("cancelled");
     server.close();
     client.close();
   });
 
-  it("replays session events on session/load", async () => {
-    const replayedUpdates: AcpUpdateNotification[] = [];
-
-    const mockRunner: AcpTurnRunner = async (_prompt, ctx) => {
-      ctx.emitUpdate({
-        updateType: "agent_message_delta",
-        delta: { text: "Stored delta" },
-      });
+  it("keeps a coalesced history and replays it on session/load for a live session", async () => {
+    const replayed: AcpWireUpdateNotification[] = [];
+    const { server, client } = setupTestClientServer(async (_p, ctx) => {
+      ctx.emitUpdate({ updateType: "agent_message_delta", delta: { text: "Stored " } });
+      ctx.emitUpdate({ updateType: "agent_message_delta", delta: { text: "delta" } });
       return { stopReason: "end_turn" };
-    };
+    });
+    const s = await newSession(client);
+    await client.sendRequest(ACP_METHODS.SESSION_PROMPT, {
+      sessionId: s.sessionId,
+      prompt: "first",
+    });
+    await new Promise((r) => setTimeout(r, 20));
 
-    const { server, client } = setupTestClientServer(mockRunner);
-
-    const sessionRes = await client.sendRequest<AcpSessionNewResult>(ACP_METHODS.SESSION_NEW, {
+    client.onNotification(ACP_METHODS.SESSION_UPDATE, (p) => {
+      replayed.push(p as AcpWireUpdateNotification);
+    });
+    await client.sendRequest(ACP_METHODS.SESSION_LOAD, {
+      sessionId: s.sessionId,
       cwd: "/work",
+      mcpServers: [],
     });
-    await client.sendRequest<AcpSessionPromptResult>(ACP_METHODS.SESSION_PROMPT, {
-      sessionId: sessionRes.sessionId,
-      prompt: "first prompt",
+    await new Promise((r) => setTimeout(r, 20));
+    expect(replayed).toHaveLength(1);
+    expect(replayed[0]?.update).toEqual({
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "Stored delta" },
     });
-
-    // Now attach listener and call session/load
-    client.onNotification(ACP_METHODS.SESSION_UPDATE, (params) => {
-      replayedUpdates.push(params as AcpUpdateNotification);
-    });
-
-    const loadRes = await client.sendRequest<AcpSessionLoadResult>(ACP_METHODS.SESSION_LOAD, {
-      sessionId: sessionRes.sessionId,
-    });
-
-    expect(loadRes.replayed).toBe(1);
-    expect(replayedUpdates.length).toBe(1);
-    expect(replayedUpdates[0]?.delta?.text).toBe("Stored delta");
 
     server.close();
     client.close();
@@ -261,19 +294,15 @@ describe("ACP (Agent Client Protocol) v1 Integration", () => {
   it("returns JSON-RPC error on invalid method or bad JSON", async () => {
     const { server, client, clientToServer, serverToClient } = setupTestClientServer();
 
-    // 1. Method not found
     await expect(client.sendRequest("unknown_method", {})).rejects.toThrow(
       `JSON-RPC Error ${JSON_RPC_ERRORS.METHOD_NOT_FOUND}`,
     );
 
-    // 2. Raw malformed JSON line
     const parsePromise = new Promise<string>((resolve) => {
       serverToClient.once("data", (chunk) => resolve(chunk.toString("utf8")));
     });
     clientToServer.write("{ invalid json line\n");
-
-    const rawError = await parsePromise;
-    expect(rawError).toContain(String(JSON_RPC_ERRORS.PARSE_ERROR));
+    expect(await parsePromise).toContain(String(JSON_RPC_ERRORS.PARSE_ERROR));
 
     server.close();
     client.close();
