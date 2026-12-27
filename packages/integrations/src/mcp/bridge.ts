@@ -8,6 +8,7 @@ import {
 import picomatch from "picomatch";
 import { z } from "zod";
 import { truncateUtf8, wrapUntrusted } from "../untrusted.js";
+import { normalizeMcpSchema } from "./schema.js";
 import type { McpCallResult, McpConnection, McpStdioConfig, McpToolDef } from "./types.js";
 
 /**
@@ -143,7 +144,7 @@ export function createBridgedMcpToolContract(
     // Permissive on purpose: the server validates the details.
     inputSchema: z.record(z.string(), z.unknown()),
     // The model sees the server's own schema, not the permissive record above.
-    jsonSchema: toolDef.inputSchema,
+    jsonSchema: normalizeMcpSchema(toolDef.inputSchema),
     outputSchema: mcpBridgeOutputSchema,
     risk: options.risk ?? "R2", // MCP tools default to R2 per MCP.md §5.3
     concurrencySafe: false,

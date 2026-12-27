@@ -7,6 +7,7 @@ export * from "./oauth.js";
 export * from "./pins.js";
 export * from "./presets.js";
 export * from "./resilience.js";
+export * from "./schema.js";
 export * from "./stdio.js";
 export * from "./trust.js";
 export * from "./types.js";
