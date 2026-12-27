@@ -702,6 +702,8 @@ ${data?.rawTail ?? ""}`.trim(),
     for (const tool of createOrchestratorTools(orchestrator)) toolRegistry.register(tool);
   }
 
+  // Trust can change mid-session (setTrusted); every prompt rebuild reads the current value.
+  let trustedNow = trusted;
   const promptFor = async (m: ApprovalMode, ref: string, useStartupBranch = false) =>
     buildSystemPrompt(
       await gatherSystemPromptInput(
@@ -709,7 +711,12 @@ ${data?.rawTail ?? ""}`.trim(),
         m,
         ref,
         toolRegistry.listVisible().map((t) => t.contract.name),
-        useStartupBranch ? { hasGitBranch: true, gitBranch } : undefined,
+        {
+          ...(useStartupBranch ? { hasGitBranch: true, gitBranch } : {}),
+          // Repository instructions and memory facts load only for a trusted folder.
+          trusted: trustedNow,
+          contextWindow: resolveModelInfo(ref, catalog, registry)?.contextWindow ?? undefined,
+        },
       ),
     );
   // Ranked repo map for the prompt: built once per session, skipped for $HOME/root,
@@ -788,6 +795,7 @@ ${data?.rawTail ?? ""}`.trim(),
       } else {
         await trustStore.decline(workspaceRoot);
       }
+      trustedNow = value;
       runtime.trusted = value;
       runtime.trustDecided = true;
     },
