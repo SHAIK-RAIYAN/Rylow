@@ -315,6 +315,7 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
         maxTurns: options.maxTurns ?? runtime.settings.budget.maxTurns,
         maxCostUsd: options.maxCostUsd ?? runtime.settings.budget.maxCostUsd,
         rules: policyRules,
+        routing: { fallback: runtime.settings.routing.fallback },
         signal: abort.signal,
         isTrusted: runtime.trusted,
         sandbox: runtime.sandboxContext,

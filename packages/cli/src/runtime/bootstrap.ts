@@ -179,6 +179,7 @@ export interface Runtime {
    * one the loop summarizes with the run's own model.
    */
   contextDeps(): {
+    resolveModel: (ref: string) => ModelInfo | undefined;
     contextSettings: ContextBudgeterSettings;
     summarizer?: SummarizerFn;
     sessionIndex?: SqliteSessionIndex;
@@ -202,7 +203,12 @@ export interface Runtime {
    * (settings.model.summarize, else `model`). Returns a one-line result.
    * Throws when the summarizer call fails; the history is then unchanged.
    */
-  compactNow(opts: { model?: string | undefined; focus?: string | undefined }): Promise<string>;
+  compactNow(opts: {
+    model?: string | undefined;
+    focus?: string | undefined;
+    /** Esc cancels the compaction. */
+    signal?: AbortSignal | undefined;
+  }): Promise<string>;
   /** The real system prompt (OS, shell, AGENTS.md, skills, memory, mode rules). */
   systemPrompt: string;
   /**
@@ -748,6 +754,15 @@ ${data?.rawTail ?? ""}`.trim(),
       },
     });
     for (const tool of createOrchestratorTools(orchestrator)) toolRegistry.register(tool);
+    // Subagent spend comes out of the same budget as the main run (API from lane B6; absent before it).
+    const costCap = settings.budget.maxCostUsd;
+    (
+      orchestrator as unknown as {
+        setRemainingBudget?: (b: { tokens?: number; costUsd?: number }) => void;
+      }
+    ).setRemainingBudget?.({
+      ...(costCap !== null ? { costUsd: costCap * settings.budget.subagentShare } : {}),
+    });
   }
 
   const promptFor = async (m: ApprovalMode, ref: string, useStartupBranch = false) =>
@@ -880,6 +895,8 @@ ${data?.rawTail ?? ""}`.trim(),
       const info = ref ? runtime.modelInfoFor(ref) : undefined;
       return {
         contextSettings,
+        // Fallback models resolve to the same model facts the main model uses.
+        resolveModel: (ref: string) => resolveModelInfo(ref, catalog, registry),
         ...(info
           ? {
               summarizer: createModelSummarizer(modelClient, info, {
@@ -891,7 +908,13 @@ ${data?.rawTail ?? ""}`.trim(),
         ...(ctx.repoMapInPrompt ? { repoMap } : {}),
       };
     },
-    async compactNow({ model: ref, focus }) {
+    async compactNow({ model: ref, focus, signal }) {
+      if (signal?.aborted)
+        throw createRylowError({
+          code: ErrorCode.CANCELLED,
+          class: "internal",
+          userMessage: "Cancelled.",
+        });
       const deps = runtime.contextDeps();
       const info = runtime.modelInfoFor(ref || runtime.model);
       if (!info)
@@ -903,14 +926,35 @@ ${data?.rawTail ?? ""}`.trim(),
       const summarizer =
         deps.summarizer ??
         createModelSummarizer(modelClient, info, { sessionId: session.sessionId });
-      const res = await compactSession({
+      const compaction = compactSession({
         session,
         summarizer,
         workspaceRoot,
         recentTurns: 2,
         focus,
         emit: (data) => appendCompactedEvent(session, data),
-      });
+        // Passed on for compactSession versions that take it (lane B2); the race below always applies.
+        ...(signal ? { signal } : {}),
+      } as Parameters<typeof compactSession>[0]);
+      const res = await (signal
+        ? Promise.race([
+            compaction,
+            new Promise<never>((_, reject) => {
+              signal.addEventListener(
+                "abort",
+                () =>
+                  reject(
+                    createRylowError({
+                      code: ErrorCode.CANCELLED,
+                      class: "internal",
+                      userMessage: "Cancelled.",
+                    }),
+                  ),
+                { once: true },
+              );
+            }),
+          ])
+        : compaction);
       if (!res)
         return "Nothing to compact yet: the history is not longer than the turns kept verbatim.";
       const note = res.fallbackUsed

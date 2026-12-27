@@ -578,7 +578,8 @@
     },
     "routing": {
       "default": {
-        "mode": "suggest"
+        "mode": "suggest",
+        "fallback": []
       },
       "type": "object",
       "properties": {
@@ -590,10 +591,18 @@
             "suggest",
             "auto"
           ]
+        },
+        "fallback": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [
-        "mode"
+        "mode",
+        "fallback"
       ],
       "additionalProperties": false
     },

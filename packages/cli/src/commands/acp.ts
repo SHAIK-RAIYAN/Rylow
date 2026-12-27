@@ -53,6 +53,7 @@ export function createAcpTurnRunner(
         maxTurns: runtime.settings.budget.maxTurns,
         maxCostUsd: runtime.settings.budget.maxCostUsd,
         rules,
+        routing: { fallback: runtime.settings.routing.fallback },
         signal: ctx.signal,
         isTrusted: runtime.trusted,
         sandbox: runtime.sandboxContext,

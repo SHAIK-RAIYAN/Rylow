@@ -1,4 +1,5 @@
 import { readdir } from "node:fs/promises";
+import * as os from "node:os";
 import * as path from "node:path";
 import process from "node:process";
 import {
@@ -73,12 +74,9 @@ export async function runResumeCommand(parsed: ParsedArgs, io: CliIO = {}): Prom
   }
 
   const projectId = computeProjectId(workspaceRoot);
+  // Same folder the session store uses: RYLOW_HOME, else ~/.rylow (os.homedir(), not HOME).
   const rootSessionsDir =
-    baseDir ??
-    path.join(
-      env.RYLOW_HOME || path.join(env.USERPROFILE || env.HOME || ".", ".rylow"),
-      "sessions",
-    );
+    baseDir ?? path.join(env.RYLOW_HOME || path.join(os.homedir(), ".rylow"), "sessions");
   // A short id (the first characters of a session id, as the exit line prints) resolves
   // to the one session it starts.
   const projectSessionsDir = path.join(rootSessionsDir, projectId);

@@ -1719,6 +1719,7 @@ export class InteractiveApp {
             ...this.ruleManager.getSessionRules(),
             ...(this.runtime.settings.permissions.rules ?? []),
           ],
+          routing: { fallback: this.runtime.settings.routing.fallback },
           isTrusted: this.runtime.trusted,
           sandbox: this.runtime.sandboxContext,
           allowYolo: this.runtime.settings.permissions.allowYolo,

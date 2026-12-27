@@ -233,8 +233,10 @@ export const settingsSchema = z.object({
   routing: z
     .object({
       mode: z.enum(["off", "suggest", "auto"]).default("suggest"),
+      // Models (provider/model) to try, in order, when the main model keeps failing.
+      fallback: z.array(z.string()).default([]),
     })
-    .default({ mode: "suggest" }),
+    .default({ mode: "suggest", fallback: [] }),
 
   // Terminal UI
   ui: z
