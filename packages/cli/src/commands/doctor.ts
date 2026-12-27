@@ -1,3 +1,4 @@
+import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { loadSettings, WorkspaceTrustStore } from "@rylow/core";
@@ -64,6 +65,26 @@ function describeTerminal(caps: TerminalCaps, env: NodeJS.ProcessEnv): string {
   if (caps.multiplexer) name += ` (inside ${caps.multiplexer})`;
   if (caps.remote) name += " over SSH";
   return name;
+}
+
+const KEY_VARS = [
+  "ANTHROPIC_API_KEY",
+  "OPENAI_API_KEY",
+  "GEMINI_API_KEY",
+  "DEEPSEEK_API_KEY",
+  "XAI_API_KEY",
+  "MISTRAL_API_KEY",
+];
+
+/** Walks up from dir looking for a .git entry (no process is spawned). */
+function findGitRoot(dir: string): string | undefined {
+  let cur = path.resolve(dir);
+  for (;;) {
+    if (fs.existsSync(path.join(cur, ".git"))) return cur;
+    const parent = path.dirname(cur);
+    if (parent === cur) return undefined;
+    cur = parent;
+  }
 }
 
 /** One plain-words step that makes the OS sandbox available on this system. */
@@ -204,6 +225,28 @@ export async function runDoctor(args: ParsedArgs, io: DoctorIO = {}): Promise<nu
     model
       ? { level: "ok", label: "Model", text: model }
       : { level: "warn", label: "Model", text: "none yet. Run rylow, then type /setup" },
+  );
+
+  const keyVar = KEY_VARS.find((name) => (env[name] ?? "").trim() !== "");
+  checks.push(
+    keyVar
+      ? { level: "ok", label: "Credentials", text: `API key in ${keyVar}` }
+      : {
+          level: "warn",
+          label: "Credentials",
+          text: "no API key in the environment. Keys saved with rylow auth are not checked here",
+        },
+  );
+
+  const gitRoot = findGitRoot(workspaceRoot);
+  checks.push(
+    gitRoot
+      ? { level: "ok", label: "Git", text: "this folder is in a git repository" }
+      : {
+          level: "warn",
+          label: "Git",
+          text: "not a git repository. Some features work best in one",
+        },
   );
 
   if (resolved.active) {

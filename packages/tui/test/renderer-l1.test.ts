@@ -422,9 +422,20 @@ describe("PlainRenderer (TUI-RENDERER-02..06, 20)", () => {
     await r.stop();
   });
 
-  it("announces only the new suffix of streaming text, and flushes it on stop", async () => {
+  it("holds streaming text until it settles, prints it once, and flushes it on stop", async () => {
     const c = capture();
     const r = new PlainRenderer(plainCaps(), { stdout: c.stdout });
+    await r.start();
+    r.render({ committed: [], live: [text("Hello")] });
+    r.render({ committed: [], live: [text("Hello there")] });
+    r.render({ committed: [], live: [text("Hello there, friend")] });
+    await r.stop();
+    expect(c.get()).toBe("Hello there, friend\n");
+  });
+
+  it("screen reader mode announces only the new suffix as text grows", async () => {
+    const c = capture();
+    const r = new PlainRenderer(plainCaps(), { stdout: c.stdout, screenReader: true });
     await r.start();
     r.render({ committed: [], live: [text("Hello")] });
     r.render({ committed: [], live: [text("Hello there")] });
@@ -469,5 +480,55 @@ describe("PlainRenderer (TUI-RENDERER-02..06, 20)", () => {
     r.setFinalLine("Resume this session: rylow resume abc");
     await r.stop();
     expect(c.get().trim()).toBe("Resume this session: rylow resume abc");
+  });
+});
+
+describe("review fixes (UX-L1-05)", () => {
+  it("NO_COLOR: SGR in model text never reaches the exit transcript", async () => {
+    const c = capture();
+    const r = new PiTuiRenderer(ttyCaps({ colorDepth: 0 }), { stdout: c.stdout, cols: 60 });
+    await r.start({ mode: "fullscreen" });
+    r.render({ committed: [text("tab\there \x1b[31mred\x1b[0m")], live: [text("")] });
+    await r.stop();
+    const afterLeave = c.get().split("\x1b[?1049l")[1] ?? "";
+    expect(afterLeave).toContain("red");
+    expect(afterLeave).not.toContain("\x1b[31m");
+  });
+
+  it("plain: a streamed reply prints once, whole, not as fragments", async () => {
+    const c = capture();
+    const r = new PlainRenderer({ isTTY: false, unicode: "full" } as never, { stdout: c.stdout });
+    await r.start();
+    const sentence = "The quick brown fox jumps over the lazy dog";
+    const words = sentence.split(" ");
+    for (let i = 3; i <= words.length; i++) {
+      r.render({ committed: [], live: [text(words.slice(0, i).join(" "))] });
+    }
+    r.render({ committed: [text(sentence)], live: [text("")] });
+    await r.stop();
+    expect(c.get().trim().split("\n")).toEqual([sentence]);
+  });
+
+  it("plain: a suspend does not print the resume hint", async () => {
+    const c = capture();
+    const r = new PlainRenderer({ isTTY: false, unicode: "full" } as never, { stdout: c.stdout });
+    await r.start();
+    r.setFinalLine("Resume this session: rylow resume abc");
+    await r.stop("suspend");
+    expect(c.get()).not.toContain("Resume");
+  });
+
+  it("plain: a status row that changes only in its number is announced again", async () => {
+    const c = capture();
+    const r = new PlainRenderer({ isTTY: false, unicode: "full" } as never, {
+      stdout: c.stdout,
+      screenReader: true,
+    });
+    await r.start();
+    r.render({ committed: [], live: [text("Network error, retry in 5s")] });
+    r.render({ committed: [], live: [text("Network error, retry in 3s")] });
+    await r.stop();
+    expect(c.get()).toContain("5s");
+    expect(c.get()).toContain("3s");
   });
 });

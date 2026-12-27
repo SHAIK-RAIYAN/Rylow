@@ -6,6 +6,10 @@ import { lineToAscii } from "../theme/ascii.js";
 import { ThemeResolver } from "../theme/resolver.js";
 import type { Theme } from "../theme/tokens.js";
 import { ESCAPE_TIMEOUT_MS, InputDecoder, REMOTE_ESCAPE_TIMEOUT_MS } from "./input.js";
+
+// biome-ignore lint/suspicious/noControlCharactersInRegex: matching ANSI SGR escapes
+const SGR_RE = /\x1b\[[0-9;:]*m/g;
+
 import type {
   Frame,
   InputEvent,
@@ -573,7 +577,12 @@ export class PiTuiRenderer implements Renderer {
 
   /** Formats one row; resets attributes if span text carried its own SGR codes. */
   private formatRow(line: Line): string {
-    const out = this.resolver.formatLine(line);
+    // NO_COLOR: colour codes in model or tool text must not reach the terminal.
+    const clean =
+      this.caps.colorDepth === 0 && line.some((span) => span.text.includes("\x1b"))
+        ? line.map((span) => ({ ...span, text: span.text.replace(SGR_RE, "") }))
+        : line;
+    const out = this.resolver.formatLine(clean);
     return line.some((span) => span.text.includes("\x1b")) ? `${out}\x1b[0m` : out;
   }
 

@@ -27,7 +27,10 @@ const ANNOUNCED_MEMORY = 400;
  * ticking "Working... (12s)" row is announced once, not once per second.
  */
 function stableKey(row: string): string {
-  return row.replace(/^[⠀-⣿✻✶✳✽·*|/\\-]\s+/u, "").replace(/\d+(?:\.\d+)?\s?(?:ms|s|m|h)\b/g, "#");
+  const spinner = /^[⠀-⣿✻✶✳✽·*|/\\-]\s+/u;
+  // Only a spinner row ticks; other rows keep their numbers ("retry in 5s" vs "3s").
+  if (!spinner.test(row)) return row;
+  return row.replace(spinner, "").replace(/\d+(?:\.\d+)?\s?(?:ms|s|m|h)\b/g, "#");
 }
 
 /**
@@ -244,6 +247,15 @@ export class PlainRenderer implements Renderer {
         next[i] = old;
         continue;
       }
+      // Plain output piped to a log: wait until a changing row settles, so a
+      // streaming reply is not printed as fragments (it prints once when
+      // stable or committed). Rows next to the prompt (cursor shown) and screen
+      // readers get it at once.
+      if (!this.screenReader && !force && cursorRow < 0 && row.trim() !== "") {
+        deferred = true;
+        next[i] = old ?? "";
+        continue;
+      }
       if (old !== undefined && old !== "" && row.startsWith(old)) {
         if (!force && now - this.lastAnnounceAt < GROWTH_ANNOUNCE_MS) {
           deferred = true;
@@ -296,12 +308,12 @@ export class PlainRenderer implements Renderer {
     return () => this.eofListeners.delete(cb);
   }
 
-  async stop(): Promise<void> {
-    this.restoreTerminalSync();
+  async stop(reason?: "exit" | "crash" | "suspend"): Promise<void> {
+    this.restoreTerminalSync(reason);
   }
 
   /** Detaches input and releases stdin so the process can exit; idempotent. */
-  restoreTerminalSync(): void {
+  restoreTerminalSync(reason?: "exit" | "crash" | "suspend"): void {
     if (!this.isStarted) return;
     // Announce text that was held back while it streamed.
     if (this.growthTimer) {
@@ -325,7 +337,7 @@ export class PlainRenderer implements Renderer {
     this.decoder?.dispose();
     this.decoder = undefined;
 
-    if (this.finalLine) {
+    if (this.finalLine && reason !== "suspend") {
       for (const row of this.rows([{ text: this.finalLine }])) this.print(row);
     }
   }

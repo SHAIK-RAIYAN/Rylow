@@ -42,9 +42,30 @@ describe("rylow doctor report (UX-COPY-33, PROTOCOL-CLI-RUNTIME-32)", () => {
     // biome-ignore lint/suspicious/noControlCharactersInRegex: asserting no escape sequences
     expect(out).not.toMatch(/\x1b/);
     expect(out).not.toMatch(/DEC 2026|OSC 8|Kitty|R2|R3|sandbox\.enabled =/);
-    for (const label of ["Terminal", "Colors", "Unicode", "Node", "Settings", "Model", "Sandbox"]) {
+    for (const label of [
+      "Terminal",
+      "Colors",
+      "Unicode",
+      "Node",
+      "Settings",
+      "Model",
+      "Credentials",
+      "Git",
+      "Sandbox",
+    ]) {
       expect(out).toContain(label);
     }
+  });
+
+  it("reports credentials from the environment and git state", async () => {
+    const none = await run(["doctor"], { ANTHROPIC_API_KEY: "" });
+    expect(none.out).toMatch(/Credentials\s+no API key in the environment/);
+    expect(none.out).toMatch(/Git\s+not a git repository/);
+    const withKey = await run(["doctor"], { ANTHROPIC_API_KEY: "sk-secret-value" });
+    expect(withKey.out).toMatch(/Credentials\s+API key in ANTHROPIC_API_KEY/);
+    expect(withKey.out).not.toContain("sk-secret-value");
+    await fs.mkdir(path.join(workspace, ".git"));
+    expect((await run(["doctor"])).out).toMatch(/Git\s+this folder is in a git repository/);
   });
 
   it("draws ASCII marks when asked", () => {

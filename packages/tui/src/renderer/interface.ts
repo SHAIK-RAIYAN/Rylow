@@ -82,7 +82,7 @@ export interface Renderer {
   onInput(cb: (ev: InputEvent) => void): () => void;
   stop(reason?: "exit" | "crash" | "suspend"): Promise<void>;
   /** Synchronously restores terminal modes (raw mode, cursor, protocols); idempotent. */
-  restoreTerminalSync?(): void;
+  restoreTerminalSync?(reason?: "exit" | "crash" | "suspend"): void;
   setTheme?(theme: string | Theme): void;
   /**
    * Largest useful Frame.scrollOffset for the last rendered frame (chat rows
