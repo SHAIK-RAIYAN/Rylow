@@ -167,6 +167,8 @@ describe("writer merge-back (P11-T04)", { timeout: 60000 }, () => {
       await commitAll(root);
       const orchestrator = new Orchestrator({
         workspaceRoot: root,
+        // This test is about the abort path itself; the re-run path has its own tests.
+        settings: { rerunOnConflict: false },
         runnerFn: async (node, ctx) => {
           await fs.writeFile(path.join(ctx.cwd, "calc.ts"), "export const v = 2;\n");
           // The user edits the same file in the main tree while the writer works.

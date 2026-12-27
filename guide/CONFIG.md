@@ -62,6 +62,8 @@ Generated from the settings schema (`npm run gen:guide`). Nested keys are writte
 | `checks.verifyKinds` | "test" \| "lint" \| "typecheck" \| "build" \| "format"[] | `["typecheck","test"]` |
 | `checks.maxFixAttempts` | integer | `3` |
 | `memory.autoAccept` | boolean | `false` |
+| `sessions.retentionDays` | integer | `30` |
+| `sessions.maxTotalMb` | integer | `2048` |
 | `agents.enabled` | boolean | `true` |
 | `agents.maxConcurrent` | integer | `3` |
 | `agents.maxDepth` | integer | `1` |
@@ -69,6 +71,7 @@ Generated from the settings schema (`npm run gen:guide`). Nested keys are writte
 | `agents.maxPerSession` | integer | `30` |
 | `agents.asyncDelegate` | boolean | `true` |
 | `agents.keepWorktrees` | boolean | `false` |
+| `agents.rerunOnConflict` | boolean | `true` |
 | `agents.background` | boolean | `false` |
 | `agents.backgroundTimeoutSec` | integer | `7200` |
 | `budget.maxCostUsd` | number \| null | `null` |
