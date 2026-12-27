@@ -1,7 +1,7 @@
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { RYLOW_VERSION } from "@rylow/protocol";
-import { parseMcpContent } from "./content.js";
+import { parseMcpContent, toResourceContents } from "./content.js";
 import { buildMcpStdioEnv } from "./env.js";
 import {
   isConnectionClosedError,
@@ -14,7 +14,10 @@ import type {
   McpCallResult,
   McpConnection,
   McpConnectionState,
+  McpPromptInfo,
   McpProtocolRevision,
+  McpResourceContent,
+  McpResourceInfo,
   McpStdioConfig,
   McpToolDef,
 } from "./types.js";
@@ -183,6 +186,56 @@ export class StdioMcpConnection implements McpConnection {
       },
       annotations: t.annotations as McpToolDef["annotations"],
     }));
+  }
+
+  async listResources(signal?: AbortSignal): Promise<McpResourceInfo[]> {
+    const res = await runRecoverable({
+      label: "resource list",
+      toolName: "resources/list",
+      timeoutMs: this.config.timeoutMs ?? 20000,
+      signal,
+      idempotent: true,
+      ensure: () => this.start(),
+      invalidate: () => this._drop(),
+      classify: (err) => (isConnectionClosedError(err) ? "retry-always" : "none"),
+      op: (o) => this._live().listResources(undefined, { signal: o.signal, timeout: o.timeout }),
+    });
+    return (res.resources ?? []).map((r) => ({
+      uri: r.uri,
+      name: r.name,
+      description: r.description,
+      mimeType: r.mimeType,
+    }));
+  }
+
+  async readResource(uri: string, signal?: AbortSignal): Promise<McpResourceContent[]> {
+    const res = await runRecoverable({
+      label: "resource",
+      toolName: uri,
+      timeoutMs: this.config.timeoutMs ?? 20000,
+      signal,
+      idempotent: true,
+      ensure: () => this.start(),
+      invalidate: () => this._drop(),
+      classify: (err) => (isConnectionClosedError(err) ? "retry-always" : "none"),
+      op: (o) => this._live().readResource({ uri }, { signal: o.signal, timeout: o.timeout }),
+    });
+    return toResourceContents(res.contents as unknown[]);
+  }
+
+  async listPrompts(signal?: AbortSignal): Promise<McpPromptInfo[]> {
+    const res = await runRecoverable({
+      label: "prompt list",
+      toolName: "prompts/list",
+      timeoutMs: this.config.timeoutMs ?? 20000,
+      signal,
+      idempotent: true,
+      ensure: () => this.start(),
+      invalidate: () => this._drop(),
+      classify: (err) => (isConnectionClosedError(err) ? "retry-always" : "none"),
+      op: (o) => this._live().listPrompts(undefined, { signal: o.signal, timeout: o.timeout }),
+    });
+    return (res.prompts ?? []) as McpPromptInfo[];
   }
 
   async callTool(

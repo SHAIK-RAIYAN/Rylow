@@ -1,12 +1,16 @@
 import { createHash } from "node:crypto";
 import type { RiskLevel, ToolContract, ToolExecutionResult } from "@rylow/protocol";
+import { defineToolContract } from "@rylow/protocol";
+import { z } from "zod";
 import {
   createBridgedMcpToolContract,
   executeBridgedMcpTool,
   formatMcpToolName,
   isToolAllowed,
   type McpBridgeOutput,
+  mcpBridgeOutputSchema,
   parseMcpToolName,
+  wrapMcpOutput,
 } from "./bridge.js";
 import { HttpMcpConnection } from "./http.js";
 import { McpLazyExposureManager } from "./lazy.js";
@@ -17,6 +21,8 @@ import { computeToolDescriptionHash, isProjectServerApproved } from "./trust.js"
 import type {
   McpConnection,
   McpConnectionState,
+  McpPromptInfo,
+  McpResourceInfo,
   McpServerConfig,
   McpServerType,
   McpToolDef,
@@ -297,7 +303,7 @@ export class McpManager {
         if (!this._noticed.has(noticeKey)) {
           this._noticed.add(noticeKey);
           this._notice(
-            `MCP tool ${tool.name} on ${name} changed since you last used it, so it is off. Re-approve it to turn it on.`,
+            `MCP tool ${tool.name} on ${name} changed since you last used it, so it is off. Run /mcp approve-changes to turn it on.`,
           );
         }
         continue;
@@ -420,6 +426,9 @@ export class McpManager {
     input: Record<string, unknown>,
     signal?: AbortSignal,
   ): Promise<ToolExecutionResult<McpBridgeOutput>> {
+    if (bridgedName === "mcp_resource_list" || bridgedName === "mcp_resource_read") {
+      return this._executeResourceTool(bridgedName, input, signal);
+    }
     if (bridgedName === "mcp_search_tools") {
       const q = typeof input.query === "string" ? input.query : "";
       const s = typeof input.server === "string" ? input.server : undefined;
@@ -501,6 +510,106 @@ export class McpManager {
       input,
       signal,
     );
+  }
+
+  /** Read-only contracts for MCP resources (R0; output is wrapped as untrusted and capped). */
+  getResourceContracts(): Array<ToolContract<Record<string, unknown>, McpBridgeOutput>> {
+    const input = z.record(z.string(), z.unknown());
+    return [
+      defineToolContract({
+        name: "mcp_resource_list",
+        description:
+          "List read-only resources (files, records, docs) that connected MCP servers offer. Optional: server name.",
+        inputSchema: input,
+        jsonSchema: {
+          type: "object",
+          properties: { server: { type: "string", description: "Only this server" } },
+        },
+        outputSchema: mcpBridgeOutputSchema,
+        risk: "R0",
+        concurrencySafe: true,
+      }),
+      defineToolContract({
+        name: "mcp_resource_read",
+        description: "Read one MCP resource by server name and uri (from mcp_resource_list).",
+        inputSchema: input,
+        jsonSchema: {
+          type: "object",
+          properties: { server: { type: "string" }, uri: { type: "string" } },
+          required: ["server", "uri"],
+        },
+        outputSchema: mcpBridgeOutputSchema,
+        risk: "R0",
+        concurrencySafe: true,
+      }),
+    ];
+  }
+
+  private async _executeResourceTool(
+    name: string,
+    input: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<ToolExecutionResult<McpBridgeOutput>> {
+    const fail = (error: string, code: string): ToolExecutionResult<McpBridgeOutput> => ({
+      ok: false,
+      error,
+      code,
+    });
+    const wanted = typeof input.server === "string" ? input.server : undefined;
+    try {
+      if (name === "mcp_resource_read") {
+        const uri = typeof input.uri === "string" ? input.uri : "";
+        const conn = wanted ? this._connections.get(wanted) : undefined;
+        if (!wanted || !conn)
+          return fail("Name a connected MCP server in 'server'.", "TOOL_NOT_FOUND");
+        if (!uri) return fail("Give the resource 'uri'.", "INVALID_ARGS");
+        if (!conn.readResource)
+          return fail(`Server '${wanted}' has no resources.`, "TOOL_NOT_FOUND");
+        const parts = await conn.readResource(uri, signal);
+        const text = parts
+          .map((p) => (p.binary ? `[Binary resource ${p.mimeType ?? ""} not shown]` : p.text))
+          .join(String.fromCharCode(10));
+        const content = wrapMcpOutput(wanted, `resource ${uri}`, text, this.maxOutputBytes);
+        return { ok: true, data: { content, isError: false } };
+      }
+      const targets = [...this._connections.entries()].filter(([n]) => !wanted || n === wanted);
+      const lines: string[] = [];
+      const settled = await Promise.allSettled(
+        targets.map(async ([n, c]) => ({ n, list: (await c.listResources?.(signal)) ?? [] })),
+      );
+      for (const s of settled) {
+        if (s.status !== "fulfilled") continue;
+        for (const r of s.value.list as McpResourceInfo[]) {
+          lines.push(
+            `${s.value.n} ${r.uri}${r.name ? ` (${r.name})` : ""}${r.description ? `: ${r.description}` : ""}`,
+          );
+        }
+      }
+      const body = lines.length > 0 ? lines.join(String.fromCharCode(10)) : "No resources.";
+      return {
+        ok: true,
+        data: {
+          content: wrapMcpOutput("mcp", "resources", body, this.maxOutputBytes),
+          isError: false,
+        },
+      };
+    } catch (err) {
+      return fail(err instanceof Error ? err.message : String(err), "TOOL_ERROR");
+    }
+  }
+
+  /** Prompts the servers offer, for display in /mcp (they are not run by the model). */
+  async listPrompts(
+    server?: string,
+    signal?: AbortSignal,
+  ): Promise<Array<McpPromptInfo & { server: string }>> {
+    const out: Array<McpPromptInfo & { server: string }> = [];
+    for (const [n, c] of this._connections) {
+      if (server && n !== server) continue;
+      const list = await c.listPrompts?.(signal).catch(() => []);
+      for (const p of list ?? []) out.push({ ...p, server: n });
+    }
+    return out;
   }
 
   /**

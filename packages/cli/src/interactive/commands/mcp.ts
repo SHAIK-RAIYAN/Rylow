@@ -64,6 +64,12 @@ export async function handleMcpCommand(
                     : `failed: ${st.error ?? "unknown error"}`;
             lines.push(`  - ${st.name} [${st.scope}, ${st.type}]: ${detail}`);
           }
+          const blocked = state.mcp.blockedTools();
+          if (blocked.length > 0) {
+            lines.push(
+              `Changed tools are off: ${blocked.map((b) => `${b.server}/${b.tool}`).join(", ")}. Run /mcp approve-changes to turn them on.`,
+            );
+          }
           return { handled: true, message: lines.join("\n") };
         }
       }
@@ -199,9 +205,27 @@ export async function handleMcpCommand(
         return { handled: true, message: res.message };
       }
 
+      if (subcmd === "approve-changes") {
+        if (!state.mcp) return { handled: true, message: "No tool servers are running." };
+        return { handled: true, message: await state.mcp.approveChanges(args[1]) };
+      }
+
+      if (subcmd === "prompts") {
+        if (!state.mcp) return { handled: true, message: "No tool servers are running." };
+        const list = await state.mcp.prompts(args[1]);
+        if (list.length === 0) return { handled: true, message: "No prompts offered." };
+        return {
+          handled: true,
+          message: list
+            .map((p) => `  - ${p.server}: ${p.name}${p.description ? ` - ${p.description}` : ""}`)
+            .join("\n"),
+        };
+      }
+
       return {
         handled: true,
-        message: "Usage: /mcp [list|presets|add|refresh|approve <server>]",
+        message:
+          "Usage: /mcp [list|presets|add|refresh|approve <server>|approve-changes [server]|prompts [server]]",
       };
     }
 

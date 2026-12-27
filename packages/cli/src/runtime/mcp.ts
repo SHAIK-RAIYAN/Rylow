@@ -5,6 +5,7 @@ import {
   FileMcpToolPinStore,
   McpManager,
   type McpServerConfig,
+  type McpToolEntry,
   parseMcpToolName,
 } from "@rylow/integrations";
 import type { Settings } from "@rylow/protocol";
@@ -65,6 +66,9 @@ function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
 export class McpController {
   private manager: McpManager | undefined;
   private registered = new Set<string>();
+  /** Tool names per server, so a changed server can swap its tools. */
+  private byServer = new Map<string, Set<string>>();
+  private lazy = false;
   private statuses: McpServerStatus[] = [];
   private starting: Promise<void> | undefined;
 
@@ -118,6 +122,7 @@ export class McpController {
   private async stop(): Promise<void> {
     for (const name of this.registered) this.opts.registry.unregister(name);
     this.registered.clear();
+    this.byServer.clear();
     const mgr = this.manager;
     this.manager = undefined;
     this.statuses = [];
@@ -141,6 +146,7 @@ export class McpController {
         path.join(this.opts.rylowHome ?? rylowHomeDir(), "mcp-tool-pins.json"),
       ),
       onNotice: (msg) => this.opts.onWarning(msg),
+      onToolsChanged: (server, tools) => this.syncServer(manager, server, tools),
     });
     this.manager = manager;
 
@@ -148,6 +154,7 @@ export class McpController {
     const statuses: McpServerStatus[] = [];
     const started: string[] = [];
 
+    this.lazy = false;
     for (const [name, raw] of Object.entries(mcp.servers)) {
       const scope = this.opts.scopeOf(name);
       const type = (raw as { type?: unknown }).type;
@@ -210,22 +217,25 @@ export class McpController {
     const listed = await manager.listAllTools().catch(() => []);
     const counts = new Map<string, number>();
     const lazy = listed.length > mcp.lazyThreshold;
+    this.lazy = lazy;
 
     for (const entry of listed) {
-      const server = entry.server;
-      const cfg = mcp.servers[server] as McpServerConfig | undefined;
-      const toolPerm = cfg?.toolPermissions?.[entry.toolDef.name] ?? cfg?.permission;
-      if (toolPerm === "deny") continue;
-      counts.set(server, (counts.get(server) ?? 0) + 1);
-      const name = entry.contract.name;
-      const tool: RegisteredTool = {
-        contract: entry.contract as RegisteredTool["contract"],
-        execute: (input, ctx) =>
-          manager.executeTool(name, input as Record<string, unknown>, ctx.signal),
-      };
-      registry.register(tool);
-      this.registered.add(name);
-      if (lazy) registry.hide(name);
+      if (this.registerEntry(manager, entry)) {
+        counts.set(entry.server, (counts.get(entry.server) ?? 0) + 1);
+      }
+    }
+
+    // Read-only resource tools, only when some server is connected.
+    if (statuses.some((s) => s.state === "connected")) {
+      for (const contract of manager.getResourceContracts()) {
+        const name = contract.name;
+        registry.register({
+          contract: contract as RegisteredTool["contract"],
+          execute: (input, ctx) =>
+            manager.executeTool(name, input as Record<string, unknown>, ctx.signal),
+        });
+        this.registered.add(name);
+      }
     }
 
     if (lazy) {
@@ -252,6 +262,69 @@ export class McpController {
       if (s.state === "connected") s.tools = counts.get(s.name) ?? 0;
     }
     this.statuses = statuses;
+  }
+
+  /** Registers one MCP tool unless its permission is deny. Returns true when registered. */
+  private registerEntry(manager: McpManager, entry: McpToolEntry): boolean {
+    const { registry, settings } = this.opts;
+    const cfg = settings.mcp.servers[entry.server] as McpServerConfig | undefined;
+    const toolPerm = cfg?.toolPermissions?.[entry.toolDef.name] ?? cfg?.permission;
+    if (toolPerm === "deny") return false;
+    const name = entry.contract.name;
+    registry.register({
+      contract: entry.contract as RegisteredTool["contract"],
+      execute: (input, ctx) =>
+        manager.executeTool(name, input as Record<string, unknown>, ctx.signal),
+    });
+    this.registered.add(name);
+    const set = this.byServer.get(entry.server) ?? new Set<string>();
+    set.add(name);
+    this.byServer.set(entry.server, set);
+    if (this.lazy) registry.hide(name);
+    return true;
+  }
+
+  /** A server's tool list changed: swap its tools for the fresh, vetted ones. */
+  private syncServer(manager: McpManager, server: string, tools: McpToolEntry[]): void {
+    if (this.manager !== manager) return;
+    for (const name of this.byServer.get(server) ?? []) {
+      this.opts.registry.unregister(name);
+      this.registered.delete(name);
+    }
+    this.byServer.delete(server);
+    let count = 0;
+    for (const entry of tools) if (this.registerEntry(manager, entry)) count++;
+    const status = this.statuses.find((s) => s.name === server);
+    if (status) status.tools = count;
+  }
+
+  /** Accepts changed tools (all, or one server) and brings them back. */
+  async approveChanges(server?: string): Promise<string> {
+    const manager = this.manager;
+    if (!manager) return "No tool servers are running.";
+    const names = await manager.approveToolChanges(server);
+    if (names.length === 0) return "No changed tools to approve.";
+    const all = await manager.listAllTools();
+    for (const s of new Set(all.map((e) => e.server))) {
+      this.syncServer(
+        manager,
+        s,
+        all.filter((e) => e.server === s),
+      );
+    }
+    return `Approved ${names.length} changed tool${names.length === 1 ? "" : "s"}: ${names.join(", ")}.`;
+  }
+
+  /** Changed tools that are off until approved. */
+  blockedTools(): Array<{ server: string; tool: string }> {
+    return this.manager?.getBlockedTools() ?? [];
+  }
+
+  /** Prompts the connected servers offer (listed in /mcp, not run by the model). */
+  async prompts(
+    server?: string,
+  ): Promise<Array<{ server: string; name: string; description?: string | undefined }>> {
+    return (await this.manager?.listPrompts(server)) ?? [];
   }
 
   private matchedToolNames(content: string | undefined): string[] {

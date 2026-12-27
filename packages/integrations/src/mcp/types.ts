@@ -98,6 +98,30 @@ export interface McpCallOptions {
   idempotent?: boolean | undefined;
 }
 
+export interface McpResourceInfo {
+  uri: string;
+  name?: string | undefined;
+  description?: string | undefined;
+  mimeType?: string | undefined;
+}
+
+export interface McpResourceContent {
+  uri: string;
+  mimeType?: string | undefined;
+  /** Text content; empty for binary resources. */
+  text: string;
+  /** True when the resource was binary (base64 blob) and was not returned. */
+  binary?: boolean | undefined;
+}
+
+export interface McpPromptInfo {
+  name: string;
+  description?: string | undefined;
+  arguments?:
+    | Array<{ name: string; description?: string | undefined; required?: boolean | undefined }>
+    | undefined;
+}
+
 export interface McpConnection {
   readonly name: string;
   readonly state: McpConnectionState;
@@ -110,6 +134,10 @@ export interface McpConnection {
     signal?: AbortSignal,
     options?: McpCallOptions,
   ): Promise<McpCallResult>;
+  /** Read-only resources and prompts (optional: a server may not offer them). */
+  listResources?(signal?: AbortSignal): Promise<McpResourceInfo[]>;
+  readResource?(uri: string, signal?: AbortSignal): Promise<McpResourceContent[]>;
+  listPrompts?(signal?: AbortSignal): Promise<McpPromptInfo[]>;
   /** Last connect or connection error, if the server is not healthy. */
   readonly lastError?: string | undefined;
   /** Called when the server says its tool list changed. */

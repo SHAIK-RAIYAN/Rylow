@@ -1,6 +1,6 @@
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { RYLOW_VERSION } from "@rylow/protocol";
-import { parseMcpContent } from "./content.js";
+import { parseMcpContent, toResourceContents } from "./content.js";
 import {
   discoverAuthorizationServerMetadata,
   discoverProtectedResourceMetadata,
@@ -24,7 +24,10 @@ import type {
   McpConnection,
   McpConnectionState,
   McpHttpConfig,
+  McpPromptInfo,
   McpProtocolRevision,
+  McpResourceContent,
+  McpResourceInfo,
   McpToolDef,
 } from "./types.js";
 
@@ -415,6 +418,70 @@ export class HttpMcpConnection implements McpConnection {
         }));
       },
     });
+  }
+
+  /** Runs a read-only list or read request on either protocol revision. */
+  private _readOnlyRequest<T>(
+    toolName: string,
+    method: string,
+    params: Record<string, unknown>,
+    signal: AbortSignal | undefined,
+    viaSdk: (client: Client, o: { signal: AbortSignal; timeout: number }) => Promise<T>,
+  ): Promise<T> {
+    return runRecoverable({
+      label: "request",
+      toolName,
+      timeoutMs: this.config.timeoutMs ?? 20000,
+      signal,
+      idempotent: true,
+      ensure: () => this.start(),
+      invalidate: () => this._reset(),
+      classify: (e) => this._classify(e),
+      op: async (o) => {
+        if (this._revision === "2026-07-28") {
+          return (await this._rpc2026(method, params, o.signal)).result as T;
+        }
+        return viaSdk(this._live(), o);
+      },
+    });
+  }
+
+  async listResources(signal?: AbortSignal): Promise<McpResourceInfo[]> {
+    const res = await this._readOnlyRequest<{ resources?: McpResourceInfo[] }>(
+      "resources/list",
+      "resources/list",
+      {},
+      signal,
+      (c, o) => c.listResources(undefined, o) as Promise<{ resources?: McpResourceInfo[] }>,
+    );
+    return (res?.resources ?? []).map((r) => ({
+      uri: r.uri,
+      name: r.name,
+      description: r.description,
+      mimeType: r.mimeType,
+    }));
+  }
+
+  async readResource(uri: string, signal?: AbortSignal): Promise<McpResourceContent[]> {
+    const res = await this._readOnlyRequest<{ contents?: unknown[] }>(
+      uri,
+      "resources/read",
+      { uri },
+      signal,
+      (c, o) => c.readResource({ uri }, o) as Promise<{ contents?: unknown[] }>,
+    );
+    return toResourceContents(res?.contents);
+  }
+
+  async listPrompts(signal?: AbortSignal): Promise<McpPromptInfo[]> {
+    const res = await this._readOnlyRequest<{ prompts?: McpPromptInfo[] }>(
+      "prompts/list",
+      "prompts/list",
+      {},
+      signal,
+      (c, o) => c.listPrompts(undefined, o) as Promise<{ prompts?: McpPromptInfo[] }>,
+    );
+    return res?.prompts ?? [];
   }
 
   async callTool(
