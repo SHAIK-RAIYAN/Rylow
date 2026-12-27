@@ -119,6 +119,7 @@ describe("history blocks from the reducer (UX2-F01)", () => {
     await vt.flush();
     const wide = vt.viewport().slice(0, 6).join("\n");
     expect(wide).toContain("╭");
+    vt.out.columns = 40; // a real terminal reports its new size on stdout
     r.size.cols = 40;
     r.render({ committed: s.committedLines, live: [[{ text: "> " }]] });
     await vt.flush();

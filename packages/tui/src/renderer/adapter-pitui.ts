@@ -1,5 +1,12 @@
 import process from "node:process";
-import type { TerminalCaps } from "../caps/types.js";
+import {
+  applyProbeResult,
+  PROBE_QUERY,
+  ProbeParser,
+  probeTimeoutMs,
+  shouldProbe,
+} from "../caps/probe.js";
+import type { ProbeResult, TerminalCaps } from "../caps/types.js";
 import { wrapRuns } from "../components/markdown.js";
 import type { RenderCtx } from "../components/types.js";
 import { lineWidth, splitLineOnNewlines, truncateLine } from "../components/utils.js";
@@ -8,6 +15,7 @@ import { ThemeResolver } from "../theme/resolver.js";
 import type { Theme } from "../theme/tokens.js";
 import { blockEditCount, blockOfLine, type HistoryBlock } from "./history-blocks.js";
 import { ESCAPE_TIMEOUT_MS, InputDecoder, REMOTE_ESCAPE_TIMEOUT_MS } from "./input.js";
+import { notificationSequence } from "./notify.js";
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: matching ANSI SGR escapes
 const SGR_RE = /\x1b\[[0-9;:]*m/g;
@@ -34,6 +42,11 @@ const KITTY_POP = "\x1b[<u";
 /** xterm modifyOtherKeys level 2 on and off (what makes Shift+Enter distinguishable in most terminals). */
 const MODIFY_OTHER_KEYS_ON = "\x1b[>4;2m";
 const MODIFY_OTHER_KEYS_OFF = "\x1b[>4;0m";
+/** Focus reporting: the terminal sends CSI I / CSI O when it gains or loses focus. */
+const FOCUS_ON = "\x1b[?1004h";
+const FOCUS_OFF = "\x1b[?1004l";
+/** Notifications closer together than this are one. */
+const NOTIFY_MIN_GAP_MS = 1000;
 /** Mouse reporting: press/release/wheel (1000) with SGR coordinates (1006). */
 const MOUSE_ON = "\x1b[?1000h\x1b[?1006h";
 const MOUSE_OFF = "\x1b[?1006l\x1b[?1000l";
@@ -106,8 +119,24 @@ export class PiTuiRenderer implements Renderer {
   private inputListeners = new Set<(ev: InputEvent) => void>();
   private resizeHandler?: (() => void) | undefined;
   private sigwinchHandler?: (() => void) | undefined;
-  private readonly termCaps: TerminalCaps;
+  private termCaps: TerminalCaps;
   private readonly mouse: boolean;
+  private readonly env: NodeJS.ProcessEnv;
+  private readonly screen: "fullscreen" | "inline" | undefined;
+  private readonly focusEvents: boolean;
+  private focusOn = false;
+  private focused = true;
+  private lastNotifyAt = Number.NEGATIVE_INFINITY;
+  private readonly probeEnabled: boolean;
+  private readonly themeForBackground: RendererOptions["themeForBackground"];
+  /** The probe runs at most once per renderer, whatever happens to start()/stop(). */
+  private probeStarted = false;
+  private probeParser?: ProbeParser | undefined;
+  private probeTimer?: ReturnType<typeof setTimeout> | undefined;
+  private probeResult?: ProbeResult | undefined;
+  private probeListeners = new Set<(r: ProbeResult) => void>();
+  /** Re-reads the output size; set by start(). */
+  private checkSize?: (() => void) | undefined;
   private mouseOn = false;
   private kittyPushed = false;
   private modifyOtherKeysOn = false;
@@ -138,6 +167,11 @@ export class PiTuiRenderer implements Renderer {
   constructor(caps: TerminalCaps, options: RendererOptions = {}) {
     this.termCaps = caps;
     this.mouse = options.mouse !== false;
+    this.env = options.env ?? process.env;
+    this.screen = options.screen;
+    this.focusEvents = options.focusEvents === true;
+    this.probeEnabled = options.probe === true;
+    this.themeForBackground = options.themeForBackground;
     this.caps = {
       synchronizedOutput: caps.synchronizedOutput,
       kittyKeyboard: caps.kittyKeyboard,
@@ -174,6 +208,27 @@ export class PiTuiRenderer implements Renderer {
     return () => this.eofListeners.delete(cb);
   }
 
+  getProbeResult(): ProbeResult | undefined {
+    return this.probeResult;
+  }
+
+  onProbe(cb: (result: ProbeResult) => void): () => void {
+    this.probeListeners.add(cb);
+    return () => this.probeListeners.delete(cb);
+  }
+
+  isFocused(): boolean {
+    return this.focused;
+  }
+
+  notify(text: string): void {
+    if (!this.isStarted || this.focused) return;
+    const now = Date.now();
+    if (now - this.lastNotifyAt < NOTIFY_MIN_GAP_MS) return;
+    this.lastNotifyAt = now;
+    this.write(notificationSequence(text, this.termCaps));
+  }
+
   getResolver(): ThemeResolver {
     return this.resolver;
   }
@@ -190,6 +245,7 @@ export class PiTuiRenderer implements Renderer {
   }
 
   dispatchInput(ev: InputEvent): void {
+    if (ev.type === "focus") this.focused = ev.focused;
     for (const listener of this.inputListeners) {
       try {
         listener(ev);
@@ -202,7 +258,8 @@ export class PiTuiRenderer implements Renderer {
   async start(opts: { mode: "inline" | "fullscreen" } = { mode: "inline" }): Promise<void> {
     if (this.isStarted) return;
     this.isStarted = true;
-    this.mode = opts.mode;
+    // ui.screen = "inline" (or --no-alt-screen) wins over the mode the app asks for.
+    this.mode = this.screen === "inline" ? "inline" : opts.mode;
     this.lastLiveLines = [];
     this.lastScreenLines = [];
     this.lastCursorRow = -1;
@@ -224,6 +281,9 @@ export class PiTuiRenderer implements Renderer {
     this.mouseOn = this.mode === "fullscreen" && this.mouse;
     let setupSeq = this.mode === "fullscreen" ? "\x1b[?1049h\x1b[H\x1b[2J\x1b[?25l" : "\x1b[?25l";
     if (this.mouseOn) setupSeq += MOUSE_ON;
+    this.focusOn = this.focusEvents && this.termCaps.isTTY;
+    this.focused = true;
+    if (this.focusOn) setupSeq += FOCUS_ON;
     if (this.caps.bracketedPaste) {
       setupSeq += "\x1b[?2004h"; // Enable bracketed paste
     }
@@ -272,6 +332,7 @@ export class PiTuiRenderer implements Renderer {
         onTimeout: (events) => {
           for (const ev of events) this.dispatchInput(ev);
         },
+        focusEvents: this.focusOn,
         escapeTimeoutMs: this.termCaps.remote ? REMOTE_ESCAPE_TIMEOUT_MS : ESCAPE_TIMEOUT_MS,
         // Windows Terminal and VS Code send 0x08 for Ctrl+Backspace (and 0x7f for Backspace).
         ctrlBackspace:
@@ -280,7 +341,17 @@ export class PiTuiRenderer implements Renderer {
           this.termCaps.terminal.name === "vscode",
       });
       this.decoder = decoder;
-      this.inputHandler = (chunk: Buffer | string) => {
+      this.inputHandler = (incoming: Buffer | string) => {
+        let chunk = incoming;
+        if (this.probeParser) {
+          // Probe replies are taken out of the stream; typing passes through.
+          let rest = this.probeParser.feed(
+            typeof incoming === "string" ? incoming : incoming.toString("utf8"),
+          );
+          if (this.probeParser.result.complete) rest += this.finishProbe(false);
+          if (rest.length === 0) return;
+          chunk = rest;
+        }
         for (const ev of decoder.feed(chunk)) {
           this.dispatchInput(ev);
         }
@@ -346,12 +417,96 @@ export class PiTuiRenderer implements Renderer {
       this.sigwinchHandler = handleResize;
       process.on("SIGWINCH", this.sigwinchHandler);
     }
+    this.checkSize = () => {
+      // Windows has no SIGWINCH and some terminals drop resize events: compare
+      // the stream's own size with ours on every render. Only a real change acts.
+      const out = this.stdout as unknown as { columns?: number; rows?: number };
+      if (typeof out.columns !== "number" || typeof out.rows !== "number") return;
+      if (out.columns <= 0 || out.rows <= 0) return;
+      if (out.columns !== this.size.cols || out.rows !== this.size.rows) handleResize();
+    };
+
+    this.startProbe();
+  }
+
+  /**
+   * Sends the one capability query once input is wired. The replies arrive on
+   * stdin, are taken out by the parser and upgrade the caps when they land;
+   * nothing waits for them.
+   */
+  private startProbe(): void {
+    if (!this.probeEnabled || this.probeStarted || !this.stdin || !this.inputHandler) return;
+    if (!shouldProbe(this.termCaps, this.env)) return;
+    this.probeStarted = true;
+    this.probeParser = new ProbeParser();
+    this.write(PROBE_QUERY);
+    this.probeTimer = setTimeout(() => {
+      this.probeTimer = undefined;
+      const rest = this.finishProbe(true);
+      if (rest && this.decoder) {
+        for (const ev of this.decoder.feed(rest)) this.dispatchInput(ev);
+      }
+    }, probeTimeoutMs(this.termCaps));
+    this.probeTimer.unref?.();
+  }
+
+  /**
+   * Closes the probe (DA1 arrived, or the time limit passed) and applies what
+   * it learned. Returns input bytes the parser was still holding.
+   */
+  private finishProbe(timedOut: boolean): string {
+    const parser = this.probeParser;
+    if (!parser) return "";
+    this.probeParser = undefined;
+    if (this.probeTimer) {
+      clearTimeout(this.probeTimer);
+      this.probeTimer = undefined;
+    }
+    if (timedOut) parser.timeout();
+    const rest = parser.flush();
+    const result = parser.result;
+    this.probeResult = result;
+
+    this.termCaps = applyProbeResult(this.termCaps, result);
+    if (result.synchronizedOutput !== undefined) {
+      this.caps.synchronizedOutput = result.synchronizedOutput;
+    }
+    if (result.kittyKeyboard === true && !this.caps.kittyKeyboard) {
+      this.caps.kittyKeyboard = true;
+      // Never under GNU screen; under tmux only because the terminal reported it.
+      if (!this.kittyPushed && this.termCaps.multiplexer !== "screen" && this.isStarted) {
+        this.kittyPushed = true;
+        this.write(KITTY_PUSH);
+      }
+    }
+    if (result.background && this.themeForBackground) {
+      try {
+        const theme = this.themeForBackground(result.background);
+        if (theme) {
+          // setTheme also bumps the theme version, so cached blocks re-render in the new colors.
+          this.setTheme(theme);
+          // One repaint with the new colors.
+          if (this.lastFrame) this.render(this.lastFrame);
+        }
+      } catch {
+        // a theme callback must not break input
+      }
+    }
+    for (const listener of [...this.probeListeners]) {
+      try {
+        listener(result);
+      } catch {
+        // ignore listener errors
+      }
+    }
+    return rest;
   }
 
   render(input: Frame): void {
     if (!this.isStarted) return;
     let frame = input;
     this.lastFrame = frame;
+    this.checkSize?.();
     // One full repaint per resize burst: frames wait for the debounce timer.
     // A slow terminal (stdout.write returned false) gets one frame, the latest,
     // when it drains.
@@ -838,6 +993,11 @@ export class PiTuiRenderer implements Renderer {
     }
     this.decoder?.dispose();
     this.decoder = undefined;
+    if (this.probeTimer) {
+      clearTimeout(this.probeTimer);
+      this.probeTimer = undefined;
+    }
+    this.probeParser = undefined;
 
     // Detach resize handlers
     if (this.resizeTimer) {
@@ -884,14 +1044,14 @@ export class PiTuiRenderer implements Renderer {
     const keyboardRestore =
       (this.kittyPushed ? KITTY_POP : "") + (this.modifyOtherKeysOn ? MODIFY_OTHER_KEYS_OFF : "");
     if (this.mode === "fullscreen") {
-      seq += `${this.mouseOn ? MOUSE_OFF : ""}${keyboardRestore}\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[0m\x1b[?1049l`;
+      seq += `${this.mouseOn ? MOUSE_OFF : ""}${this.focusOn ? FOCUS_OFF : ""}${keyboardRestore}\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[0m\x1b[?1049l`;
       // The alternate screen vanishes with its content: put the conversation
       // into normal scrollback so it is not lost (and the resume hint after it).
       if (this.stopReason !== "suspend") seq += this.transcript();
     } else {
       const rowsBelow = this.lastLiveLines.length - 1 - this.lastCursorRow;
       if (this.lastCursorRow >= 0 && rowsBelow > 0) seq += `\x1b[${rowsBelow}B`;
-      seq += `${keyboardRestore}\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[0m\r\n`;
+      seq += `${this.focusOn ? FOCUS_OFF : ""}${keyboardRestore}\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[0m\r\n`;
       seq += this.finalLineRows(false);
     }
     this.write(seq);

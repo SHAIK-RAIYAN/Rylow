@@ -39,9 +39,9 @@ import {
   isKnownCommand,
   type Line,
   lineWidth,
-  probeTerminal,
   type RenderCtx,
   type Renderer,
+  resolveScreenMode,
   rylowDarkTheme,
   type SelectorItem,
   type SelectorState,
@@ -190,15 +190,9 @@ export class InteractiveApp {
     const rendererKind = this.options.plain ? "plain" : isTTY ? "pi-tui" : "plain";
 
     // COLORFGBG is read for every theme, so /theme auto later still knows the background.
-    // A theme that follows the terminal ("auto") also asks the terminal (OSC 11) once,
-    // quickly, and only on a real TTY; then COLORFGBG, then dark.
+    // The terminal itself is asked (OSC 11) by the renderer probe after the first paint;
+    // when it answers, an auto theme switches over (see themeForBackground below).
     this.terminalBackground = backgroundFromEnv(env);
-    if (themeNeedsBackground(this.runtime.theme, this.runtime.customThemes)) {
-      if (isTTY && rendererKind === "pi-tui" && caps.colorDepth > 0) {
-        this.terminalBackground =
-          (await this.probeBackground(stdin, stdout, env)) ?? this.terminalBackground;
-      }
-    }
     const built = buildTheme(this.runtime.theme, {
       custom: this.runtime.customThemes,
       colors: ui.colors,
@@ -220,6 +214,15 @@ export class InteractiveApp {
       reducedMotion: ui.reducedMotion,
       // ui.mouse: false turns mouse capture off (so the terminal's own selection works).
       mouse: ui.mouse !== false,
+      screen: resolveScreenMode({
+        setting: ui.screen,
+        noAltScreen: this.options.noAltScreen,
+        screenReader,
+        env,
+      }),
+      probe: rendererKind === "pi-tui",
+      focusEvents: true,
+      themeForBackground: (bg) => this.themeForProbedBackground(bg),
       // TERM=dumb (and other env-driven choices) are read from the app environment.
       env,
     });
@@ -416,28 +419,21 @@ export class InteractiveApp {
   }
 
   /**
-   * Asks the terminal for its background color (OSC 11) once, with a 100 ms
-   * limit. Raw mode is on only while asking, so the reply is not line-buffered.
+   * The renderer probe reported the terminal background: an auto theme
+   * switches to the matching light or dark twin (one repaint, no restart).
    */
-  private async probeBackground(
-    stdin: NodeJS.ReadableStream,
-    stdout: NodeJS.WritableStream,
-    env: NodeJS.ProcessEnv,
-  ): Promise<BackgroundColor | undefined> {
-    const tty = stdin as unknown as { setRawMode?: (mode: boolean) => void };
-    try {
-      tty.setRawMode?.(true);
-      const caps = await probeTerminal(stdin, stdout, env, { isTTY: true, timeoutMs: 100 });
-      return caps.background;
-    } catch {
+  private themeForProbedBackground(bg: BackgroundColor): RenderCtx["theme"] | undefined {
+    this.terminalBackground = bg;
+    if (!themeNeedsBackground(this.state?.theme ?? this.runtime.theme, this.runtime.customThemes)) {
       return undefined;
-    } finally {
-      try {
-        tty.setRawMode?.(false);
-      } catch {
-        // not a TTY
-      }
     }
+    const next = buildTheme(this.state?.theme ?? this.runtime.theme, {
+      custom: this.runtime.customThemes,
+      colors: this.runtime.settings.ui.colors,
+      background: bg,
+    });
+    if (this.renderCtx) this.renderCtx.theme = next.theme as RenderCtx["theme"];
+    return next.theme;
   }
 
   private now(): number {

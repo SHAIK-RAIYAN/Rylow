@@ -221,7 +221,7 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
         // 1. List themes
         const listRes = await executeSlashCommand("/theme", app.getState());
         expect(listRes.handled).toBe(true);
-        expect(listRes.message).toContain("Available: dark, light, tokyo-night, nord");
+        expect(listRes.message).toContain("Available: dark, light, oled, tokyo-night, nord");
 
         // 2. Switch theme
         const switchRes = await executeSlashCommand("/theme tokyo-night", app.getState());

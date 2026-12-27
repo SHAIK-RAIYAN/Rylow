@@ -92,6 +92,7 @@ Generated from the settings schema (`npm run gen:guide`). Nested keys are writte
 | `ui.colors.error` | string \| null |  |
 | `ui.ascii` | boolean | `false` |
 | `ui.mouse` | boolean | `true` |
+| `ui.screen` | "fullscreen" \| "inline" | `"fullscreen"` |
 | `ui.showReasoning` | "collapsed" \| "full" \| "hidden" | `"collapsed"` |
 | `privacy.acknowledged` | object | `{}` |
 | `mcp.enabled` | boolean | `true` |
@@ -130,7 +131,7 @@ Note: the schema default for `permissions.mode` is `auto-edit`, but at startup R
 
 ## Themes
 
-Built-in: `rylow-dark` (alias `dark`, the default), `rylow-light` (alias `light`), `tokyo-night`, `nord`, `solarized-dark`, `solarized-light`, `high-contrast`, `rylow-mono`. Switch with `/theme <name>` or `ui.theme`. Colors are reduced to the terminal's color depth. Seen only in a virtual terminal so far (KI-022).
+Built-in: `rylow-dark` (alias `dark`, the default), `rylow-light` (alias `light`), `oled` (pure black), `tokyo-night`, `nord`, `solarized-dark`, `solarized-light`, `high-contrast`, `rylow-mono`. Switch with `/theme <name>` or `ui.theme`. Colors are reduced to the terminal's color depth. Seen only in a virtual terminal so far (KI-022).
 
 `ui.colors` overrides a few colors on top of any theme. Keys: `accent`, `text`, `subtle`, `border`, `background`, `success`, `warning`, `error`; each is a hex color such as `"#ff8800"` or `null`.
 

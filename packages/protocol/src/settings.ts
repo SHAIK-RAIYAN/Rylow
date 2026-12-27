@@ -254,6 +254,8 @@ export const settingsSchema = z.object({
       ascii: z.boolean().default(false),
       // Capture the mouse wheel for chat scrolling; false leaves text selection to the terminal.
       mouse: z.boolean().default(true),
+      // fullscreen uses the alternate screen; inline draws in the normal scrollback (--no-alt-screen).
+      screen: z.enum(["fullscreen", "inline"]).default("fullscreen"),
       // Model reasoning: one collapsed line, the full text, or nothing.
       showReasoning: z.enum(["collapsed", "full", "hidden"]).default("collapsed"),
     })
@@ -268,6 +270,7 @@ export const settingsSchema = z.object({
       colors: {},
       ascii: false,
       mouse: true,
+      screen: "fullscreen",
       showReasoning: "collapsed",
     }),
 

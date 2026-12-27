@@ -57,6 +57,7 @@ describe("history blocks (UX2-F01)", () => {
     await vt.flush();
     expect(vt.viewport()[0]).toBe(`+${"-".repeat(38)}+`);
     // Narrow to 20 columns: the box is drawn 19 wide, not the 40-wide copy wrapped in two.
+    vt.out.columns = 20; // a real terminal reports its new size on stdout
     r.size.cols = 20;
     r.render({ committed, live: [text("> ")] });
     await vt.flush();
@@ -79,10 +80,12 @@ describe("history blocks (UX2-F01)", () => {
     frame(2);
     frame(3);
     expect(renders()).toBe(created + 1);
+    vt.out.columns = 30; // a real terminal reports its new size on stdout
     r.size.cols = 30;
     frame(4);
     frame(5);
     expect(renders()).toBe(created + 2);
+    vt.out.columns = 60; // a real terminal reports its new size on stdout
     r.size.cols = 60;
     frame(6);
     // Back at 60 columns: the same history is laid out again (the cache keeps one width).
@@ -170,10 +173,12 @@ describe("scroll anchor (UX2-F02)", () => {
     expect(top).toMatch(/^block-\d+/);
     const id = top.split(" ")[0];
     // Narrow the terminal (reflow adds rows): the same block stays on top.
+    vt.out.columns = 30; // a real terminal reports its new size on stdout
     r.size.cols = 30;
     r.render({ committed, live: [text("> ")], scrollOffset: r.getScrollOffset() });
     await vt.flush();
     expect((vt.viewport()[0] ?? "").startsWith(`${id} `)).toBe(true);
+    vt.out.columns = 100; // a real terminal reports its new size on stdout
     r.size.cols = 100;
     r.render({ committed, live: [text("> ")], scrollOffset: r.getScrollOffset() });
     await vt.flush();

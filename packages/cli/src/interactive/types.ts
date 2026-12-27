@@ -33,6 +33,8 @@ export interface InteractiveAppOptions {
   theme?: string | undefined;
   plain?: boolean | undefined;
   ascii?: boolean | undefined;
+  /** --no-alt-screen: inline instead of fullscreen. */
+  noAltScreen?: boolean | undefined;
   noColor?: boolean | undefined;
   /** Update check run at start-up (tests inject one; default is the cached registry check). */
   updateCheck?:

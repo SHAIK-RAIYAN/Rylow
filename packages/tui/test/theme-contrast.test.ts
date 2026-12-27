@@ -8,7 +8,7 @@ import type { RenderCtx } from "../src/components/types.js";
 import { renderBanner } from "../src/theme/banner.js";
 import { parseHex, rgbTo256 } from "../src/theme/palette.js";
 import { ThemeResolver } from "../src/theme/resolver.js";
-import { listThemes } from "../src/theme/themes/index.js";
+import { getTheme, listThemes } from "../src/theme/themes/index.js";
 import type { TokenName } from "../src/theme/tokens.js";
 
 function relLum(r: number, g: number, b: number): number {
@@ -56,10 +56,11 @@ const ALL_THEMES = listThemes();
 const COLOR_THEMES = ALL_THEMES.filter((t) => t.name !== "rylow-mono");
 
 describe("Theme contrast & cross-depth readability", () => {
-  it("preserves all 8 expected built-in themes", () => {
+  it("preserves all 9 expected built-in themes", () => {
     expect(ALL_THEMES.map((t) => t.name)).toEqual([
       "rylow-dark",
       "rylow-light",
+      "oled",
       "tokyo-night",
       "nord",
       "solarized-dark",
@@ -69,7 +70,7 @@ describe("Theme contrast & cross-depth readability", () => {
     ]);
   });
 
-  it("achieves WCAG AA (>= 4.5:1) contrast for foreground text across all 7 color themes", () => {
+  it("achieves WCAG AA (>= 4.5:1) contrast for foreground text across all 8 color themes", () => {
     for (const theme of COLOR_THEMES) {
       const name = theme.name;
       const bg = resolveHex(theme.tokens.bg?.bg, theme.palette);
@@ -110,6 +111,26 @@ describe("Theme contrast & cross-depth readability", () => {
         "status.segment.cost",
         "status.segment.git",
         "syntax.comment",
+        "accent",
+        "link",
+        "prompt.symbol",
+        "md.link",
+        "md.code",
+        "md.heading1",
+        "md.heading2",
+        "md.quote",
+        "syntax.keyword",
+        "syntax.string",
+        "syntax.number",
+        "syntax.function",
+        "syntax.type",
+        "status.mode.plan",
+        "status.mode.auto-edit",
+        "status.segment.ctx.ok",
+        "status.segment.ctx.warn",
+        "status.segment.ctx.crit",
+        "diff.hunk",
+        "diff.lineNumber",
       ];
 
       for (const tok of textTokens) {
@@ -164,8 +185,6 @@ describe("Theme contrast & cross-depth readability", () => {
   it("uses background-safe ANSI16 styles and clean monochrome/no-color rendering", () => {
     for (const theme of COLOR_THEMES) {
       const r4 = new ThemeResolver({ theme, colorDepth: 4 });
-      expect(r4.resolveStyle("text.muted")).not.toEqual({ fg: "brightBlack" });
-      expect(r4.resolveStyle("text.subtle")).not.toEqual({ fg: "brightBlack" });
       if (theme.appearance === "light") {
         expect(r4.resolveStyle("warning")?.fg).not.toBe("yellow");
       }
@@ -179,7 +198,52 @@ describe("Theme contrast & cross-depth readability", () => {
     expect(noColor.formatText("hello", "accent")).not.toContain("38;");
   });
 
-  it("renders key UI states cleanly across all 8 themes", () => {
+  it("never leaves secondary text to the SGR dim attribute alone at 16 colors", () => {
+    const secondary: TokenName[] = [
+      "text.muted",
+      "text.subtle",
+      "status.text",
+      "tool.args",
+      "tool.queued",
+      "prompt.placeholder",
+      "role.reasoning",
+      "status.mode.ask",
+      "syntax.comment",
+      "syntax.punctuation",
+    ];
+    for (const theme of COLOR_THEMES) {
+      const r4 = new ThemeResolver({ theme, colorDepth: 4 });
+      for (const tok of secondary) {
+        const st = r4.resolveStyle(tok);
+        expect(st?.fg, `${theme.name} ${tok} names a color slot`).toBeTruthy();
+        expect(st?.dim, `${theme.name} ${tok} does not use dim`).toBeFalsy();
+        // Dark themes use ANSI white; light themes bright black (never the dark terminals background slot).
+        expect(st?.fg).toBe(theme.appearance === "light" ? "brightBlack" : "white");
+      }
+    }
+  });
+
+  it("oled is pure black with borders dimmer than text and resolves at every depth", () => {
+    const oled = getTheme("oled");
+    expect(getTheme("black")).toBe(oled);
+    expect(resolveHex(oled.tokens.bg?.bg, oled.palette)).toBe("#000000");
+    const border = resolveHex(oled.tokens.border?.fg, oled.palette) ?? "";
+    const text = resolveHex(oled.tokens.text?.fg, oled.palette) ?? "";
+    expect(contrastRatio(border, "#000000")).toBeLessThan(contrastRatio(text, "#000000"));
+    const bg256 = new ThemeResolver({ theme: oled, colorDepth: 8 }).formatLine([{ text: "x" }], {
+      bg: "bg",
+    });
+    expect(bg256).toContain("48;5;16m");
+    const bg4 = new ThemeResolver({ theme: oled, colorDepth: 4 }).formatLine([{ text: "x" }], {
+      bg: "bg",
+    });
+    expect(bg4).toContain("40m");
+    expect(new ThemeResolver({ theme: oled, colorDepth: 4 }).resolveStyle("border")?.fg).toBe(
+      "brightBlack",
+    );
+  });
+
+  it("renders key UI states cleanly across all 9 themes", () => {
     for (const t of ALL_THEMES) {
       const name = t.name;
       const ctx: RenderCtx = {
