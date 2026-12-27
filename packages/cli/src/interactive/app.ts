@@ -1736,6 +1736,13 @@ export class InteractiveApp {
           greetingFastPath: fastPath,
           profile: this.runtime.settings.loop.profile,
           canAskUser: true,
+          // Plain prompts typed while this turn runs steer it; slash commands wait their turn.
+          pendingUserMessages: () => {
+            const queue = this.state.queuedPrompts;
+            const take = queue.filter((p) => !/^[/!@]/.test(p));
+            if (take.length > 0) this.state.queuedPrompts = queue.filter((p) => /^[/!@]/.test(p));
+            return take;
+          },
           toolConcurrency: this.runtime.settings.tools.maxConcurrency,
           toolOutputMaxBytes: this.runtime.settings.tools.maxOutputBytes,
           onEvent: (event: RylowEvent) => this.motion.route(event, applyEvent),

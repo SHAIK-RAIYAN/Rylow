@@ -105,3 +105,39 @@ describe("doom-loop ladder", () => {
     expect(notices.some((t) => t.includes("no edit and nothing new learned"))).toBe(true);
   });
 });
+
+describe("steering queue", () => {
+  it("adds messages typed during the run after the next tool batch, in the same run", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-steer-"));
+    try {
+      const registry = new ToolRegistry();
+      registerFakeTool(registry, "read_file", "R0");
+      const client = new ScriptedClient([
+        { toolCalls: [{ id: "a", name: "read_file", args: { path: "x" } }] },
+        { text: "ok" },
+      ]);
+      const session = await SessionStore.create({ projectRoot: dir, baseDir: dir });
+      let queue = ["also check the tests"];
+      const outcome = await runAgent(
+        {
+          prompt: "go",
+          projectRoot: dir,
+          session,
+          model: "mock/model",
+          pendingUserMessages: () => {
+            const out = queue;
+            queue = [];
+            return out;
+          },
+        },
+        { modelClient: client, toolRegistry: registry },
+      );
+      expect(outcome.status).toBe("done");
+      const second = client.requests[1]?.messages ?? [];
+      const last = second[second.length - 1];
+      expect(JSON.stringify(last)).toContain("also check the tests");
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});

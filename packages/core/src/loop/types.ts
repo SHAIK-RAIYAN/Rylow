@@ -95,6 +95,11 @@ export interface RunInput {
     | undefined;
   /** Opt-in monotonic latency tracer. */
   perf?: PerfTrace | undefined;
+  /**
+   * Steering: messages the user typed while the run was working. Called after every tool batch;
+   * what it returns is added as user messages in the same run. Return [] when there is nothing.
+   */
+  pendingUserMessages?: (() => string[]) | undefined;
   /** A person is watching and can answer a question (interactive app); headless and SDK runs stop instead. */
   canAskUser?: boolean | undefined;
   /** Model profile: auto picks by model size, small = reduced tools and compact prompt, full = off. */

@@ -1754,6 +1754,17 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
         };
       }
 
+      // Steering: what the user typed meanwhile joins the conversation now.
+      let steering: string[] = [];
+      try {
+        steering = input.pendingUserMessages?.() ?? [];
+      } catch {
+        // a failing queue must not stop the run
+      }
+      for (const text of steering) {
+        if (text.trim()) await emitEvent("user.message", { text, origin: "user" });
+      }
+
       turn += 1;
     }
   } catch (err) {
