@@ -117,10 +117,12 @@ describe("wsl provider", () => {
 
   it("runs the command through wsl.exe inside bwrap with translated paths", async () => {
     const provider = new WslSandboxProvider({ wslPath: "C:\\Windows\\System32\\wsl.exe" });
-    const policy = buildDefaultSandboxPolicy("C:\\ws", {
+    const built = buildDefaultSandboxPolicy("C:\\ws", {
       network: { mode: "off", allowDomains: [], denyDomains: [] },
       env: { LANG: "C", OPENAI_API_KEY: "x" },
     });
+    // The policy builder resolves with the test host's path rules; WSL hosts are always Windows.
+    const policy = { ...built, writeRoots: ["C:\\ws"] };
     const w = await provider.wrap(
       { file: "/bin/sh", argv: ["-c", "echo hi"], cwd: "C:\\ws\\sub" },
       policy,

@@ -84,8 +84,13 @@ export async function runUninstallCommand(args: ParsedArgs, io: CliIO = {}): Pro
           // ignore individual delete failure
         }
       }
-      const clearRes = await credManager.deleteAll();
-      deletedCredsCount = clearRes.count;
+      try {
+        const clearRes = await credManager.deleteAll();
+        deletedCredsCount = clearRes.count;
+      } catch {
+        // A file it refuses to read (for example world-readable) is still removed in step 2:
+        // purging must not depend on the file being readable.
+      }
     }
 
     // 2. Remove global cache and state in the Rylow home folder

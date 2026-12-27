@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -54,7 +55,13 @@ interface ProjectTrustStore {
 }
 
 function workspaceKey(workspaceRoot: string): string {
-  const resolved = path.resolve(workspaceRoot);
+  // The real path: a workspace opened through a symlink (macOS /var is /private/var) keeps its trust.
+  let resolved = path.resolve(workspaceRoot);
+  try {
+    resolved = realpathSync(resolved);
+  } catch {
+    // not on disk yet: the resolved path is the key
+  }
   const norm = process.platform === "win32" ? resolved.toLowerCase() : resolved;
   return createHash("sha256").update(norm).digest("hex").slice(0, 32);
 }

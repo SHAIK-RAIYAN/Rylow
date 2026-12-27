@@ -212,7 +212,8 @@ export class WslSandboxProvider implements SandboxProvider {
     cmd: { file: string; argv: string[]; cwd: string },
     policy: SandboxPolicy,
   ): Promise<WrappedCommand> {
-    const tr = (p: string): string => toWslPath(path.resolve(p));
+    // wsl.exe exists only on Windows: host paths are Windows paths whatever the test host is.
+    const tr = (p: string): string => toWslPath(path.win32.resolve(p));
     const wslCwd = tr(cmd.cwd);
     const wslPolicy: SandboxPolicy = {
       ...policy,

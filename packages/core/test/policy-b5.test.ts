@@ -89,7 +89,7 @@ describe("pwsh segmentation (CORE-POLICY-02)", () => {
   it("does not let a backslash hide a pwsh statement separator", () => {
     const r = engine.evaluate({
       tool: "shell",
-      args: { command: "npm test ; Remove-Item -Recurse -Force src" },
+      args: { command: "npm test \\; Remove-Item -Recurse -Force src" },
       risk: "R2",
       mode: "ask",
       workspace: { root: "/repo", trusted: true },
