@@ -33,6 +33,7 @@ Common flags:
   --json                     Output responses or diagnostics as JSON
   --plain                    No colors, animation or boxes (screen readers)
   --ascii                    Draw with plain ASCII characters only
+  --no-alt-screen            Draw in the normal scrollback, not fullscreen
   -v, --version              Show the version
   -h, --help                 Show this help
 
@@ -339,6 +340,7 @@ ${piped}`
             io: io as unknown as import("./interactive/types.js").InteractiveAppOptions["io"],
             plain: parsed.flags.plain,
             ascii: Boolean(parsed.flags.ascii),
+            noAltScreen: Boolean(parsed.flags["no-alt-screen"]),
             theme: typeof parsed.flags.theme === "string" ? parsed.flags.theme : undefined,
             model: typeof parsed.flags.model === "string" ? parsed.flags.model : undefined,
             effort: typeof parsed.flags.effort === "string" ? parsed.flags.effort : undefined,
@@ -390,6 +392,7 @@ ${piped}`
             io: io as unknown as import("./interactive/types.js").InteractiveAppOptions["io"],
             plain: parsed.flags.plain,
             ascii: Boolean(parsed.flags.ascii),
+            noAltScreen: Boolean(parsed.flags["no-alt-screen"]),
             theme: typeof parsed.flags.theme === "string" ? parsed.flags.theme : undefined,
             model: typeof parsed.flags.model === "string" ? parsed.flags.model : undefined,
             effort: typeof parsed.flags.effort === "string" ? parsed.flags.effort : undefined,

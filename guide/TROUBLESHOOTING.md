@@ -22,6 +22,7 @@ rylow --version
 | Shell commands ask every time | Normal in `ask` mode and in untrusted workspaces. Use `/mode auto-edit` or add an allow rule. |
 | `vercel_*` tools unavailable on Windows | The Vercel CLI backend cannot start `.cmd` shims; set `VERCEL_TOKEN` to use the REST fallback (KI-011). |
 | Garbled colors or boxes | Try `--ascii`, `--plain`, or `ui.theme: "rylow-mono"`. |
+| Screen clears, or scrollback looks empty while Rylow runs | Rylow is fullscreen by default and prints the conversation when you leave. Use `--no-alt-screen` or `ui.screen: "inline"` to keep the terminal scrollback. |
 | Settings ignored | Look for a "settings: ... was ignored" warning at startup; the named file is invalid JSON. |
 
 Wiping state: `rylow uninstall --purge`. Session data is under `~/.rylow/` (or `$RYLOW_HOME`).

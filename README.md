@@ -69,7 +69,7 @@ Most terminal AI coding tools either lock you into a single model vendor, dump u
 - **First-Run Onboarding Wizard**: Guides new users through provider selection, model selection, reasoning effort, and masked API key entry with format checks.
 - **Contained Input Composer**: Bordered prompt box with multiline editing (`Shift+Enter`), grapheme-aware cursor navigation, word wrapping, and paste handling.
 - **Slash Autocomplete**: Typing `/` displays a filterable command popup above the composer with `Tab` completion and arrow-key selection.
-- **8 Built-in Themes** (checked only in a virtual terminal): `rylow-dark` (default), `rylow-light`, `tokyo-night`, `nord`, `solarized-dark`, `solarized-light`, `high-contrast`, and `rylow-mono`, with automatic color-depth downsampling.
+- **9 Built-in Themes** (checked only in a virtual terminal): `rylow-dark` (default), `rylow-light`, `oled`, `tokyo-night`, `nord`, `solarized-dark`, `solarized-light`, `high-contrast`, and `rylow-mono`, with automatic color-depth downsampling.
 
 ### Safety, Sandboxing & Recovery
 - **Workspace Path Jail**: Blocks path traversal, symlink escapes, and access to protected secret files (such as `.env` or SSH keys).
