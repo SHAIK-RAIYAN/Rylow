@@ -126,4 +126,15 @@ export interface Theme {
    * collapse into one gray step (the diff row backgrounds).
    */
   ansi256?: Partial<Record<TokenName, TokenStyle>> | undefined;
+  /** Where the palette comes from (built-in themes ported from a published color scheme). */
+  credit?: ThemeCredit | undefined;
+}
+
+export interface ThemeCredit {
+  /** The color scheme and its project, e.g. "Catppuccin Mocha". */
+  scheme: string;
+  /** The repository or spec the hex values were taken from. */
+  url: string;
+  /** SPDX-style license of that project. */
+  license: string;
 }
