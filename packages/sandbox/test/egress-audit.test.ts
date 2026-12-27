@@ -99,6 +99,37 @@ describe("egress proxy (network allowlist)", () => {
     expect(await connectThrough(proxy, `pkg.test:${origin.port}`)).toContain("200");
   });
 
+  it("closing a tunnel client closes the upstream socket too", async () => {
+    let upstreamClosed: () => void = () => {};
+    const closed = new Promise<void>((r) => {
+      upstreamClosed = r;
+    });
+    const origin = net.createServer((sock) => {
+      sock.on("close", () => upstreamClosed());
+      sock.on("error", () => {});
+    });
+    await new Promise<void>((r) => origin.listen(0, "127.0.0.1", () => r()));
+    closers.push(() => new Promise<void>((r) => origin.close(() => r())));
+    const proxy = await startEgressProxy({
+      allowHosts: ["pkg.test"],
+      lookup: async () => [{ address: "127.0.0.1", family: 4 }],
+      allowPrivateAddresses: true,
+    });
+    closers.push(proxy.close);
+    const port = (origin.address() as net.AddressInfo).port;
+    await new Promise<void>((resolve, reject) => {
+      const s = net.connect(proxy.port, "127.0.0.1", () => {
+        s.write(`CONNECT pkg.test:${port} HTTP/1.1\r\nHost: pkg.test\r\n\r\n`);
+      });
+      s.on("data", () => {
+        s.destroy();
+        resolve();
+      });
+      s.on("error", reject);
+    });
+    await closed;
+  });
+
   it("denies a host that is not on the allowlist and reports it", async () => {
     const denied: string[] = [];
     const proxy = await startEgressProxy({

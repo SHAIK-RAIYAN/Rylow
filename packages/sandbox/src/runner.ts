@@ -1,4 +1,4 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import * as path from "node:path";
 import { StringDecoder } from "node:string_decoder";
@@ -564,6 +564,39 @@ export class BoundedOutput {
   }
 }
 
+/** Pids of spawned commands that have not closed yet; swept when this process exits. */
+const liveChildren = new Set<number>();
+let exitSweepInstalled = false;
+
+/** Synchronous tree kill for the process 'exit' handler (async work never runs there). */
+function killLiveChildrenSync(): void {
+  for (const pid of liveChildren) {
+    try {
+      if (process.platform === "win32") {
+        execFileSync(
+          path.win32.join(windowsSystemRoot(), "System32", "taskkill.exe"),
+          ["/pid", String(pid), "/T", "/F"],
+          { windowsHide: true, stdio: "ignore", timeout: 5000 },
+        );
+      } else {
+        process.kill(-pid, "SIGKILL");
+      }
+    } catch {
+      // already gone
+    }
+  }
+  liveChildren.clear();
+}
+
+function trackChild(pid: number | undefined): void {
+  if (pid === undefined) return;
+  liveChildren.add(pid);
+  if (!exitSweepInstalled) {
+    exitSweepInstalled = true;
+    process.once("exit", killLiveChildrenSync);
+  }
+}
+
 /**
  * Kills a process and all its child processes across platforms.
  */
@@ -589,7 +622,7 @@ export async function killProcessTree(pid: number): Promise<void> {
         } catch {
           // ignore
         }
-      }, 500);
+      }, 500).unref();
     } catch {
       try {
         process.kill(pid, "SIGKILL");
@@ -981,10 +1014,13 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
       return;
     }
 
+    trackChild(child.pid);
+    const childPid = child.pid;
     const killTree = async (): Promise<void> => {
       if (child.pid) {
         await killProcessTree(child.pid);
       }
+      if (settled) return;
       // If a stray grandchild still holds the pipes open, stop waiting for it.
       forceCloseTimer = setTimeout(() => {
         child.stdout?.destroy();
@@ -1016,6 +1052,7 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
     });
 
     child.on("close", (exitCode, signal) => {
+      if (childPid !== undefined) liveChildren.delete(childPid);
       emit("stdout", stdoutDecoder.end());
       emit("stderr", stderrDecoder.end());
       notify("stdout", streamRedactors.stdout.flush());
