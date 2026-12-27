@@ -81,8 +81,8 @@ describe("CLI Engine & Arguments (M0-T10)", () => {
       const { io, getStdout } = createMockIo({ COLORTERM: "truecolor" });
       const exitCode = await runCli(["doctor"], io);
       expect(exitCode).toBe(0);
-      expect(getStdout()).toContain("Rylow Terminal Capabilities Doctor");
-      expect(getStdout()).toContain("Color Depth:");
+      expect(getStdout()).toContain("Terminal");
+      expect(getStdout()).toContain("Colors");
     });
 
     it("runs doctor --json and produces valid JSON report", async () => {

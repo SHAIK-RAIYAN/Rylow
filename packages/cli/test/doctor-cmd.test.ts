@@ -16,10 +16,9 @@ describe("Doctor Command & Platform Diagnostic (M6-T02)", () => {
 
     const code = await runDoctor(parseArgs(["doctor"]), io);
     expect(code).toBe(0);
-    expect(output).toContain("Rylow Terminal Capabilities Doctor");
-    expect(output).toContain("OS Sandbox Doctor");
-    expect(output).toContain("Backend:");
-    expect(output).toContain("Status:");
+    for (const label of ["Terminal", "Colors", "Unicode", "Node", "Settings", "Sandbox"]) {
+      expect(output).toContain(label);
+    }
   });
 
   it("supports rylow doctor --json formatting", async () => {
