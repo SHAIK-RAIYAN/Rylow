@@ -6,7 +6,7 @@ describe("--no-alt-screen and ui.screen (UX2-T03)", () => {
   it("--no-alt-screen is a boolean flag that does not swallow the prompt", () => {
     const parsed = parseArgs(["--no-alt-screen", "fix the bug"]);
     expect(parsed.flags["no-alt-screen"]).toBe(true);
-    expect(parsed.positionals).toEqual(["fix the bug"]);
+    expect(parsed.command).toBe("fix the bug");
   });
 
   it("ui.screen defaults to fullscreen and accepts inline only", () => {
