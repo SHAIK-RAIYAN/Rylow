@@ -13,6 +13,7 @@ export * from "./context/repo-map.js";
 export * from "./context/summarizer.js";
 export * from "./context/system-prompt.js";
 export * from "./docs/index.js";
+export * from "./hooks/index.js";
 export * from "./loop/index.js";
 export * from "./memory/index.js";
 export * from "./orchestrator/index.js";

@@ -124,6 +124,81 @@ export function buildWindowsShellArgs(command: string): string[] {
   ];
 }
 
+export interface WindowsShellChoice {
+  file: string;
+  /** Builds the argument list for a command string. */
+  args: (command: string) => string[];
+  kind: "pwsh" | "powershell" | "cmd" | "gitbash" | "custom";
+}
+
+export interface WindowsShellDeps {
+  env?: Record<string, string | undefined> | undefined;
+  exists?: ((p: string) => boolean) | undefined;
+}
+
+/**
+ * Resolves `settings.shell.windowsShell` to an absolute executable. "pwsh" (the default) and
+ * undefined keep the old behaviour: PowerShell 7 on PATH, else Windows PowerShell 5.1.
+ * Accepted values: pwsh, powershell, cmd, gitbash, or an absolute path to an .exe. Anything
+ * else is rejected (returns an error string); nothing is ever looked up in the workspace cwd.
+ */
+export function resolveWindowsShellChoice(
+  choice: string | undefined,
+  deps: WindowsShellDeps = {},
+): WindowsShellChoice | { error: string } {
+  const env = deps.env ?? process.env;
+  const exists = deps.exists ?? existsSync;
+  const root = env.SystemRoot || env.SYSTEMROOT || "C:Windows";
+  const sys32 = path.win32.join(root, "System32");
+  const powershell5 = path.win32.join(sys32, "WindowsPowerShell", "v1.0", "powershell.exe");
+  const psArgs = (command: string) => buildWindowsShellArgs(command);
+
+  if (choice === undefined || choice === "auto" || choice === "pwsh") {
+    // Mirrors resolveWindowsShell() but with injectable env/exists.
+    const pathVar = env.Path ?? env.PATH ?? "";
+    for (const dir of pathVar.split(";")) {
+      const d = dir.trim().replace(/^"(.*)"$/, "$1");
+      if (!d || !path.win32.isAbsolute(d)) continue;
+      const candidate = path.win32.join(d, "pwsh.exe");
+      if (exists(candidate)) return { file: candidate, args: psArgs, kind: "pwsh" };
+    }
+    return { file: powershell5, args: psArgs, kind: "powershell" };
+  }
+  if (choice === "powershell") return { file: powershell5, args: psArgs, kind: "powershell" };
+  if (choice === "cmd") {
+    return {
+      file: path.win32.join(sys32, "cmd.exe"),
+      args: (command) => ["/d", "/s", "/c", command],
+      kind: "cmd",
+    };
+  }
+  if (choice === "gitbash") {
+    const candidates = [
+      env.ProgramFiles && path.win32.join(env.ProgramFiles, "Git", "bin", "bash.exe"),
+      env["ProgramFiles(x86)"] &&
+        path.win32.join(env["ProgramFiles(x86)"], "Git", "bin", "bash.exe"),
+      env.LOCALAPPDATA && path.win32.join(env.LOCALAPPDATA, "Programs", "Git", "bin", "bash.exe"),
+    ].filter((c): c is string => typeof c === "string" && c.length > 0);
+    const found = candidates.find((c) => exists(c));
+    if (!found) return { error: "SHELL_NOT_FOUND: Git Bash (Git\bin\bash.exe) is not installed" };
+    return { file: found, args: (command) => ["-c", command], kind: "gitbash" };
+  }
+  if (path.win32.isAbsolute(choice) && /\.exe$/i.test(choice)) {
+    if (!exists(choice)) return { error: `SHELL_NOT_FOUND: ${choice} does not exist` };
+    const base = path.win32.basename(choice).toLowerCase();
+    if (base === "cmd.exe") {
+      return { file: choice, args: (command) => ["/d", "/s", "/c", command], kind: "custom" };
+    }
+    if (base === "pwsh.exe" || base === "powershell.exe") {
+      return { file: choice, args: psArgs, kind: "custom" };
+    }
+    return { file: choice, args: (command) => ["-c", command], kind: "custom" };
+  }
+  return {
+    error: `SHELL_INVALID: windowsShell must be pwsh, powershell, cmd, gitbash or an absolute .exe path (got '${choice.slice(0, 80)}')`,
+  };
+}
+
 let loginPathPromise: Promise<string | undefined> | undefined;
 
 /**
@@ -155,6 +230,8 @@ export interface ProcessRunOptions {
   workspaceRoot: string;
   timeoutMs?: number | undefined;
   env?: Record<string, string> | undefined;
+  /** settings.shell.windowsShell: pwsh (default), powershell, cmd, gitbash or an absolute .exe path. */
+  windowsShell?: string | undefined;
   envPassthrough?: string[] | undefined;
   maxOutputBytes?: number | undefined; // default 30KB
   sandboxed?: boolean | undefined;
@@ -685,9 +762,29 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
     args = options.command.slice(1);
   } else {
     const isWindows = process.platform === "win32";
-    if (isWindows) {
+    if (isWindows && (!options.windowsShell || options.windowsShell === "pwsh")) {
+      // Default: cached lookup (PowerShell 7 on PATH, else Windows PowerShell 5.1).
       file = resolveWindowsShell();
       args = buildWindowsShellArgs(options.command);
+    } else if (isWindows) {
+      const choice = resolveWindowsShellChoice(options.windowsShell);
+      if ("error" in choice) {
+        return {
+          ok: false,
+          exitCode: null,
+          signal: null,
+          timedOut: false,
+          stdout: "",
+          stderr: "",
+          truncated: false,
+          durationMs: 0,
+          sandboxed: false,
+          error: choice.error,
+          code: choice.error.split(":")[0] ?? "SHELL_INVALID",
+        };
+      }
+      file = choice.file;
+      args = choice.args(options.command);
     } else {
       file = resolvePosixShell();
       args = ["-c", options.command];

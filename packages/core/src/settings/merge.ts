@@ -44,6 +44,19 @@ export function isScopeForbidden(keyPath: string, scope: SettingsScope): boolean
     return true;
   }
 
+  // Hooks run commands, the audit switch hides decisions, and the sandbox provider and egress
+  // allowlist widen what a command can reach: a repository must not set any of them.
+  if (
+    keyPath === "hooks" ||
+    keyPath.startsWith("hooks.") ||
+    keyPath === "audit" ||
+    keyPath.startsWith("audit.") ||
+    keyPath === "sandbox.allowedHosts" ||
+    keyPath === "sandbox.provider"
+  ) {
+    return true;
+  }
+
   // Language-server commands are executed; a repo must not choose them.
   if (keyPath === "lsp.servers" || keyPath.startsWith("lsp.servers.")) {
     return true;

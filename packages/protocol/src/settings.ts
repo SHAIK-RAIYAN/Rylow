@@ -127,8 +127,18 @@ export const settingsSchema = z.object({
       // Extra hosts sandboxed commands may reach when network is "allowlist" (added to the
       // package registries). A host also matches its subdomains.
       allowedHosts: z.array(z.string()).default([]),
+      // Where commands run. "auto" = the OS sandbox of this platform (macOS, Linux; none on
+      // Windows). "wsl" and "docker" are opt-in providers, mainly for Windows. "none" = no
+      // sandbox provider.
+      provider: z.enum(["auto", "none", "wsl", "docker"]).default("auto"),
     })
-    .default({ mode: "auto", enabled: "auto", network: "allowlist", allowedHosts: [] }),
+    .default({
+      mode: "auto",
+      enabled: "auto",
+      network: "allowlist",
+      allowedHosts: [],
+      provider: "auto",
+    }),
 
   // Audit log of decisions (approvals, denials, refused env, blocked egress) in ~/.rylow/audit
   audit: z
@@ -136,6 +146,15 @@ export const settingsSchema = z.object({
       enabled: z.boolean().default(true),
     })
     .default({ enabled: true }),
+
+  // Opt-in tool hooks: shell commands run around tool calls. User settings only.
+  hooks: z
+    .object({
+      preToolUse: z.array(z.string()).default([]),
+      postToolUse: z.array(z.string()).default([]),
+      timeoutMs: z.number().int().positive().default(10000),
+    })
+    .default({ preToolUse: [], postToolUse: [], timeoutMs: 10000 }),
 
   // Shell
   shell: z

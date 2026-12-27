@@ -435,6 +435,19 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
         }
       }
 
+      // Opt-in preToolUse hook (user settings only): exit code 2 blocks the call.
+      if (input.toolHooks && policyDecision.effect !== "deny") {
+        const hook = await input.toolHooks.preToolUse({
+          tool: call.name,
+          args: call.args,
+          risk,
+          sessionId,
+        });
+        if (hook?.blocked) {
+          policyDecision = { effect: "deny", risk, reason: hook.message, code: "HOOK_BLOCKED" };
+        }
+      }
+
       const noApprover = policyDecision.effect === "ask" && !input.onApprovalRequest;
       if (verification && (policyDecision.effect === "deny" || noApprover)) continue;
 
@@ -604,6 +617,16 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
           if (guardCheck.blocked) {
             blockedByGuard = true;
           }
+        }
+
+        if (input.toolHooks && !result.cancelled) {
+          await input.toolHooks.postToolUse({
+            tool: result.name,
+            args: scheduledCalls.find((c) => c.callId === result.callId)?.args,
+            ok: result.ok,
+            content: result.ok ? result.content : (result.error ?? result.content),
+            sessionId,
+          });
         }
 
         if (result.cancelled) {
