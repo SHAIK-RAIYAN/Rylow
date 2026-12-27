@@ -49,10 +49,33 @@ An untrusted workspace is forced to `ask`. See `SECURITY.md`.
 | `Esc` | Dismiss a popup; skip a question; interrupt a running turn |
 | `Ctrl+C` | Cancel the running turn, clear the prompt, or press twice to exit |
 | `Ctrl+D` | Exit on an empty prompt |
+| `Space` held 1 s, `Ctrl+Space` | Voice: talk, let go to stop; start or stop talking (only when voice is on, see Voice below) |
 
 Pastes of more than 3 lines or 800 characters show as a chip such as `[Pasted text #1 · 300 lines]`; the chip moves and deletes as one unit and the full text is sent. Prompts typed while a turn runs wait above the prompt as `Queued: ...` and run in order.
 
 Key handling was tested with synthetic input and a virtual terminal. It has not been checked in a real terminal (KI-022, KI-028).
+
+## Voice
+
+Talk instead of typing. English only. Your words appear in the prompt; Rylow never sends them for you, so you read them and press `Enter`.
+
+| Do this | What happens |
+| --- | --- |
+| `/voice` | Turn voice on (the first time it sets itself up) or off |
+| Hold `Space` for 1 second | Starts listening. Let go to stop. A quick tap, or typing a space, never starts it, and the spaces you held are removed |
+| `Ctrl+Space` | Start or stop talking without holding anything |
+| `Esc` | Throw away what was heard |
+| `Ctrl+Z` (within 5 seconds) or `/voice raw` | Put back the words exactly as heard, undoing the code and word fixes |
+| `/voice status` | Say whether voice can start and what is missing |
+| `/voice setup` | Run the one-time setup again |
+
+While you talk, a row above the prompt shows `Listening` with a small level meter, and gray words appear at the cursor and change as you speak. When you stop, they firm up in place. The status line shows `mic`. Screen readers and plain output get `Listening` and `Done` lines instead.
+
+The first time, `/voice` asks before it downloads about 33 MB of speech runtime (installed with npm into `~/.rylow/voice-runtime`) and about 450 MB of speech model (for the default Standard quality). Esc cancels a download and the next try carries on where it stopped. Nothing leaves your machine with the default Local engine.
+
+`/settings`, Voice, has: Voice input, Hold to talk, Engine (Local is free; Deepgram uses your own key and sends audio to Deepgram), Quality (Light, Standard, Best), Language (English; accent applies to Deepgram only), Microphone, My words (names and terms to listen for), Fix spoken code, the Deepgram key (kept like other keys, never shown), Voice status and Voice models (download or remove). All of them apply at once. A folder settings file cannot turn voice on or pick the cloud engine.
+
+Hold-to-talk uses key release reports where the terminal has them (kitty protocol: kitty, WezTerm, Ghostty, iTerm2, recent Windows Terminal), and key repeat otherwise, which needs OS key repeat to be on. If holding Space does nothing, use `Ctrl+Space`. Over SSH there is no microphone. `rylow doctor` shows a Voice line. Key handling here has only been tested with synthetic input (KI-039).
 
 ## Slash commands
 
@@ -92,7 +115,7 @@ Generated from the autocomplete registry (`npm run gen:guide`).
 | `/skills` | `[subcmd]` | List, load or block skills |
 | `/mcp` | `[subcmd]` | Manage connected tool servers |
 | `/settings` | `[search]` | Change settings |
-| `/voice` | `[setup | status | on | off]` | Talk instead of typing |
+| `/voice` | `[subcmd]` | Talk instead of typing |
 | `/platform` |  | Choose a provider and its model |
 | `/provider` |  | Same as /platform |
 | `/setup` |  | Run the first-time setup again |
