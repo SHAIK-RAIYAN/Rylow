@@ -6,7 +6,7 @@ export const solarizedDarkTheme: Theme = {
   displayName: "Solarized Dark",
   version: 1,
   ansi16: ANSI16_BASE,
-  ansi256: ANSI256_DARK,
+  ansi256: { ...ANSI256_DARK, "bg.selection": { bg: "#005f87" } },
   appearance: "dark",
   palette: {
     ink: "#cdd8d9",

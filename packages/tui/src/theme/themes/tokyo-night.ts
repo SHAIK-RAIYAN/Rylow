@@ -6,7 +6,7 @@ export const tokyoNightTheme: Theme = {
   displayName: "Tokyo Night",
   version: 1,
   ansi16: ANSI16_BASE,
-  ansi256: ANSI256_DARK,
+  ansi256: { ...ANSI256_DARK, "bg.elevated": { bg: "#3a3a3a" } },
   appearance: "dark",
   palette: {
     ink: "#c0caf5",

@@ -6,7 +6,7 @@ export const nordTheme: Theme = {
   displayName: "Nord",
   version: 1,
   ansi16: ANSI16_BASE,
-  ansi256: ANSI256_DARK,
+  ansi256: { ...ANSI256_DARK, "bg.selection": { bg: "#5f5f87" } },
   appearance: "dark",
   palette: {
     ink: "#eceff4",

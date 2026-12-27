@@ -95,6 +95,9 @@ describe("rgbTo256 (GAP-TUI-INPUT-MODAL-AND-THEMES-01/02)", () => {
         ["bg", "bg.panel"],
         ["bg", "bg.selection"],
         ["bg.panel", "bg.selection"],
+        ["bg.panel", "bg.elevated"],
+        ["bg.elevated", "bg.selection"],
+        ["bg", "bg.elevated"],
         ["diff.add.bg", "diff.del.bg"],
       ];
       for (const [a, b] of pairs) {
@@ -410,7 +413,7 @@ describe("welcome box", () => {
 
   it("falls back to a short hint on a 40-column terminal instead of cutting words", () => {
     const rows = text(renderWelcomeBox({ cwd: "~", cols: 40 })).join("\n");
-    expect(rows).toContain("No model - /setup");
+    expect(rows).toContain("No model · /setup");
     const withModel = text(renderWelcomeBox({ cwd: "~", model: "m", cols: 40 })).join("\n");
     expect(withModel).toContain("/help · /model");
   });
@@ -496,5 +499,20 @@ describe("logo (wizard only)", () => {
         expect(rows[1]?.endsWith(unicode === "ascii" ? "|" : "│")).toBe(true);
       }
     }
+  });
+});
+
+describe("NO_COLOR on a real TTY keeps attributes (GAP-TUI-INPUT-MODAL-AND-THEMES-04)", () => {
+  it("depth 0 with attributes emits bold/inverse/underline but no color", () => {
+    const r = new ThemeResolver({ theme: "rylow-dark", colorDepth: 0, attributes: true });
+    expect(r.formatText("x", "prompt.cursor")).toBe("[7mx[0m");
+    const err = r.formatText("bad", "error");
+    expect(err).toBe("[1mbad[0m");
+  });
+
+  it("depth 0 without attributes (plain, piped) stays escape-free", () => {
+    const r = new ThemeResolver({ theme: "rylow-dark", colorDepth: 0 });
+    expect(r.formatText("x", "prompt.cursor")).toBe("x");
+    expect(r.formatText("bad", "error")).toBe("bad");
   });
 });

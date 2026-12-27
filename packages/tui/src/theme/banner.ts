@@ -89,7 +89,7 @@ export function renderWelcomeBox(options: WelcomeBoxOptions): Line[] {
     ? [options.hint]
     : options.model
       ? [`/help for help ${dot} /model to switch model`, `/help ${dot} /model`]
-      : [`No model yet ${dot} type /setup to choose one`, "No model - /setup"];
+      : [`No model yet ${dot} type /setup to choose one`, `No model ${dot} /setup`];
   const hint = hints.find((h) => stringLen(h) <= inner) ?? (hints[hints.length - 1] as string);
   const label = "cwd: ";
   const cwd = truncateMiddle(options.cwd, Math.max(1, inner - label.length));

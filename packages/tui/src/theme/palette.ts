@@ -161,15 +161,18 @@ function colorCodes(
 
 /**
  * Builds ANSI open sequence for a TokenStyle based on detected color depth.
- * At color depth 0 nothing is emitted at all (no colors and no bold, dim or
- * other attributes): plain, screen-reader and NO_COLOR output carry no escapes.
+ * At color depth 0 no colors are emitted. Text attributes (bold, underline,
+ * inverse ...) are emitted only with `attributes`, which a real TTY under
+ * NO_COLOR sets so emphasis and the cursor survive; plain and piped output
+ * leaves it off and carries no escapes at all.
  */
 export function formatAnsiOpen(
   style: TokenStyle,
   colorDepth: 0 | 4 | 8 | 24,
   palette: Record<string, string> = {},
+  attributes = false,
 ): string {
-  if (colorDepth === 0) return "";
+  if (colorDepth === 0 && !attributes) return "";
   const codes: string[] = [];
 
   if (style.bold) codes.push("1");
@@ -179,11 +182,11 @@ export function formatAnsiOpen(
   if (style.inverse) codes.push("7");
   if (style.strikethrough) codes.push("9");
 
-  if (style.fg) {
+  if (style.fg && colorDepth !== 0) {
     const c = colorCodes(style.fg, false, colorDepth, palette);
     if (c) codes.push(c);
   }
-  if (style.bg) {
+  if (style.bg && colorDepth !== 0) {
     const c = colorCodes(style.bg, true, colorDepth, palette);
     if (c) codes.push(c);
   }
@@ -199,8 +202,9 @@ export function formatAnsiClose(
   style: TokenStyle,
   colorDepth: 0 | 4 | 8 | 24,
   keepBg = false,
+  attributes = false,
 ): string {
-  if (colorDepth === 0) return "";
+  if (colorDepth === 0 && !attributes) return "";
   const hasFormatting =
     style.bold ||
     style.dim ||
@@ -208,7 +212,7 @@ export function formatAnsiClose(
     style.underline ||
     style.inverse ||
     style.strikethrough;
-  const hasColor = style.fg || style.bg;
+  const hasColor = colorDepth !== 0 && (style.fg || style.bg);
 
   if (hasFormatting || hasColor) {
     // Intensity, italic, underline, inverse, strikethrough and foreground off;

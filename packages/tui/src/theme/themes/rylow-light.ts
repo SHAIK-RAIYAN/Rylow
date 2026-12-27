@@ -6,7 +6,12 @@ export const rylowLightTheme: Theme = {
   displayName: "Rylow Light",
   version: 1,
   ansi16: ANSI16_LIGHT,
-  ansi256: ANSI256_LIGHT,
+  ansi256: {
+    ...ANSI256_LIGHT,
+    "bg.panel": { bg: "#eeeeee" },
+    "bg.elevated": { bg: "#e4e4e4" },
+    "bg.selection": { bg: "#d7d7ff" },
+  },
   appearance: "light",
   palette: {
     ink: "#1A1D24",
