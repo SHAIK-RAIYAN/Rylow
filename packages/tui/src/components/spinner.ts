@@ -58,7 +58,7 @@ export interface SpinnerLineProps {
   elapsedMs: number;
   /** Waiting for the user: the timer is frozen and the line says so. */
   paused?: boolean | undefined;
-  /** What the user is asked for, default "your approval". */
+  /** What the user is asked for, default "approval" ("Waiting for approval"). */
   pausedFor?: string | undefined;
   /** Hint after the time, default "esc to interrupt"; "" for none. */
   hint?: string | undefined;

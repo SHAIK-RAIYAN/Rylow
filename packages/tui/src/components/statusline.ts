@@ -77,7 +77,11 @@ export const statusLineComponent: Component<StatusLineProps> = {
       ? `status.mode.${props.mode}`
       : "status.segment.mode";
     const name = shortModelName(props.model);
-    const pct = props.contextPercent === undefined ? undefined : Math.round(props.contextPercent);
+    // A bogus percentage (NaN or Infinity from a zero-sized window) is not shown: never "NaN% ctx".
+    const pct =
+      props.contextPercent === undefined || !Number.isFinite(props.contextPercent)
+        ? undefined
+        : Math.round(props.contextPercent);
     const cost = formatCost(props);
     const hintText = props.hint ?? (props.running ? "" : "? for shortcuts");
 

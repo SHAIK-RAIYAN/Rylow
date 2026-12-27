@@ -312,22 +312,56 @@ export function highlightCode(code: string, lang: string | undefined): Line[] {
   const key = `${name}\u0000${code}`;
   const hit = cache.get(key);
   if (hit) return hit;
-  let lines: Line[];
-  try {
-    if (!ensureRegistered(name)) return plainLines(code);
-    const html = hljs.highlight(code, { language: name, ignoreIllegals: true }).value;
-    lines = htmlToLines(html, name);
-    // hljs never adds or drops lines; if it did, the plain text is the safe answer.
-    if (lines.length !== code.split("\n").length) lines = plainLines(code);
-  } catch {
-    lines = plainLines(code);
-  }
+  const lines = highlightUncached(code, name);
+  if (lines === undefined) return plainLines(code);
   if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value as string);
   cache.set(key, lines);
   return lines;
 }
 
+/**
+ * One hljs pass for a supported language (size limits already checked).
+ * Undefined when the grammar cannot be registered (not cached, as before).
+ */
+function highlightUncached(code: string, name: string): Line[] | undefined {
+  try {
+    if (!ensureRegistered(name)) return undefined;
+    const html = hljs.highlight(code, { language: name, ignoreIllegals: true }).value;
+    const lines = htmlToLines(html, name);
+    // hljs never adds or drops lines; if it did, the plain text is the safe answer.
+    return lines.length !== code.split("\n").length ? plainLines(code) : lines;
+  } catch {
+    // Any hljs failure: the plain text is the safe answer.
+    return plainLines(code);
+  }
+}
+
+/**
+ * Single diff rows have their own cache, so a big diff neither evicts the
+ * code blocks above nor churns through a cache smaller than itself (a 400-row
+ * expanded diff re-highlighted every row on every render). Larger than the
+ * most rows a diff view highlights; long rows are not kept.
+ */
+const lineCache = new Map<string, StyledSpan[]>();
+const LINE_CACHE_MAX = 1000;
+const LINE_CACHE_MAX_CHARS = 2000;
+
 /** Spans of one source line, for callers that re-style them (diff rows). */
 export function highlightLine(text: string, lang: string | undefined): StyledSpan[] {
-  return highlightCode(text, lang)[0] ?? [];
+  const name = normalizeLanguage(lang);
+  if (!name || text.length > LINE_CACHE_MAX_CHARS || text.includes("\n")) {
+    return highlightCode(text, lang)[0] ?? [];
+  }
+  const key = `${name}\u0000${text}`;
+  const hit = lineCache.get(key);
+  if (hit) {
+    // Least recently used: a hit moves the entry to the back.
+    lineCache.delete(key);
+    lineCache.set(key, hit);
+    return hit;
+  }
+  const spans = (highlightUncached(text, name) ?? plainLines(text))[0] ?? [];
+  if (lineCache.size >= LINE_CACHE_MAX) lineCache.delete(lineCache.keys().next().value as string);
+  lineCache.set(key, spans);
+  return spans;
 }

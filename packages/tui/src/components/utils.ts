@@ -155,6 +155,11 @@ export function truncateMiddle(text: string, maxWidth: number): string {
   return `${head}…${tail}`;
 }
 
+/** Collapses every whitespace run to one space and trims, so text stays on one row. */
+export function oneLine(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
 /**
  * Converts an array of Lines (Span[][]) into a plain multi-line string.
  */

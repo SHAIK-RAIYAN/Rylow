@@ -3,7 +3,7 @@ import type { Line, StyledSpan } from "../renderer/interface.js";
 import { diffViewComponent } from "./diff-view.js";
 import { formatElapsed, formatWholeSeconds, spinnerGlyph } from "./spinner.js";
 import type { Component, RenderCtx } from "./types.js";
-import { lineWidth, stringWidth, truncateLine, truncateMiddle } from "./utils.js";
+import { lineWidth, oneLine, stringWidth, truncateLine, truncateMiddle } from "./utils.js";
 
 export type ToolCardState =
   | "queued"
@@ -64,11 +64,6 @@ const GLYPHS: Record<Exclude<ToolCardState, "running">, Glyph> = {
   cancelled: { unicode: "●", ascii: "-", token: "tool.cancelled" },
 };
 const RUNNING: Glyph = { unicode: "●", ascii: "*", token: "tool.running" };
-
-/** Collapses whitespace so a multi-line command stays on one row. */
-function oneLine(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
-}
 
 function hostOf(url: string): string {
   try {
@@ -378,6 +373,9 @@ export const toolCardComponent: Component<ToolCardProps> = {
       result.push(...resultRows(rows, total, ascii));
       if (!expanded && lines.length > 1) {
         result.push(...hintRows(lines.length - 1, total));
+      } else if (expanded && lines.length - 1 > EXPANDED_MAX_ROWS) {
+        // Past the expanded cap the rest is counted, as for output.
+        result.push(...hintRows(lines.length - 1 - EXPANDED_MAX_ROWS, total, true));
       }
       return result;
     }

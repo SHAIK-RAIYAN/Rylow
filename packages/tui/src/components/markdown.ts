@@ -131,7 +131,24 @@ function decodeEntities(text: string): string {
 }
 
 const BR_TAG_RE = /^<br\s*\/?>$/i;
-const HTML_TAG_RE = /<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>|<!--[\s\S]*?-->/g;
+const TAG_RE_SOURCE = String.raw`<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>`;
+const HTML_TAG_RE = new RegExp(`${TAG_RE_SOURCE}|<!--[\\s\\S]*?-->`, "g");
+const HTML_TAG_ONLY_RE = new RegExp(TAG_RE_SOURCE, "g");
+
+/**
+ * Removes HTML tags and comments. Past the last "-->" no comment can close,
+ * so that part is stripped of tags only: an unclosed "<!--" would otherwise
+ * scan to the end of the text, and many of them made this quadratic. No match
+ * crosses the cut (it ends on a ">"), so the result is the same.
+ */
+function stripHtmlTags(html: string): string {
+  const close = html.lastIndexOf("-->");
+  if (close === -1) return html.replace(HTML_TAG_ONLY_RE, "");
+  const cut = close + 3;
+  return (
+    html.slice(0, cut).replace(HTML_TAG_RE, "") + html.slice(cut).replace(HTML_TAG_ONLY_RE, "")
+  );
+}
 
 /**
  * Inline HTML becomes plain text: a lone tag (<b>, </kbd>, <span class="x">)
@@ -139,7 +156,7 @@ const HTML_TAG_RE = /<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>|<!--[\s\S]*?-->/
  * "<" that does not start a tag stays as typed.
  */
 function inlineHtmlText(html: string): string {
-  return decodeEntities(html.replace(HTML_TAG_RE, ""));
+  return decodeEntities(stripHtmlTags(html));
 }
 
 /** Style of an inline run nested in `base`: later tokens win where they overlap. */
@@ -304,7 +321,9 @@ export function wrapRuns(runs: StyledSpan[], width: number): Line[] {
         let chunk = "";
         for (const g of getGraphemes(s.text)) {
           const gw = graphemeWidth(g);
-          if (curW + gw > max) {
+          // A grapheme wider than the whole line (CJK at width 1) still goes
+          // on the current row when it is empty, never after a blank row.
+          if (curW + gw > max && curW > 0) {
             if (chunk) append({ ...s, text: chunk });
             chunk = "";
             newLine();
@@ -668,9 +687,7 @@ function renderToken(tok: Token, bc: BlockCtx): Line[] {
       return [[{ text: "─".repeat(Math.min(bc.width, 32)), style: "md.hr" }]];
     case "html": {
       const text = decodeEntities(
-        (tok as Tokens.HTML).text
-          .replace(/<br\s*\/?>/gi, "\n")
-          .replace(HTML_TAG_RE, "")
+        stripHtmlTags((tok as Tokens.HTML).text.replace(/<br\s*\/?>/gi, "\n"))
           .replace(/\n{3,}/g, "\n\n")
           .replace(/^\n+|\n+$/g, ""),
       );
