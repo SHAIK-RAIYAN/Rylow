@@ -474,7 +474,7 @@ describe("generateUnifiedDiff line counting (UX phantom row)", async () => {
   it("shows a newline-only change at the end of the file", () => {
     const diff = generateUnifiedDiff("f.ts", "a\nb", "a\nb\n");
     expect(diff).toContain("-b");
-    expect(diff).toContain("\ No newline at end of file");
+    expect(diff).toContain("\\ No newline at end of file");
     expect(diff).toContain("+b");
   });
 
