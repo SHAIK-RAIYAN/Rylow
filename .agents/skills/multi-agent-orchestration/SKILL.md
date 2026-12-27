@@ -1,7 +1,7 @@
 ---
 name: multi-agent-orchestration
 description: Implement Rylow's subagent orchestration — delegate/agent_wait/agent_cancel tools, isolated per-agent context, output contracts, budgets, concurrency and depth limits, read-only roles, git-worktree writers with declared file scopes, conflict detection, and main-agent verification/merge. Use for packages/core/src/orchestrator and the multiagent benchmark.
-license: Apache-2.0
+license: AGPL-3.0-only
 metadata:
   project: rylow
   blueprint-version: "2026-11-15"

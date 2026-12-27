@@ -1,7 +1,7 @@
 ---
 name: agent-loop-and-tools
 description: Implement Rylow's agent loop and built-in tools — turn state machine, streaming, tool-call validation, risk classification hand-off to the policy engine, approvals, parallel R0 execution with R1+ barriers, cancellation, stop conditions, doom-loop guard, verification hand-off, and the canonical tools (read_file, edit_file, apply_patch, shell, run_check, batch, todo_write, …). Use for packages/core/src/loop, core/src/tools, and packages/tools.
-license: Apache-2.0
+license: AGPL-3.0-only
 metadata:
   project: rylow
   blueprint-version: "2026-11-15"

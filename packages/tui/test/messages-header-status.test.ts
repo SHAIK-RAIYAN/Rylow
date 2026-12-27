@@ -29,34 +29,39 @@ function ctx(width: number, unicode: "full" | "ascii" = "full"): RenderCtx {
 }
 
 describe("user and assistant messages (P12-T06)", () => {
-  it("a user message is '› text' with continuation lines indented 2 and word-wrapped", () => {
+  it("a user message is a dim '> ' and the text, continuation lines indented 2 and word-wrapped", () => {
     const text =
       "this is a long request that needs to wrap around at the narrow width of the terminal";
     const lines = userMessageComponent.render({ content: text }, ctx(30));
     const rows = linesToString(lines).split("\n");
-    expect(rows[0]?.startsWith("› ")).toBe(true);
+    expect(rows[0]?.startsWith("> ")).toBe(true);
     for (const r of rows.slice(1)) expect(r.startsWith("  ")).toBe(true);
     for (const l of lines) expect(lineWidth(l)).toBeLessThanOrEqual(29);
     expect(rows.map((r) => r.slice(2)).join(" ")).toBe(text);
-    expect(lines[0]?.[0]).toEqual({ text: "› ", style: "role.user" });
+    expect(lines[0]?.[0]).toEqual({ text: "> ", style: "text.subtle" });
   });
 
   it("keeps the user's own line breaks and blank lines", () => {
     const rows = linesToString(userMessageComponent.render({ content: "a\n\nb" }, ctx(40))).split(
       "\n",
     );
-    expect(rows).toEqual(["› a", "  ", "  b"]);
+    expect(rows).toEqual(["> a", "  ", "  b"]);
   });
 
-  it("an assistant message has no header and no streaming tag", () => {
+  it("an assistant message is a '●' bullet and the text, with no header and no streaming tag", () => {
     const out = linesToString(
       assistantMessageComponent.render({ content: "Hello **there**" }, ctx(60)),
     );
-    expect(out).toBe("  Hello there");
+    expect(out).toBe("● Hello there");
     const streaming = linesToString(
       assistantMessageComponent.render({ content: "Hello", streaming: true }, ctx(60)),
     );
-    expect(streaming).toBe("  Hello");
+    expect(streaming).toBe("● Hello");
+    // The rest of an answer committed in pieces has no second bullet.
+    const more = linesToString(
+      assistantMessageComponent.render({ content: "Hello", continuation: true }, ctx(60)),
+    );
+    expect(more).toBe("  Hello");
   });
 
   it("assistant text wraps inside the indent and fits the width", () => {
@@ -98,6 +103,11 @@ describe("session header (P12-T06)", () => {
     expect(shortenHome("/home/me", "/home/me/")).toBe("~");
     expect(shortenHome("/home/meow/x", "/home/me")).toBe("/home/meow/x");
     expect(shortenHome("/etc", undefined)).toBe("/etc");
+    // Windows: drive letter case and slash kind do not matter.
+    expect(shortenHome("c:/users/me/code", "C:\\Users\\me")).toBe("~/code");
+    expect(shortenHome("C:\\USERS\\ME\\code", "c:\\users\\me\\")).toBe("~\\code");
+    expect(shortenHome("C:\\Users\\meow\\x", "C:\\Users\\me")).toBe("C:\\Users\\meow\\x");
+    expect(shortenHome("D:\\Users\\me", "C:\\Users\\me")).toBe("D:\\Users\\me");
   });
 });
 
@@ -150,18 +160,36 @@ describe("status line (P12-T06)", () => {
     });
   }
 
-  it("shows model · effort, mode, ctx, cost on the left and hints on the right", () => {
-    const row = linesToString(statusLineComponent.render(props, ctx(100)));
-    expect(row.startsWith(" claude-sonnet-5-5 · high  ask  ctx 23%  $0.042")).toBe(true);
-    expect(row.trimEnd().endsWith("esc interrupt · / commands")).toBe(true);
-    const idle = linesToString(statusLineComponent.render({ ...props, running: false }, ctx(100)));
-    expect(idle.trimEnd().endsWith("/ commands · /help")).toBe(true);
+  it("keeps context percent at 40 columns by shortening the model first", () => {
+    const row = linesToString(
+      statusLineComponent.render({ ...props, mode: "auto-edit", costUsd: 0.5 }, ctx(40)),
+    );
+    expect(row).toContain("auto-edit");
+    expect(row).toContain("% ctx");
   });
 
-  it("drops the hints first when there is no room", () => {
-    const row = linesToString(statusLineComponent.render(props, ctx(60)));
-    expect(row).not.toContain("commands");
-    expect(row).toContain("ctx 23%");
+  it("shows the hint on the left and model · mode · ctx · cost on the right", () => {
+    // While a turn runs the working row owns "esc to interrupt": the left hint is empty.
+    const row = linesToString(statusLineComponent.render(props, ctx(100)));
+    expect(row).not.toContain("interrupt");
+    expect(row.startsWith(" main")).toBe(false);
+    expect(row.trimEnd().endsWith("claude-sonnet-5-5 · high · ask · 23% ctx · $0.04")).toBe(true);
+    const idle = linesToString(statusLineComponent.render({ ...props, running: false }, ctx(100)));
+    expect(idle.startsWith(" ? for shortcuts")).toBe(true);
+    const custom = linesToString(
+      statusLineComponent.render({ ...props, hint: "Enter to queue" }, ctx(100)),
+    );
+    expect(custom.startsWith(" Enter to queue")).toBe(true);
+  });
+
+  it("drops the hint, branch and agents first when there is no room, never the mode", () => {
+    const row = linesToString(statusLineComponent.render(props, ctx(50)));
+    expect(row).not.toContain("interrupt");
+    expect(row).toContain("ask");
+    for (const width of [20, 25, 30, 40, 50, 60]) {
+      const r = linesToString(statusLineComponent.render({ ...props, mode: "yolo" }, ctx(width)));
+      expect(r, `width ${width}`).toContain("yolo");
+    }
   });
 
   it("colors the mode chip and the context percentage", () => {
@@ -202,6 +230,16 @@ describe("status line (P12-T06)", () => {
 
   it("uses ASCII separators in ASCII mode", () => {
     const row = linesToString(statusLineComponent.render(props, ctx(100, "ascii")));
-    expect(row).toContain("claude-sonnet-5-5 | high");
+    expect(row).toContain("claude-sonnet-5-5 | high | ask");
+  });
+});
+
+describe("status line without a model", () => {
+  it("says 'no model' instead of leaving a stray separator before the mode", () => {
+    for (const width of [40, 80]) {
+      const row = linesToString(statusLineComponent.render({ model: "", mode: "ask" }, ctx(width)));
+      expect(row).toContain("no model · ask");
+      expect(row).not.toMatch(/ {2}· ask/);
+    }
   });
 });

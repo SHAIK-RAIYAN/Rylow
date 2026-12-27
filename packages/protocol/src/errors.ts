@@ -28,6 +28,8 @@ export const errorCauseSchema = z.object({
   message: z.string(),
   status: z.number().optional(),
   provider: z.string().optional(),
+  /** Seconds the provider asked to wait before retrying (Retry-After), when it said. */
+  retryAfterSec: z.number().optional(),
 });
 export type ErrorCause = z.infer<typeof errorCauseSchema>;
 

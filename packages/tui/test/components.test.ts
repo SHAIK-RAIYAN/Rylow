@@ -35,17 +35,17 @@ function makeCtx(width = 80, unicode: "full" | "ascii" = "full"): RenderCtx {
 
 describe("TUI Core Components (M1-T17)", () => {
   describe("UserMessage Component", () => {
-    it("renders user message as '› text' with no box at 80 cols", () => {
+    it("renders user message as '> text' with no box at 80 cols", () => {
       const lines = userMessageComponent.render({ content: "Hello world" }, makeCtx(80));
       const text = linesToString(lines);
-      expect(text).toBe("› Hello world");
+      expect(text).toBe("> Hello world");
     });
 
     it("renders user message the same way in compact density", () => {
       const ctx = { ...makeCtx(80), density: "compact" as const };
       const lines = userMessageComponent.render({ content: "Compact prompt" }, ctx);
       const text = linesToString(lines);
-      expect(text).toBe("› Compact prompt");
+      expect(text).toBe("> Compact prompt");
     });
   });
 
@@ -66,13 +66,15 @@ describe("TUI Core Components (M1-T17)", () => {
 
       // P12-T06: no per-message "rylow" header.
       expect(text).not.toContain("rylow");
+      // The first row of an answer carries the "●" bullet.
+      expect(text.startsWith("● ")).toBe(true);
       expect(text).toContain("Heading 1");
       expect(text).toContain("bold");
       expect(text).toContain("code");
       expect(text).toContain("• item 1");
-      // Code blocks have a gutter bar and a language label (P12-T02), not a box.
-      expect(text).toContain("│ const answer = 42;");
-      expect(text.split("\n").some((l) => /^ *│ +ts$/.test(l))).toBe(true);
+      // Code blocks sit on a panel with a language label, not in a box.
+      expect(text).toContain(" const answer = 42;");
+      expect(text.split("\n").some((l) => /^ +ts +$/.test(l))).toBe(true);
     });
   });
 
@@ -106,7 +108,7 @@ describe("TUI Core Components (M1-T17)", () => {
       );
       const text = linesToString(lines);
       expect(text).toContain("○ ");
-      expect(text).toContain("read_file");
+      expect(text).toContain("Read");
       expect(text).toContain("src/main.ts");
       // P12-T03: the ○ glyph says queued; the "(queued)" tag is gone.
       expect(text).not.toContain("(queued)");
@@ -124,11 +126,9 @@ describe("TUI Core Components (M1-T17)", () => {
         makeCtx(80),
       );
       const text = linesToString(lines);
-      expect(text).toContain("⠋ ");
-      expect(text).toContain("shell");
-      expect(text).toContain("npm test");
+      expect(text).toContain("● Bash npm test");
       expect(text).toContain("1.5s");
-      expect(text).toContain("PASS test/a.test.ts");
+      expect(text).toContain("⎿ PASS test/a.test.ts");
     });
 
     it("renders awaiting-approval state with risk badge and the approval card labels (?)", () => {
@@ -143,16 +143,12 @@ describe("TUI Core Components (M1-T17)", () => {
         makeCtx(80),
       );
       const text = linesToString(lines);
-      expect(text).toContain("? ");
-      expect(text).toContain("delete_path");
-      expect(text).toContain("R3");
-      expect(text).toContain("awaiting approval");
-      // P12-T03: same labels as the approval card ([s] is session, [a] is always,
-      // and always is never offered for R3); there is no edit flow to advertise.
-      expect(text).toContain("[y] yes");
-      expect(text).toContain("[s] yes for session");
-      expect(text).toContain("[n] no");
-      expect(text).not.toContain("[a]");
+      expect(text).toContain("⏸ Delete dist/bundle.js");
+      expect(text).toContain("waiting for approval");
+      // No internal risk codes on screen.
+      expect(text).not.toContain("R3");
+      expect(text).toContain("y yes");
+      expect(text).toContain("n no");
       expect(text).not.toContain("[e] edit");
     });
 
@@ -168,10 +164,10 @@ describe("TUI Core Components (M1-T17)", () => {
         makeCtx(80),
       );
       const text = linesToString(lines);
-      expect(text).toContain("✓ ");
-      expect(text).toContain("read_file");
-      expect(text).toContain("0.0s");
-      expect(text).toContain("read 24 lines");
+      expect(text).toContain("● Read package.json");
+      // A quick call shows no time.
+      expect(text).not.toContain("0.0s");
+      expect(text).toContain("⎿ read 24 lines");
     });
 
     it("renders failed state (✗) with error message", () => {
@@ -186,9 +182,8 @@ describe("TUI Core Components (M1-T17)", () => {
         makeCtx(80),
       );
       const text = linesToString(lines);
-      expect(text).toContain("✗ ");
-      expect(text).toContain("shell");
-      expect(text).toContain("ENOENT: file does not exist");
+      expect(text).toContain("✗ Bash cat missing.txt");
+      expect(text).toContain("⎿ ENOENT: file does not exist");
     });
 
     it("renders cancelled state (⊘)", () => {
@@ -197,9 +192,8 @@ describe("TUI Core Components (M1-T17)", () => {
         makeCtx(80),
       );
       const text = linesToString(lines);
-      expect(text).toContain("⊘ ");
-      expect(text).toContain("shell");
-      expect(text).toContain("cancelled");
+      expect(text).toContain("● Bash sleep 10");
+      expect(text).toContain("⎿ cancelled");
     });
   });
 
@@ -216,10 +210,10 @@ describe("TUI Core Components (M1-T17)", () => {
       const lines = diffViewComponent.render({ diff: diffSample }, makeCtx(80));
       const text = linesToString(lines);
       expect(text).not.toContain("╭");
-      expect(text).toContain("@@ -1,3 +1,4 @@");
-      expect(text).toContain("+const b = 3;");
-      expect(text).toContain("-const b = 2;");
-      expect(text).toContain("+const c = 4;");
+      expect(text).not.toContain("@@");
+      expect(text).toContain("+ const b = 3;");
+      expect(text).toContain("- const b = 2;");
+      expect(text).toContain("+ const c = 4;");
     });
 
     it("clips every row to the width at narrow widths (P12-T04)", () => {
@@ -232,9 +226,7 @@ describe("TUI Core Components (M1-T17)", () => {
     it("renders placeholder when empty and typed characters when active", () => {
       const state = createComposerState();
       let lines = composerComponent.render(state, makeCtx(80));
-      expect(linesToString(lines)).toContain(
-        "Ask rylow…  (/ for commands, Shift+Enter for newline)",
-      );
+      expect(linesToString(lines)).toContain("Ask anything, or / for commands");
 
       composerComponent.handleInput(
         {
@@ -318,47 +310,44 @@ describe("TUI Core Components (M1-T17)", () => {
     it("renders all segments at 120 cols (wide layout)", () => {
       const lines = statusLineComponent.render(statusProps, makeCtx(120));
       const text = linesToString(lines);
-      // P12-T06: short model name, "agents 2", hints on the right.
+      // Left: the shortcuts hint and the branch. Right: model · mode · ctx · cost.
       expect(text).toContain("gpt-5.3-codex");
       expect(text).not.toContain("openai/");
       expect(text).toContain("plan");
-      expect(text).toContain("ctx 42%");
+      expect(text).toContain("42% ctx");
       expect(text).toContain("$0.15");
       expect(text).toContain("main");
-      expect(text).toContain("agents 2");
-      expect(text).toContain("/ commands");
+      expect(text).toContain("2 agents");
+      expect(text).toContain("? for shortcuts");
     });
 
-    it("keeps agents but drops the git branch at 80 cols (standard layout)", () => {
+    it("keeps the right-hand facts but drops the git branch at 80 cols (standard layout)", () => {
       const lines = statusLineComponent.render(statusProps, makeCtx(80));
       const text = linesToString(lines);
       expect(text).toContain("gpt-5.3-codex");
       expect(text).toContain("plan");
-      expect(text).toContain("ctx 42%");
+      expect(text).toContain("42% ctx");
       expect(text).toContain("$0.15");
-      // P12-T06: running agents are always worth showing; the branch needs 100 columns.
-      expect(text).toContain("agents 2");
       expect(text).not.toContain("main");
     });
 
-    it("shows $? for unpriced usage instead of $0.00 (P06-T13)", () => {
+    it('never shows "$?" or "$0.00" for unpriced usage (P06-T13)', () => {
       const unknown = linesToString(
         statusLineComponent.render({ ...statusProps, costUsd: 0, costUnknown: true }, makeCtx(120)),
       );
-      expect(unknown).toContain("$?");
-      expect(unknown).not.toContain("$0.00");
+      expect(unknown).not.toContain("$");
       const mixed = linesToString(
         statusLineComponent.render({ ...statusProps, costUnknown: true }, makeCtx(120)),
       );
-      expect(mixed).toContain("$0.15+?");
+      expect(mixed).toContain("$0.15+");
     });
 
-    it("drops mode and cost at 40 cols (narrow layout)", () => {
+    it("keeps the mode and drops the other segments first at 40 cols (narrow layout)", () => {
       const lines = statusLineComponent.render(statusProps, makeCtx(40));
       const text = linesToString(lines);
-      expect(text).toContain("gpt-5.3-codex");
-      expect(text).toContain("ctx 42%");
-      expect(text).not.toContain("plan");
+      expect(text).toContain("plan");
+      expect(text).not.toContain("$0.15");
+      expect(text).not.toContain("for shortcuts");
     });
   });
 
@@ -475,9 +464,8 @@ describe("TUI Core Components (M1-T17)", () => {
       const matches = getFilteredSuggestions("/mo");
       expect(matches.some((m) => m.command === "/model")).toBe(true);
       expect(matches.some((m) => m.command === "/mode")).toBe(true);
-      expect(
-        matches.every((m) => m.command.startsWith("/mo") || m.description.includes("mo")),
-      ).toBe(true);
+      // Matching is on the command name only (descriptions are not searched).
+      expect(matches.every((m) => m.command.includes("mo"))).toBe(true);
     });
 
     it("renders autocomplete popup with commands and descriptions", () => {

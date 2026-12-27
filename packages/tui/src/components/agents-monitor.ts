@@ -1,7 +1,14 @@
-import type { Line, StyledSpan } from "../renderer/interface.js";
+import type { Line } from "../renderer/interface.js";
 import type { TokenName } from "../theme/tokens.js";
 import type { Component, RenderCtx } from "./types.js";
-import { boxWidthFor, stringWidth, truncateMiddle } from "./utils.js";
+import {
+  boxRow,
+  boxWidthFor,
+  lineWidth,
+  stringWidth,
+  truncateLine,
+  truncateMiddle,
+} from "./utils.js";
 
 export type SubagentStatus =
   | "pending"
@@ -60,229 +67,168 @@ const STATUS_GLYPHS: Record<SubagentStatus, { unicode: string; ascii: string; to
     skipped: { unicode: "⤼", ascii: "[s]", token: "text.muted" },
   };
 
+const ACTIVE: ReadonlySet<SubagentStatus> = new Set(["running", "ready", "pending", "queued"]);
+
+/** Plain words for a status; "ready"/"pending" read as waiting to start. */
+const STATUS_WORDS: Record<SubagentStatus, string> = {
+  running: "running",
+  ready: "starting",
+  pending: "waiting",
+  queued: "waiting",
+  completed: "done",
+  succeeded: "done",
+  partial: "partly done",
+  failed: "failed",
+  cancelled: "cancelled",
+  timeout: "timed out",
+  budget_exceeded: "over budget",
+  skipped: "skipped",
+};
+
+function isActive(status: SubagentStatus): boolean {
+  return ACTIVE.has(status);
+}
+
+/** "12s", "1m 05s": whole seconds. */
+function seconds(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
+}
+
+/** Cost for a list row: nothing when it is zero, never "$0.00". */
+function costText(usd: number): string {
+  if (!(usd > 0)) return "";
+  return usd < 0.01 ? "<$0.01" : `$${usd.toFixed(2)}`;
+}
+
+/** What the agent is doing, in a few words: its task, else its role. Whitespace collapsed. */
+function whatOf(agent: SubagentMonitorItem): string {
+  const task = (agent.task ?? "").replace(/\s+/g, " ").trim();
+  return task || agent.role;
+}
+
+/** The right-hand facts of a row: status word, elapsed time, cost. */
+function factsOf(agent: SubagentMonitorItem): string {
+  return [
+    STATUS_WORDS[agent.status] ?? agent.status,
+    seconds(agent.elapsedMs),
+    costText(agent.costUsedUsd),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function countsOf(agents: SubagentMonitorItem[]): string {
+  const active = agents.filter((a) => isActive(a.status)).length;
+  const done = agents.length - active;
+  return done > 0 ? `${active} running, ${done} done` : `${active} running`;
+}
+
+function titleOf(agents: SubagentMonitorItem[]): string {
+  return `Agents (${countsOf(agents)})`;
+}
+
 export const agentsMonitorComponent: Component<AgentsMonitorProps> = {
   id: "agents-monitor",
   render(props: AgentsMonitorProps, ctx: RenderCtx): Line[] {
     const isAscii = ctx.caps.unicode === "ascii";
-    const width = Math.max(ctx.width, 40);
-    const boxWidth = boxWidthFor(width);
+    const boxWidth = boxWidthFor(Math.max(ctx.width, 20));
+    const inner = Math.max(10, boxWidth - 4);
+    const h = isAscii ? "-" : "─";
+    const v = isAscii ? "|" : "│";
+    const [tl, tr, bl, br] = isAscii ? ["+", "+", "+", "+"] : ["╭", "╮", "╰", "╯"];
 
-    const cornerTL = isAscii ? "+- " : "╭─ ";
-    const cornerTR = isAscii ? " -+" : " ─╮";
-    const cornerBL = isAscii ? "+-" : "╰─";
-    const cornerBR = isAscii ? "-+" : "─╯";
-    const pipe = isAscii ? "| " : "│ ";
-    const dash = isAscii ? "-" : "─";
-
-    if (!props.agents || props.agents.length === 0) {
-      const title = "Subagents Monitor";
-      const remDashes = Math.max(
-        0,
-        boxWidth - stringWidth(cornerTL) - stringWidth(title) - stringWidth(cornerTR),
-      );
-      const bottomDashes = Math.max(0, boxWidth - stringWidth(cornerBL) - stringWidth(cornerBR));
-
-      return [
-        [
-          { text: cornerTL, style: "border" },
-          { text: title, style: "accent" },
-          { text: ` ${dash.repeat(remDashes)}`, style: "border" },
-          { text: cornerTR, style: "border" },
-        ],
-        [
-          { text: pipe, style: "border" },
-          { text: "No active or completed subagents in this session.", style: "text.muted" },
-        ],
-        [
-          { text: cornerBL, style: "border" },
-          { text: dash.repeat(bottomDashes), style: "border" },
-          { text: cornerBR, style: "border" },
-        ],
-      ];
-    }
-
-    const activeCount = props.agents.filter(
-      (a) =>
-        a.status === "running" ||
-        a.status === "ready" ||
-        a.status === "pending" ||
-        a.status === "queued",
-    ).length;
-    const completedCount = props.agents.length - activeCount;
-
-    const title = `Subagents Monitor (${activeCount} active, ${completedCount} finished)`;
-    const remDashes = Math.max(
-      0,
-      boxWidth - stringWidth(cornerTL) - stringWidth(title) - stringWidth(cornerTR),
-    );
-    const bottomDashes = Math.max(0, boxWidth - stringWidth(cornerBL) - stringWidth(cornerBR));
-
+    const agents = props.agents ?? [];
+    const rawTitle = agents.length === 0 ? "Agents" : titleOf(agents);
+    const title = truncateLine([{ text: rawTitle, style: "accent" }], Math.max(1, boxWidth - 6));
+    const fill = Math.max(0, boxWidth - 6 - lineWidth(title));
     const result: Line[] = [
       [
-        { text: cornerTL, style: "border" },
-        { text: title, style: "accent" },
-        { text: ` ${dash.repeat(remDashes)}`, style: "border" },
-        { text: cornerTR, style: "border" },
+        { text: `${tl}${h} `, style: "border" },
+        ...title,
+        { text: ` ${h.repeat(fill)}${h}${tr}`, style: "border" },
       ],
     ];
 
-    for (let i = 0; i < props.agents.length; i++) {
-      const agent = props.agents[i];
-      if (!agent) continue;
-      const meta = STATUS_GLYPHS[agent.status] ?? STATUS_GLYPHS.pending;
-      const glyph = isAscii ? meta.ascii : meta.unicode;
-
-      // Line 1: Header line for subagent
-      const idStr =
-        agent.specId && agent.specId !== agent.id
-          ? `${agent.specId} (${truncateMiddle(agent.id, 10)})`
-          : truncateMiddle(agent.id, 14);
-      const roleStr = `[${agent.role}]`;
-      const modelStr = truncateMiddle(agent.model, 20);
-
-      const headerLine: Line = [
-        { text: pipe, style: "border" },
-        { text: `${glyph} `, style: meta.token },
-        { text: `${idStr} `, style: "accent" },
-        { text: `${roleStr} `, style: "role.subagent" },
-        { text: `${modelStr} `, style: "status.segment.model" },
-        { text: `· ${agent.status}`, style: meta.token },
-      ];
-      result.push(headerLine);
-
-      // Line 2: Metrics line
-      const tokK =
-        agent.tokensUsed >= 1000
-          ? `${(agent.tokensUsed / 1000).toFixed(1)}k`
-          : `${agent.tokensUsed}`;
-      const costStr = `$${agent.costUsedUsd.toFixed(2)}`;
-      const budgetCostStr = agent.budget?.maxCostUsd
-        ? ` / max $${agent.budget.maxCostUsd.toFixed(2)}`
-        : "";
-      const timeStr = `${(agent.elapsedMs / 1000).toFixed(1)}s`;
-
-      const metricsSpans: StyledSpan[] = [
-        { text: pipe, style: "border" },
-        { text: "   ", style: "text.muted" },
-        { text: `turns: ${agent.turns}`, style: "text.muted" },
-        { text: " · ", style: "border" },
-        { text: `${tokK} tok (${costStr}${budgetCostStr})`, style: "status.segment.cost" },
-        { text: " · ", style: "border" },
-        { text: timeStr, style: "text.muted" },
-      ];
-
-      if (agent.currentTool && (agent.status === "running" || agent.status === "ready")) {
-        metricsSpans.push({ text: " · ", style: "border" });
-        metricsSpans.push({ text: `tool: ${agent.currentTool}`, style: "tool.name" });
-      }
-
-      if (agent.filesChanged && agent.filesChanged > 0) {
-        metricsSpans.push({ text: " · ", style: "border" });
-        metricsSpans.push({ text: `files: ${agent.filesChanged}`, style: "diff.add" });
-      }
-
-      result.push(metricsSpans);
-
-      // Line 3: Task or error line if present
-      if (agent.error) {
-        result.push([
-          { text: pipe, style: "border" },
-          { text: "   error: ", style: "tool.error" },
-          { text: truncateMiddle(agent.error, boxWidth - 14), style: "tool.error" },
-        ]);
-      } else if (agent.task) {
-        result.push([
-          { text: pipe, style: "border" },
-          { text: "   task: ", style: "text.muted" },
-          { text: truncateMiddle(agent.task, boxWidth - 14), style: "text.subtle" },
-        ]);
-      }
-
-      // Add a blank separator line between agents if not the last
-      if (i < props.agents.length - 1) {
-        result.push([{ text: pipe, style: "border" }]);
-      }
+    if (agents.length === 0) {
+      result.push(boxRow([{ text: "No subagents yet.", style: "text.muted" }], inner, v));
     }
 
-    // Actions line
-    result.push([
-      { text: pipe, style: "border" },
-      {
-        text: "Actions: Enter: transcript · c: cancel <id> · d: diff · a: approve merge",
-        style: "text.muted",
-      },
-    ]);
+    agents.forEach((agent, i) => {
+      const meta = STATUS_GLYPHS[agent.status] ?? STATUS_GLYPHS.pending;
+      const glyph = isAscii ? meta.ascii : meta.unicode;
+      const num = `${i + 1}. `;
+      const facts = factsOf(agent);
+      // The facts keep their place on the right; the task gives way to them.
+      const room = Math.max(
+        4,
+        inner - stringWidth(num) - stringWidth(glyph) - 1 - stringWidth(facts) - 2,
+      );
+      const what = truncateMiddle(whatOf(agent), room);
+      const used =
+        stringWidth(num) + stringWidth(glyph) + 1 + stringWidth(what) + stringWidth(facts);
+      const gap = Math.max(2, inner - used);
+      result.push(
+        boxRow(
+          [
+            { text: num, style: "text.subtle" },
+            { text: `${glyph} `, style: meta.token },
+            { text: what, style: "text" },
+            { text: " ".repeat(gap) },
+            { text: facts, style: "text.subtle" },
+          ],
+          inner,
+          v,
+        ),
+      );
+      if (agent.error) {
+        result.push(
+          boxRow(
+            [
+              { text: `   ${isAscii ? "L" : "⎿"} `, style: "text.subtle" },
+              { text: oneLineOf(agent.error), style: "tool.error" },
+            ],
+            inner,
+            v,
+          ),
+        );
+      }
+    });
 
-    // Bottom border
-    result.push([
-      { text: cornerBL, style: "border" },
-      { text: dash.repeat(bottomDashes), style: "border" },
-      { text: cornerBR, style: "border" },
-    ]);
-
+    result.push([{ text: `${bl}${h.repeat(Math.max(0, boxWidth - 2))}${br}`, style: "border" }]);
     return result;
   },
 };
 
+function oneLineOf(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
 /**
- * Formats a plain-text monitor view suitable for terminal output or slash command responses.
+ * Formats a plain-text monitor view for terminal output or slash command
+ * responses: one line per agent (number, status glyph, what it does, how long,
+ * what it cost). Running agents also show their id so they can be cancelled.
  */
 export function formatAgentsMonitorText(props: AgentsMonitorProps): string {
-  if (!props.agents || props.agents.length === 0) {
+  const agents = props.agents ?? [];
+  if (agents.length === 0) {
     return "Subagents Monitor:\n  No active or completed subagents in this session.";
   }
-
-  const activeCount = props.agents.filter(
-    (a) =>
-      a.status === "running" ||
-      a.status === "ready" ||
-      a.status === "pending" ||
-      a.status === "queued",
-  ).length;
-  const finishedCount = props.agents.length - activeCount;
-
-  const lines = [`Subagents Monitor (${activeCount} active, ${finishedCount} finished):\n`];
-
-  for (const agent of props.agents) {
+  const lines = [`Subagents Monitor (${countsOf(agents)}):`];
+  agents.forEach((agent, i) => {
     const meta = STATUS_GLYPHS[agent.status] ?? STATUS_GLYPHS.pending;
-    const glyph = meta.ascii;
-    const tokK =
-      agent.tokensUsed >= 1000 ? `${(agent.tokensUsed / 1000).toFixed(1)}k` : `${agent.tokensUsed}`;
-    const costStr = `$${agent.costUsedUsd.toFixed(2)}`;
-    const budgetStr = agent.budget?.maxCostUsd
-      ? ` / max $${agent.budget.maxCostUsd.toFixed(2)}`
-      : "";
-    const timeStr = `${(agent.elapsedMs / 1000).toFixed(1)}s`;
-
-    const idStr =
-      agent.specId && agent.specId !== agent.id ? `${agent.specId} (${agent.id})` : agent.id;
-
-    lines.push(`  ${glyph} ${idStr} [${agent.role}] ${agent.model}`);
-
-    let statusLine = `      Status:   ${agent.status}`;
-    if (agent.currentTool && (agent.status === "running" || agent.status === "ready")) {
-      statusLine += ` (tool: ${agent.currentTool})`;
-    }
-    if (agent.filesChanged && agent.filesChanged > 0) {
-      statusLine += ` (files: ${agent.filesChanged})`;
-    }
-    lines.push(statusLine);
-
+    const tool =
+      agent.currentTool && (agent.status === "running" || agent.status === "ready")
+        ? ` · ${agent.currentTool}`
+        : "";
+    const id = isActive(agent.status) ? `  (${agent.id})` : "";
     lines.push(
-      `      Metrics:  turns: ${agent.turns}, tokens: ${tokK} (${costStr}${budgetStr}), elapsed: ${timeStr}`,
+      `  ${i + 1}. ${meta.ascii} ${truncateMiddle(whatOf(agent), 60)}  ${factsOf(agent)}${tool}${id}`,
     );
-
-    if (agent.error) {
-      lines.push(`      Error:    ${agent.error}`);
-    } else if (agent.task) {
-      lines.push(`      Task:     ${agent.task}`);
-    }
-    lines.push("");
+    if (agent.error) lines.push(`       ${oneLineOf(agent.error)}`);
+  });
+  if (agents.some((a) => isActive(a.status))) {
+    lines.push("", "Stop one with /agents cancel <id>.");
   }
-
-  lines.push(
-    "Keybindings / Actions:\n  Enter: view transcript | c: cancel <id> | d: diff | a: approve merge",
-  );
-
   return lines.join("\n");
 }

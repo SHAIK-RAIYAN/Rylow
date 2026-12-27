@@ -17,6 +17,7 @@ const BOOLEAN_FLAGS = new Set([
   "json",
   "plain",
   "ascii",
+  "no-alt-screen",
   "verbose",
   "background",
   "yes",

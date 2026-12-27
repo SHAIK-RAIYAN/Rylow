@@ -4,6 +4,7 @@ import type { ApprovalMode, RiskLevel } from "@rylow/protocol";
 import type {
   AutocompleteState,
   ComposerState,
+  HistoryBlock,
   InputModalState,
   Line,
   SelectorItem,
@@ -15,6 +16,16 @@ import type {
 export interface SelectorOptions<T = string> {
   /** Called with the highlighted item as the person moves through the list (live previews). */
   onHighlight?: ((item: SelectorItem<T>) => void) | undefined;
+  /** Rank typed text by fuzzy match instead of plain substring. */
+  fuzzy?: boolean | undefined;
+  /** Replaces the key hints under the list. */
+  footer?: string | undefined;
+  /** Keys that pick the highlighted item and tag it (item.via): "tab", "ctrl+s". */
+  hotkeys?: string[] | undefined;
+  /** Rows shown at once (default 8). */
+  maxVisible?: number | undefined;
+  /** The item (by id) the highlight starts on. */
+  initial?: T | undefined;
 }
 
 export interface CliStreamWriter {
@@ -33,6 +44,8 @@ export interface InteractiveAppOptions {
   theme?: string | undefined;
   plain?: boolean | undefined;
   ascii?: boolean | undefined;
+  /** --no-alt-screen: inline instead of fullscreen. */
+  noAltScreen?: boolean | undefined;
   noColor?: boolean | undefined;
   /** Update check run at start-up (tests inject one; default is the cached registry check). */
   updateCheck?:
@@ -53,6 +66,8 @@ export interface InteractiveAppOptions {
   checkpointManager?: CheckpointManager | undefined;
   /** Overrides the stored workspace-trust answer (tests and embedders). */
   trusted?: boolean | undefined;
+  /** Opens a file in the person's editor (tests inject one; default $VISUAL / $EDITOR). */
+  openEditor?: ((file: string) => Promise<string | undefined>) | undefined;
   orchestrator?: Orchestrator | undefined;
   /**
    * Where exit, signal and crash handlers are registered (default: process).
@@ -85,12 +100,36 @@ export interface PendingApproval {
   risk: RiskLevel;
   /** Preview of the change for edit tools (redacted unified diff). */
   diff?: string | undefined;
-  /** First visible diff row; scrolled with the arrow keys. */
+  /** Rows saying what will change, for tools whose arguments read badly (update_settings). */
+  summary?: string[] | undefined;
+  /** Why, in the model's words (update_settings reason). */
+  explanation?: string | undefined;
+  /** First visible diff row; scrolled with PgUp/PgDn. */
   diffOffset?: number | undefined;
+  /** The highlighted option (Up/Down move it); kept between key presses. */
+  selected?: number | undefined;
   resolve: (resp: {
     decision: "approve_once" | "approve_session" | "approve_always" | "deny" | "edit";
     reason?: string | undefined;
   }) => void;
+}
+
+/** A question the model asked with ask_user, waiting for the person. */
+export interface PendingQuestion {
+  state: import("@rylow/tui").QuestionState;
+  /** Plain output: numbered lines, answered by a typed line. */
+  plain: boolean;
+  resolve: (answer: { answers: string[] } | null) => void;
+}
+
+/** A finished tool card's output block under it in scrollback (ctrl+o expands it). */
+export interface ToolOutputRegion {
+  lines: string[];
+  /** The Line objects currently in committedLines for this block. */
+  region: Line[];
+  expanded: boolean;
+  /** The history block that draws this output; ctrl+o flips `expanded` and bumps it. */
+  block?: import("@rylow/tui").HistoryBlock | undefined;
 }
 
 export interface InteractiveState {
@@ -110,6 +149,10 @@ export interface InteractiveState {
   lastContextTokens?: number | undefined;
   /** Clock for elapsed times; tests inject a fake one (default Date.now). */
   now?: (() => number) | undefined;
+  /** Called with each block committed from a tool call, to ease it in (motion.ts). */
+  onBlockCommitted?:
+    | ((block: HistoryBlock, kind: { fade?: boolean; flash?: boolean }) => void)
+    | undefined;
   /** Animation frame counter for spinners; bumped by the app ticker. */
   tick?: number | undefined;
   /** When the model turn in progress started (for the elapsed time on the lifecycle line). */
@@ -117,6 +160,16 @@ export interface InteractiveState {
   /** Reasoning text streamed so far this turn (shown collapsed, in full, or not at all). */
   reasoning?: { text: string; startedAt: number; endedAt?: number | undefined } | undefined;
   showReasoning?: "collapsed" | "full" | "hidden" | undefined;
+  /** Time already spent waiting for the person this turn; it does not count as working time. */
+  pausedMs?: number | undefined;
+  /** Set while the person is being asked something (approval); the working timer is frozen. */
+  pauseStartedAt?: number | undefined;
+  /** Output blocks under finished tool cards, for ctrl+o. */
+  toolOutputs?: ToolOutputRegion[] | undefined;
+  /** True once the person expanded all tool outputs; later ones start expanded. */
+  expandAllOutputs?: boolean | undefined;
+  /** The compact shortcuts panel ("?" on an empty composer) is open. */
+  shortcutsOpen?: boolean | undefined;
   /** True from the moment an interrupt is sent until the turn settles. */
   interrupting?: boolean | undefined;
   /** A short message shown above the status line until it expires; never put in scrollback. */
@@ -134,13 +187,35 @@ export interface InteractiveState {
   streamHeaderCommitted?: boolean | undefined;
   composer: ComposerState;
   approvalPrompt: PendingApproval | null;
+  /** An ask_user question waiting for an answer (the working timer is frozen meanwhile). */
+  questionPrompt?: PendingQuestion | null | undefined;
   status: StatusLineProps;
+  /** Local servers found in the background; /model and /connect re-probe it. */
+  localDetector?: import("@rylow/ai").LocalDetector | undefined;
+  /** Looks up what is left of a free or capped key; the app calls refresh() once per turn. */
+  quota?: { refresh(): Promise<void> } | undefined;
   lifecycleStatus?: string | undefined;
+  /**
+   * A request is waiting to be retried (set by the provider.retry event). The working row can show
+   * the label and count down from startedAt + delayMs; it is cleared with lifecycleStatus.
+   */
+  retry?:
+    | {
+        attempt: number;
+        maxAttempts: number;
+        delayMs: number;
+        reason: "rate_limited" | "overloaded" | "network" | "server";
+        label: string;
+        startedAt: number;
+      }
+    | undefined;
   costUsd: number;
   totalTokens: number;
   theme?: string | undefined;
   orchestrator?: Orchestrator | undefined;
   setTheme?: ((themeName: string) => boolean) | undefined;
+  /** Re-reads ui.paintBackground and ui.banner and applies them to the running screen. */
+  applyLook?: (() => void) | undefined;
   /** Names of custom themes from ~/.rylow/themes, offered by /theme. */
   customThemeNames?: string[] | undefined;
   selector?: SelectorState<unknown> | null | undefined;
@@ -162,10 +237,26 @@ export interface InteractiveState {
   mcp?: import("../runtime/mcp.js").McpController | undefined;
   /** Folds past session events into scrollback (/resume); set by the app. */
   replay?: ((events: readonly import("@rylow/protocol").RylowEvent[]) => void) | undefined;
+  /**
+   * Makes `next` the live session in the runtime (recall index, compaction, tools,
+   * subagents, cleanup) and drops approvals given for the old one; the old store is closed.
+   * Set by the app; without it only the state fields change.
+   */
+  replaceSession?: ((next: SessionStore) => Promise<void>) | undefined;
+  /** Rebuilds the system prompt after a command changed the model or mode. Set by the app. */
+  refreshPrompt?: (() => Promise<void>) | undefined;
+  /** Aborted by Ctrl+C / Esc while a slash command that makes model calls (/review) runs. */
+  commandAbort?: AbortController | undefined;
+  /** Puts text on the clipboard with OSC 52; false when the terminal cannot take it. Set by the app. */
+  copyToClipboard?: ((text: string) => boolean) | undefined;
   /** Checkpoint ids /undo has already restored, so repeating it walks back. */
   restoredCheckpoints?: Set<string> | undefined;
   /** fetch used to check API keys (/login); tests inject a fake. Default global fetch. */
   fetchFn?: typeof fetch | undefined;
+  /** The full-screen settings view while /settings is open (it replaces the chat). */
+  settings?: import("./settings/view.js").SettingsView | null | undefined;
+  /** Opens the settings view, on the first option matching `query` when given. Absent in plain output. */
+  openSettings?: ((query?: string) => void) | undefined;
   openSelector?:
     | (<T = string>(
         title: string,

@@ -70,7 +70,7 @@ export const DEFAULT_ORCHESTRATOR_SETTINGS: OrchestratorSettings = {
 export class Orchestrator {
   private readonly settings: OrchestratorSettings;
   private readonly currentDepth: number;
-  private readonly sessionId: string;
+  private readonly fixedSessionId: string | undefined;
   private readonly sessionStore?: OrchestratorOptions["sessionStore"] | undefined;
   private readonly runnerFn?: SubagentRunnerFn | undefined;
   private remainingSessionTokens: number;
@@ -93,11 +93,8 @@ export class Orchestrator {
   constructor(options: OrchestratorOptions = {}) {
     this.settings = { ...DEFAULT_ORCHESTRATOR_SETTINGS, ...(options.settings ?? {}) };
     this.currentDepth = options.currentDepth ?? 0;
-    const store = options.sessionStore;
-    this.sessionId =
-      options.sessionId ??
-      (typeof store?.getState === "function" ? store.getState().meta.id : undefined) ??
-      "ses_main";
+    // Without an explicit id the id follows the store, which a host may re-point to another session.
+    this.fixedSessionId = options.sessionId;
     this.postMergeCheck = options.postMergeCheck;
     this.sessionStore = options.sessionStore;
     this.runnerFn = options.runnerFn;
@@ -107,6 +104,15 @@ export class Orchestrator {
     this.remainingSessionCostUsd = options.remainingSessionCostUsd ?? 50.0;
     this.workspaceRoot = options.workspaceRoot ?? process.cwd();
     this.worktreeManager = new WorktreeManager(this.workspaceRoot, this.settings.worktreeDir);
+  }
+
+  private get sessionId(): string {
+    const store = this.sessionStore;
+    return (
+      this.fixedSessionId ??
+      (typeof store?.getState === "function" ? store.getState().meta.id : undefined) ??
+      "ses_main"
+    );
   }
 
   getWorktreeManager(): WorktreeManager {

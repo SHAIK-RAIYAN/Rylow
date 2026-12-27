@@ -4,16 +4,17 @@ import * as path from "node:path";
 import process from "node:process";
 import {
   applyProviderSettings,
+  chooseStartupModel,
   createAutoModelClient,
   DEFAULT_OLLAMA_NUM_CTX,
   defaultRegistry,
+  LocalDetector,
   ModelCatalog,
   type ModelClient,
   type ModelInfo,
-  ollamaContextLength,
-  ollamaHost,
   onCredentialResolved,
   type ProviderRegistry,
+  providerOfRef,
   resolveModelInfo,
 } from "@rylow/ai";
 import {
@@ -60,6 +61,10 @@ export const VALID_MODES: readonly ApprovalMode[] = ["plan", "ask", "auto-edit",
 export const NO_MODEL_MESSAGE =
   'No model configured. Run "rylow" to set up, or pass --model provider/model.';
 
+/** The same situation seen from inside the app, where "rylow" is already running. */
+export const NO_MODEL_TUI_MESSAGE =
+  "No model selected. Type /connect to add one, or /model <provider/model>.";
+
 export interface RuntimeFlags {
   model?: string | undefined;
   mode?: ApprovalMode | string | undefined;
@@ -76,6 +81,8 @@ export interface CreateRuntimeOptions {
   sessionsBaseDir?: string | undefined;
   /** Asks the person about an untrusted skill the model wants to load (interactive only). */
   confirmSkill?: import("./tools.js").SkillConfirm | undefined;
+  /** Asks the person a question for the ask_user tool (interactive only). */
+  askUser?: import("@rylow/tools").AskUserHandler | undefined;
   /** Throw MODEL_UNRESOLVED (before creating a session) when no model resolves. */
   requireModel?: boolean | undefined;
   /** Environment used for RYLOW_* overrides (defaults to process.env). */
@@ -125,6 +132,10 @@ export interface Runtime {
   modelInfo: ModelInfo | undefined;
   /** Metadata for any model ref (e.g. after /model switches models mid-session). */
   modelInfoFor(model: string): ModelInfo | undefined;
+  /** Local model servers found in the background (Ollama, LM Studio, llama.cpp, vLLM, Jan). */
+  localDetector: LocalDetector;
+  /** Set when startup picked the model itself (not a flag, env or saved choice): one line to show. */
+  startupNote?: string | undefined;
   mode: ApprovalMode;
   effort?: string | undefined;
   theme: string;
@@ -180,6 +191,12 @@ export interface Runtime {
    * AGENTS.md, or /memory adds a fact. Returns the new prompt.
    */
   refreshSystemPrompt(update?: { mode?: ApprovalMode; model?: string }): Promise<string>;
+  /**
+   * Makes `next` the live session after /new or /resume: recall indexing, compaction,
+   * tools, subagents and dispose() all follow it, helpers still running for the old one
+   * are stopped, and the old store is closed (unless the caller injected it).
+   */
+  replaceSession(next: SessionStore): Promise<void>;
   dispose(): Promise<void>;
 }
 
@@ -200,65 +217,98 @@ export function validateMode(mode: string): ApprovalMode {
 }
 
 /**
- * Asks a local Ollama server for its installed models (1 s timeout).
- * Returns "ollama/<first model>" or undefined when Ollama is not reachable.
+ * Sets a local model's window and tool flag to what the server reported, so the context
+ * percentage and the tool list match the real model. Ollama's window is also capped by the
+ * num_ctx Rylow sends. Unknown models keep the conservative defaults.
  */
-async function discoverOllamaModel(
-  registry: ProviderRegistry,
-  fetchFn: typeof fetch,
-): Promise<string | undefined> {
-  const def = registry.get("ollama");
-  if (!def) return undefined;
-  const base = def.baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "");
-  try {
-    const res = await fetchFn(`${base}/api/tags`, { signal: AbortSignal.timeout(1000) });
-    if (!res.ok) return undefined;
-    const body = (await res.json()) as { models?: Array<{ name?: string }> };
-    const first = body.models?.find((m) => typeof m.name === "string" && m.name.length > 0);
-    return first?.name ? `ollama/${first.name}` : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * Sets an Ollama model's context window to what will actually be used:
- * min(the model's real context length from /api/show, num_ctx Rylow sends).
- * Uses the discovery cache when it knows the model; otherwise asks the server
- * (1 s timeout). Leaves the conservative default when Ollama is unreachable.
- */
-async function applyOllamaContext(
+function applyLocalModelFacts(
   info: ModelInfo,
   registry: ProviderRegistry,
-  catalog: ModelCatalog,
-  fetchFn: typeof fetch,
-): Promise<void> {
-  const def = registry.get("ollama");
-  if (!def) return;
-  const numCtx = def.numCtx ?? DEFAULT_OLLAMA_NUM_CTX;
-  const name = info.id.slice("ollama/".length);
-  let real = catalog.getModel(info.id)?.contextWindow ?? null;
-  if (!real) {
-    try {
-      const res = await fetchFn(`${ollamaHost(def.baseUrl)}/api/show`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: name }),
-        signal: AbortSignal.timeout(1000),
-      });
-      if (res.ok) real = ollamaContextLength(await res.json());
-    } catch {
-      // Unreachable: keep the conservative default window.
-    }
+  detector: LocalDetector,
+): void {
+  const local = detector.find(info.id);
+  const def = registry.get(info.provider);
+  if (!local || !def || def.authType !== "none") return;
+  if (local.contextWindow) {
+    info.contextWindow =
+      def.id === "ollama"
+        ? Math.min(local.contextWindow, def.numCtx ?? DEFAULT_OLLAMA_NUM_CTX)
+        : local.contextWindow;
   }
-  if (real) info.contextWindow = Math.min(real, numCtx);
+  if (local.tools === false) info.caps = { ...info.caps, tools: false, parallelTools: false };
+}
+
+/** How long startup waits for local servers when it has no saved model to use. */
+const STARTUP_LOCAL_WAIT_MS = 700;
+
+export interface StartupResolution {
+  model: string;
+  /** One line when the choice was not the person's own ("Using ollama/x (a local model is running)"). */
+  note?: string | undefined;
 }
 
 /**
  * Resolves the main model ref. Precedence:
- * flag -> RYLOW_MODEL -> settings model.main (when set by the user) ->
- * default model of the first provider with credentials -> first local Ollama model -> "".
+ * flag -> RYLOW_MODEL -> the saved model when it can still run -> a running local model with
+ * tools -> a provider with a key (free tier first, then a fixed order) -> "".
+ * Local servers are only waited for (briefly) when there is no saved model to use.
  */
+export async function resolveStartup(input: {
+  flags: RuntimeFlags;
+  env: NodeJS.ProcessEnv;
+  settings: Settings;
+  origins: Map<string, SettingsOrigin>;
+  registry: ProviderRegistry;
+  catalog: ModelCatalog;
+  detector: LocalDetector;
+}): Promise<StartupResolution> {
+  const { flags, env, settings, origins, registry, catalog, detector } = input;
+  if (flags.model) return { model: flags.model };
+  if (env.RYLOW_MODEL) return { model: env.RYLOW_MODEL };
+
+  const lastUsed =
+    isExplicit(origins, "model.main") && settings.model.main ? settings.model.main : undefined;
+  const ready: string[] = [];
+  for (const def of registry.list()) {
+    if (def.authType === "none" || def.id === "gemini") continue;
+    if (await registry.resolveApiKeyAsync(def.id, flags.apiKey)) ready.push(def.id);
+  }
+  const lastProvider = lastUsed ? providerOfRef(lastUsed, registry) : undefined;
+  const lastUsable =
+    lastProvider !== undefined &&
+    (registry.get(lastProvider)?.authType === "none" || ready.includes(lastProvider));
+
+  // Servers are probed in the background; only a missing saved model makes startup wait.
+  if (lastUsable) {
+    detector.start();
+  } else {
+    await Promise.race([
+      detector.refresh(),
+      new Promise((resolve) => setTimeout(resolve, STARTUP_LOCAL_WAIT_MS).unref()),
+    ]);
+  }
+  const choice = chooseStartupModel({
+    lastUsed,
+    readyProviders: ready,
+    localServers: detector.servers(),
+    registry,
+    catalog,
+  });
+  if (!choice) return { model: "" };
+  if (choice.reason === "last-used") return { model: choice.ref };
+  const why =
+    choice.reason === "local"
+      ? "a local model is running"
+      : lastUsed
+        ? `no key for ${lastProvider ?? "the saved provider"}`
+        : choice.reason === "free-key"
+          ? "free tier key found"
+          : "key found";
+  const also = choice.alsoReady.length > 0 ? ` Also ready: ${choice.alsoReady.join(", ")}.` : "";
+  return { model: choice.ref, note: `Using ${choice.ref} (${why}).${also} /model to change.` };
+}
+
+/** The model ref only; see resolveStartup for the note. */
 export async function resolveModel(input: {
   flags: RuntimeFlags;
   env: NodeJS.ProcessEnv;
@@ -267,22 +317,10 @@ export async function resolveModel(input: {
   registry: ProviderRegistry;
   catalog: ModelCatalog;
   fetchFn: typeof fetch;
+  detector?: LocalDetector | undefined;
 }): Promise<string> {
-  const { flags, env, settings, origins, registry, catalog, fetchFn } = input;
-  if (flags.model) return flags.model;
-  if (env.RYLOW_MODEL) return env.RYLOW_MODEL;
-  if (isExplicit(origins, "model.main") && settings.model.main) return settings.model.main;
-
-  for (const def of registry.list()) {
-    // Local servers need no key; "gemini" is an alias of "google".
-    if (def.authType === "none" || def.id === "gemini") continue;
-    const key = await registry.resolveApiKeyAsync(def.id, flags.apiKey);
-    if (!key) continue;
-    const ref = catalog.defaultFor(def.id);
-    if (ref) return ref;
-  }
-
-  return (await discoverOllamaModel(registry, fetchFn)) ?? "";
+  const detector = input.detector ?? new LocalDetector({ fetchFn: input.fetchFn });
+  return (await resolveStartup({ ...input, detector })).model;
 }
 
 /**
@@ -357,15 +395,18 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
     mode = "ask";
   }
 
-  const model = await resolveModel({
+  const localDetector = new LocalDetector({ fetchFn: opts.fetchFn ?? globalThis.fetch, env });
+  const startup = await resolveStartup({
     flags,
     env,
     settings,
     origins,
     registry,
     catalog,
-    fetchFn: opts.fetchFn ?? globalThis.fetch,
+    detector: localDetector,
   });
+  const model = startup.model;
+  if (startup.note) settingsWarnings.push(startup.note);
   if (!model && opts.requireModel) {
     throw createRylowError({
       code: ErrorCode.MODEL_UNRESOLVED,
@@ -374,9 +415,7 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
     });
   }
   const modelInfo = model ? resolveModelInfo(model, catalog, registry) : undefined;
-  if (modelInfo && modelInfo.provider === "ollama") {
-    await applyOllamaContext(modelInfo, registry, catalog, opts.fetchFn ?? globalThis.fetch);
-  }
+  if (modelInfo) applyLocalModelFacts(modelInfo, registry, localDetector);
 
   const effort =
     flags.effort ??
@@ -410,7 +449,7 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
     failClosed: sandbox.failClosed,
   };
   const projectId = computeProjectId(workspaceRoot);
-  const session =
+  let session =
     opts.session ??
     (opts.resumeSessionId
       ? await SessionStore.open({
@@ -426,13 +465,27 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
         }));
   const checkpoints = opts.checkpoints ?? new CheckpointManager({ workspaceRoot, projectId });
 
+  // Tools and subagents hold this stand-in, so they follow the session when /new or
+  // /resume swaps it (see replaceSession); everything else reads the `session` variable.
+  const sessionProxy = new Proxy({} as SessionStore, {
+    get(_target, prop) {
+      const value = Reflect.get(session, prop, session) as unknown;
+      return typeof value === "function" ? value.bind(session) : value;
+    },
+    set(_target, prop, value) {
+      return Reflect.set(session, prop, value, session);
+    },
+  });
+
   // Recall index: one persistent DB shared by sessions, kept live by the session store.
   let sessionIndex: SqliteSessionIndex | undefined;
+  let indexerWarn: ((msg: string) => void) | undefined;
   try {
     if (SqliteSessionIndex.isAvailable()) {
       await fsp.mkdir(rylowHome, { recursive: true });
       sessionIndex = new SqliteSessionIndex(path.join(rylowHome, "index.db"));
       new SessionIndexer(sessionIndex, session, (msg) => settingsWarnings.push(msg)).attach();
+      indexerWarn = (msg) => settingsWarnings.push(msg);
     } else {
       settingsWarnings.push(
         "Recall index unavailable: node:sqlite with FTS5 is missing on this Node.",
@@ -451,7 +504,7 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
     : await createToolRegistry({
         workspaceRoot,
         settings,
-        session,
+        session: sessionProxy,
         sandbox,
         origins,
         trusted,
@@ -467,6 +520,7 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
             })
           : undefined,
         confirmSkill: opts.confirmSkill,
+        askUser: opts.askUser,
         onWarning: (msg) => settingsWarnings.push(msg),
       });
   const toolRegistry = opts.toolRegistry ?? (built as NonNullable<typeof built>).registry;
@@ -486,8 +540,7 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
     const agentSettings = settings.agents;
     orchestrator = new Orchestrator({
       workspaceRoot,
-      sessionStore: session,
-      sessionId: session.getState().meta.id,
+      sessionStore: sessionProxy,
       checkpointManager: checkpoints,
       currentDepth: 0,
       settings: {
@@ -503,7 +556,7 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
         modelClient,
         modelInfoFor: (ref) => (ref ? resolveModelInfo(ref, catalog, registry) : undefined),
         baseRegistry: toolRegistry,
-        parentSession: session,
+        parentSession: sessionProxy,
         mainModel: () => agentSource.model?.() ?? runtime.model,
         getParentPolicy: parentPolicy,
       }),
@@ -645,7 +698,13 @@ ${data?.rawTail ?? ""}`.trim(),
     },
     model,
     modelInfo,
-    modelInfoFor: (ref) => (ref ? resolveModelInfo(ref, catalog, registry) : undefined),
+    modelInfoFor: (ref) => {
+      const info = ref ? resolveModelInfo(ref, catalog, registry) : undefined;
+      if (info) applyLocalModelFacts(info, registry, localDetector);
+      return info;
+    },
+    localDetector,
+    startupNote: startup.note,
     mode,
     effort,
     theme,
@@ -711,7 +770,7 @@ ${data?.rawTail ?? ""}`.trim(),
       const note = res.fallbackUsed
         ? " The summary model gave unusable output twice, so a ledger-based summary was used."
         : "";
-      return `Context compacted: ${res.beforeTokens.toLocaleString()} → ${res.afterTokens.toLocaleString()} tokens (${res.turns} turns summarized).${note}`;
+      return `Context compacted: ${res.beforeTokens.toLocaleString("en-US")} → ${res.afterTokens.toLocaleString("en-US")} tokens (${res.turns} turns summarized).${note}`;
     },
     systemPrompt: await promptFor(mode, model),
     async refreshSystemPrompt(update = {}) {
@@ -719,6 +778,32 @@ ${data?.rawTail ?? ""}`.trim(),
       promptModel = update.model ?? promptModel;
       runtime.systemPrompt = await promptFor(promptMode, promptModel);
       return runtime.systemPrompt;
+    },
+    async replaceSession(next) {
+      const previous = session;
+      if (next === previous) return;
+      // Helpers of the old chat write into its folder: stop them before it is closed.
+      if (orchestrator) {
+        const live = orchestrator
+          .listAgents()
+          .filter((a) => ["pending", "ready", "running"].includes(String(a.status)))
+          .map((a) => a.id);
+        if (live.length > 0) await orchestrator.agentCancel({ ids: live, reason: "Chat changed" });
+      }
+      previous.setOnAppended(undefined);
+      session = next;
+      runtime.session = next;
+      if (sessionIndex) {
+        try {
+          new SessionIndexer(sessionIndex, next, indexerWarn).attach();
+        } catch (err) {
+          settingsWarnings.push(
+            `Recall index could not follow the new chat: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+      // A session the caller injected stays theirs to close.
+      if (previous !== opts.session) await previous.close();
     },
     async dispose() {
       // Stop subagents first: they use the session and tools closed below.
@@ -737,7 +822,7 @@ ${data?.rawTail ?? ""}`.trim(),
       } catch {
         // already closed
       }
-      if (!opts.session) await session.close();
+      if (session !== opts.session) await session.close();
     },
   };
   return runtime;

@@ -403,6 +403,7 @@ export function createLoopSubagentRunner(deps: LoopSubagentRunnerDeps): Subagent
           maxTurns: spec.budget.maxTurns ?? 40,
           maxCostUsd: node.costReservedUsd,
           systemPrompt,
+          role: spec.role,
           signal: ctx.signal,
           checks: { verifyOnFinish: false },
           onEvent: (event) => {

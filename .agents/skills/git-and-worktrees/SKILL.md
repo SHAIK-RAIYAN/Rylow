@@ -1,7 +1,7 @@
 ---
 name: git-and-worktrees
 description: Implement Rylow's git features — read tools (git_status, git_diff, git_log), branch/commit with approval, shadow-git checkpoints that never touch the user's repo history (/undo, /rewind), and git worktrees for isolated subagent writers. Use for packages/tools/src/git, core/src/session/checkpoints.ts, and orchestrator worktree code.
-license: Apache-2.0
+license: AGPL-3.0-only
 metadata:
   project: rylow
   blueprint-version: "2026-11-15"

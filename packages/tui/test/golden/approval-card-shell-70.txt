@@ -1,6 +1,9 @@
-╭─ Approve shell command? ───────────────────────────────────── R2 ─╮
+╭─ Run command? ────────────────────────────────────────────────────╮
 │ npm install zod@4                                                 │
+│ in /work/proj                                                     │
 │ Install zod dependency                                            │
 │                                                                   │
-│ [y] yes  [s] yes for session  [a] always  [n] no   esc=no         │
+│ ❯ 1. Yes                                                          │
+│   2. Yes, don't ask again for `npm install` here                  │
+│   3. No, tell Rylow what to do instead  (esc)                     │
 ╰───────────────────────────────────────────────────────────────────╯

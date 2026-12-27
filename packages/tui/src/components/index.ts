@@ -8,6 +8,7 @@ export * from "./highlight.js";
 export * from "./input-modal.js";
 export * from "./markdown.js";
 export * from "./message.js";
+export * from "./question.js";
 export * from "./selector.js";
 export * from "./spinner.js";
 export * from "./statusline.js";

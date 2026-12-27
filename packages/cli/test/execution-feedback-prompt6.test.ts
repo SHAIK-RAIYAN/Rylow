@@ -108,9 +108,10 @@ describe("Prompt 6 — Agent Execution Feedback & Error Handling", () => {
       const classified = classifyInteractiveError(err, { provider: "google" });
 
       expect(classified.title).toContain("Authentication");
-      expect(classified.what).toContain("Provider 'google' rejected credentials");
-      expect(classified.why).toContain("missing, expired, revoked");
-      expect(classified.next.some((s) => s.includes("/login google"))).toBe(true);
+      expect(classified.message).toBe("Invalid API key for Google.");
+      expect(classified.what).toContain("Provider 'google' rejected the credentials");
+      expect(classified.why).toContain("401 Unauthorized");
+      expect(classified.next.some((s) => s.includes("/connect google"))).toBe(true);
       expect(classified.next.some((s) => s.includes("GEMINI_API_KEY"))).toBe(true);
     });
 
@@ -118,10 +119,10 @@ describe("Prompt 6 — Agent Execution Feedback & Error Handling", () => {
       const err = new Error("429 Too Many Requests");
       const classified = classifyInteractiveError(err, { provider: "openai" });
 
-      expect(classified.title).toContain("Rate Limit");
-      expect(classified.what).toContain("HTTP 429");
-      expect(classified.why).toContain("requests-per-minute");
-      expect(classified.next.some((s) => s.includes("Wait 30–60 seconds"))).toBe(true);
+      expect(classified.title).toContain("Rate limit");
+      expect(classified.what).toContain("throttled");
+      expect(classified.why).toContain("Too Many Requests");
+      expect(classified.next.some((s) => s.includes("Wait a minute"))).toBe(true);
       expect(classified.next.some((s) => s.includes("/model"))).toBe(true);
     });
 
@@ -129,9 +130,10 @@ describe("Prompt 6 — Agent Execution Feedback & Error Handling", () => {
       const err = new Error("connect ECONNREFUSED 127.0.0.1:11434");
       const classified = classifyInteractiveError(err, { provider: "ollama" });
 
-      expect(classified.title).toContain("Network Connection or Timeout");
-      expect(classified.what).toContain("endpoint 'ollama'");
-      expect(classified.next.some((s) => s.includes("internet connectivity"))).toBe(true);
+      expect(classified.title).toContain("Local server down");
+      expect(classified.what).toContain("'ollama'");
+      expect(classified.message).toBe("Cannot reach Ollama on this machine.");
+      expect(classified.next[0]).toBe("Start it with: ollama serve");
     });
 
     it("handles model not found (404)", () => {
@@ -141,7 +143,7 @@ describe("Prompt 6 — Agent Execution Feedback & Error Handling", () => {
         provider: "google",
       });
 
-      expect(classified.title).toContain("Model Not Found");
+      expect(classified.title).toContain("Model not found");
       expect(classified.what).toContain("google/unknown-model");
       expect(classified.next.some((s) => s.includes("/model"))).toBe(true);
     });
@@ -150,7 +152,7 @@ describe("Prompt 6 — Agent Execution Feedback & Error Handling", () => {
       const err = new Error("Prompt tokens 130000 exceed maximum context length 128000");
       const classified = classifyInteractiveError(err, { model: "openai/gpt-4o" });
 
-      expect(classified.title).toContain("Context Window Limit");
+      expect(classified.title).toContain("Context full");
       expect(classified.next.some((s) => s.includes("/compact"))).toBe(true);
       expect(classified.next.some((s) => s.includes("/new"))).toBe(true);
     });
@@ -159,22 +161,21 @@ describe("Prompt 6 — Agent Execution Feedback & Error Handling", () => {
       const err = new Error("POLICY_DENIED: User rejected execution");
       const classified = classifyInteractiveError(err, { tool: "shell", mode: "ask" });
 
-      expect(classified.title).toContain("Security Policy");
+      expect(classified.title).toContain("Action denied");
       expect(classified.what).toContain("shell");
-      expect(classified.next.some((s) => s.includes("/mode auto"))).toBe(true);
+      expect(classified.next.some((s) => s.includes("Shift+Tab"))).toBe(true);
     });
 
-    it("formats actionable error as clean bordered terminal lines", () => {
+    it("formats an error as one plain line plus one next step, never a box", () => {
       const err = new Error("401 Unauthorized");
       const lines = formatActionableError(err, { provider: "anthropic" });
       const fullText = lines.map((l) => l.map((s) => s.text).join("")).join("\n");
 
-      expect(fullText).toContain("╭─ [Authentication");
-      expect(fullText).toContain("What happened:");
-      expect(fullText).toContain("Why it happened:");
-      expect(fullText).toContain("What to do next:");
-      expect(fullText).toContain("/login anthropic");
-      expect(fullText).toContain("╰─");
+      expect(lines).toHaveLength(2);
+      expect(fullText).toBe(
+        "✗ Invalid API key for Anthropic.\n  ⎿ Run /connect anthropic to enter a key",
+      );
+      expect(fullText).not.toMatch(/[╭╮╰╯│]/);
     });
   });
 
@@ -215,10 +216,10 @@ describe("Prompt 6 — Agent Execution Feedback & Error Handling", () => {
       );
 
       const text = lines.map((l) => l.map((s) => s.text).join("")).join("");
-      // P12-T03 card: "{glyph} {name}  {path}  · {summary}   {elapsed}".
-      expect(text).toContain("read_file  src/interactive/app.ts");
-      expect(text).toContain("592 lines");
-      expect(text).toContain("0.1s");
+      // Card: "● {Verb} {path}" and a "⎿ {summary}" row; a quick call shows no time.
+      expect(text).toContain("● Read src/interactive/app.ts");
+      expect(text).toContain("⎿ 592 lines");
+      expect(text).not.toContain("0.1s");
     });
   });
 
@@ -393,11 +394,9 @@ describe("Prompt 6 — Agent Execution Feedback & Error Handling", () => {
           .committedLines.map((line) => line.map((span) => span.text).join(""))
           .join("\n");
 
-        expect(committedText).toContain("Authentication / API Key Error");
-        expect(committedText).toContain("What happened:");
-        expect(committedText).toContain("Why it happened:");
-        expect(committedText).toContain("What to do next:");
-        expect(committedText).toContain("/login google");
+        expect(committedText).toContain("✗ ");
+        expect(committedText).toContain("⎿ Run /connect google");
+        expect(committedText).not.toContain("What happened:");
       } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });
       }
@@ -461,7 +460,7 @@ describe("Prompt 6 — Agent Execution Feedback & Error Handling", () => {
           .committedLines.map((line) => line.map((span) => span.text).join(""))
           .join("\n");
 
-        expect(committedText).toContain("Interrupted by user");
+        expect(committedText).toContain("⊘ Interrupted");
       } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });
       }

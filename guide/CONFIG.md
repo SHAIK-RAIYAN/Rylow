@@ -30,6 +30,7 @@ Generated from the settings schema (`npm run gen:guide`). Nested keys are writte
 | `model.summarize` | string |  |
 | `model.title` | string |  |
 | `model.effort` | "minimal" \| "low" \| "medium" \| "high" \| "xhigh" \| "max" |  |
+| `model.recent` | string[] |  |
 | `effort` | "minimal" \| "low" \| "medium" \| "high" \| "xhigh" \| "max" | `"high"` |
 | `onboarding.completed` | boolean |  |
 | `onboarding.completedAt` | string |  |
@@ -75,13 +76,15 @@ Generated from the settings schema (`npm run gen:guide`). Nested keys are writte
 | `budget.subagentShare` | number | `0.5` |
 | `budget.hostedApisEnabled` | boolean | `true` |
 | `routing.mode` | "off" \| "suggest" \| "auto" | `"suggest"` |
-| `ui.theme` | string | `"dark"` |
+| `ui.theme` | string | `"auto"` |
 | `ui.maxFps` | integer | `30` |
-| `ui.paintBackground` | boolean | `false` |
+| `ui.paintBackground` | "auto" \| "on" \| "off" | `"auto"` |
+| `ui.banner` | "big" \| "compact" | `"big"` |
 | `ui.terminalBackground` | "off" \| "set" \| "force" | `"off"` |
 | `ui.hyperlinks` | "auto" \| "on" \| "off" | `"auto"` |
 | `ui.screenReader` | "auto" \| "on" \| "off" | `"auto"` |
 | `ui.reducedMotion` | boolean | `false` |
+| `ui.motion` | "full" \| "reduced" \| "off" | `"full"` |
 | `ui.colors.accent` | string \| null |  |
 | `ui.colors.text` | string \| null |  |
 | `ui.colors.subtle` | string \| null |  |
@@ -91,6 +94,8 @@ Generated from the settings schema (`npm run gen:guide`). Nested keys are writte
 | `ui.colors.warning` | string \| null |  |
 | `ui.colors.error` | string \| null |  |
 | `ui.ascii` | boolean | `false` |
+| `ui.mouse` | boolean | `true` |
+| `ui.screen` | "fullscreen" \| "inline" | `"fullscreen"` |
 | `ui.showReasoning` | "collapsed" \| "full" \| "hidden" | `"collapsed"` |
 | `privacy.acknowledged` | object | `{}` |
 | `mcp.enabled` | boolean | `true` |
@@ -129,7 +134,7 @@ Note: the schema default for `permissions.mode` is `auto-edit`, but at startup R
 
 ## Themes
 
-Built-in: `rylow-dark` (alias `dark`, the default), `rylow-light` (alias `light`), `tokyo-night`, `nord`, `solarized-dark`, `solarized-light`, `high-contrast`, `rylow-mono`. Switch with `/theme <name>` or `ui.theme`. Colors are reduced to the terminal's color depth. Seen only in a virtual terminal so far (KI-022).
+Built-in: `rylow-dark` (alias `dark`, the default), `rylow-light` (alias `light`), `oled` (pure black), `tokyo-night`, `nord`, `solarized-dark`, `solarized-light`, `high-contrast`, `rylow-mono`. Switch with `/theme <name>` or `ui.theme`. Colors are reduced to the terminal's color depth. Seen only in a virtual terminal so far (KI-022).
 
 `ui.colors` overrides a few colors on top of any theme. Keys: `accent`, `text`, `subtle`, `border`, `background`, `success`, `warning`, `error`; each is a hex color such as `"#ff8800"` or `null`.
 
@@ -152,3 +157,9 @@ Put a JSON file in `~/.rylow/themes/` (or `$RYLOW_HOME/themes/`). It is validate
 ```
 
 Fields: `name` (letters, digits, `.`, `-`, `_`), optional `extends` (a built-in or another custom theme), optional `appearance` (`dark`, `light` or `auto`), optional `palette` (name to hex color) and `tokens` (token name to `{ fg, bg, bold, italic, underline, dim }`). Unknown token names are ignored with a warning.
+
+## Changing settings
+
+`/settings` opens a full-screen view: sections on the left, options on the right. Type `/` to search every option, press Tab to save for this folder only, and `/settings mouse` jumps to the first match. Changes apply at once where they can (the screen says "Applies next start" where they cannot) and are saved to `~/.rylow/settings.json`, or to `.rylow/settings.json` with "This folder only". Keys are never shown; the Keys section only says connected, env or not set.
+
+You can also ask Rylow in plain words ("use the light theme", "turn off mouse capture"). It uses the `update_settings` tool, shows a "Change settings?" card with each change as `old → new`, and applies it only after you approve. It cannot change keys, permissions, rules or the sandbox; those stay in `/settings`.

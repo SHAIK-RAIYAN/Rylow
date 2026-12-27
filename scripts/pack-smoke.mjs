@@ -95,6 +95,14 @@ try {
   const tarballPath = path.join(tempDir, tarballName);
   console.log(`Generated tarball: ${tarballPath}`);
 
+  // Size budget (P19): the packed tarball must stay small to install fast.
+  const MAX_TARBALL_MB = 10;
+  const tarballMb = fs.statSync(tarballPath).size / (1024 * 1024);
+  console.log(`Tarball size: ${tarballMb.toFixed(2)} MB (budget ${MAX_TARBALL_MB} MB)`);
+  if (tarballMb > MAX_TARBALL_MB) {
+    throw new Error(`Tarball is ${tarballMb.toFixed(2)} MB, over the ${MAX_TARBALL_MB} MB budget`);
+  }
+
   const npx = (...args) =>
     runNode([NPX_CLI, "--yes", "--package", tarballPath, "rylow", ...args], {
       cwd: workspaceDir,
@@ -150,11 +158,15 @@ try {
   const rylow = (...args) => runNode([binPath, ...args], { cwd: workspaceDir, env: isolatedEnv });
 
   console.log("6. Testing rylow --help and rylow run --help...");
-  for (const args of [["--help"], ["run", "--help"]]) {
+  // Global help has a "Usage:" block; command help starts with its usage line.
+  for (const [args, expected] of [
+    [["--help"], "Usage"],
+    [["run", "--help"], "rylow run [prompt]"],
+  ]) {
     const res = rylow(...args);
     expectExit(`rylow ${args.join(" ")}`, res);
-    if (!res.stdout.includes("Usage")) {
-      throw new Error(`rylow ${args.join(" ")}: help text missing 'Usage':\n${res.stdout}`);
+    if (!res.stdout.includes(expected)) {
+      throw new Error(`rylow ${args.join(" ")}: help text missing '${expected}':\n${res.stdout}`);
     }
   }
 

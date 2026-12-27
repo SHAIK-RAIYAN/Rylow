@@ -87,10 +87,12 @@ describe("Prompt 5 — Slash Commands, Selectors, and Help", () => {
 
     it("getHelpSummary returns clean overview and cheat-sheet", () => {
       const summary = getHelpSummary();
-      expect(summary).toContain("Rylow Commands & Help Quick Reference");
-      expect(summary).toContain("Keybindings:");
-      expect(summary).toContain("Ctrl+C");
+      expect(summary).toContain("Rylow help");
+      expect(summary).toContain("Most used");
+      expect(summary).toContain("Shift+Tab");
       expect(summary).toContain("/help quickstart");
+      expect(summary).not.toMatch(/\bR[0-3]\b/);
+      expect(summary.split("\n").length).toBeLessThanOrEqual(30);
     });
 
     it("each topic has non-empty title and description", () => {
@@ -112,7 +114,7 @@ describe("Prompt 5 — Slash Commands, Selectors, and Help", () => {
         await appRich.init();
         const helpPromise = executeSlashCommand("/help", appRich.getState());
         expect(appRich.getState().selector).toBeDefined();
-        expect(appRich.getState().selector?.title).toBe("Rylow Documentation & Help Topics");
+        expect(appRich.getState().selector?.title).toBe("Help");
 
         // Dismiss with escape
         appRich.handleInput({
@@ -132,7 +134,7 @@ describe("Prompt 5 — Slash Commands, Selectors, and Help", () => {
         await appPlain.init();
         const resPlain = await executeSlashCommand("/help", appPlain.getState());
         expect(resPlain.handled).toBe(true);
-        expect(resPlain.message).toContain("Rylow Commands & Help Quick Reference");
+        expect(resPlain.message).toContain("Rylow help");
       } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });
       }
@@ -174,12 +176,12 @@ describe("Prompt 5 — Slash Commands, Selectors, and Help", () => {
         await vi.waitFor(() => expect(app.getState().selector).toBeDefined());
         const selector = app.getState().selector;
         expect(selector).toBeDefined();
-        expect(selector?.title).toBe("Select Model");
+        expect(selector?.title).toBe("Model");
 
         // Verify current model is highlighted with ★ in badge
         const currentItem = selector?.items.find((i) => i.id === app.getState().status.model);
         if (currentItem) {
-          expect(currentItem.badge).toContain("★");
+          expect(currentItem.badge).toContain("current");
         }
 
         // Close with escape
@@ -208,7 +210,7 @@ describe("Prompt 5 — Slash Commands, Selectors, and Help", () => {
 
         const res = await executeSlashCommand("/model google/gemini-2.5-flash", app.getState());
         expect(res.handled).toBe(true);
-        expect(res.message).toContain("Active model switched to: google/gemini-2.5-flash");
+        expect(res.message).toContain("Using gemini-2.5-flash (saved as default)");
         expect(app.getState().status.model).toBe("google/gemini-2.5-flash");
       } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });
@@ -304,7 +306,11 @@ describe("Prompt 5 — Slash Commands, Selectors, and Help", () => {
           app.getState(),
         );
         expect(resUpdate.handled).toBe(true);
-        expect(resUpdate.message).toContain("Default model set to: google/gemini-2.5-pro");
+        // The same path as /model: validated, switched and saved.
+        expect(resUpdate.message).toContain("Using gemini-2.5-pro (saved as default)");
+        const bad = await executeSlashCommand("/settings model nonsense", app.getState());
+        expect(bad.message).toContain("Unknown model 'nonsense'");
+        expect(app.getState().model).toBe("google/gemini-2.5-pro");
       } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });
       }

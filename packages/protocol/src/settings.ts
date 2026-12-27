@@ -79,6 +79,8 @@ export const settingsSchema = z.object({
       title: z.string().optional(),
       // Reasoning effort for the main model (written by onboarding and /effort).
       effort: effortLevelSchema.optional(),
+      // Models used lately, newest first (the /model picker shows them first).
+      recent: z.array(z.string()).max(8).optional(),
     })
     .default({ main: "" }),
 
@@ -241,30 +243,50 @@ export const settingsSchema = z.object({
   // Terminal UI
   ui: z
     .object({
-      theme: z.string().default("dark"),
+      theme: z.string().default("auto"),
       maxFps: z.number().int().min(10).max(60).default(30),
-      paintBackground: z.boolean().default(false),
+      // Fill the whole fullscreen screen with the theme background. auto: when a theme is chosen by
+      // name (not "auto"); on: always; off: never. Older files wrote true/false.
+      paintBackground: z
+        .preprocess(
+          (v) => (v === true ? "on" : v === false ? "off" : v),
+          z.enum(["auto", "on", "off"]),
+        )
+        .default("auto"),
+      // The big RYLOW wordmark above the welcome box, or one compact line.
+      banner: z.enum(["big", "compact"]).default("big"),
       terminalBackground: z.enum(["off", "set", "force"]).default("off"),
       hyperlinks: z.enum(["auto", "on", "off"]).default("auto"),
       screenReader: z.enum(["auto", "on", "off"]).default("auto"),
       reducedMotion: z.boolean().default(false),
+      // How much the UI moves: full, reduced (still glyphs, no fades or pacing), off (nothing animates).
+      // RYLOW_MOTION=off|reduced, NO_MOTION=1, a screen reader and SSH lower it (RYLOW_MOTION=full opts back in over SSH).
+      motion: z.enum(["full", "reduced", "off"]).default("full"),
       // Quick color overrides applied on top of the active theme.
       colors: uiColorsSchema.default({}),
       // Draw boxes, glyphs and spinners with plain ASCII characters.
       ascii: z.boolean().default(false),
+      // Capture the mouse wheel for chat scrolling; false leaves text selection to the terminal.
+      mouse: z.boolean().default(true),
+      // fullscreen uses the alternate screen; inline draws in the normal scrollback (--no-alt-screen).
+      screen: z.enum(["fullscreen", "inline"]).default("fullscreen"),
       // Model reasoning: one collapsed line, the full text, or nothing.
       showReasoning: z.enum(["collapsed", "full", "hidden"]).default("collapsed"),
     })
     .default({
-      theme: "dark",
+      theme: "auto",
       maxFps: 30,
-      paintBackground: false,
+      paintBackground: "auto",
+      banner: "big",
       terminalBackground: "off",
       hyperlinks: "auto",
       screenReader: "auto",
       reducedMotion: false,
+      motion: "full",
       colors: {},
       ascii: false,
+      mouse: true,
+      screen: "fullscreen",
       showReasoning: "collapsed",
     }),
 

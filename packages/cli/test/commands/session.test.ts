@@ -59,7 +59,7 @@ describe("/resume and /sessions (P13)", () => {
       },
     });
     const res = await executeSlashCommand("/resume", st);
-    expect(res.message).toContain("Resumed session");
+    expect(res.message).toContain("Continuing an earlier chat (1 turn)");
     expect(st.sessionId).toBe(s.sessionId);
     const text = JSON.stringify(lines);
     expect(text).toContain("refactor the parser please");
@@ -70,8 +70,11 @@ describe("/resume and /sessions (P13)", () => {
     const s = await oldSession();
     const rt = await h.boot();
     const res = await executeSlashCommand("/sessions", h.stateFor(rt));
-    expect(res.message).toContain(s.sessionId);
+    expect(res.message).toContain("refactor the parser please");
     expect(res.message).toContain("1 turn");
+    // No internal ids on screen.
+    expect(res.message).not.toContain(s.sessionId);
+    expect(res.message).not.toContain("ses_");
     expect(res.message).not.toContain("Turns: 0");
   });
 
@@ -106,10 +109,10 @@ describe("/undo walks back (P13)", () => {
     await fs.writeFile(file, "v3");
 
     const st = h.stateFor(rt);
-    const r1 = await executeSlashCommand("/undo", st, cm);
+    const r1 = await executeSlashCommand("/undo yes", st, cm);
     expect(await fs.readFile(file, "utf8")).toBe("v2");
     expect(r1.message).toContain("a.txt");
-    await executeSlashCommand("/undo", st, cm);
+    await executeSlashCommand("/undo yes", st, cm);
     expect(await fs.readFile(file, "utf8")).toBe("v1");
     const r3 = await executeSlashCommand("/undo", st, cm);
     expect(r3.message).toContain("Nothing left to undo");
@@ -129,9 +132,11 @@ describe("/undo walks back (P13)", () => {
     await cm.createCheckpoint({ reason: "pre-write", description: "second" });
     await fs.writeFile(file, "three");
 
-    const st = h.stateFor(rt, [first.id]);
+    const st = h.stateFor(rt, [first.id, "yes"]);
     await executeSlashCommand("/undo list", st, cm);
     expect(st.opened[0]?.items).toHaveLength(2);
+    // The checkpoint is picked, then one question says what comes back.
+    expect(st.opened[1]?.title).toMatch(/^Restore .*?$/);
     expect(await fs.readFile(file, "utf8")).toBe("one");
   });
 });

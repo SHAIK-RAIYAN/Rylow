@@ -45,6 +45,7 @@ class GateClient implements ModelClient {
 const text = (lines: { text: string }[][]) =>
   lines.map((l) => l.map((s) => s.text).join("")).join("\n");
 
+// The one animation clock (UX2-M01) is a setTimeout chain on performance.now().
 describe("animation ticker (P12-T05)", () => {
   let tmpDir: string;
   let home: string;
@@ -54,7 +55,7 @@ describe("animation ticker (P12-T05)", () => {
     tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-tick-"));
     home = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-tick-home-"));
     vi.stubEnv("RYLOW_HOME", home);
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   });
 
   afterEach(async () => {
@@ -81,6 +82,8 @@ describe("animation ticker (P12-T05)", () => {
       mode: "ask",
       io,
       plain: opts.plain ?? false,
+      // Deterministic glyphs on every OS: ASCII draws the 130 ms line spinner.
+      ascii: true,
       processEvents: new (await import("node:events")).EventEmitter(),
     });
     await app.init();
@@ -99,16 +102,21 @@ describe("animation ticker (P12-T05)", () => {
   it("an interval exists only while a turn runs, and none are left after exit", async () => {
     const { app: a, client } = await makeApp();
     const before = vi.getTimerCount();
+    const clock = (a as unknown as { motion: { clock: { armed: boolean } } }).motion.clock;
+    expect(clock.armed).toBe(false);
     const turn = a.runTurn("hello");
-    expect(vi.getTimerCount()).toBe(before + 1);
+    expect(clock.armed).toBe(true);
+    expect(vi.getTimerCount()).toBeGreaterThanOrEqual(1);
     expect(a.getState().isRunning).toBe(true);
 
-    vi.advanceTimersByTime(80 * 3);
+    // ASCII mode (set above), so the spinner is the 130 ms line spinner.
+    vi.advanceTimersByTime(130 * 3);
     expect(a.getState().tick).toBe(3);
 
     client.release();
     await settled(turn);
-    expect(vi.getTimerCount()).toBe(before);
+    expect(clock.armed).toBe(false);
+    expect(vi.getTimerCount()).toBeLessThanOrEqual(before);
 
     // A second turn starts it again and stops it again.
     expect(a.getState().isRunning).toBe(false);
@@ -132,10 +140,10 @@ describe("animation ticker (P12-T05)", () => {
     a.getState().now = () => clock.t;
     void a.runTurn("hello").catch(() => undefined);
     const frameText = () => text(buildFrame(a.getState(), ctx()).live);
-    expect(frameText()).toMatch(/⠋ Thinking… {2}0s {2}· esc to interrupt/);
-    vi.advanceTimersByTime(160);
+    expect(frameText()).toMatch(/| Thinking… 0s · esc to interrupt/);
+    vi.advanceTimersByTime(260);
     clock.t += 12_000;
-    expect(frameText()).toMatch(/⠹ Thinking… {2}12s {2}· esc to interrupt/);
+    expect(frameText()).toMatch(/- Thinking… 12s [·-] esc to interrupt/);
   });
 
   it("plain mode starts no ticker and the spinner never moves", async () => {
@@ -146,24 +154,30 @@ describe("animation ticker (P12-T05)", () => {
     expect(ctx().reducedMotion).toBe(true);
     vi.advanceTimersByTime(1000);
     expect(a.getState().tick ?? 0).toBe(0);
-    expect(text(buildFrame(a.getState(), ctx()).live)).toContain("• Thinking…");
+    // Plain output: no animation at all, not even a glyph.
+    const frame = text(buildFrame(a.getState(), ctx()).live);
+    expect(frame).toContain("Thinking…");
+    expect(frame).not.toMatch(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏✻|]s+Thinking/);
   });
 
-  it("ui.reducedMotion keeps a still spinner and ticks once a second for the timers", async () => {
+  it("ui.reducedMotion keeps a still spinner and a 1 Hz timer (no spinner clock)", async () => {
     const { app: a, ctx } = await makeApp({ settings: { ui: { reducedMotion: true } } });
+    const before = vi.getTimerCount();
     void a.runTurn("hello").catch(() => undefined);
-    vi.advanceTimersByTime(80 * 5);
-    expect(a.getState().tick ?? 0).toBe(0);
+    const motion = (a as unknown as { motion: { clock: { has(id: string): boolean } } }).motion;
+    expect(motion.clock.has("working")).toBe(false);
+    expect(motion.clock.has("elapsed")).toBe(true);
+    expect(vi.getTimerCount()).toBe(before + 1);
     vi.advanceTimersByTime(3000);
-    expect(a.getState().tick).toBeGreaterThanOrEqual(3);
+    expect(a.getState().tick ?? 0).toBe(0);
     const first = text(buildFrame(a.getState(), ctx()).live);
-    expect(first).toContain("• Thinking…");
+    expect(first).toContain("Thinking…");
     expect(first).not.toMatch(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/);
   });
 
   it("the Ctrl+C exit hint is a transient notice, not scrollback", async () => {
     // This test also fakes setTimeout, for the notice expiry timer.
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     const { app: a, ctx } = await makeApp();
     const clock = { t: 0 };
     a.getState().now = () => clock.t;
@@ -237,30 +251,31 @@ describe("lifecycle line (P12-T05)", () => {
   it("says Thinking, Reasoning, Running N tools, and Interrupting", () => {
     const clock = { t: 0 };
     const s = makeState(clock);
-    expect(line(s, 12_000)).toBe("  ⠹ Thinking…  12s  · esc to interrupt");
+    expect(line(s, 12_000)).toBe("  ✶ Thinking… 12s · esc to interrupt");
 
     reduceEvent(s, ev("reasoning.delta", { reasoningDelta: "hmm" }), rctx);
-    expect(line(s, 12_000)).toContain("Reasoning…");
+    expect(line(s, 12_000)).toContain("Thinking…");
 
     reduceEvent(s, ev("tool.proposed", { callId: "a", name: "shell", args: {}, risk: "R2" }), rctx);
     reduceEvent(s, ev("tool.proposed", { callId: "b", name: "grep", args: {}, risk: "R0" }), rctx);
-    expect(line(s, 65_000)).toBe("  ⠹ Running 2 tools…  1m 05s  · esc to interrupt");
+    expect(line(s, 65_000)).toBe("  ✶ Running 2 tools… 1m 05s · esc to interrupt");
     s.activeToolCards.delete("b");
-    expect(line(s, 1_000)).toContain("Running 1 tool…");
+    // One tool: named by what it does (this one has no command to show).
+    expect(line(s, 1_000)).toContain("Running…");
 
     // Interrupting stays visible even while tool cards are open and text streams.
     s.interrupting = true;
     s.currentAssistantStreaming = "partial text";
-    expect(line(s, 1_000)).toBe("  ⠹ Interrupting…  1s");
+    expect(line(s, 1_000)).toBe("  ✶ Interrupting… 1s");
   });
 
-  it("is quiet when idle, while text streams, and while an approval card asks", () => {
+  it("is quiet when idle, says Working while text streams, and Waiting for approval while a card asks", () => {
     const s = makeState({ t: 0 });
     s.isRunning = false;
     expect(line(s, 1000)).toBeUndefined();
     s.isRunning = true;
     s.currentAssistantStreaming = "streaming";
-    expect(line(s, 1000)).toBeUndefined();
+    expect(line(s, 1000)).toContain("Working…");
     s.currentAssistantStreaming = "";
     s.approvalPrompt = {
       callId: "c",
@@ -269,7 +284,7 @@ describe("lifecycle line (P12-T05)", () => {
       risk: "R2",
       resolve: () => undefined,
     };
-    expect(line(s, 1000)).toBeUndefined();
+    expect(line(s, 1000)).toContain("⏸ Waiting for approval");
   });
 
   it("sits above the status line and shows no '[streaming...]' tag", () => {

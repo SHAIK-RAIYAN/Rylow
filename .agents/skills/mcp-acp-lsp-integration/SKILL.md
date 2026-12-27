@@ -1,7 +1,7 @@
 ---
 name: mcp-acp-lsp-integration
 description: Implement Rylow's protocol integrations in packages/integrations — MCP client (stdio + Streamable HTTP, spec revisions 2025-11-25 and 2026-07-28, OAuth with PKCE/RFC 9728/CIMD), ACP agent mode over stdio (`rylow acp`), and LSP client for diagnostics/symbols. Use for any MCP server handling, editor integration, or language-server work.
-license: Apache-2.0
+license: AGPL-3.0-only
 metadata:
   project: rylow
   blueprint-version: "2026-11-15"

@@ -52,32 +52,32 @@ const text = (props: ToolCardProps, c = ctx()) => linesToString(toolCardComponen
 
 describe("tool card states and glyphs (P12-T03)", () => {
   it("shows the right glyph for every state", () => {
-    expect(text({ name: "grep", state: "queued" })).toContain("○ grep");
-    expect(text({ name: "grep", state: "awaiting-approval" })).toContain("? grep");
-    expect(text({ name: "grep", state: "succeeded" })).toContain("✓ grep");
-    expect(text({ name: "grep", state: "failed", error: "boom" })).toContain("✗ grep");
-    expect(text({ name: "grep", state: "cancelled" })).toContain("⊘ grep");
+    expect(text({ name: "grep", state: "queued" })).toContain("○ Search");
+    expect(text({ name: "grep", state: "awaiting-approval" })).toContain("⏸ Search");
+    expect(text({ name: "grep", state: "running" })).toContain("● Search");
+    expect(text({ name: "grep", state: "succeeded" })).toContain("● Search");
+    expect(text({ name: "grep", state: "failed", error: "boom" })).toContain("✗ Search");
+    expect(text({ name: "grep", state: "cancelled" })).toContain("● Search");
   });
 
-  it("a running card shows a spinner frame that follows ctx.tick", () => {
-    const at = (tick: number) => text({ name: "shell", state: "running" }, ctx(80, { tick }));
-    expect(at(0)).toContain("⠋ shell");
-    expect(at(2)).toContain("⠹ shell");
-    expect(at(10)).toContain("⠋ shell");
-  });
-
-  it("reduced motion shows a static glyph whatever the tick", () => {
-    const at = (tick: number) =>
-      text({ name: "shell", state: "running" }, ctx(80, { tick, reducedMotion: true }));
+  it("a running card keeps one still bullet whatever the tick (the spinner row animates)", () => {
+    const at = (tick: number, reducedMotion = false) =>
+      text({ name: "shell", state: "running" }, ctx(80, { tick, reducedMotion }));
     expect(at(0)).toBe(at(7));
-    expect(at(3)).toContain("• shell");
+    expect(at(3, true)).toContain("● Bash");
   });
 
-  it("ASCII mode uses ASCII glyphs and frames only", () => {
+  it("ASCII mode uses ASCII glyphs only", () => {
     const a = ctx(80, { tick: 1 }, "ascii");
-    expect(text({ name: "shell", state: "running" }, a)).toContain("/ shell");
-    expect(text({ name: "grep", state: "succeeded" }, a)).toContain("ok grep");
-    expect(text({ name: "grep", state: "failed", error: "x" }, a)).toContain("x grep");
+    expect(text({ name: "shell", state: "running" }, a)).toContain("* Bash");
+    expect(text({ name: "grep", state: "succeeded", summary: "2 matches" }, a)).toContain(
+      "* Search",
+    );
+    expect(text({ name: "grep", state: "succeeded", summary: "2 matches" }, a)).toContain(
+      "L 2 matches",
+    );
+    expect(text({ name: "grep", state: "failed", error: "x" }, a)).toContain("x Search");
+    expect(text({ name: "grep", state: "awaiting-approval" }, a)).toContain("|| Search");
     expect(spinnerGlyph(a)).toBe("/");
   });
 
@@ -91,20 +91,22 @@ describe("tool card states and glyphs (P12-T03)", () => {
 });
 
 describe("tool card header (P12-T03)", () => {
-  it("is '{glyph} {name}  {primary arg}  · {summary}' with the elapsed time right-aligned", () => {
+  it("is '● {Verb} {primary arg}' with a '⎿ {summary}' row and the time right-aligned when slow", () => {
     const lines = toolCardComponent.render(
       {
         name: "read_file",
         state: "succeeded",
         args: { path: "src/auth/login.test.ts" },
         summary: "84 lines",
-        elapsedMs: 130,
+        elapsedMs: 3100,
       },
       ctx(80),
     );
     const row = linesToString([lines[0] ?? []]);
-    expect(row).toMatch(/^ {2}✓ read_file {2}src\/auth\/login\.test\.ts {2}· 84 lines +0\.1s$/);
+    expect(row).toMatch(/^● Read src\/auth\/login\.test\.ts +3\.1s$/);
     expect(lineWidth(lines[0] ?? [])).toBe(79);
+    expect(linesToString([lines[1] ?? []])).toBe("  ⎿ 84 lines");
+    expect(lines).toHaveLength(2);
   });
 
   it("truncates the primary arg in the middle to fit narrow widths", () => {
@@ -135,21 +137,22 @@ describe("tool card header (P12-T03)", () => {
       },
       ctx(80),
     );
-    const span = (lines[0] ?? []).find((s) => s.text === "exit 1");
+    const span = (lines[1] ?? []).find((s) => s.text === "exit 1");
     expect(span?.style).toBe("tool.error");
     const ok = toolCardComponent.render(
       { name: "shell", state: "succeeded", args: { command: "npm test" }, summary: "exit 0" },
       ctx(80),
     );
-    expect((ok[0] ?? []).find((s) => s.text === "exit 0")?.style).toBe("text.muted");
+    expect((ok[1] ?? []).find((s) => s.text === "exit 0")?.style).toBe("text.muted");
   });
 
   it("derives the primary arg per tool", () => {
     expect(primaryArgOf("read_file", { path: "a/b.ts" })).toBe("a/b.ts");
     expect(primaryArgOf("grep", { pattern: "validateToken" })).toBe('"validateToken"');
+    // A shell card shows the command that runs, not the model's description of it.
     expect(
       primaryArgOf("shell", { command: "npm install zod@4", description: "Install zod" }),
-    ).toBe("Install zod");
+    ).toBe("npm install zod@4");
     expect(primaryArgOf("shell", { command: "echo a\n  echo b" })).toBe("echo a echo b");
     expect(primaryArgOf("edit_file", { path: "x.ts", edits: [] })).toBe("x.ts");
     expect(primaryArgOf("write_file", { path: "y.ts", content: "..." })).toBe("y.ts");
@@ -166,24 +169,30 @@ describe("tool card body (P12-T03)", () => {
       elapsedMs: 4200,
       outputPreview: ["one", "two", "three", "four", "five"],
     });
-    expect(out).toContain("│ three");
-    expect(out).toContain("│ five");
+    expect(out).toContain("⎿ three");
+    expect(out).toContain("     five");
     expect(out).not.toContain("two");
     expect(out).toContain("4.2s");
   });
 
-  it("a failed card shows the first 3 lines of the error in tool.error", () => {
-    const lines = toolCardComponent.render(
-      { name: "edit_file", state: "failed", error: "EDIT_NO_MATCH: first\nsecond\nthird\nfourth" },
-      ctx(),
-    );
+  it("a failed card shows one human line (no model-facing code) and counts the rest", () => {
+    const error = "EDIT_NO_MATCH: first\nsecond\nthird\nfourth";
+    const lines = toolCardComponent.render({ name: "edit_file", state: "failed", error }, ctx());
     const out = linesToString(lines);
-    expect(lines).toHaveLength(3);
-    expect(out).toContain("EDIT_NO_MATCH: first");
-    expect(out).toContain("│ second");
-    expect(out).toContain("│ third");
-    expect(out).not.toContain("fourth");
+    expect(out).toContain("⎿ first");
+    expect(out).not.toContain("EDIT_NO_MATCH");
+    expect(out).toContain("… +3 lines (ctrl+o to expand)");
     expect((lines[1] ?? []).some((s) => s.style === "tool.error")).toBe(true);
+    // Expanded: the detail follows.
+    const open = linesToString(
+      toolCardComponent.render(
+        { name: "edit_file", state: "failed", error, expanded: true },
+        ctx(),
+      ),
+    );
+    expect(open).toContain("second");
+    expect(open).toContain("fourth");
+    expect(open).not.toContain("ctrl+o");
   });
 
   it("a successful card without a diff has no body", () => {
@@ -192,24 +201,17 @@ describe("tool card body (P12-T03)", () => {
     ).toHaveLength(1);
   });
 
-  it("approval key hints use the approval card's labels, and never offer always for R3", () => {
+  it("approval key hints speak plainly and never print a risk code", () => {
     const r2 = text({
       name: "shell",
       state: "awaiting-approval",
       risk: "R2",
       showApprovalKeys: true,
     });
-    expect(r2).toContain("[y] yes");
-    expect(r2).toContain("[s] yes for session");
-    expect(r2).toContain("[a] always");
-    expect(r2).not.toContain("[a] session");
-    const r3 = text({
-      name: "shell",
-      state: "awaiting-approval",
-      risk: "R3",
-      showApprovalKeys: true,
-    });
-    expect(r3).not.toContain("[a]");
+    expect(r2).toContain("y yes");
+    expect(r2).toContain("n no");
+    expect(r2).toContain("esc deny");
+    expect(r2).not.toContain("R2");
   });
 });
 
@@ -224,7 +226,8 @@ describe("diff view (P12-T04)", () => {
   it("does not render the file header lines", () => {
     const rows = parseDiff(EDIT_DIFF).filter((r) => r.kind !== "meta");
     expect(rows[0]?.kind).toBe("hunk");
-    expect(diffRowCount(EDIT_DIFF)).toBe(7);
+    // The first hunk header is not drawn, so it is not counted either.
+    expect(diffRowCount(EDIT_DIFF)).toBe(6);
     expect(linesToString(diffViewComponent.render({ diff: EDIT_DIFF }, ctx()))).not.toContain(
       "+++",
     );
@@ -234,11 +237,11 @@ describe("diff view (P12-T04)", () => {
     const out = linesToString(diffViewComponent.render({ diff: EDIT_DIFF }, ctx()))
       .split(String.fromCharCode(10))
       .map((l) => l.trimEnd());
-    expect(out[1]).toBe("40 40  function check(exp: number, now: number) {");
-    expect(out[2]).toBe("41    -  if (exp < now) return false;");
-    expect(out[3]).toBe("   41 +  if (exp <= now) return false;");
-    expect(out[4]).toBe("   42 +  // expired exactly now");
-    expect(out[5]).toBe("42 43    return true;");
+    expect(out[0]).toBe("40 40   function check(exp: number, now: number) {");
+    expect(out[1]).toBe("41    -   if (exp < now) return false;");
+    expect(out[2]).toBe("   41 +   if (exp <= now) return false;");
+    expect(out[3]).toBe("   42 +   // expired exactly now");
+    expect(out[4]).toBe("42 43     return true;");
   });
 
   it("puts add and delete backgrounds on whole rows and highlights the changed words", () => {
@@ -249,22 +252,27 @@ describe("diff view (P12-T04)", () => {
       String.fromCharCode(10) +
       "+const a = 2;";
     const lines = diffViewComponent.render({ diff: pair }, ctx(60));
-    const del = lines[1] ?? [];
-    const add = lines[2] ?? [];
-    expect(del.every((s) => s.style?.includes("diff.del.bg"))).toBe(true);
-    expect(add.every((s) => s.style?.includes("diff.add.bg"))).toBe(true);
+    // The first hunk header is not drawn, so the pair is rows 0 and 1.
+    const del = lines[0] ?? [];
+    const add = lines[1] ?? [];
+    const tinted = (bg: string) => (s: { style?: string | undefined }) =>
+      s.style?.includes(`${bg}.bg`) || s.style?.includes(`${bg}.word.bg`);
+    expect(del.every(tinted("diff.del"))).toBe(true);
+    expect(add.every(tinted("diff.add"))).toBe(true);
     expect(lineWidth(del)).toBe(59);
     expect(lineWidth(add)).toBe(59);
     // Only the changed word is highlighted, not the whole row.
-    expect(del.some((s) => s.style?.startsWith("diff.del.word") && s.text === "1")).toBe(true);
-    expect(add.some((s) => s.style?.startsWith("diff.add.word") && s.text === "2")).toBe(true);
+    expect(del.some((s) => s.style?.includes("diff.del.word.bg") && s.text === "1")).toBe(true);
+    expect(add.some((s) => s.style?.includes("diff.add.word.bg") && s.text === "2")).toBe(true);
+    // The unchanged words stay on the plain row tint.
+    expect(del.some((s) => !s.style?.includes("word") && s.text.includes("const a"))).toBe(true);
   });
 
   it("caps rows and says how many more", () => {
     const big = `@@ -1,40 +1,40 @@\n${Array.from({ length: 40 }, (_, i) => `+line ${i}`).join("\n")}`;
     const lines = diffViewComponent.render({ diff: big, maxLines: 12 }, ctx());
     expect(lines).toHaveLength(13);
-    expect(linesToString([lines[12] ?? []])).toBe("… 29 more lines");
+    expect(linesToString([lines[12] ?? []])).toBe("… 28 more lines");
   });
 
   it("never draws a row wider than the width", () => {
@@ -280,8 +288,8 @@ describe("diff view (P12-T04)", () => {
     const patch = "*** Begin Patch\n*** Update File: a.ts\n@@\n-old\n+new\n*** End Patch";
     const out = linesToString(diffViewComponent.render({ diff: patch }, ctx()));
     expect(out).toContain("*** Update File: a.ts");
-    expect(out).toContain("-old");
-    expect(out).toContain("+new");
+    expect(out).toContain("- old");
+    expect(out).toContain("+ new");
   });
 });
 
@@ -361,6 +369,7 @@ describe("approval card (P12-T03, P12-T04)", () => {
         tool: "shell",
         args: { command: "npm install zod@4", description: "Install zod dependency" },
         risk: "R2",
+        cwd: "/work/proj",
         ...over,
       },
       c,
@@ -370,30 +379,39 @@ describe("approval card (P12-T03, P12-T04)", () => {
     const lines = card();
     for (const l of lines) expect(lineWidth(l)).toBe(69);
     const out = linesToString(lines);
-    expect(out.split("\n")[0]).toMatch(/^╭─ Approve shell command\? ─+ R2 ─╮$/);
+    expect(out.split("\n")[0]).toMatch(/^╭─ Run command\? ─+╮$/);
     expect(out).toContain("npm install zod@4");
+    expect(out).toContain("in /work/proj");
     expect(out).toContain("Install zod dependency");
-    expect(out).toContain("[y] yes  [s] yes for session  [a] always  [n] no   esc=no");
+    expect(out).toContain("❯ 1. Yes");
+    expect(out).toContain("2. Yes, don't ask again for `npm install` here");
+    expect(out).toContain("3. No, tell Rylow what to do instead  (esc)");
+    expect(out).not.toContain("R2");
     await expect(`${out}\n`).toMatchFileSnapshot("golden/approval-card-shell-70.txt");
   });
 
-  it("R3 never offers always", () => {
-    expect(linesToString(card({ risk: "R3" }))).not.toContain("[a]");
+  it("a dangerous action is only Yes or No, with a red warning instead of R3", () => {
+    const out = linesToString(card({ risk: "R3", tool: "delete_path", args: { path: "dist" } }));
+    expect(out).toContain("Delete files?");
+    expect(out).toContain("This can delete data");
+    expect(out).not.toContain("don't ask again");
+    expect(out).not.toContain("R3");
   });
 
   it("shows the diff for edits and scrolls it", async () => {
     const big = `@@ -1,40 +1,40 @@\n${Array.from({ length: 40 }, (_, i) => `+line ${i}`).join("\n")}`;
     const first = linesToString(card({ tool: "edit_file", args: { path: "src/a.ts" }, diff: big }));
-    expect(first).toContain("Approve edit to src/a.ts?");
-    expect(first).toContain("+line 18");
-    expect(first).not.toContain("+line 19");
-    expect(first).toContain("rows 1-20 of 41");
+    expect(first).toContain("Edit file?");
+    expect(first).toContain("src/a.ts");
+    expect(first).toContain("+ line 19");
+    expect(first).not.toContain("+ line 20");
+    expect(first).toContain("rows 1-20 of 40");
     const scrolled = linesToString(
       card({ tool: "edit_file", args: { path: "src/a.ts" }, diff: big, diffOffset: 10 }),
     );
-    expect(scrolled).toContain("rows 11-30 of 41");
-    expect(scrolled).toContain("+line 20");
-    expect(scrolled).not.toContain("+line 3 ");
+    expect(scrolled).toContain("rows 11-30 of 40");
+    expect(scrolled).toContain("+ line 20");
+    expect(scrolled).not.toContain("+ line 3 ");
     for (const l of card({ tool: "edit_file", args: { path: "src/a.ts" }, diff: EDIT_DIFF })) {
       expect(lineWidth(l)).toBe(69);
     }

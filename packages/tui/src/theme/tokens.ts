@@ -42,9 +42,11 @@ export const TOKEN_NAMES = [
   "diff.add",
   "diff.add.bg",
   "diff.add.word",
+  "diff.add.word.bg",
   "diff.del",
   "diff.del.bg",
   "diff.del.word",
+  "diff.del.word.bg",
   "diff.hunk",
   "diff.lineNumber",
   "diff.context",
@@ -77,6 +79,7 @@ export const TOKEN_NAMES = [
   "gauge.empty",
   "md.heading",
   "md.link",
+  "md.path",
   "md.strike",
   "syntax.keyword",
   "syntax.string",
@@ -118,4 +121,20 @@ export interface Theme {
   tokens: Partial<Record<TokenName, TokenStyle>>;
   extends?: string | null | undefined;
   ansi16?: Partial<Record<TokenName, TokenStyle>> | undefined;
+  /**
+   * Overrides used at exactly 256 colors, for tokens whose near-gray tints would
+   * collapse into one gray step (the diff row backgrounds).
+   */
+  ansi256?: Partial<Record<TokenName, TokenStyle>> | undefined;
+  /** Where the palette comes from (built-in themes ported from a published color scheme). */
+  credit?: ThemeCredit | undefined;
+}
+
+export interface ThemeCredit {
+  /** The color scheme and its project, e.g. "Catppuccin Mocha". */
+  scheme: string;
+  /** The repository or spec the hex values were taken from. */
+  url: string;
+  /** SPDX-style license of that project. */
+  license: string;
 }

@@ -1,11 +1,12 @@
 import type { Theme } from "../tokens.js";
-import { ANSI16_BASE } from "./ansi16.js";
+import { ANSI16_BASE, ANSI256_DARK } from "./ansi16.js";
 
 export const tokyoNightTheme: Theme = {
   name: "tokyo-night",
   displayName: "Tokyo Night",
   version: 1,
   ansi16: ANSI16_BASE,
+  ansi256: { ...ANSI256_DARK, "bg.elevated": { bg: "#3a3a3a" } },
   appearance: "dark",
   palette: {
     ink: "#c0caf5",
@@ -68,9 +69,11 @@ export const tokyoNightTheme: Theme = {
     "diff.add": { fg: "$teal" },
     "diff.add.bg": { bg: "#1f3833" },
     "diff.add.word": { fg: "$teal", bold: true },
+    "diff.add.word.bg": { bg: "#2f5c50" },
     "diff.del": { fg: "$rose" },
     "diff.del.bg": { bg: "#3e1e28" },
     "diff.del.word": { fg: "$rose", bold: true },
+    "diff.del.word.bg": { bg: "#6a3042" },
     "diff.hunk": { fg: "$sky", bold: true },
     "diff.lineNumber": { fg: "$dim" },
     "diff.context": { fg: "$ink" },
@@ -88,6 +91,7 @@ export const tokyoNightTheme: Theme = {
     "md.tableBorder": { fg: "$dim" },
     "md.heading": { fg: "$violet", bold: true },
     "md.link": { fg: "$sky", underline: true },
+    "md.path": { fg: "$dim", underline: true },
     "md.strike": { fg: "$dim", strikethrough: true },
     "syntax.keyword": { fg: "$violet" },
     "syntax.string": { fg: "$teal" },

@@ -125,9 +125,9 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
       app.render();
 
       const out = getStdout();
-      // P12-T06: a one-line header; the big banner is for onboarding only.
-      expect(out).toContain("rylow");
-      expect(out).toContain(`v${RYLOW_VERSION}`);
+      // One welcome line (no box in plain mode); the version lives in /status and --version.
+      expect(out).toContain("Welcome to Rylow");
+      expect(out).not.toContain(`v${RYLOW_VERSION}`);
       expect(out).not.toContain("Rylow Coding Agent");
       // The status line (live area, not printed in plain mode) carries the model and mode.
       expect(app.getState().status.model).toBe("mock/echo");
@@ -151,10 +151,13 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
         expect(res.message).toContain("/model");
         expect(res.message).toContain("/mode");
         expect(res.message).toContain("/undo");
-        expect(res.message).toContain("/sessions");
         expect(res.message).toContain("/new");
-        expect(res.message).toContain("/quit");
-        expect(res.message).toContain("Keybindings:");
+        expect(res.message).toContain("Shift+Tab");
+        expect(res.message).not.toMatch(/\bR[0-3]\b/);
+        const all = await executeSlashCommand("/help all", app.getState());
+        expect(all.message).toContain("/sessions");
+        expect(all.message).toContain("/quit");
+        expect(all.message).toContain("Keys");
       } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });
       }
@@ -201,7 +204,7 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
           "/model anthropic/claude-3-7-sonnet",
           app.getState(),
         );
-        expect(res2.message).toContain("Active model switched to: anthropic/claude-3-7-sonnet");
+        expect(res2.message).toContain("Using claude-3-7-sonnet (saved as default)");
         expect(app.getState().model).toBe("anthropic/claude-3-7-sonnet");
       } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });
@@ -218,7 +221,7 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
         // 1. List themes
         const listRes = await executeSlashCommand("/theme", app.getState());
         expect(listRes.handled).toBe(true);
-        expect(listRes.message).toContain("Available: dark, light, tokyo-night, nord");
+        expect(listRes.message).toContain("Available: dark, light, oled, tokyo-night, nord");
 
         // 2. Switch theme
         const switchRes = await executeSlashCommand("/theme tokyo-night", app.getState());
@@ -236,6 +239,9 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
 
     it("opens interactive selector for /model, navigates with arrow keys, and selects item", async () => {
       const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-cmd-test-"));
+      // Connected providers, so choosing a row switches at once instead of opening /connect.
+      vi.stubEnv("GEMINI_API_KEY", "AIza-test-key-abcdefghijklmnopqrstuvwxyz");
+      vi.stubEnv("GROQ_API_KEY", "gsk_test-key-abcdefghijklmnopqrstuvwxyz");
       try {
         const { io } = createMockIo();
         const app = new InteractiveApp({ workspaceRoot: tmpDir, io, plain: false });
@@ -249,7 +255,7 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
         // The picker opens after the async credential lookup that drives its ready badges.
         await vi.waitFor(() => expect(state.selector).toBeDefined());
         expect(state.selector).toBeDefined();
-        expect(state.selector?.title).toBe("Select Model");
+        expect(state.selector?.title).toBe("Model");
 
         // Navigate down
         app.handleInput({
@@ -276,9 +282,11 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
 
         const res = await modelPromise;
         expect(res.handled).toBe(true);
-        expect(res.message).toContain("Active model switched to:");
+        expect(res.message).toContain("Using ");
+        expect(res.message).toContain("(saved as default)");
         expect(state.selector).toBeNull();
       } finally {
+        vi.unstubAllEnvs();
         await fs.rm(tmpDir, { recursive: true, force: true });
       }
     });
@@ -377,7 +385,7 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
 
         // Valid mode change
         const res2 = await executeSlashCommand("/mode plan", app.getState());
-        expect(res2.message).toContain("Approval mode updated to: plan");
+        expect(res2.message).toContain("✓ Mode: plan");
         expect(app.getState().mode).toBe("plan");
 
         // Invalid mode rejection
@@ -398,7 +406,7 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
 
         const res = await executeSlashCommand("/platform", app.getState());
         expect(res.handled).toBe(true);
-        expect(res.message).toContain("Configured providers:");
+        expect(res.message).toContain("Providers (connect one with /connect");
         expect(res.message).toContain("openai");
       } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });
@@ -415,7 +423,8 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
         const prevSessionId = app.getState().sessionId;
         const res = await executeSlashCommand("/new", app.getState());
         expect(res.handled).toBe(true);
-        expect(res.message).toContain("Started new session:");
+        expect(res.message).toContain("Started a new chat");
+        expect(res.message).not.toContain(prevSessionId);
         expect(app.getState().sessionId).not.toBe(prevSessionId);
         // Scrollback is kept and marked, so the renderer keeps writing new lines (P05-T05).
         const committed = app.getState().committedLines;
@@ -469,7 +478,7 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
         // 1. Initial state without tasks
         const resEmpty = await executeSlashCommand("/tasks", app.getState());
         expect(resEmpty.handled).toBe(true);
-        expect(resEmpty.message).toContain("No tasks or objective in session ledger yet.");
+        expect(resEmpty.message).toBe("No plan yet. Ask Rylow to make a plan.");
 
         // 2. Set plan items and objective via session
         const sessionState = app.getState().session.getState();
@@ -490,10 +499,13 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
 
         const resPopulated = await executeSlashCommand("/tasks", app.getState());
         expect(resPopulated.handled).toBe(true);
-        expect(resPopulated.message).toContain("Task Ledger");
-        expect(resPopulated.message).toContain("Migrate database schema");
-        expect(resPopulated.message).toContain("[✓] t1: Create migration scripts");
-        expect(resPopulated.message).toContain("[◐] t2: Run integration checks");
+        expect(resPopulated.message).toContain("Goal: Migrate database schema");
+        expect(resPopulated.message).toContain("✓ Create migration scripts");
+        expect(resPopulated.message).toContain("● Run integration checks");
+        // No ledger version, task ids or evidence ids.
+        expect(resPopulated.message).not.toContain("t1");
+        expect(resPopulated.message).not.toContain("evt_01");
+        expect(resPopulated.message).not.toContain("Ledger");
       } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });
       }
@@ -508,11 +520,11 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
 
         const res = await executeSlashCommand("/context", app.getState());
         expect(res.handled).toBe(true);
-        expect(res.message).toContain("Context Budget & Manifest:");
-        expect(res.message).toContain("Effective Budget:");
-        expect(res.message).toContain("Utilization:");
-        expect(res.message).toContain("Sections");
-        expect(res.message).toContain("system");
+        // Sized for the active model, a few plain lines, no cache-tier labels.
+        expect(res.message).toMatch(/Context: \d+% full \(/);
+        expect(res.message).toContain("Biggest parts:");
+        expect(res.message).not.toMatch(/\[(prefix|semi|none)\]/);
+        expect((res.message ?? "").split("\n").length).toBeLessThanOrEqual(8);
       } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });
       }
@@ -584,15 +596,17 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
         // 3. Search for planted fact via /recall
         const resHit = await executeSlashCommand("/recall ERR_POSTGRES_DEADLOCK", app.getState());
         expect(resHit.handled).toBe(true);
-        expect(resHit.message).toContain("Recall search results");
-        expect(resHit.message).toContain("evt_rec_02");
+        expect(resHit.message).toContain("Found 1 match");
+        expect(resHit.message).not.toContain("evt_rec_02");
+        expect(resHit.message).not.toContain("score");
         expect(resHit.message).toContain("ERR_POSTGRES_DEADLOCK");
 
         // 4. Search with --around mode
         const resAround = await executeSlashCommand("/recall --around evt_rec_01", app.getState());
         expect(resAround.handled).toBe(true);
-        expect(resAround.message).toContain("evt_rec_01");
-        expect(resAround.message).toContain("neighboring context events");
+        expect(resAround.message).toContain("Around that result");
+        expect(resAround.message).toContain("lodash");
+        expect(resAround.message).not.toContain("evt_rec_01");
       } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });
       }
@@ -626,7 +640,13 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
 
         const res = await executeSlashCommand("/undo", app.getState(), cm);
         expect(res.handled).toBe(true);
-        expect(res.message).toContain("Restored workspace to checkpoint");
+        // It shows what will change and waits for a yes.
+        expect(res.message).toContain("This will restore");
+        expect(res.message).toContain("/undo yes");
+        expect(await fs.readFile(testFile, "utf8")).toBe("version 2");
+        const done = await executeSlashCommand("/undo yes", app.getState(), cm);
+        expect(done.message).toContain("Restored 1 file");
+        expect(done.message).not.toContain("ckpt_");
 
         // Verify file reverted to version 1
         const restoredContent = await fs.readFile(testFile, "utf8");

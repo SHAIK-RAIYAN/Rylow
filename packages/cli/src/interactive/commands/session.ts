@@ -2,12 +2,19 @@ import {
   CheckpointManager,
   type CheckpointRecord,
   listProjectSessions,
-  resolveLatestSessionId,
   resumeSession,
   type SessionListing,
   SessionStore,
 } from "@rylow/core";
+import { truncateLine } from "@rylow/tui";
 import type { CommandContext, SlashCommandResult } from "./shared.js";
+import {
+  adoptSession,
+  applyModelChange,
+  formatCount,
+  selectableModes,
+  shortSessionId,
+} from "./shared.js";
 
 /** "5m ago", "3h ago", "2d ago". */
 export function relativeTime(thenMs: number, nowMs: number = Date.now()): string {
@@ -18,88 +25,148 @@ export function relativeTime(thenMs: number, nowMs: number = Date.now()): string
   return `${Math.floor(sec / 86400)}d ago`;
 }
 
-/** `{relative time} · {first prompt, 50 chars} · {N turns} · {model}` */
+/** `{relative time} · {first prompt, 50 columns} · {N turns} · {model}` */
 export function sessionLabel(row: SessionListing, nowMs: number = Date.now()): string {
   const prompt = row.firstPrompt.replace(/\s+/g, " ").trim();
-  const shown = prompt.length > 50 ? `${prompt.slice(0, 49)}…` : prompt || "(no prompt)";
+  // Cut by display columns and between graphemes: never inside an emoji or a wide character.
+  const shown = prompt ? (truncateLine([{ text: prompt }], 50)[0]?.text ?? "") : "(no prompt)";
   const turns = `${row.turns} turn${row.turns === 1 ? "" : "s"}`;
   return `${relativeTime(row.updatedAt, nowMs)} · ${shown} · ${turns} · ${row.model || "unknown model"}`;
 }
 
+/** The sessions of this workspace other than the live one, newest first. */
+async function otherSessions(ctx: CommandContext, limit: number): Promise<SessionListing[]> {
+  return listProjectSessions(ctx.state.workspaceRoot, {
+    limit,
+    excludeId: ctx.state.sessionId,
+  });
+}
+
 async function handleSessions(ctx: CommandContext): Promise<SlashCommandResult> {
   const { state } = ctx;
-  const rows = await listProjectSessions(state.workspaceRoot, { limit: 20 });
+  const others = await otherSessions(ctx, 6);
   // The live session is read from memory: its log may not be flushed to disk yet.
   const turns = state.session.getEvents().filter((e) => e.type === "turn.started").length;
-  const lines = [
-    `Current session: ${state.sessionId} (${turns} turn${turns === 1 ? "" : "s"})`,
-    `Workspace: ${state.workspaceRoot}`,
-  ];
-  const others = rows.filter((r) => r.id !== state.sessionId);
+  const lines = [`This chat: ${turns} turn${turns === 1 ? "" : "s"}`];
   if (others.length === 0) {
-    lines.push("", "No other sessions for this workspace.");
+    lines.push("No other chats in this folder yet.");
   } else {
-    lines.push("", "Sessions (newest first; /resume <id> continues one):");
-    for (const r of others) lines.push(`  ${r.id}  ${sessionLabel(r)}`);
+    lines.push("Earlier chats (newest first):");
+    for (const r of others.slice(0, 5)) lines.push(`  ${sessionLabel(r)}`);
+    if (others.length > 5) lines.push("  …and more");
+    lines.push("Type /resume to continue one.");
   }
   return { handled: true, message: lines.join("\n") };
+}
+
+/** A session id from what the person typed: a full id, or the short form /status shows. */
+export function matchSessionRef(
+  rows: readonly SessionListing[],
+  ref: string,
+): { id: string } | { error: string } {
+  const wanted = ref.trim().toLowerCase();
+  const exact = rows.find((r) => r.id.toLowerCase() === wanted);
+  if (exact) return { id: exact.id };
+  const matches = rows.filter((r) => {
+    const id = r.id.toLowerCase();
+    return (
+      (wanted.length >= 4 &&
+        (id.startsWith(wanted) || id.startsWith(`ses_${wanted}`) || id.endsWith(wanted))) ||
+      shortSessionId(id) === wanted
+    );
+  });
+  if (matches.length === 1 && matches[0]) return { id: matches[0].id };
+  if (matches.length > 1) {
+    return {
+      error: `More than one chat matches '${ref}'. Type /resume and pick one from the list.`,
+    };
+  }
+  return { error: `No earlier chat matches '${ref}'. Type /resume to see the list.` };
 }
 
 async function handleResume(ctx: CommandContext): Promise<SlashCommandResult> {
   const { state, args } = ctx;
   try {
-    let sidToResume = args[0];
-    if (!sidToResume) {
+    let sidToResume: string | undefined;
+    const rows = await otherSessions(ctx, 20);
+    if (args[0]) {
+      const live = state.sessionId.toLowerCase();
+      const wanted = args[0].toLowerCase();
+      if (live === wanted || shortSessionId(live) === wanted) {
+        return { handled: true, message: "That is the chat you are in now." };
+      }
+      const found = matchSessionRef(rows, args[0]);
+      if ("error" in found) return { handled: true, message: found.error };
+      sidToResume = found.id;
+    } else {
+      if (rows.length === 0) {
+        return { handled: true, message: "No earlier chats in this folder." };
+      }
       if (state.openSelector) {
-        const rows = await listProjectSessions(state.workspaceRoot, {
-          limit: 20,
-          excludeId: state.sessionId,
-        });
-        if (rows.length === 0) {
-          return { handled: true, message: "No previous sessions found for this workspace." };
-        }
         const picked = await state.openSelector(
-          "Select Session to Resume",
-          rows.map((r) => ({ id: r.id, label: sessionLabel(r), description: r.id })),
+          "Continue which chat?",
+          rows.map((r) => ({ id: r.id, label: sessionLabel(r) })),
         );
         if (!picked?.id) return { handled: true };
         sidToResume = picked.id;
       } else {
-        sidToResume = await resolveLatestSessionId(state.workspaceRoot);
+        // Plain mode: the newest chat other than this one.
+        sidToResume = rows[0]?.id;
       }
     }
-    if (!sidToResume) return { handled: true, message: "Usage: /resume [session-id]" };
+    if (!sidToResume) return { handled: true, message: "Usage: /resume [chat]" };
 
     const res = await resumeSession({ projectRoot: state.workspaceRoot, sessionId: sidToResume });
-    state.session = res.session;
-    state.sessionId = res.session.sessionId;
-    const resumedState = res.session.getState();
-    state.model = resumedState.model.main ?? state.model;
-    state.status.model = state.model;
-    state.mode = resumedState.mode ?? state.mode;
-    state.status.mode = state.mode;
+    await adoptSession(state, res.session);
+
+    const resumed = res.session.getState();
+    if (resumed.model.main) applyModelChange(state, resumed.model.main);
+    // A stored mode is only taken when this person may use it (yolo needs allowYolo).
+    if (resumed.mode && selectableModes(state).includes(resumed.mode)) {
+      state.mode = resumed.mode;
+      state.status.mode = resumed.mode;
+    }
 
     // Show the earlier conversation so the person sees where they are.
     state.committedLines.push([{ text: "── resumed session ──", style: "text.subtle" }]);
     state.replay?.(res.session.getEvents());
+    const turns = res.session.getEvents().filter((e) => e.type === "turn.started").length;
     return {
       handled: true,
-      message: `✓ Resumed session: ${sidToResume} (${res.session.getEvents().length} events loaded).`,
+      message: `✓ Continuing an earlier chat (${turns} turn${turns === 1 ? "" : "s"}).`,
     };
   } catch (err) {
-    return { handled: true, message: `Failed to resume session: ${(err as Error).message}` };
+    return { handled: true, message: `✗ Could not resume: ${(err as Error).message}` };
   }
 }
 
-function checkpointLabel(r: CheckpointRecord): string {
-  const files = r.filesChanged?.length ? ` · ${r.filesChanged.length} file(s)` : "";
-  return `${relativeTime(Date.parse(r.ts))} · ${r.description || r.reason || "checkpoint"}${files}`;
+function checkpointWhat(r: CheckpointRecord): string {
+  const n = r.filesChanged?.length ?? 0;
+  const files = n > 0 ? ` · ${n} file${n === 1 ? "" : "s"}` : "";
+  return `${relativeTime(Date.parse(r.ts))}${files}`;
+}
+
+/** Files that restoring `target` brings back: its own and those of every later checkpoint not yet undone. */
+function filesToRestore(
+  all: readonly CheckpointRecord[],
+  target: CheckpointRecord,
+  restored: ReadonlySet<string>,
+): string[] {
+  const from = all.findIndex((r) => r.id === target.id);
+  const set = new Set<string>();
+  for (const r of all.slice(Math.max(0, from))) {
+    if (r.reason === "pre-restore" || (r.id !== target.id && restored.has(r.id))) continue;
+    for (const f of r.filesChanged ?? []) set.add(f);
+  }
+  return [...set];
 }
 
 /**
  * /undo restores the latest checkpoint that has not been restored yet, so
  * repeating it walks back one edit at a time (the snapshot a restore takes of
- * itself is never a target). "/undo list" opens a picker; "/undo <id>" restores one.
+ * itself is never a target). It shows which files change and asks once.
+ * "/undo list" opens a picker; "/undo <id>" targets one (a unique prefix is
+ * enough); "/undo yes" skips the question (plain mode, scripts).
  */
 async function handleUndo(ctx: CommandContext): Promise<SlashCommandResult> {
   const { state, args, checkpointManager } = ctx;
@@ -116,43 +183,84 @@ async function handleUndo(ctx: CommandContext): Promise<SlashCommandResult> {
         handled: true,
         message:
           all.length === 0
-            ? "No checkpoints available to undo.\nCheckpoints are automatically created before file mutations (edit_file, write_file, apply_patch)."
-            : "Nothing left to undo: every checkpoint has been restored.",
+            ? "Nothing to undo yet. Rylow saves your files before it changes them."
+            : "Nothing left to undo.",
       };
     }
 
+    const confirmed = args.some((a) => a === "yes" || a === "--yes" || a === "-y");
+    const rest = args.filter((a) => a !== "yes" && a !== "--yes" && a !== "-y");
+    const arg = rest[0];
     let target: CheckpointRecord | undefined = candidates[0];
-    const arg = args[0];
     if (arg === "list" || arg === "pick") {
       if (!state.openSelector) {
         return {
           handled: true,
-          message: candidates.map((r) => `  ${r.id}  ${checkpointLabel(r)}`).join("\n"),
+          message: candidates
+            .slice(0, 8)
+            .map((r) => `  ${checkpointWhat(r)}`)
+            .join("\n"),
         };
       }
       const picked = await state.openSelector(
-        "Restore checkpoint",
-        candidates.map((r) => ({ id: r.id, label: checkpointLabel(r), description: r.id })),
+        "Restore files to how they were",
+        candidates.map((r) => ({ id: r.id, label: checkpointWhat(r), description: r.description })),
       );
       if (!picked?.id) return { handled: true };
       target = candidates.find((r) => r.id === picked.id);
     } else if (arg) {
-      target = all.find((r) => r.id === arg || r.id.startsWith(arg));
-      if (!target) return { handled: true, message: `No checkpoint '${arg}'. Try /undo list.` };
+      // A prefix must name one checkpoint, and a snapshot taken by a restore is only
+      // reachable by its full id.
+      const exact = all.find((r) => r.id === arg);
+      const prefixed = all.filter((r) => r.reason !== "pre-restore" && r.id.startsWith(arg));
+      if (!exact && prefixed.length > 1) {
+        return {
+          handled: true,
+          message: `'${arg}' matches ${prefixed.length} saved states. Type /undo list to pick one.`,
+        };
+      }
+      target = exact ?? prefixed[0];
+      if (!target) return { handled: true, message: `No saved state '${arg}'. Try /undo list.` };
     }
-    if (!target) return { handled: true, message: "No checkpoint found." };
+    if (!target) return { handled: true, message: "Nothing to undo." };
+
+    const files = filesToRestore(all, target, restored);
+    const shown = files.slice(0, 6).join(", ");
+    const more = files.length > 6 ? `, +${files.length - 6} more` : "";
+    const what =
+      files.length > 0
+        ? `${files.length} file${files.length === 1 ? "" : "s"}: ${shown}${more}`
+        : "the files Rylow changed";
+    if (!confirmed) {
+      if (!state.openSelector) {
+        return {
+          handled: true,
+          message: `This will restore ${what}.\nType /undo yes to do it.`,
+        };
+      }
+      const answer = await state.openSelector(`Restore ${what}?`, [
+        { id: "yes", label: "Yes, restore them", description: checkpointWhat(target) },
+        { id: "no", label: "No, keep them as they are" },
+      ]);
+      if (answer?.id !== "yes") return { handled: true, message: "Nothing was changed." };
+    }
 
     const result = await cm.restoreCheckpoint(target.id);
     restored.add(target.id);
-    const files = [...result.restoredFiles, ...result.removedFiles];
-    const more = files.length > 6 ? `, +${files.length - 6} more` : "";
-    const list = files.length > 0 ? `: ${files.slice(0, 6).join(", ")}${more}` : "";
+    // Everything newer than the target is undone with it; walking back starts from here.
+    const from = all.findIndex((r) => r.id === target.id);
+    for (const r of all.slice(Math.max(0, from))) restored.add(r.id);
+    const count = result.restoredFiles.length + result.removedFiles.length;
     return {
       handled: true,
-      message: `Restored workspace to checkpoint ${target.id} (${target.description || target.reason}). ${files.length} file(s)${list}.`,
+      message: `✓ Restored ${formatCount(count)} file${count === 1 ? "" : "s"}.${
+        count > 0 && count <= 6
+          ? ` ${[...result.restoredFiles, ...result.removedFiles].join(", ")}`
+          : ""
+      }`,
     };
   } catch (err) {
-    return { handled: true, message: `Failed to restore checkpoint: ${(err as Error).message}` };
+    return { handled: true, message: `✗ Could not undo: ${(err as Error).message}` };
   }
 }
 
@@ -171,29 +279,17 @@ export async function handleSessionCommand(
     case "/undo":
       return handleUndo(ctx);
 
-    case "/new": {
+    case "/new":
+    case "/clear": {
       const newSession = await SessionStore.create({
         projectRoot: state.workspaceRoot,
         model: state.model,
         mode: state.mode,
       });
-
-      state.session = newSession;
-      state.sessionId = newSession.getState().meta.id;
+      await adoptSession(state, newSession);
       // Scrollback is append-only: mark the boundary instead of clearing it.
       state.committedLines.push([{ text: "── new session ──", style: "text.subtle" }]);
-      state.activeToolCards.clear();
-      state.currentAssistantStreaming = "";
-      state.streamHeaderCommitted = false;
-      state.costUsd = 0;
-      state.totalTokens = 0;
-      state.status.costUsd = 0;
-      state.status.costUnknown = false;
-
-      return {
-        handled: true,
-        message: `Started new session: ${state.sessionId}`,
-      };
+      return { handled: true, message: "✓ Started a new chat." };
     }
 
     case "/quit":

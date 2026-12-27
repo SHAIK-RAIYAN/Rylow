@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { toolCardComponent } from "../src/components/tool-card.js";
+import { renderSpinnerLine } from "../src/components/spinner.js";
 import type { RenderCtx } from "../src/components/types.js";
 import { PiTuiRenderer } from "../src/renderer/adapter-pitui.js";
 import { getTheme } from "../src/theme/themes/index.js";
@@ -29,13 +29,10 @@ async function animate(unicode: "full" | "ascii", over: Partial<RenderCtx>, tick
   for (let tick = 0; tick < ticks; tick++) {
     r.render({
       committed: [[{ text: "HEADER" }]],
-      live: toolCardComponent.render(
-        { name: "shell", state: "running", args: { command: "npm test" }, elapsedMs: tick * 80 },
-        ctx({ ...over, tick }, unicode),
-      ),
+      live: [renderSpinnerLine({ elapsedMs: tick * 80 }, ctx({ ...over, tick }, unicode))],
     });
     await vt.flush();
-    // Exactly the committed line and one card row: a tick never adds or leaves rows.
+    // Exactly the committed line and one spinner row: a tick never adds or leaves rows.
     expect(vt.content()).toHaveLength(2);
     rows.push(vt.content()[1] ?? "");
   }
@@ -43,21 +40,21 @@ async function animate(unicode: "full" | "ascii", over: Partial<RenderCtx>, tick
 }
 
 describe("spinner animation on a virtual terminal (P12-T05)", () => {
-  it("each tick redraws the one card row with the next frame", async () => {
-    const rows = await animate("full", {}, 11);
-    expect(rows.map((r) => r.slice(2, 3))).toEqual([..."⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⠋"]);
-    expect(rows[0]).toContain("shell  npm test");
+  it("each tick redraws the one spinner row with the next frame", async () => {
+    const rows = await animate("full", {}, 9);
+    expect(rows.map((r) => r.slice(0, 1))).toEqual([..."✻✽✶✳✢✳✶✽✻"]);
+    expect(rows[0]).toBe("✻ Working… 0s · esc to interrupt");
   });
 
   it("ASCII frames are | / - \\", async () => {
     const rows = await animate("ascii", {}, 5);
-    expect(rows.map((r) => r.slice(2, 3))).toEqual(["|", "/", "-", "\\", "|"]);
+    expect(rows.map((r) => r.slice(0, 1))).toEqual(["|", "/", "-", "\\", "|"]);
   });
 
   it("reduced motion draws the same glyph on every tick (the timer text still moves)", async () => {
     const rows = await animate("full", { reducedMotion: true }, 14);
-    expect(new Set(rows.map((r) => r.slice(2, 3)))).toEqual(new Set(["•"]));
-    expect(rows[0]).toContain("0.0s");
-    expect(rows[13]).toContain("1.0s");
+    expect(new Set(rows.map((r) => r.slice(0, 1)))).toEqual(new Set(["✻"]));
+    expect(rows[0]).toContain("Working… 0s");
+    expect(rows[13]).toContain("Working… 1s");
   });
 });

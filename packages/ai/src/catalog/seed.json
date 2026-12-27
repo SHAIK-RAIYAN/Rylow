@@ -1328,7 +1328,13 @@
         "asOf": "2026-12-13",
         "source": "https://console.groq.com/docs/model/openai/gpt-oss-120b"
       },
-      "freeTier": null,
+      "freeTier": {
+        "available": true,
+        "dataUsedForTraining": null,
+        "limitsNote": "Free tier with rate limits set by Groq; see the Groq console for your limits.",
+        "asOf": "2026-12-13",
+        "source": "https://console.groq.com/docs/rate-limits"
+      },
       "availability": "unknown",
       "evidence": "verified",
       "verifiedAt": "2026-12-13",
@@ -1372,7 +1378,13 @@
         "asOf": "2026-12-13",
         "source": "https://console.groq.com/docs/models"
       },
-      "freeTier": null,
+      "freeTier": {
+        "available": true,
+        "dataUsedForTraining": null,
+        "limitsNote": "Free tier with rate limits set by Groq; see the Groq console for your limits.",
+        "asOf": "2026-12-13",
+        "source": "https://console.groq.com/docs/rate-limits"
+      },
       "availability": "unknown",
       "evidence": "verified",
       "verifiedAt": "2026-12-13",
@@ -1398,7 +1410,13 @@
         "reasoning": null
       },
       "pricing": null,
-      "freeTier": null,
+      "freeTier": {
+        "available": true,
+        "dataUsedForTraining": null,
+        "limitsNote": "Free tier with rate limits set by Groq; see the Groq console for your limits.",
+        "asOf": "2026-12-13",
+        "source": "https://console.groq.com/docs/rate-limits"
+      },
       "availability": "unknown",
       "evidence": "verified",
       "verifiedAt": "2026-12-13",

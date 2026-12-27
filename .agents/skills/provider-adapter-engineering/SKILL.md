@@ -1,7 +1,7 @@
 ---
 name: provider-adapter-engineering
 description: Implement or change LLM provider support in packages/ai — the five protocol-family codecs (openai-chat, openai-responses, anthropic-messages, google-genai, bedrock-converse), provider definitions with quirks, SSE streaming, reasoning replay rules, model catalog with verifiedAt dates, usage and cost. Use when adding a provider, fixing a codec, or touching auth headers, catalog, or cost math.
-license: Apache-2.0
+license: AGPL-3.0-only
 metadata:
   project: rylow
   blueprint-version: "2026-11-15"

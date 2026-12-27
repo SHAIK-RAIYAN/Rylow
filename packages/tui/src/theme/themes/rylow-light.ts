@@ -1,11 +1,17 @@
 import type { Theme } from "../tokens.js";
-import { ANSI16_LIGHT } from "./ansi16.js";
+import { ANSI16_LIGHT, ANSI256_LIGHT } from "./ansi16.js";
 
 export const rylowLightTheme: Theme = {
   name: "rylow-light",
   displayName: "Rylow Light",
   version: 1,
   ansi16: ANSI16_LIGHT,
+  ansi256: {
+    ...ANSI256_LIGHT,
+    "bg.panel": { bg: "#eeeeee" },
+    "bg.elevated": { bg: "#e4e4e4" },
+    "bg.selection": { bg: "#d7d7ff" },
+  },
   appearance: "light",
   palette: {
     ink: "#1A1D24",
@@ -68,9 +74,11 @@ export const rylowLightTheme: Theme = {
     "diff.add": { fg: "$teal" },
     "diff.add.bg": { bg: "#E6FFED" },
     "diff.add.word": { fg: "$teal", bold: true },
+    "diff.add.word.bg": { bg: "#ACF2BD" },
     "diff.del": { fg: "$rose" },
     "diff.del.bg": { bg: "#FFEBE9" },
     "diff.del.word": { fg: "$rose", bold: true },
+    "diff.del.word.bg": { bg: "#FFB8B0" },
     "diff.hunk": { fg: "$sky", bold: true },
     "diff.lineNumber": { fg: "$dim" },
     "diff.context": { fg: "$ink" },
@@ -88,6 +96,7 @@ export const rylowLightTheme: Theme = {
     "md.tableBorder": { fg: "$dim" },
     "md.heading": { fg: "$violet", bold: true },
     "md.link": { fg: "$sky", underline: true },
+    "md.path": { fg: "$dim", underline: true },
     "md.strike": { fg: "$dim", strikethrough: true },
     "syntax.keyword": { fg: "$violet" },
     "syntax.string": { fg: "$teal" },

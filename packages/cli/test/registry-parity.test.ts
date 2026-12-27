@@ -76,7 +76,9 @@ describe("interactive and headless expose the same tools (P09-T07)", () => {
   }
 
   it("produce the same tool name set, including the integrations", async () => {
-    const interactive = await interactiveToolNames();
+    // update_settings changes the running app (theme, mode) and needs the person at the screen,
+    // so only the interactive app has it.
+    const interactive = (await interactiveToolNames()).filter((n) => n !== "update_settings");
     const headless = await headlessToolNames();
     expect(interactive).toEqual(headless);
 

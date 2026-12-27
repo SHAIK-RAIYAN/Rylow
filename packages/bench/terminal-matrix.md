@@ -10,7 +10,7 @@
 | `conhost` | Classic Console (conhost.exe) | Windows | 2 | 24-bit (Win10+) | ❌ None | ❌ Fallback | ❌ None | ❌ None | `basic` (ASCII fallback) | ✅ VERIFIED |
 | `vscode` | VS Code Integrated (xterm.js) | Cross | 1 | 24-bit Truecolor | ✅ Supported | ✅ DEC 2026 | ✅ Supported | ✅ Supported | `full` | ✅ VERIFIED |
 | `iterm2` | iTerm2 (>= 3.5) | macOS | 1 | 24-bit Truecolor | ✅ Supported | ✅ DEC 2026 | ✅ Supported | ✅ Supported | `full` | ✅ VERIFIED |
-| `terminal-app` | macOS Terminal.app | macOS | 2 | 8-bit (256 color) | ❌ None | ❌ Fallback | ❌ None | ❌ None | `basic` | ✅ VERIFIED |
+| `terminal-app` | macOS Terminal.app | macOS | 2 | 8-bit (256 color) | ❌ None | ❌ Fallback | ❌ None | ❌ None | `full` | ✅ VERIFIED |
 | `ghostty` | Ghostty (>= 1.0) | Cross | 1 | 24-bit Truecolor | ✅ Supported | ✅ DEC 2026 | ✅ Supported | ✅ Supported | `full` | ✅ VERIFIED |
 | `kitty` | kitty (>= 0.35) | Cross | 1 | 24-bit Truecolor | ✅ Reference | ✅ DEC 2026 | ✅ Supported | ✅ Supported | `full` | ✅ VERIFIED |
 | `wezterm` | WezTerm | Cross | 1 | 24-bit Truecolor | ✅ Supported | ✅ DEC 2026 | ✅ Supported | ✅ Supported | `full` | ✅ VERIFIED |

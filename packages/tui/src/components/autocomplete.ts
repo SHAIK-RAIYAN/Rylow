@@ -12,91 +12,55 @@ export interface AutocompleteState {
   prefix: string;
   items: AutocompleteItem[];
   selectedIndex: number;
+  /** What the list holds: slash commands (default) or workspace files for an @mention. */
+  kind?: "command" | "file" | undefined;
 }
 
+/**
+ * Every slash command, most used first. Descriptions are plain words, at most
+ * 50 characters, and say what the command does for the person.
+ */
 export const DEFAULT_SLASH_COMMANDS: AutocompleteItem[] = [
+  { command: "/help", args: "[topic]", description: "Show help and keyboard shortcuts" },
+  { command: "/model", args: "[id]", description: "Choose the AI model" },
+  { command: "/mode", args: "[mode]", description: "Choose when Rylow asks before acting" },
+  { command: "/theme", args: "[name]", description: "Change colors: 21 themes, dark and light" },
+  { command: "/new", description: "Start a new chat (same as /clear)" },
+  { command: "/clear", description: "Same as /new" },
+  { command: "/resume", args: "[id]", description: "Continue an earlier chat" },
+  { command: "/undo", args: "[list]", description: "Restore files changed by Rylow" },
+  { command: "/diff", description: "Show your uncommitted changes" },
+  { command: "/status", description: "Show model, mode, folder and context use" },
+  { command: "/cost", description: "Show what this chat has cost" },
+  { command: "/compact", args: "[focus]", description: "Shorten the chat to free up space" },
+  { command: "/init", description: "Create an AGENTS.md for this project" },
   {
-    command: "/help",
-    args: "[topic]",
-    description: "Show documentation, keyboard shortcuts, and guides",
-  },
-  {
-    command: "/model",
-    args: "[id]",
-    description: "Select or switch LLM model with interactive selector",
-  },
-  {
-    command: "/theme",
-    args: "[name]",
-    description: "Switch terminal color theme (dark, tokyo-night, nord, ...)",
-  },
-  {
-    command: "/effort",
-    args: "[level]",
-    description: "Select reasoning effort (minimal/low/medium/high/max)",
-  },
-  {
-    command: "/mode",
-    args: "[mode]",
-    description: "Switch approval mode (ask/plan/auto-edit/auto/yolo)",
-  },
-  {
-    command: "/login",
+    command: "/connect",
     args: "[provider]",
-    description: "Configure API key and authenticate provider",
+    description: "Connect a provider: free, key or local",
   },
-  {
-    command: "/logout",
-    args: "[provider]",
-    description: "Remove stored credentials for a provider",
-  },
-  { command: "/setup", description: "Run first-launch setup wizard" },
-  {
-    command: "/settings",
-    args: "[key] [value]",
-    description: "View or configure user and workspace settings",
-  },
-  { command: "/cost", description: "Show token usage, costs, and budget status" },
-  {
-    command: "/undo",
-    args: "[list]",
-    description: "Restore the latest checkpoint; repeat to go further back",
-  },
-  { command: "/git", description: "Show workspace git status, staged diff, and commits" },
-  { command: "/tasks", description: "Show task ledger plan, objective, and modified files" },
-  { command: "/todo", description: "Alias for /tasks" },
-  {
-    command: "/review",
-    args: "[flags]",
-    description: "Run multi-model code review against git diff",
-  },
-  { command: "/skills", args: "[subcmd]", description: "List, load, trust, or block Agent Skills" },
-  {
-    command: "/mcp",
-    args: "[subcmd]",
-    description: "Inspect and manage MCP tool servers",
-  },
-  {
-    command: "/agents",
-    args: "[cancel <id>]",
-    description: "Monitor running subagents, or cancel one",
-  },
-  { command: "/context", description: "Show token budget and context allocation" },
-  { command: "/compact", args: "[focus]", description: "Trigger context history compaction (T1)" },
-  { command: "/recall", args: "<query>", description: "Search historical events via SQLite FTS5" },
-  {
-    command: "/memory",
-    args: "[subcmd]",
-    description: "View or manage project memory facts and decisions",
-  },
-  { command: "/init", description: "Analyze workspace and generate AGENTS.md rules" },
-  { command: "/platform", description: "Choose a provider: log in, or pick one of its models" },
-  { command: "/provider", description: "Alias for /platform" },
-  { command: "/sessions", description: "Show current and recent session info" },
-  { command: "/resume", args: "[id]", description: "Resume previous session" },
-  { command: "/new", description: "Start a fresh session" },
+  { command: "/login", args: "[provider]", description: "Same as /connect" },
+  { command: "/logout", args: "[provider]", description: "Remove a saved API key" },
+  { command: "/effort", args: "[level]", description: "Set how hard the model thinks" },
+  { command: "/export", args: "[file]", description: "Save this chat as a Markdown file" },
+  { command: "/copy", description: "Copy the last answer" },
+  { command: "/context", description: "Show how full the context is" },
+  { command: "/memory", args: "[subcmd]", description: "View or edit what Rylow remembers" },
+  { command: "/recall", args: "<query>", description: "Search earlier parts of this chat" },
+  { command: "/sessions", description: "List recent chats in this folder" },
+  { command: "/tasks", description: "Show the current plan and changed files" },
+  { command: "/todo", description: "Same as /tasks" },
+  { command: "/agents", args: "[cancel <id>]", description: "Show helper agents, or stop one" },
+  { command: "/git", description: "Show branch, changes and recent commits" },
+  { command: "/review", args: "[flags]", description: "Have AI models review your changes" },
+  { command: "/skills", args: "[subcmd]", description: "List, load or block skills" },
+  { command: "/mcp", args: "[subcmd]", description: "Manage connected tool servers" },
+  { command: "/settings", args: "[search]", description: "Change settings" },
+  { command: "/platform", description: "Choose a provider and its model" },
+  { command: "/provider", description: "Same as /platform" },
+  { command: "/setup", description: "Run the first-time setup again" },
   { command: "/quit", description: "Exit Rylow" },
-  { command: "/exit", description: "Alias for /quit" },
+  { command: "/exit", description: "Same as /quit" },
 ];
 
 /**
@@ -150,13 +114,15 @@ export const autocompleteComponent: Component<AutocompleteState> = {
 
     if (filtered.length === 0) return [];
 
+    const isFile = state.kind === "file";
+    const heading = isFile ? "╭─ Files " : "╭─ Suggestions ";
     const topBar = "─".repeat(boxWidth - 2);
     const bottomBar = "─".repeat(boxWidth - 2);
 
     const result: Line[] = [
       [
-        { text: "╭─ Suggestions ", style: "border" },
-        { text: topBar.slice(14), style: "border" },
+        { text: heading, style: "border" },
+        { text: topBar.slice(heading.length - 1), style: "border" },
         { text: "╮", style: "border" },
       ],
     ];
@@ -179,8 +145,8 @@ export const autocompleteComponent: Component<AutocompleteState> = {
         { text: isSelected ? "▶ " : "  ", style: isSelected ? "accent" : "text.subtle" },
         { text: item.command, style: isSelected ? "accent" : "text" },
       ];
-      if (item.args) content.push({ text: ` ${item.args}`, style: "text.subtle" });
-      content.push({ text: `  ${item.description}`, style: "text.subtle" });
+      if (item.args && !isFile) content.push({ text: ` ${item.args}`, style: "text.subtle" });
+      if (item.description) content.push({ text: `  ${item.description}`, style: "text.subtle" });
       result.push(boxRow(content, innerWidth, "│", isSelected ? "bg.selection" : undefined));
     }
 
@@ -194,7 +160,9 @@ export const autocompleteComponent: Component<AutocompleteState> = {
       truncateLine(
         [
           {
-            text: "   ↑ ↓ Navigate   Tab Complete   Enter Run   Esc Dismiss",
+            text: isFile
+              ? "   ↑ ↓ Navigate   Tab Insert   Enter Insert   Esc Dismiss"
+              : "   ↑ ↓ Navigate   Tab Complete   Enter Run   Esc Dismiss",
             style: "text.subtle",
           },
         ],

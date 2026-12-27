@@ -3,6 +3,10 @@ import type { Line } from "../renderer/interface.js";
 // biome-ignore lint/suspicious/noControlCharactersInRegex: standard ANSI escape sequence regex
 const ANSI_REGEX = /\x1b\[[0-9;:?]*[a-zA-Z~]/g;
 
+/** Columns a tab character occupies, both when measured and when drawn. */
+export const TAB_WIDTH = 4;
+
+const PRINTABLE_ASCII = /^[ -~]*$/;
 const COMBINING = /^\p{M}$/u;
 const EMOJI_PRESENTATION = /^\p{Emoji_Presentation}$/u;
 
@@ -22,6 +26,10 @@ export function getGraphemes(str: string): string[] {
 export function graphemeWidth(grapheme: string): number {
   if (!grapheme) return 0;
   const cp = grapheme.codePointAt(0) ?? 0;
+
+  // A tab is drawn as TAB_WIDTH spaces (see sanitizeSpanText), so it is
+  // measured as TAB_WIDTH columns: what is measured is what is rendered.
+  if (cp === 0x09) return TAB_WIDTH;
 
   // Zero width: combining marks, zero-width spaces/joiners, variation
   // selectors and controls on their own.
@@ -72,6 +80,8 @@ export function graphemeWidth(grapheme: string): number {
  */
 export function stringWidth(str: string): number {
   if (!str) return 0;
+  // Printable ASCII is one column per character: skip the grapheme segmenter.
+  if (PRINTABLE_ASCII.test(str)) return str.length;
   const clean = str.replace(ANSI_REGEX, "");
   let width = 0;
   for (const seg of segmenter.segment(clean)) {
@@ -170,7 +180,7 @@ export function sanitizeSpanText(text: string): string {
   if (!text) return text;
   return text
     .replace(/\r\n?/g, "\n")
-    .replace(/\t/g, "    ")
+    .replace(/\t/g, " ".repeat(TAB_WIDTH))
     .replace(CONTROL_REGEX, (m) => (SGR_ONLY_REGEX.test(m) ? m : ""));
 }
 
@@ -185,7 +195,11 @@ export function splitLineOnNewlines(line: Line): Line[] {
     for (let i = 0; i < parts.length; i++) {
       if (i > 0) out.push([]);
       const text = parts[i] ?? "";
-      if (text) (out[out.length - 1] as Line).push({ text, style: span.style });
+      if (text) {
+        (out[out.length - 1] as Line).push(
+          span.link ? { text, style: span.style, link: span.link } : { text, style: span.style },
+        );
+      }
     }
   }
   return out;
@@ -223,10 +237,10 @@ export function truncateLine(line: Line, maxWidth: number, ellipsis = "…"): Li
       if (full) break;
     }
     if (full) {
-      if (maxWidth > 0) out.push({ text: `${text}${ellipsis}`, style: span.style });
+      if (maxWidth > 0) out.push({ ...span, text: `${text}${ellipsis}` });
       return out;
     }
-    out.push({ text, style: span.style });
+    out.push({ ...span, text });
   }
   return out;
 }
@@ -256,7 +270,7 @@ export function composerBoxWidthFor(width: number | undefined): number {
  */
 export function withBg(line: Line, bgToken: string, fillWidth?: number): Line {
   const out: Line = line.map((span) => ({
-    text: span.text,
+    ...span,
     style: span.style ? `${span.style}+${bgToken}` : bgToken,
   }));
   if (fillWidth !== undefined) {
@@ -281,4 +295,37 @@ export function boxRow(content: Line, innerWidth: number, border = "│", bgToke
     ...body,
     { text: ` ${border}`, style: "border" },
   ];
+}
+
+/**
+ * Hard-wraps a Line to rows of at most `width` columns, cutting between
+ * graphemes (code, where spacing is content). An empty line gives one empty row.
+ */
+export function hardWrapLine(line: Line, width: number): Line[] {
+  const max = Math.max(1, width);
+  if (lineWidth(line) <= max) return [line];
+  const rows: Line[] = [];
+  let cur: Line = [];
+  let used = 0;
+  for (const span of line) {
+    let chunk = "";
+    const flush = () => {
+      if (chunk) cur.push({ ...span, text: chunk });
+      chunk = "";
+    };
+    for (const g of getGraphemes(span.text)) {
+      const w = graphemeWidth(g);
+      if (used + w > max && used > 0) {
+        flush();
+        rows.push(cur);
+        cur = [];
+        used = 0;
+      }
+      chunk += g;
+      used += w;
+    }
+    flush();
+  }
+  rows.push(cur);
+  return rows;
 }

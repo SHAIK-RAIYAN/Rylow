@@ -1,47 +1,90 @@
 import {
+  cachedOpenRouterFreeModels,
   closestId,
   defaultCredentialManager,
   defaultRegistry,
+  findOpenRouterFree,
+  freeKindOf,
   getModelEffortInfo,
+  type LocalServer,
+  listOpenRouterFreeModels,
   ModelCatalog,
-  PROVIDER_ENV_VARS,
-  type ProviderDef,
-  UsageMeter,
   validateEffortLevel,
-  verifyApiKey,
 } from "@rylow/ai";
 import { type ApprovalMode, generateEventId } from "@rylow/protocol";
-import type { SelectorItem } from "@rylow/tui";
+import { getBuiltInTheme, type SelectorItem, themePickerEntries } from "@rylow/tui";
 import {
+  deleteUserSetting,
+  readUserSettings,
   settingsWriteNote,
   updateUserSettings,
   userSettingsPath,
 } from "../../runtime/settings-io.js";
+import { shortName, showDataPolicyNote, withProgress } from "../connect-core.js";
 import {
+  bareId,
+  buildModelPicker,
+  CONNECT_OPENROUTER_ID,
   effortPickerItems,
-  hostedProviders,
+  formatWindow,
   modelListLines,
-  modelPickerItems,
-  providerPickerItems,
 } from "../model-picker.js";
-import { validateKeyFormat } from "../onboarding.js";
+import { handleConnect } from "./connect.js";
 import type { CommandContext, SlashCommandResult } from "./shared.js";
 import {
+  applyModelChange,
+  formatCount,
+  formatUsd,
   MODE_DESCRIPTIONS,
-  REFRESH_MODELS_ID,
   readyProviders,
   selectableModes,
   VALID_MODES,
   YOLO_DISABLED_MESSAGE,
 } from "./shared.js";
 
-/** Switch the active model: session state, settings file and the event log. */
-async function switchModel(ctx: CommandContext, ref: string): Promise<SlashCommandResult> {
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref());
+
+/**
+ * Local servers right now: re-probes (300 ms per server, all at once) but never keeps the
+ * picker waiting longer than half a second; the last result is used when the probe is slower.
+ */
+async function freshLocalServers(ctx: CommandContext): Promise<readonly LocalServer[]> {
+  const detector = ctx.state.localDetector;
+  if (!detector) return [];
+  await Promise.race([detector.refresh(), sleep(500)]);
+  return detector.servers();
+}
+
+/** Models used lately, newest first, with `ref` moved to the front. */
+async function recentWith(ref: string | undefined): Promise<string[]> {
+  const settings = await readUserSettings().catch(() => ({}) as Record<string, unknown>);
+  const saved = (settings.model as { recent?: unknown } | undefined)?.recent;
+  const list = Array.isArray(saved) ? saved.filter((r): r is string => typeof r === "string") : [];
+  return ref ? [ref, ...list.filter((r) => r !== ref)].slice(0, 8) : list;
+}
+
+/** "128k" style size for the context warning. */
+function windowText(tokens: number): string {
+  return formatWindow(tokens) ?? `${tokens}`;
+}
+
+/**
+ * Switch the active model: session state, settings file and the event log. `sessionOnly`
+ * leaves the saved default alone. The provider must be connected (the person is offered
+ * /connect when it is not), the chat is checked against the new window, and an effort the
+ * new model cannot take is reset.
+ */
+async function switchModel(
+  ctx: CommandContext,
+  ref: string,
+  options: { sessionOnly?: boolean } = {},
+): Promise<SlashCommandResult> {
   const { state } = ctx;
   const catalog = new ModelCatalog({ registry: defaultRegistry, loadCache: true });
   const slash = ref.indexOf("/");
   const providerId = slash > 0 ? ref.slice(0, slash) : undefined;
-  if (!providerId || !defaultRegistry.get(providerId)) {
+  const def = providerId ? defaultRegistry.get(providerId) : undefined;
+  if (!providerId || !def) {
     const lower = ref.toLowerCase();
     const matches = catalog
       .listModels()
@@ -68,10 +111,53 @@ async function switchModel(ctx: CommandContext, ref: string): Promise<SlashComma
       ].join("\n"),
     };
   }
+
+  const name = shortName(def);
+  const notes: string[] = [];
+  if (def.authType !== "none" && !(await readyProviders()).has(def.id)) {
+    if (!state.openSelector) {
+      // Typed in plain output: switch anyway and say what is missing.
+      notes.push(`⚠ ${name} is not connected. Run /connect ${def.id} before asking.`);
+    } else {
+      state.committedLines.push([{ text: `${name} is not connected.`, style: "text.subtle" }]);
+      // Connect without opening the model list: the person already chose the model.
+      await handleConnect(
+        { ...ctx, args: [def.id] },
+        { pickModel: async () => ({ handled: true }), localServers: freshLocalServers },
+      );
+      if (!(await readyProviders()).has(def.id)) return { handled: true };
+    }
+  }
+
   const previousModel = state.model;
-  state.model = ref;
-  state.status.model = ref;
-  const saved = await updateUserSettings({ model: { main: ref } });
+  const info = catalog.getModel(ref);
+
+  // The chat so far against the new window.
+  const window = info?.contextWindow ?? state.contextWindowOf?.(ref);
+  if (window && state.lastContextTokens !== undefined && state.lastContextTokens > window) {
+    notes.push(
+      `⚠ This chat uses ${windowText(state.lastContextTokens)} tokens; ${bareId(ref)} holds ${windowText(window)}. Run /compact first.`,
+    );
+  }
+
+  // An effort level the new model cannot take is dropped, not carried over.
+  let effortReset = false;
+  if (state.status.effort) {
+    const valid = info ? validateEffortLevel(info, state.status.effort).valid : false;
+    if (!valid) {
+      state.status.effort = undefined;
+      effortReset = true;
+      notes.push("Effort reset: this model does not take that level.");
+    }
+  }
+
+  // Name, free badge, unknown-cost flag and context % all follow the new model.
+  applyModelChange(state, ref);
+  const recent = await recentWith(ref);
+  const saved = await updateUserSettings({
+    model: { ...(options.sessionOnly ? {} : { main: ref }), recent },
+  });
+  if (effortReset && !options.sessionOnly) await deleteUserSetting(["model", "effort"]);
   if (state.session) {
     await state.session.append({
       v: 1,
@@ -83,49 +169,104 @@ async function switchModel(ctx: CommandContext, ref: string): Promise<SlashComma
       data: { previousModel, newModel: ref },
     });
   }
-  const uncatalogued = catalog.getModel(ref)
-    ? ""
-    : "\nNote: this id is not in the model catalog; the provider may reject it.";
+  if (!info && !findOpenRouterFree(ref) && !state.localDetector?.find(ref)) {
+    notes.push("Note: this id is not in the model catalog; the provider may reject it.");
+  }
+
+  // Free tiers that may log prompts: said once.
+  if (freeKindOf(ref, { registry: defaultRegistry, catalog }) !== undefined) {
+    const settings = await readUserSettings().catch(() => ({}) as Record<string, unknown>);
+    const ack = (settings.privacy as { acknowledged?: Record<string, unknown> } | undefined)
+      ?.acknowledged;
+    await showDataPolicyNote(state, def, ack);
+  }
+
+  const where = options.sessionOnly ? "this session only" : "saved as default";
   return {
     handled: true,
-    message: `✓ Active model switched to: ${ref}${settingsWriteNote(saved)}${uncatalogued}`,
+    message: [`✓ Using ${bareId(ref)} (${where})${settingsWriteNote(saved)}`, ...notes].join("\n"),
   };
 }
 
-/** The /model selector, optionally limited to one provider. */
+/** `/model refresh`: asks every connected provider which models it serves. */
+async function refreshModels(ctx: CommandContext): Promise<SlashCommandResult> {
+  const catalog = new ModelCatalog({ registry: defaultRegistry, loadCache: true });
+  const res = await withProgress(ctx.state, "Asking providers for their models...", () =>
+    catalog.refresh(undefined, { force: true }),
+  );
+  const parts = [`Refreshed: ${res.refreshed.join(", ") || "none"}`];
+  for (const f of res.failed) parts.push(`${f.provider} failed: ${f.error}`);
+  return { handled: true, message: parts.join(" · ") };
+}
+
+/**
+ * The /model picker, optionally limited to one provider. Groups: Recent, Ready (connected and
+ * local), Free, Not connected. Enter uses the model and saves it as the default; Tab uses it
+ * for this session only.
+ */
 async function pickModel(ctx: CommandContext, onlyProvider?: string): Promise<SlashCommandResult> {
   const { state } = ctx;
   const catalog = new ModelCatalog({ registry: defaultRegistry, loadCache: true });
   if (state.openSelector) {
-    const ready = await readyProviders();
-    const modelItems = modelPickerItems(catalog, defaultRegistry, {
-      current: state.model,
-      hasKey: (id) => ready.has(id),
+    const [ready, local, recent] = await Promise.all([
+      readyProviders(),
+      freshLocalServers(ctx),
+      recentWith(undefined),
+    ]);
+    // OpenRouter's free list: the cached one at once; fetched (3 s cap) only when there is none yet.
+    let openRouterFree = cachedOpenRouterFreeModels();
+    if (ready.has("openrouter") && (!onlyProvider || onlyProvider === "openrouter")) {
+      const key = (await defaultCredentialManager.resolve("openrouter"))?.value;
+      if (openRouterFree.length === 0) {
+        openRouterFree = (
+          await withProgress(state, "Loading free models...", () =>
+            listOpenRouterFreeModels({ apiKey: key, fetchFn: state.fetchFn }),
+          )
+        ).models;
+      } else {
+        void listOpenRouterFreeModels({ apiKey: key, fetchFn: state.fetchFn });
+      }
+    }
+    const items = buildModelPicker({
+      catalog,
+      registry: defaultRegistry,
+      current: state.model || undefined,
+      recent,
+      ready,
+      local,
+      openRouterFree,
       provider: onlyProvider,
     });
-    modelItems.push({
-      id: REFRESH_MODELS_ID,
-      label: "Refresh models…",
-      description: "Ask each configured provider which models it serves (rylow model refresh)",
-    });
+    if (items.length === 0) {
+      return {
+        handled: true,
+        message: onlyProvider
+          ? `No models are listed for ${onlyProvider}. Try /model refresh.`
+          : "No models to show. Run /connect to add a provider.",
+      };
+    }
 
-    const picked = await state.openSelector("Select Model", modelItems);
-    if (picked?.id === REFRESH_MODELS_ID) {
-      const res = await catalog.refresh(undefined, { force: true });
-      const parts = [`Refreshed: ${res.refreshed.join(", ") || "none"}`];
-      for (const f of res.failed) parts.push(`${f.provider} failed: ${f.error}`);
-      state.committedLines.push([{ text: parts.join(" · "), style: "text.subtle" }]);
-      // Reopen the picker with the refreshed catalog (cache was just written).
+    const picked = await state.openSelector("Model", items, {
+      fuzzy: true,
+      maxVisible: 10,
+      hotkeys: ["tab", "ctrl+s"],
+      footer: "   ↑ ↓ Move   Enter Use + save   Tab This session   Esc Cancel   Type to search",
+    });
+    if (!picked?.id) return { handled: true };
+    if (picked.id === CONNECT_OPENROUTER_ID) {
+      await handleConnect(
+        { ...ctx, args: ["openrouter"] },
+        { pickModel: async () => ({ handled: true }), localServers: freshLocalServers },
+      );
       return pickModel(ctx, onlyProvider);
     }
-    if (picked?.id) return switchModel(ctx, picked.id);
-    return { handled: true };
+    return switchModel(ctx, picked.id, { sessionOnly: picked.via !== undefined });
   }
 
   // Non-interactive / plain mode fallback
   const example = catalog.defaultFor("google") ?? "provider/model-id";
   const lines = [
-    `Current model: ${state.model || "(none; run /setup)"}`,
+    `Current model: ${state.model || "(none; run /connect)"}`,
     "",
     "Available Models:",
     ...modelListLines(catalog, defaultRegistry),
@@ -135,40 +276,19 @@ async function pickModel(ctx: CommandContext, onlyProvider?: string): Promise<Sl
   return { handled: true, message: lines.join("\n") };
 }
 
-/** The /platform selector: providers with credential status; routes to /login or /model. */
-async function pickProvider(ctx: CommandContext): Promise<SlashCommandResult> {
-  const { state } = ctx;
-  const providers = defaultRegistry.list().filter((p) => p.id !== "gemini");
-  if (!state.openSelector) {
-    const ready = await readyProviders();
-    const list = providers
-      .map(
-        (p: ProviderDef) =>
-          `  - ${p.id} (${p.family}, ${p.baseUrl}) ${p.authType === "none" ? "local" : ready.has(p.id) ? "key found" : "no key"}`,
-      )
-      .join("\n");
-    return {
-      handled: true,
-      message: `Configured providers:
-${list || "  (none)"}`,
-    };
-  }
-  const ready = await readyProviders();
-  const picked = await state.openSelector(
-    "Select Provider",
-    providers.map((p) => ({
-      id: p.id,
-      label: p.name,
-      group: p.authType === "none" ? "Local (no key)" : "Cloud",
-      badge: p.authType === "none" ? "local" : ready.has(p.id) ? "● ready" : "no key",
-      description: p.baseUrl,
-    })),
-  );
-  if (!picked?.id) return { handled: true };
-  const def = defaultRegistry.get(picked.id);
-  if (def && def.authType !== "none" && !ready.has(def.id)) return ctx.rerun(`/login ${def.id}`);
-  return pickModel(ctx, picked.id);
+/** /connect, with the model picker and local detection wired in. */
+function runConnect(ctx: CommandContext): Promise<SlashCommandResult> {
+  return handleConnect(ctx, { pickModel, localServers: freshLocalServers });
 }
+
+/** Other spellings of a theme; "safe" is the high-contrast, color-blind-safe theme. */
+const THEME_ALIASES: Record<string, string> = {
+  safe: "high-contrast",
+  contrast: "high-contrast",
+  tokyonight: "tokyo-night",
+  "rylow-dark": "dark",
+  "rylow-light": "light",
+};
 
 const COLOR_TOKENS = [
   "accent",
@@ -188,25 +308,20 @@ async function handleSettings(ctx: CommandContext): Promise<SlashCommandResult> 
   const val = args[1];
   const file = userSettingsPath();
 
-  if (sub === "model" && val) {
-    const saved = await updateUserSettings({ model: { main: val } });
-    state.model = val;
-    state.status.model = val;
-    return { handled: true, message: `✓ Default model set to: ${val}${settingsWriteNote(saved)}` };
-  }
-  if (sub === "effort" && val) {
-    const saved = await updateUserSettings({ model: { effort: val } });
-    state.status.effort = val;
-    return {
-      handled: true,
-      message: `✓ Default reasoning effort set to: ${val}${settingsWriteNote(saved)}`,
-    };
+  // The same checks as /model and /effort: a typo is refused, not saved.
+  if (sub === "model" && val) return ctx.rerun(`/model ${val}`);
+  if (sub === "effort" && val) return ctx.rerun(`/effort ${val}`);
+
+  // The full-screen view (everything the app draws itself); "/settings theme" jumps to a match.
+  if (state.openSettings) {
+    state.openSettings(args.join(" ").trim() || undefined);
+    return { handled: true };
   }
 
   const summary = [
     `Rylow User Settings (${file}):`,
     `  Active Model:     ${state.model || "(none; run /setup)"}`,
-    `  Reasoning Effort: ${state.status.effort ?? "medium"}`,
+    `  Reasoning Effort: ${state.status.effort ?? "model default"}`,
     `  Approval Mode:    ${state.mode}`,
     `  Active Theme:     ${state.theme ?? "dark"}`,
     `  Workspace:        ${state.workspaceRoot}`,
@@ -315,107 +430,65 @@ export async function handleModelCommand(
   switch (command) {
     case "/model": {
       const modelArg = args[0];
+      if (modelArg === "refresh") return refreshModels(ctx);
       if (modelArg) return switchModel(ctx, modelArg);
       return pickModel(ctx);
     }
 
     case "/theme": {
       const themeArg = args[0]?.toLowerCase();
+      // dark and light first (they are what most people mean), then the rest in picker order.
+      const pickerIds = themePickerEntries().map((e) => e.id);
       const themes = [
         "dark",
         "light",
-        "tokyo-night",
-        "nord",
-        "solarized-dark",
-        "solarized-light",
-        "high-contrast",
-        "mono",
+        ...pickerIds.filter((id) => !["auto", "dark", "light"].includes(id)),
         "auto",
+        "safe",
         ...(state.customThemeNames ?? []),
       ];
 
       if (!themeArg) {
         if (state.openSelector) {
-          const currentTheme = state.theme ?? "dark";
-          const themeItems: SelectorItem<string>[] = [
-            {
-              id: "dark",
-              label: "dark (rylow-dark)",
-              badge:
-                currentTheme === "dark" || currentTheme === "rylow-dark" ? "★ current" : undefined,
-              description: "Default modern dark palette",
-            },
-            {
-              id: "tokyo-night",
-              label: "tokyo-night",
-              badge: currentTheme === "tokyo-night" ? "★ current" : undefined,
-              description: "Vibrant dark with cyan/purple accents",
-            },
-            {
-              id: "nord",
-              label: "nord",
-              badge: currentTheme === "nord" ? "★ current" : undefined,
-              description: "Arctic, cool blue palette",
-            },
-            {
-              id: "light",
-              label: "light (rylow-light)",
-              badge:
-                currentTheme === "light" || currentTheme === "rylow-light"
-                  ? "★ current"
-                  : undefined,
-              description: "Clean daylight theme",
-            },
-            {
-              id: "solarized-dark",
-              label: "solarized-dark",
-              badge: currentTheme === "solarized-dark" ? "★ current" : undefined,
-              description: "Precision color dark palette by Ethan Schoonover",
-            },
-            {
-              id: "solarized-light",
-              label: "solarized-light",
-              badge: currentTheme === "solarized-light" ? "★ current" : undefined,
-              description: "Warm solarized light palette",
-            },
-            {
-              id: "high-contrast",
-              label: "high-contrast",
-              badge: currentTheme === "high-contrast" ? "★ current" : undefined,
-              description: "Maximum contrast for accessibility",
-            },
-            {
-              id: "mono",
-              label: "mono",
-              badge: currentTheme === "mono" ? "★ current" : undefined,
-              description: "Monochrome, zero colors",
-            },
-          ];
-          themeItems.push({
-            id: "auto",
-            label: "auto",
-            badge: currentTheme === "auto" ? "★ current" : undefined,
-            description: "Light or dark, following the terminal background",
-          });
+          const currentRaw = state.theme ?? "dark";
+          // "catppuccin" and "mocha" are the same theme as "catppuccin-mocha"; dark and light are Rylow's.
+          const canon = getBuiltInTheme(currentRaw)?.name ?? currentRaw;
+          const current = THEME_ALIASES[canon] ?? canon;
+          const here = (id: string): string | undefined =>
+            current === id ? "★ current" : undefined;
+          // Grouped Dark / Light, each with a swatch of its own colors on its own background.
+          const themeItems: SelectorItem<string>[] = themePickerEntries().map((e) => ({
+            id: e.id,
+            label: e.label,
+            badge: here(e.id),
+            description: e.description,
+            group: e.group,
+            swatch: e.swatch,
+          }));
           for (const custom of state.customThemeNames ?? []) {
             themeItems.push({
               id: custom,
               label: custom,
-              badge: currentTheme === custom ? "★ current" : undefined,
-              description: "Custom theme from ~/.rylow/themes",
+              badge: here(custom),
+              description: "Your own theme",
+              group: "Custom",
             });
           }
           // The theme changes live as the person moves through the list; Esc restores it.
           const before = state.theme ?? "dark";
           const picked = await state.openSelector("Select Terminal Theme", themeItems, {
+            initial: current,
+            maxVisible: 12,
+            footer: "   ↑ ↓ Preview   Enter Choose   Esc Keep current   Type to filter",
             onHighlight: (item) => {
-              state.setTheme?.(item.id);
+              state.setTheme?.(THEME_ALIASES[item.id] ?? item.id);
             },
           });
           if (!picked?.id) state.setTheme?.(before);
           if (picked?.id) {
-            state.setTheme?.(picked.id);
-            const saved = await updateUserSettings({ ui: { theme: picked.id } });
+            const name = THEME_ALIASES[picked.id] ?? picked.id;
+            state.setTheme?.(name);
+            const saved = await updateUserSettings({ ui: { theme: name } });
             return {
               handled: true,
               message: `✓ Active theme switched to: ${picked.id}${settingsWriteNote(saved)}`,
@@ -424,68 +497,91 @@ export async function handleModelCommand(
           return { handled: true };
         }
 
-        const lines = [
-          "Themes:",
-          `  Available: ${themes.join(", ")}`,
-          "",
-          "Usage: /theme <name> (e.g. /theme tokyo-night, /theme nord, /theme light)",
-        ];
-        return { handled: true, message: lines.join("\n") };
-      }
-
-      if (
-        !themes.some((t) => t.toLowerCase() === themeArg) &&
-        themeArg !== "tokyonight" &&
-        themeArg !== "contrast"
-      ) {
         return {
           handled: true,
-          message: `Unknown theme '${themeArg}'. Available themes: ${themes.join(", ")}`,
+          message: [
+            "Themes:",
+            `  Available: ${themes.join(", ")}`,
+            "Usage: /theme <name>  (auto follows your terminal; safe is high contrast)",
+          ].join("\n"),
         };
       }
 
-      const switched = state.setTheme?.(themeArg);
-      if (!state.setTheme) state.theme = themeArg;
-      const saved = await updateUserSettings({ ui: { theme: themeArg } });
+      const name = THEME_ALIASES[themeArg] ?? themeArg;
+      if (
+        name !== "auto" &&
+        !getBuiltInTheme(name) &&
+        !themes.some((t) => t.toLowerCase() === name) &&
+        !Object.values(THEME_ALIASES).includes(name)
+      ) {
+        return {
+          handled: true,
+          message: `Unknown theme '${themeArg}'. Available: ${themes.join(", ")}`,
+        };
+      }
+
+      const switched = state.setTheme?.(name);
+      if (!state.setTheme) state.theme = name;
+      const saved = await updateUserSettings({ ui: { theme: name } });
       return {
         handled: true,
-        message: `${
-          switched
-            ? `✓ Active theme switched to: ${themeArg}`
-            : `Theme preference set to: ${themeArg}`
-        }${settingsWriteNote(saved)}`,
+        message: `${switched ? `✓ Active theme switched to: ${themeArg}` : `Theme preference set to: ${themeArg}`}${settingsWriteNote(saved)}`,
       };
     }
 
     case "/cost": {
-      const meter = new UsageMeter();
-      if (state.session) {
-        const events = state.session.getEvents();
-        for (const ev of events) {
-          if (ev.type === "usage.recorded" && ev.data) {
-            const d = ev.data as Record<string, unknown>;
-            meter.record({
-              agent: ev.agent ?? "main",
-              role: (d.role as string) ?? "main",
-              modelRef: (d.model as string) ?? state.model,
-              inputTokens: Number(d.inputTokens ?? 0),
-              outputTokens: Number(d.outputTokens ?? 0),
-              cacheReadTokens: Number(d.cachedInputTokens ?? 0),
-              cacheWriteTokens: Number(d.cacheWriteTokens ?? 0),
-              reasoningTokens: Number(d.reasoningTokens ?? 0),
-              costUsd: d.costUsd !== undefined && d.costUsd !== null ? Number(d.costUsd) : null,
-              costSource:
-                (d.costSource as "catalog" | "provider-reported" | "unknown" | "free") ??
-                (d.costUsd !== undefined ? "catalog" : "unknown"),
-              latencyMs: Number(d.latencyMs ?? 0),
-              ttftMs: Number(d.ttftMs ?? 0),
-              estimated: Boolean(d.estimated),
-              timestamp: ev.ts,
-            });
-          }
+      // Totals per model from the chat's usage records; at most a handful of lines.
+      const byModel = new Map<
+        string,
+        { tokens: number; cost: number; unknown: boolean; free: boolean }
+      >();
+      let requests = 0;
+      let cacheRead = 0;
+      let freshInput = 0;
+      for (const ev of state.session?.getEvents() ?? []) {
+        if (ev.type !== "usage.recorded" || !ev.data) continue;
+        const d = ev.data as Record<string, unknown>;
+        const ref = typeof d.model === "string" && d.model ? d.model : state.model || "unknown";
+        const entry = byModel.get(ref) ?? { tokens: 0, cost: 0, unknown: false, free: true };
+        const input = Number(d.inputTokens ?? 0);
+        const cached = Number(d.cachedInputTokens ?? 0);
+        entry.tokens +=
+          input + Number(d.outputTokens ?? 0) + cached + Number(d.cacheWriteTokens ?? 0);
+        if (typeof d.costUsd === "number") {
+          entry.cost += d.costUsd;
+          if (d.costUsd > 0) entry.free = false;
+        } else {
+          entry.unknown = true;
+          entry.free = false;
         }
+        byModel.set(ref, entry);
+        requests++;
+        cacheRead += cached;
+        freshInput += input;
       }
-      return { handled: true, message: meter.formatCostSummary() };
+      if (requests === 0) {
+        return { handled: true, message: "Nothing spent yet in this chat." };
+      }
+      const costOf = (e: { cost: number; unknown: boolean }): string =>
+        e.unknown ? (e.cost > 0 ? `${formatUsd(e.cost)}+` : "price unknown") : formatUsd(e.cost);
+      const all = [...byModel.entries()];
+      const totalCost = all.reduce((n, [, e]) => n + e.cost, 0);
+      const totalTokens = all.reduce((n, [, e]) => n + e.tokens, 0);
+      const anyUnknown = all.some(([, e]) => e.unknown);
+      const lines = [
+        `This chat: ${anyUnknown ? `${formatUsd(totalCost)}+ (some prices unknown)` : formatUsd(totalCost)} · ${formatCount(totalTokens)} tokens · ${requests} request${requests === 1 ? "" : "s"}`,
+      ];
+      if (all.length > 1) {
+        for (const [ref, e] of all.slice(0, 5)) {
+          lines.push(`  ${ref}: ${costOf(e)} · ${formatCount(e.tokens)} tokens`);
+        }
+        if (all.length > 5) lines.push(`  …and ${all.length - 5} more models`);
+      }
+      if (cacheRead > 0 && cacheRead + freshInput > 0) {
+        const saved = Math.round((cacheRead / (cacheRead + freshInput)) * 100);
+        lines.push(`${saved}% of what was sent had been seen before, which costs less.`);
+      }
+      return { handled: true, message: lines.join("\n") };
     }
 
     case "/effort": {
@@ -572,131 +668,27 @@ export async function handleModelCommand(
       return { handled: true, message: respMsg };
     }
 
-    case "/login": {
-      let provId = args[0]?.toLowerCase();
-      const noVerify = args.includes("--no-verify");
-      const directKey = args.slice(1).find((a) => !a.startsWith("--"));
-
-      if (!provId && state.openSelector) {
-        const ready = await readyProviders();
-        const provChoices = providerPickerItems(
-          new ModelCatalog({ registry: defaultRegistry, loadCache: true }),
-          defaultRegistry,
-          (id) => ready.has(id),
-        );
-        const picked = await state.openSelector("Select Provider to Configure", provChoices);
-        if (!picked?.id) return { handled: true };
-        provId = picked.id;
-      }
-
-      const providerList = hostedProviders(defaultRegistry)
-        .map((p) => p.id)
-        .join(", ");
-      if (!provId) {
-        return {
-          handled: true,
-          message: `Usage: /login <provider> [key]
-Providers: ${providerList}`,
-        };
-      }
-      const def = defaultRegistry.get(provId);
-      if (!def) {
-        return {
-          handled: true,
-          message: `Unknown provider '${provId}'.
-Providers: ${providerList}`,
-        };
-      }
-      if (def.authType === "none") {
-        return {
-          handled: true,
-          message: `${def.name} is a local server and needs no key. Pick its model with /model.`,
-        };
-      }
-
-      const envVars = PROVIDER_ENV_VARS[provId] ?? [];
-      const envVarName = envVars[0] ?? `${provId.toUpperCase()}_API_KEY`;
-      let apiKey = directKey;
-      let rejection = "";
-      // Typed keys are re-prompted when the provider rejects them; a key given on the
-      // command line gets one attempt.
-      for (let attempt = 0; attempt < 3; attempt++) {
-        if (!apiKey && state.openTextInput) {
-          const input = await state.openTextInput(
-            `Enter API Key for ${provId}${rejection ? ` (${rejection})` : ""}`,
-            { masked: true, placeholder: `Paste key here (or set ${envVarName})` },
-          );
-          if (!input) return { handled: true, message: "Login cancelled." };
-          apiKey = input.trim();
-        }
-        if (!apiKey) {
-          return { handled: true, message: `Usage: /login ${provId} <your-api-key>` };
-        }
-
-        const val = validateKeyFormat(provId, apiKey);
-        if (!val.valid) {
-          state.committedLines.push([
-            {
-              text: `Warning: ${val.hint ?? "Unrecognized key format"}`,
-              style: "status.segment.ctx.warn",
-            },
-          ]);
-        }
-
-        if (!noVerify) {
-          const check = await verifyApiKey(def, apiKey, state.fetchFn);
-          if (!check.ok && check.rejected) {
-            if (!directKey && state.openTextInput && attempt < 2) {
-              rejection = check.message;
-              apiKey = undefined;
-              continue;
-            }
-            return {
-              handled: true,
-              message: `${check.message}. The key was not saved. Check it and run /login ${provId} again.`,
-            };
-          }
-          if (!check.ok) {
-            state.committedLines.push([
-              {
-                text: `Warning: ${check.message}. Saving it anyway (use --no-verify to skip the check).`,
-                style: "status.segment.ctx.warn",
-              },
-            ]);
-          }
-        }
-        break;
-      }
-      if (!apiKey) return { handled: true, message: "Login cancelled." };
-
-      try {
-        // Do not copy the key into process.env: it would leak into every child
-        // process the agent spawns. The model client resolves stored keys itself.
-        const res = await defaultCredentialManager.store(provId, apiKey);
-        return {
-          handled: true,
-          message: `✓ Saved credential for ${provId} in ${res.source} (${res.fingerprint}). Ready to use!`,
-        };
-      } catch (err) {
-        return { handled: true, message: `Failed to save credential: ${(err as Error).message}` };
-      }
-    }
+    case "/connect":
+    case "/login":
+    case "/platform":
+    case "/provider":
+      return runConnect(ctx);
 
     case "/logout": {
       let provId = args[0]?.toLowerCase();
       if (!provId && state.openSelector) {
         const statuses = await defaultCredentialManager.getStatus();
-        const configured = statuses.filter((s) => s.hasCredential);
+        // Only saved keys can be removed; a key from the environment is not ours to delete.
+        const configured = statuses.filter((s) => s.hasCredential && s.source !== "env");
         if (configured.length === 0) {
-          return { handled: true, message: "No stored credentials found to remove." };
+          return { handled: true, message: "No saved keys to remove." };
         }
         const choices: SelectorItem<string>[] = configured.map((c) => ({
           id: c.providerId,
           label: c.providerId,
           badge: c.source,
-          description: `Fingerprint: ${c.fingerprint ?? "unknown"}`,
         }));
-        const picked = await state.openSelector("Select Provider to Log Out", choices);
+        const picked = await state.openSelector("Remove the saved key for", choices);
         if (!picked?.id) return { handled: true };
         provId = picked.id;
       }
@@ -705,46 +697,71 @@ Providers: ${providerList}`,
         return { handled: true, message: "Usage: /logout <provider>" };
       }
 
-      await defaultCredentialManager.delete(provId);
+      if (!defaultRegistry.get(provId)) {
+        const near = closestId(
+          provId,
+          defaultRegistry.list().map((p) => p.id),
+        );
+        return {
+          handled: true,
+          message: `Unknown provider '${provId}'.${near ? ` Did you mean ${near}?` : ""}`,
+        };
+      }
+
+      const removed = await defaultCredentialManager.delete(provId);
       // The user's own environment variables are never changed: only report them.
       const remainingEnv = defaultCredentialManager.hasEnvCredential(provId);
-      return {
-        handled: true,
-        message: `✓ Logged out of ${provId}. Stored credentials removed.${
-          remainingEnv
-            ? `\nNote: ${remainingEnv} is still set in your environment, so ${provId} stays usable. Unset it in your shell to stop using it.`
-            : ""
-        }`,
-      };
+      const envNote = remainingEnv
+        ? `\n${remainingEnv} is still set in your environment, so ${provId} stays usable. Unset it in your shell to stop using it.`
+        : "";
+      if (!removed.deletedFromKeychain && !removed.deletedFromFile) {
+        return { handled: true, message: `No saved key for ${provId}.${envNote}` };
+      }
+      return { handled: true, message: `✓ Removed the saved key for ${provId}.${envNote}` };
     }
 
     case "/settings":
       return handleSettings(ctx);
 
-    case "/platform":
-    case "/provider":
-      return pickProvider(ctx);
-
     case "/mode": {
-      const modeArg = args[0] as ApprovalMode | undefined;
-      if (modeArg) {
-        if (modeArg === "yolo" && state.allowYolo !== true) {
+      // "/mode auto" applies to this chat; "/mode auto --save" also makes it the default.
+      const save = args.includes("--save");
+      const modeArg = args.find((a) => !a.startsWith("--"))?.toLowerCase() as
+        | ApprovalMode
+        | undefined;
+
+      const apply = async (mode: ApprovalMode, remember: boolean): Promise<SlashCommandResult> => {
+        if (mode === "yolo" && state.allowYolo !== true) {
           return { handled: true, message: YOLO_DISABLED_MESSAGE };
         }
-        if (VALID_MODES.includes(modeArg)) {
-          state.mode = modeArg;
-          state.status.mode = modeArg;
-          return { handled: true, message: `Approval mode updated to: ${modeArg}` };
+        state.mode = mode;
+        state.status.mode = mode;
+        let note = "";
+        if (remember) {
+          const saved = await updateUserSettings({ permissions: { mode } });
+          note = ` (saved as default)${settingsWriteNote(saved)}`;
         }
         return {
           handled: true,
-          message: `Invalid mode '${modeArg}'. Valid modes: ${VALID_MODES.join(", ")}`,
+          message: `✓ Mode: ${mode} · ${MODE_DESCRIPTIONS[mode]}${note}`,
         };
+      };
+
+      if (modeArg) {
+        if (!VALID_MODES.includes(modeArg)) {
+          return {
+            handled: true,
+            message: `Invalid mode '${modeArg}'. Valid modes: ${VALID_MODES.join(", ")}`,
+          };
+        }
+        return apply(modeArg, save);
       }
       if (state.openSelector) {
+        // One short list for this chat; "/mode <name> --save" also makes it the default.
+        const modes = selectableModes(state);
         const picked = await state.openSelector(
-          "Select Approval Mode",
-          selectableModes(state).map((m) => ({
+          "Choose a mode",
+          modes.map((m) => ({
             id: m,
             label: m,
             badge: m === state.mode ? "★ current" : undefined,
@@ -752,29 +769,17 @@ Providers: ${providerList}`,
           })),
         );
         if (!picked?.id) return { handled: true };
-        const mode = picked.id as ApprovalMode;
-        // Mode is per-session unless the user explicitly asks to remember it.
-        const scope = await state.openSelector("Apply approval mode to", [
-          { id: "session", label: "This session only", description: "Default" },
-          {
-            id: "remember",
-            label: "Remember as my default",
-            description: "Saved to permissions.mode in ~/.rylow/settings.json",
-          },
-        ]);
-        if (!scope?.id) return { handled: true };
-        state.mode = mode;
-        state.status.mode = mode;
-        if (scope.id === "remember") {
-          const saved = await updateUserSettings({ permissions: { mode } });
-          return {
-            handled: true,
-            message: `Approval mode updated to: ${mode} (saved as default)${settingsWriteNote(saved)}`,
-          };
-        }
-        return { handled: true, message: `Approval mode updated to: ${mode}` };
+        const result = await apply(picked.id as ApprovalMode, false);
+        return {
+          ...result,
+          message: `${result.message ?? ""}
+Make it your default: /mode ${picked.id} --save`,
+        };
       }
-      return { handled: true, message: `Current approval mode: ${state.mode}` };
+      return {
+        handled: true,
+        message: `Current approval mode: ${state.mode}. ${MODE_DESCRIPTIONS[state.mode]}`,
+      };
     }
 
     default:

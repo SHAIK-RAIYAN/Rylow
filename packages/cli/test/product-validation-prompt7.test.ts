@@ -276,7 +276,7 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
           .getState()
           .committedLines.map((l) => l.map((s) => s.text).join(""))
           .join("\n");
-        expect(text).toContain("read_file  index.ts");
+        expect(text).toContain("● Read index.ts");
         expect(text).toContain("Inspected index.ts successfully.");
       } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });
@@ -398,9 +398,8 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
       // P12-T04: no box and no stats header (the card header carries those);
       // rows have old/new line numbers.
       expect(text).not.toContain("diff math.ts");
-      expect(text).toContain("@@ -1,3 +1,3 @@");
-      expect(text).toContain("+export function add");
-      expect(text).toContain("-export function add");
+      expect(text).toContain("+ export function add");
+      expect(text).toContain("- export function add");
     });
 
     // Journey 9: Approve or reject an operation
@@ -484,15 +483,14 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
       const err = new Error("401 Unauthorized: Invalid API key provided");
       const actionable = classifyInteractiveError(err, { provider: "anthropic" });
 
-      expect(actionable.title).toContain("Authentication / API Key Error");
-      expect(actionable.what).toContain("Provider 'anthropic' rejected credentials");
-      expect(actionable.next.some((s) => s.includes("/login anthropic"))).toBe(true);
+      expect(actionable.title).toContain("Authentication");
+      expect(actionable.what).toContain("Provider 'anthropic' rejected the credentials");
+      expect(actionable.next.some((s) => s.includes("/connect anthropic"))).toBe(true);
 
       const lines = formatActionableError(err, { provider: "anthropic" });
       const text = lines.map((l) => l.map((s) => s.text).join("")).join("\n");
-      expect(text).toContain("What happened:");
-      expect(text).toContain("Why it happened:");
-      expect(text).toContain("What to do next:");
+      expect(text).toContain("✗ Invalid API key for Anthropic.");
+      expect(text).toContain("⎿ Run /connect anthropic");
     });
 
     // Journey 11: Interrupt running request
@@ -641,9 +639,10 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
 
       const statusText = linesToString(statusLines);
       expect(statusText.length).toBeGreaterThan(0);
-      // The provider prefix is dropped (P12-T06); 14 columns with 1 for "…" (P05-T13).
-      expect(statusText).toContain("gemini-…-flash");
-      expect(statusText).toContain("ctx 35%");
+      // The provider prefix is dropped (P12-T06); the long model name is shortened so mode and context stay.
+      expect(statusText).toMatch(/gemini-.*flash/);
+      expect(statusText).toContain("ask");
+      expect(statusText).toContain("35% ctx");
 
       const diffLines = diffViewComponent.render(
         {
@@ -656,8 +655,8 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
       );
       const diffText = linesToString(diffLines);
       // P12-T04: rows are clipped to the width instead of collapsing to a summary.
-      expect(diffText).toContain("+const x = 1;");
-      expect(diffText).toContain("-const x = 0;");
+      expect(diffText).toContain("+ const x = 1;");
+      expect(diffText).toContain("- const x = 0;");
       for (const row of diffLines) {
         expect(row.map((s) => s.text).join("").length).toBeLessThanOrEqual(37);
       }
@@ -736,15 +735,15 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
         renderCtx,
       );
       const userText = linesToString(userLines);
-      // P12-T06: "› text", no box and no "you" label.
-      expect(userText).toBe("› Refactor auth middleware");
+      // "> text", no box and no "you" label.
+      expect(userText).toBe("> Refactor auth middleware");
     });
 
     it("State 4: Active composer with cursor and placeholder", () => {
       const composer = createComposerState();
       const lines = composerComponent.render(composer, renderCtx);
       const text = linesToString(lines);
-      expect(text).toContain("Ask rylow…  (/ for commands, Shift+Enter for newline)");
+      expect(text).toContain("Ask anything, or / for commands");
       expect(text).toContain("╭");
       expect(text).toContain("╰");
     });
@@ -784,8 +783,8 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
         renderCtx,
       );
       const text = lines.map((l) => l.map((s) => s.text).join("")).join("");
-      expect(text).toContain("read_file  src/auth.ts");
-      expect(text).toContain("0.0s");
+      expect(text).toContain("● Read src/auth.ts");
+      expect(text).toContain("⎿ 42 lines");
     });
 
     it("State 8: Approval prompt dialog", () => {
@@ -798,20 +797,18 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
         renderCtx,
       );
       const text = linesToString(lines);
-      expect(text).toContain("Approve shell command?");
-      expect(text).toContain(" R2 ");
+      expect(text).toContain("Run command?");
+      expect(text).not.toContain("R2");
       expect(text).toContain("npm test");
-      expect(text).toContain("[y] yes");
-      expect(text).toContain("[n] no");
+      expect(text).toContain("1. Yes");
+      expect(text).toContain("3. No, tell Rylow what to do instead");
     });
 
-    it("State 9: Actionable error screen (What / Why / Next)", () => {
+    it("State 9: Error screen (real message + one next step)", () => {
       const lines = formatActionableError(new Error("401 Unauthorized"), { provider: "openai" });
       const text = lines.map((l) => l.map((s) => s.text).join("")).join("\n");
-      expect(text).toContain("What happened:");
-      expect(text).toContain("Why it happened:");
-      expect(text).toContain("What to do next:");
-      expect(text).toContain("/login openai");
+      expect(text).toContain("✗ Invalid API key for OpenAI.");
+      expect(text).toContain("⎿ Run /connect openai");
     });
 
     it("State 10: Help documentation screen", () => {

@@ -1,27 +1,42 @@
+import * as os from "node:os";
 import type { ContentBlock, RylowEvent } from "@rylow/protocol";
 import {
   approvalCardComponent,
   assistantMessageComponent,
   autocompleteComponent,
+  bumpBlock,
   composerComponent,
+  createBlock,
   type Frame,
-  formatElapsed,
   getComposerCursorPosition,
   getInputModalCursorCol,
+  historySearchCursorCol,
+  historySearchLine,
   inputModalComponent,
   type Line,
+  primaryArgOf,
+  questionCardComponent,
   type RenderCtx,
   reasoningBlockComponent,
+  renderBlockLines,
+  renderSpinnerLine,
+  type SpinnerLineProps,
   selectorComponent,
-  spinnerGlyph,
+  shortenHome,
   statusLineComponent,
   type ToolCardProps,
   toolCardComponent,
+  toolVerb,
   userMessageComponent,
 } from "@rylow/tui";
-import { formatActionableError } from "./errors.js";
+import { commitComponent, commitFixedBlock, componentBlock } from "./blocks.js";
+import { isFreeModel } from "./commands/shared.js";
+import { formatActionableError, formatNotice, isLocalServerDown } from "./errors.js";
+import { shortcutsPanelRows } from "./help.js";
+import { composerHint, queuedRows } from "./input-lane.js";
+import { buildSettingsFrame } from "./settings/frame.js";
 import { describeToolResult } from "./tool-feedback.js";
-import type { ActiveToolCard, InteractiveState } from "./types.js";
+import type { ActiveToolCard, InteractiveState, ToolOutputRegion } from "./types.js";
 
 /** Reasoning text kept per turn (about 20 KB); only shown when ui.showReasoning is "full". */
 const REASONING_CHARS = 20_000;
@@ -46,6 +61,118 @@ export function toolOutputPreviewLines(output: string | undefined): string[] {
     .slice(-3);
 }
 
+/** Lines of tool output shown under a finished card before "ctrl+o to expand". */
+export const COLLAPSED_OUTPUT_LINES = 3;
+/** Most lines an expanded output block shows. */
+const EXPANDED_OUTPUT_MAX = 200;
+/** Output blocks remembered for ctrl+o. */
+const OUTPUT_REGIONS_KEPT = 50;
+
+/** All non-blank lines of tool output, escapes and control characters removed. */
+export function toolOutputAllLines(output: string | undefined): string[] {
+  return (output ?? "")
+    .replace(/\r\n?/g, "\n")
+    .replace(ANSI_AND_CONTROLS, "")
+    .split("\n")
+    .map((l) => l.replace(/\s+$/, ""))
+    .filter((l) => l.trim());
+}
+
+/**
+ * The tail of the output (a test or build run ends with its pass/fail summary),
+ * with a "+N earlier lines" note above it when lines are hidden.
+ */
+function outputRegionLines(lines: string[], expanded: boolean, ascii: boolean): Line[] {
+  const shown = expanded ? lines.slice(-EXPANDED_OUTPUT_MAX) : lines.slice(-COLLAPSED_OUTPUT_LINES);
+  const out: Line[] = [];
+  const hidden = lines.length - shown.length;
+  if (hidden > 0) {
+    out.push([
+      {
+        text: `     ${ascii ? "..." : "…"} +${hidden} earlier lines (ctrl+o to expand)`,
+        style: "text.subtle",
+      },
+    ]);
+  }
+  out.push(...shown.map((l): Line => [{ text: `     ${l}`, style: "text.subtle" }]));
+  return out;
+}
+
+/** Puts a finished card's output under it, collapsed; ctrl+o expands it later. */
+function commitToolOutput(
+  state: InteractiveState,
+  card: ActiveToolCard,
+  renderCtx: RenderCtx,
+): void {
+  const lines = toolOutputAllLines(card.outputPreview);
+  // Only the last TOOL_OUTPUT_TAIL_CHARS are kept, so a full buffer starts mid-line: drop that piece.
+  if ((card.outputPreview?.length ?? 0) >= TOOL_OUTPUT_TAIL_CHARS) lines.shift();
+  if (lines.length === 0) return;
+  const expanded = state.expandAllOutputs === true;
+  const entry: ToolOutputRegion = { lines, region: [], expanded, block: undefined };
+  // The block reads the expanded flag when it is drawn; ctrl+o flips it and bumps the block.
+  const block = createBlock("output", (at) =>
+    outputRegionLines(entry.lines, entry.expanded, at.caps?.unicode === "ascii"),
+  );
+  entry.block = block;
+  entry.region = renderBlockLines(block, renderCtx);
+  state.committedLines.push(...entry.region);
+  state.onBlockCommitted?.(block, { fade: true });
+  const list = state.toolOutputs ?? [];
+  list.push(entry);
+  state.toolOutputs = list.slice(-OUTPUT_REGIONS_KEPT);
+}
+
+/**
+ * ctrl+o: expands the latest tool output that has more than three lines, or
+ * collapses it again. With `all`, expands every kept output (or collapses them all).
+ * Returns false when there is nothing to expand.
+ */
+export function toggleToolOutput(
+  state: InteractiveState,
+  renderCtx: RenderCtx,
+  all = false,
+): boolean {
+  // /clear and friends empty the scrollback: forget outputs that are no longer on screen.
+  const regions = (state.toolOutputs ?? []).filter(
+    (r) => r.region[0] !== undefined && state.committedLines.includes(r.region[0]),
+  );
+  state.toolOutputs = regions;
+  const expandable = regions.filter((r) => r.lines.length > COLLAPSED_OUTPUT_LINES);
+  if (expandable.length === 0) return false;
+  const ascii = renderCtx.caps?.unicode === "ascii";
+  const latest = expandable[expandable.length - 1] as (typeof expandable)[number];
+  const targets = all ? expandable : [latest];
+  const next = all ? !expandable.every((r) => r.expanded) : !latest.expanded;
+  if (all) state.expandAllOutputs = next;
+  for (const r of targets) {
+    const at = r.region[0] ? state.committedLines.indexOf(r.region[0]) : -1;
+    r.expanded = next;
+    let region: Line[];
+    if (r.block) {
+      bumpBlock(r.block);
+      region = renderBlockLines(r.block, renderCtx);
+    } else {
+      region = outputRegionLines(r.lines, next, ascii);
+    }
+    if (at >= 0) state.committedLines.splice(at, r.region.length, ...region);
+    r.region = region;
+  }
+  return true;
+}
+
+/** Commits a finished tool card; it eases in and its glyph flashes (see MotionDriver.transitionIn). */
+function commitToolCard(state: InteractiveState, card: ActiveToolCard, renderCtx: RenderCtx): void {
+  const block = commitComponent(
+    state,
+    "tool",
+    toolCardComponent,
+    toToolCardProps(card, nowOf(state)),
+    renderCtx,
+  );
+  state.onBlockCommitted?.(block, { fade: true, flash: card.status !== "cancelled" });
+}
+
 function nowOf(state: InteractiveState): number {
   return state.now ? state.now() : Date.now();
 }
@@ -62,23 +189,76 @@ export function flushReasoning(state: InteractiveState, renderCtx: RenderCtx): v
   const mode = state.showReasoning ?? "collapsed";
   if (mode === "hidden") return;
   const durationMs = Math.max(0, (r.endedAt ?? nowOf(state)) - r.startedAt);
-  state.committedLines.push(
-    ...reasoningBlockComponent.render(
-      { reasoning: r.text, expanded: mode === "full", durationMs },
-      renderCtx,
-    ),
+  commitComponent(
+    state,
+    "reasoning",
+    reasoningBlockComponent,
+    { reasoning: r.text, expanded: mode === "full", durationMs },
+    renderCtx,
   );
 }
 
-/** "12s" / "1m 05s": whole seconds for the lifecycle line. */
-function wholeSeconds(ms: number): string {
-  return ms < 60_000 ? `${Math.floor(ms / 1000)}s` : formatElapsed(ms);
+/** Starts the "paused" clock: time spent waiting for the person does not count as working time. */
+export function pauseTimer(state: InteractiveState): void {
+  if (state.pauseStartedAt === undefined) state.pauseStartedAt = nowOf(state);
+}
+
+/** Ends the pause started by pauseTimer; idempotent. */
+export function resumeTimer(state: InteractiveState): void {
+  if (state.pauseStartedAt === undefined) return;
+  state.pausedMs = (state.pausedMs ?? 0) + Math.max(0, nowOf(state) - state.pauseStartedAt);
+  state.pauseStartedAt = undefined;
+}
+
+/** Working time of the turn: elapsed time minus the time spent waiting for the person. */
+export function workingMs(state: InteractiveState, now: number): number {
+  if (state.turnStartedAt === undefined) return 0;
+  const paused =
+    (state.pausedMs ?? 0) + (state.pauseStartedAt !== undefined ? now - state.pauseStartedAt : 0);
+  return Math.max(0, now - state.turnStartedAt - paused);
+}
+
+/** Longest file path or command shown in the working row before it is cut (the row clips again at narrow widths). */
+const LABEL_ARG_MAX = 40;
+
+function clipArg(text: string): string {
+  const one = text.replace(/\s+/g, " ").trim();
+  return one.length <= LABEL_ARG_MAX ? one : `${one.slice(0, LABEL_ARG_MAX - 1)}…`;
+}
+
+/** What one running tool call is doing, in plain words: "Reading a.ts", "Running npm test". */
+export function activityLabel(card: ActiveToolCard): string {
+  const arg = clipArg(primaryArgOf(card.name, card.args));
+  const withArg = (verb: string) => (arg ? `${verb} ${arg}` : verb);
+  switch (card.name) {
+    case "read_file":
+    case "read_many":
+      return withArg("Reading");
+    case "grep":
+    case "glob":
+    case "list_dir":
+    case "web_search":
+      return withArg("Searching");
+    case "edit_file":
+    case "write_file":
+    case "apply_patch":
+      return withArg("Editing");
+    case "web_fetch":
+      return withArg("Fetching");
+    case "shell":
+    case "run_check":
+      return withArg("Running");
+    default:
+      return withArg(`Running ${toolVerb(card.name).toLowerCase()}`);
+  }
 }
 
 /**
- * The lifecycle line above the composer: what the agent is waiting on.
- * Undefined when nothing needs saying (idle, streaming text, or an approval
- * card is already asking).
+ * The working row above the composer: one line, "✻ Thinking… 1m 05s · esc to
+ * interrupt". While the person is asked for approval it reads "⏸ Waiting for
+ * approval" with the timer frozen. It is the only place that says "esc to
+ * interrupt" (the composer and the status line stay quiet). Undefined when
+ * no turn is running.
  */
 export function lifecycleLine(
   state: InteractiveState,
@@ -86,38 +266,32 @@ export function lifecycleLine(
   now: number,
 ): Line | undefined {
   if (!state.isRunning) return undefined;
-  let label: string | undefined;
-  let hint = true;
-  if (state.interrupting) {
-    label = "Interrupting…";
-    hint = false;
-  } else if (state.approvalPrompt) {
-    return undefined;
+  const elapsedMs = state.turnStartedAt !== undefined ? workingMs(state, now) : 0;
+  // Two columns of indent, like the messages above it.
+  const ctx: RenderCtx = { ...renderCtx, width: Math.max(1, renderCtx.width - 3) };
+  const row = (props: SpinnerLineProps): Line => [{ text: "  " }, ...renderSpinnerLine(props, ctx)];
+  if (state.interrupting) return row({ label: "Interrupting", elapsedMs, hint: "" });
+  if (state.approvalPrompt) return row({ elapsedMs, paused: true, pausedFor: "approval" });
+  if (state.questionPrompt) return row({ elapsedMs, paused: true, pausedFor: "your answer" });
+  const cards = [...state.activeToolCards.values()].filter((c) => c.status !== "awaiting-approval");
+  let label: string;
+  if (cards.length === 1) {
+    label = activityLabel(cards[0] as ActiveToolCard);
+  } else if (cards.length > 1) {
+    label = `Running ${cards.length} tools`;
+  } else if (state.currentAssistantStreaming) {
+    label = "Working";
+  } else if (state.lifecycleStatus) {
+    // "Retrying in 4s (rate limited)": the row adds its own ellipsis.
+    label = state.lifecycleStatus.replace(/[.…\s]+$/, "");
   } else {
-    const cards = [...state.activeToolCards.values()].filter(
-      (c) => c.status !== "awaiting-approval",
-    );
-    if (cards.length > 0) {
-      label = `Running ${cards.length} ${cards.length === 1 ? "tool" : "tools"}…`;
-    } else if (state.currentAssistantStreaming) {
-      return undefined;
-    } else if (state.lifecycleStatus) {
-      label = state.lifecycleStatus;
-    } else if (state.reasoning && state.reasoning.endedAt === undefined) {
-      label = "Reasoning…";
-    } else {
-      label = "Thinking…";
-    }
+    label = "Thinking";
   }
-  const elapsed =
-    state.turnStartedAt !== undefined ? wholeSeconds(Math.max(0, now - state.turnStartedAt)) : "";
-  const line: Line = [
-    { text: `  ${spinnerGlyph(renderCtx)} `, style: "spinner" },
-    { text: label, style: "text.muted" },
-  ];
-  if (elapsed) line.push({ text: `  ${elapsed}`, style: "text.subtle" });
-  if (hint) line.push({ text: "  · esc to interrupt", style: "text.subtle" });
-  return line;
+  // The model went quiet (no events for a while): say so, the row eases to the warning color.
+  if (!state.lifecycleStatus && cards.length === 0 && (renderCtx.fx?.stall ?? 0) > 0) {
+    label = "Still working";
+  }
+  return row({ label, elapsedMs });
 }
 
 /** Props for a card; a running card's elapsed time is now minus its start. */
@@ -144,14 +318,30 @@ export function toToolCardProps(card: ActiveToolCard, now: number): ToolCardProp
  * open ``` code fence, or -1. Everything before it can be committed.
  */
 export function lastCommittableBreak(text: string): number {
-  let idx = text.lastIndexOf("\n\n");
-  while (idx !== -1) {
-    const before = text.slice(0, idx);
-    const fences = before.split("\n").filter((l) => l.startsWith("```")).length;
-    if (fences % 2 === 0) return idx;
-    idx = idx === 0 ? -1 : text.lastIndexOf("\n\n", idx - 1);
+  // One pass: track whether a ``` fence is open and remember the last paragraph
+  // break seen while none is.
+  let open = false;
+  let last = -1;
+  let pos = 0;
+  for (;;) {
+    const nl = text.indexOf("\n", pos);
+    const end = nl === -1 ? text.length : nl;
+    if (text.startsWith("```", pos) && end - pos >= 3) open = !open;
+    if (nl === -1) break;
+    if (text[nl + 1] === "\n" && !open) last = nl;
+    pos = nl + 1;
   }
-  return -1;
+  return last;
+}
+
+/** One short, user-facing line for a message the loop wrote to the model. */
+export function loopNoticeText(text: string): string {
+  const failed = /^Verification failed \((?:attempt )?(\d+)\/(\d+)\)/.exec(text);
+  if (failed) return `Checks failed (${failed[1]}/${failed[2]}), fixing…`;
+  if (/^Continue exactly where you stopped/.test(text)) return "Output limit hit, continuing…";
+  if (/loop|repeat/i.test(text.slice(0, 200)))
+    return "Repeating the same steps, trying another way…";
+  return "Working on it…";
 }
 
 /** ctx % = last request's input tokens over the model's window; hidden when the window is unknown. */
@@ -176,12 +366,24 @@ function ensureBlank(state: InteractiveState): void {
 }
 
 /**
- * Pushes rendered assistant text into scrollback: set off from what came
- * before by a blank line, and followed by one, so the next block (a tool card,
- * the next paragraph, the next turn) starts clean.
+ * Commits assistant text as one block (markdown laid out at the width it is
+ * drawn at), set off from what came before by a blank line and followed by
+ * one, so the next block (a tool card, the next paragraph, the next turn)
+ * starts clean. Only the first block of a streamed answer carries the "●"
+ * bullet; the later ones (and a message cut short by an interrupt) continue it.
  */
-function commitAssistantText(state: InteractiveState, text: string, renderCtx: RenderCtx): void {
-  const lines = assistantMessageComponent.render({ content: text }, renderCtx);
+export function commitAssistantBlock(
+  state: InteractiveState,
+  text: string,
+  renderCtx: RenderCtx,
+): void {
+  const block = componentBlock(
+    "assistant",
+    assistantMessageComponent,
+    { content: text, continuation: state.streamHeaderCommitted === true },
+    renderCtx,
+  );
+  const lines = renderBlockLines(block, renderCtx);
   if (lines.length === 0) return;
   if (!state.streamHeaderCommitted) {
     ensureBlank(state);
@@ -198,7 +400,7 @@ function commitAssistantText(state: InteractiveState, text: string, renderCtx: R
 function commitFinishedParagraphs(state: InteractiveState, renderCtx: RenderCtx): void {
   const idx = lastCommittableBreak(state.currentAssistantStreaming);
   if (idx === -1) return;
-  commitAssistantText(state, state.currentAssistantStreaming.slice(0, idx), renderCtx);
+  commitAssistantBlock(state, state.currentAssistantStreaming.slice(0, idx), renderCtx);
   // Keep the second "\n" so the blank line between paragraphs is rendered.
   state.currentAssistantStreaming = state.currentAssistantStreaming.slice(idx + 1);
 }
@@ -217,6 +419,8 @@ export function reduceEvent(
     case "turn.started": {
       state.lifecycleStatus = undefined;
       state.turnStartedAt = nowOf(state);
+      state.pausedMs = 0;
+      state.pauseStartedAt = undefined;
       break;
     }
 
@@ -243,16 +447,21 @@ export function reduceEvent(
 
     case "user.message": {
       const text = event.data.text;
-      // Text the loop wrote itself (continue prompts, verification feedback,
-      // doom-loop notices) is a dim notice, not a message the user typed.
+      // Text the loop wrote for the model (continue prompts, verification
+      // feedback, doom-loop notices, skill bodies) is never replayed to the
+      // person: it becomes one short status line.
       if (event.data.origin === "loop") {
-        for (const line of text.split("\n")) {
-          state.committedLines.push([{ text: `  ${line}`, style: "text.subtle" }]);
-        }
+        commitFixedBlock(
+          state,
+          "notice",
+          [[{ text: `  ${loopNoticeText(text)}`, style: "text.subtle" }]],
+          renderCtx,
+        );
         break;
       }
       ensureBlank(state);
-      state.committedLines.push(...userMessageComponent.render({ content: text }, renderCtx), []);
+      commitComponent(state, "user", userMessageComponent, { content: text }, renderCtx);
+      state.committedLines.push([]);
       break;
     }
 
@@ -276,10 +485,10 @@ export function reduceEvent(
       if (state.streamHeaderCommitted) {
         // Earlier paragraphs are already in scrollback; commit only the rest.
         if (state.currentAssistantStreaming.trim().length > 0) {
-          commitAssistantText(state, state.currentAssistantStreaming, renderCtx);
+          commitAssistantBlock(state, state.currentAssistantStreaming, renderCtx);
         }
       } else if (text.trim().length > 0) {
-        commitAssistantText(state, text, renderCtx);
+        commitAssistantBlock(state, text, renderCtx);
       }
       state.currentAssistantStreaming = "";
       state.streamHeaderCommitted = false;
@@ -306,6 +515,7 @@ export function reduceEvent(
       const card = state.activeToolCards.get(event.data.callId);
       if (card) card.status = "awaiting-approval";
       state.lifecycleStatus = undefined;
+      pauseTimer(state);
       break;
     }
 
@@ -313,6 +523,7 @@ export function reduceEvent(
       // The call runs (tool.started follows) or is refused (tool.failed follows).
       const card = state.activeToolCards.get(event.data.callId);
       if (card && card.status === "awaiting-approval") card.status = "queued";
+      resumeTimer(state);
       break;
     }
 
@@ -346,8 +557,8 @@ export function reduceEvent(
         card.summaryIsError = result.summaryIsError;
         // The result's own diff wins; otherwise keep the preview computed before the call.
         card.diff = result.diff ?? card.diff;
-        const lines = toolCardComponent.render(toToolCardProps(card, nowOf(state)), renderCtx);
-        state.committedLines.push(...lines);
+        commitToolCard(state, card, renderCtx);
+        commitToolOutput(state, card, renderCtx);
         state.activeToolCards.delete(event.data.callId);
       }
       break;
@@ -360,8 +571,8 @@ export function reduceEvent(
         card.error = event.data.error;
         card.durationMs = card.startTime !== undefined ? nowOf(state) - card.startTime : undefined;
         card.diff = undefined;
-        const lines = toolCardComponent.render(toToolCardProps(card, nowOf(state)), renderCtx);
-        state.committedLines.push(...lines);
+        commitToolCard(state, card, renderCtx);
+        commitToolOutput(state, card, renderCtx);
         state.activeToolCards.delete(event.data.callId);
       }
       break;
@@ -373,21 +584,43 @@ export function reduceEvent(
         card.status = "cancelled";
         card.durationMs = card.startTime !== undefined ? nowOf(state) - card.startTime : undefined;
         card.diff = undefined;
-        const lines = toolCardComponent.render(toToolCardProps(card, nowOf(state)), renderCtx);
-        state.committedLines.push(...lines);
+        commitToolCard(state, card, renderCtx);
+        commitToolOutput(state, card, renderCtx);
         state.activeToolCards.delete(event.data.callId);
       }
       break;
     }
 
     case "provider.fallback": {
-      state.committedLines.push([
-        {
-          text: `  ↻ Provider fallback: ${event.data.fromProvider} → ${event.data.toProvider} (${event.data.reason || "retrying with backoff"})`,
-          style: "status.segment.ctx.warn",
-        },
-      ]);
+      commitFixedBlock(
+        state,
+        "notice",
+        [
+          [
+            {
+              text: `  ↻ Provider fallback: ${event.data.fromProvider} → ${event.data.toProvider} (${event.data.reason || "retrying with backoff"})`,
+              style: "status.segment.ctx.warn",
+            },
+          ],
+        ],
+        renderCtx,
+      );
       state.lifecycleStatus = `Switching to ${event.data.toModel}...`;
+      break;
+    }
+
+    case "provider.retry": {
+      // The working row shows the label ("Retrying in 4s (rate limited)"); the countdown can be
+      // drawn from state.retry (startedAt + delayMs). Any later event clears the label.
+      state.lifecycleStatus = event.data.label;
+      state.retry = {
+        attempt: event.data.attempt,
+        maxAttempts: event.data.maxAttempts,
+        delayMs: event.data.delayMs,
+        reason: event.data.reason,
+        label: event.data.label,
+        startedAt: nowOf(state),
+      };
       break;
     }
 
@@ -399,9 +632,7 @@ export function reduceEvent(
       if (event.data.costUsd !== undefined) {
         state.costUsd += event.data.costUsd;
         state.status.costUsd = state.costUsd;
-        state.status.isFree =
-          event.data.costUsd === 0 &&
-          (state.model.startsWith("ollama/") || state.model.includes("free"));
+        state.status.isFree = event.data.costUsd === 0 && isFreeModel(state.model);
       }
       if (event.data.inputTokens !== undefined || event.data.outputTokens !== undefined) {
         state.totalTokens += (event.data.inputTokens ?? 0) + (event.data.outputTokens ?? 0);
@@ -418,18 +649,25 @@ export function reduceEvent(
     case "model.switched": {
       state.model = event.data.newModel;
       state.status.model = event.data.newModel;
-      state.status.isFree = event.data.newModel.startsWith("ollama/");
+      state.status.isFree = isFreeModel(event.data.newModel);
       updateContextPercent(state);
       break;
     }
 
     case "checkpoint.restored": {
-      state.committedLines.push([
-        {
-          text: `[checkpoint] Restored workspace to: ${event.data.checkpointId}`,
-          style: "status.segment.git",
-        },
-      ]);
+      commitFixedBlock(
+        state,
+        "notice",
+        [
+          [
+            {
+              text: `[checkpoint] Restored workspace to: ${event.data.checkpointId}`,
+              style: "status.segment.git",
+            },
+          ],
+        ],
+        renderCtx,
+      );
       break;
     }
 
@@ -437,23 +675,50 @@ export function reduceEvent(
       state.lastContextTokens = event.data.afterTokens;
       updateContextPercent(state);
       if (event.data.tier === "T1") {
-        state.committedLines.push([
-          {
-            text: `Context compacted: ${event.data.beforeTokens.toLocaleString()} → ${event.data.afterTokens.toLocaleString()} tokens`,
-            style: "text.subtle",
-          },
-        ]);
+        commitFixedBlock(
+          state,
+          "notice",
+          [
+            [
+              {
+                text: `Context compacted: ${event.data.beforeTokens.toLocaleString()} → ${event.data.afterTokens.toLocaleString()} tokens`,
+                style: "text.subtle",
+              },
+            ],
+          ],
+          renderCtx,
+        );
       }
       break;
     }
 
     case "error.raised": {
-      const errorLines = formatActionableError(event.data.error, {
-        model: state.model,
-        workspaceRoot: state.workspaceRoot,
-        mode: state.mode,
-      });
-      state.committedLines.push(...errorLines);
+      const ascii = renderCtx.caps?.unicode === "ascii";
+      // A problem the run recovered from is one warning line, never an error box.
+      if (event.data.severity === "warning") {
+        commitFixedBlock(
+          state,
+          "notice",
+          formatNotice(event.data.error.userMessage, "warning", ascii),
+          renderCtx,
+        );
+        break;
+      }
+      commitFixedBlock(
+        state,
+        "error",
+        formatActionableError(event.data.error, {
+          model: state.model,
+          workspaceRoot: state.workspaceRoot,
+          mode: state.mode,
+          ascii,
+        }),
+        renderCtx,
+      );
+      // A refused local connection: the list of running servers may be stale, look again.
+      if (isLocalServerDown(event.data.error, { model: state.model })) {
+        void state.localDetector?.noteRefused();
+      }
       break;
     }
   }
@@ -463,6 +728,8 @@ export function reduceEvent(
  * Builds the renderable frame from current interactive state.
  */
 export function buildFrame(state: InteractiveState, renderCtx: RenderCtx): Frame {
+  // The settings screen replaces the chat while it is open.
+  if (state.settings) return buildSettingsFrame(state, renderCtx);
   const live: Line[] = [];
   const now = nowOf(state);
   let frameCursor: { row: number; col: number } | null = null;
@@ -471,10 +738,6 @@ export function buildFrame(state: InteractiveState, renderCtx: RenderCtx): Frame
   for (const card of state.activeToolCards.values()) {
     live.push(...toolCardComponent.render(toToolCardProps(card, now), renderCtx));
   }
-
-  // 3. Live streaming assistant delta preview (placeholder; sized below once
-  //    the rest of the live region is known).
-  const streamingAt = live.length;
 
   // 3b. What the agent is waiting on, just above the composer.
   const lifecycle = lifecycleLine(state, renderCtx, now);
@@ -489,14 +752,24 @@ export function buildFrame(state: InteractiveState, renderCtx: RenderCtx): Frame
           args: state.approvalPrompt.args,
           risk: state.approvalPrompt.risk,
           diff: state.approvalPrompt.diff,
+          summary: state.approvalPrompt.summary,
+          explanation: state.approvalPrompt.explanation,
           diffOffset: state.approvalPrompt.diffOffset,
-          cwd: state.workspaceRoot,
+          selected: state.approvalPrompt.selected,
+          // Shown as ~/proj: the full home path is noise in a small box.
+          cwd: shortenHome(state.workspaceRoot, os.homedir()),
         },
         renderCtx,
       ),
     );
   } else {
-    if (state.inputModal) {
+    if (state.questionPrompt) {
+      const q = state.questionPrompt;
+      const cardStart = live.length;
+      live.push(...questionCardComponent.render(q.state, renderCtx, { plain: q.plain }));
+      const at = q.plain ? null : questionCardComponent.cursor(q.state, renderCtx);
+      if (at) frameCursor = { row: cardStart + at.row, col: at.col };
+    } else if (state.inputModal) {
       const modalStartRow = live.length;
       live.push(...inputModalComponent.render(state.inputModal, renderCtx));
       frameCursor = {
@@ -510,6 +783,18 @@ export function buildFrame(state: InteractiveState, renderCtx: RenderCtx): Frame
       if (state.autocomplete && state.autocomplete.items.length > 0) {
         live.push(...autocompleteComponent.render(state.autocomplete, renderCtx));
       }
+      // 4d. The shortcuts panel ("?" on an empty composer).
+      if (state.shortcutsOpen) {
+        for (const row of shortcutsPanelRows(renderCtx.width)) {
+          live.push([{ text: `  ${row}`, style: "text.subtle" }]);
+        }
+      }
+      // Prompts typed while a turn runs wait here, dim, one line each.
+      live.push(...queuedRows(state, renderCtx));
+      // Ctrl+R: the search row sits right above the composer.
+      const searchRow = historySearchLine(state.composer, renderCtx);
+      if (searchRow) live.push(searchRow);
+      const searchRowIndex = live.length - 1;
       // 5. Composer prompt. It stays while a turn runs (dimmed, "Enter to queue"),
       //    so what the user types is visible.
       const composerStartRow = live.length;
@@ -517,41 +802,49 @@ export function buildFrame(state: InteractiveState, renderCtx: RenderCtx): Frame
         ...composerComponent.render({ ...state.composer, running: state.isRunning }, renderCtx),
       );
       const pos = getComposerCursorPosition(state.composer, renderCtx);
-      if (pos) {
+      if (searchRow) {
+        frameCursor = { row: searchRowIndex, col: historySearchCursorCol(state.composer) };
+      } else if (pos) {
         frameCursor = { row: composerStartRow + pos.row, col: pos.col };
       }
     }
   }
 
-  // 6. A transient notice (e.g. "Press Ctrl+C again to exit") or a blank separator
-  //    line between composer/content and status line. Never written to scrollback.
+  // 6. A transient notice (e.g. "Press Ctrl+C again to exit") between the composer and
+  //    the status line; with none, the status line sits right under the composer.
+  //    Never written to scrollback.
   if (state.notice && state.notice.until > now) {
     live.push([{ text: `  ${state.notice.text}`, style: "text.subtle" }]);
-  } else {
-    live.push([{ text: "", style: "text" }]);
   }
 
   // 7. Status line at bottom of live region
   live.push(
-    ...statusLineComponent.render({ ...state.status, running: state.isRunning }, renderCtx),
+    ...statusLineComponent.render(
+      {
+        ...state.status,
+        running: state.isRunning,
+        hint: state.status.hint ?? composerHint(state, renderCtx),
+      },
+      renderCtx,
+    ),
   );
 
-  // 3. Streaming preview: only the open paragraph, capped so the whole live
-  //    region fits on screen (finished paragraphs are already committed).
+  // 3. The open block: only the paragraph still streaming (finished ones are already
+  //    committed). The renderer draws it right after the history, in the scrolling chat.
+  let open: Line[] | undefined;
   if (state.currentAssistantStreaming) {
-    const body = assistantMessageComponent.render(
-      { content: state.currentAssistantStreaming },
+    open = assistantMessageComponent.render(
+      {
+        content: state.currentAssistantStreaming,
+        continuation: state.streamHeaderCommitted === true,
+      },
       renderCtx,
     );
-    const rows = renderCtx.rows ?? 24;
-    const cap = Math.max(3, rows - live.length - 1);
-    const shown = body.length > cap ? body.slice(body.length - cap) : body;
-    live.splice(streamingAt, 0, ...shown);
-    if (frameCursor) frameCursor.row += shown.length;
   }
 
   return {
     committed: state.committedLines,
+    open,
     live,
     cursor: frameCursor,
     scrollOffset: state.chatScrollOffset,
