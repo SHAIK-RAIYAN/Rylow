@@ -988,7 +988,12 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
                 inputTokens: streamEvt.usage.inputTokens,
                 outputTokens: streamEvt.usage.outputTokens,
                 cachedInputTokens: streamEvt.usage.cacheReadTokens,
+                cacheWriteTokens: streamEvt.usage.cacheWriteTokens,
+                reasoningTokens: streamEvt.usage.reasoningTokens,
                 costUsd: streamEvt.usage.costUsd,
+                costSource: streamEvt.usage.costSource,
+                model: requestedModel || modelInfo.id,
+                role: "main",
               },
             };
             await emit(usageEvt);
