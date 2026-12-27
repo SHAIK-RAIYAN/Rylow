@@ -208,7 +208,7 @@
   container-type: inline-size;
   padding: 10px 12px 12px;
 }
-.term-fit .term-screen {
+.term-fit > * {
   /* Whole-pixel cells: every column lands on an exact pixel, so vertical box lines align. */
   --term-cell: max(5px, round(down, calc(100cqw / var(--term-cols, 92)), 1px));
   --term-size: calc(var(--term-cell) / 0.6);

@@ -1,3 +1,5 @@
+import { AsksFirst } from "@/components/home/asks-first";
+import { ModelsSection } from "@/components/home/models";
 import { ProductShot } from "@/components/home/product-shot";
 import { InstallBox } from "@/components/install/install-box";
 import { Page } from "@/components/motion/page";
@@ -16,7 +18,8 @@ export default function Home() {
       <div className="mt-20">
         <ProductShot />
       </div>
-      <div className="h-[60vh]" />
+      <ModelsSection />
+      <AsksFirst />
     </Page>
   );
 }

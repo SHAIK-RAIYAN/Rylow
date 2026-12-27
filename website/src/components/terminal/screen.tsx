@@ -93,16 +93,19 @@ export function Screen({
   rows,
   fromRow = 0,
   style,
+  ground,
 }: {
   frame: Frame;
   theme: "dark" | "light";
+  /** Overrides the theme ground (frames captured in other Rylow themes). */
+  ground?: { bg: string; fg: string };
   className?: string;
   /** Show only this many rows (from fromRow). */
   rows?: number;
   fromRow?: number;
   style?: CSSProperties;
 }) {
-  const t = TERMINAL_THEME[theme];
+  const t = ground ?? TERMINAL_THEME[theme];
   const lines = frame.lines.slice(fromRow, rows ? fromRow + rows : undefined);
   return (
     <div

@@ -36,7 +36,7 @@ export function SmoothScroll({ children }: { children: ReactNode }) {
       const tick = (time: number) => instance.lenisInstance?.raf(time * 1000);
       const instance = new LocomotiveScroll({
         lenisOptions: { duration: 1.05, wheelMultiplier: 1, touchMultiplier: 1 },
-        autoStart: false,
+        autoStart: true,
         initCustomTicker: () => gsap.ticker.add(tick),
         destroyCustomTicker: () => gsap.ticker.remove(tick),
         scrollCallback: () => ScrollTrigger.update(),

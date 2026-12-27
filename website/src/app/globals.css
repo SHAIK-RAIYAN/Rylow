@@ -233,6 +233,64 @@ html.lenis body {
   }
 }
 
+/* ---------- reveals (Reveal component) ----------
+   One grammar for the page: content fades up 14px (600ms), headings rise word by word with a
+   4px blur, 55ms apart, on the strong ease-out. Only under html.js; reduced motion: fade only. */
+
+.js .reveal {
+  opacity: 0;
+  transform: translateY(14px);
+  transition:
+    opacity 700ms var(--ease-smooth-out) var(--reveal-delay, 0ms),
+    transform 700ms var(--ease-smooth-out) var(--reveal-delay, 0ms);
+}
+.js .reveal[data-in="true"] {
+  opacity: 1;
+  transform: none;
+}
+.js .reveal-words .w {
+  display: inline-block;
+  opacity: 0;
+  transform: translateY(0.32em);
+  filter: blur(4px);
+  transition:
+    opacity 650ms var(--ease-smooth-out),
+    transform 650ms var(--ease-smooth-out),
+    filter 650ms var(--ease-smooth-out);
+  transition-delay: calc(var(--reveal-delay, 0ms) + var(--i, 0) * 55ms);
+}
+.js .reveal-words[data-in="true"] .w {
+  opacity: 1;
+  transform: none;
+  filter: blur(0);
+}
+@media (prefers-reduced-motion: reduce) {
+  .js .reveal,
+  .js .reveal-words .w {
+    transform: none;
+    filter: none;
+    transition: opacity 300ms ease;
+  }
+}
+
+/* ---------- marquee (constant motion: linear) ---------- */
+.marquee-track {
+  animation: marquee 60s linear infinite;
+}
+.marquee:hover .marquee-track {
+  animation-play-state: paused;
+}
+@keyframes marquee {
+  to {
+    transform: translateX(calc(-50% - 20px));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .marquee-track {
+    animation: none;
+  }
+}
+
 /* ---------- page transitions (React ViewTransition) ---------- */
 
 ::view-transition-old(.page-out) {
