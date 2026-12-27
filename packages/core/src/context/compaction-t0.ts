@@ -146,7 +146,7 @@ export function compactToolResultsT0(
 
     for (let j = msg.content.length - 1; j >= 0; j--) {
       const block = msg.content[j];
-      if (!block || block.type !== "tool_result") continue;
+      if (block?.type !== "tool_result") continue;
       const eventId = msg.id ?? "evt_unknown";
       const prior = already?.get(block.toolCallId) ?? forced?.get(block.toolCallId);
       if (prior !== undefined) {
