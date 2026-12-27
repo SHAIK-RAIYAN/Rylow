@@ -113,7 +113,7 @@ export function generateSeatbeltProfile(policy: SandboxPolicy): string {
     '  (global-name-prefix "com.apple.ScriptingServices")',
     '  (global-name-prefix "com.apple.scriptingadditions")',
     '  (global-name-prefix "com.apple.AppleScript"))',
-    "(allow signal (target self))",
+    "(allow signal (target same-sandbox))",
     "(allow ipc-posix-shm)",
     "(allow file-ioctl)",
     '(allow file-write* (literal "/dev/null") (regex #"^/dev/tty"))',

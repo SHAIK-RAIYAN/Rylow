@@ -1,4 +1,11 @@
+import { escapeUntrustedText } from "@rylow/sandbox";
 import type { SkillIndexOptions, SkillMeta } from "./types.js";
+
+/** One line, no tag-like boundary text, at most 300 chars: project skills are untrusted input. */
+function oneLine(description: string): string {
+  const flat = escapeUntrustedText(description.replace(/\s+/g, " ").trim());
+  return flat.length > 300 ? `${flat.slice(0, 297)}...` : flat;
+}
 
 /**
  * Builds the compact Stage 1 Skill Index for injection into the stable prompt prefix.
@@ -19,7 +26,9 @@ export function buildSkillIndex(
 ): { indexText: string; skillsIncluded: number; totalAvailable: number; truncated: boolean } {
   const maxTokens = options?.maxTokens ?? 2000;
   const maxChars = maxTokens * 4;
-  const includeUntrustedProject = options?.includeUntrustedProject ?? true;
+  // Untrusted project skills are listed only in a trusted workspace.
+  const includeUntrustedProject =
+    (options?.includeUntrustedProject ?? true) && (options?.workspaceTrusted ?? true);
 
   // Filter eligible skills
   const eligible = skills.filter((s) => {
@@ -55,12 +64,12 @@ export function buildSkillIndex(
       s.trust === "untrusted" && (s.source === "project" || s.source === "project-agents")
         ? " [needs approval]"
         : "";
-    const entry = `- ${s.name}${approvalTag}: ${s.description}`;
+    const entry = `- ${s.name}${approvalTag}: ${oneLine(s.description)}`;
 
     if (currentChars + entry.length + 1 > maxChars && includedCount > 0) {
       truncated = true;
       const remaining = eligible.length - includedCount;
-      lines.push(`... (${remaining} more skills available via skill_search)`);
+      lines.push(`... (${remaining} more skills available via skill_load)`);
       break;
     }
 

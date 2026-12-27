@@ -129,6 +129,8 @@ export interface InstallSkillOptions {
   name?: string | undefined;
   scope?: "user" | "project" | undefined;
   trust?: boolean | undefined;
+  /** Fetch, validate and hash only: nothing is installed (used by update --check). */
+  dryRun?: boolean | undefined;
   workspaceRoot?: string | undefined;
   userHome?: string | undefined;
   env?: NodeJS.ProcessEnv | undefined;
@@ -325,6 +327,23 @@ export async function installSkill(options: InstallSkillOptions): Promise<Instal
     const meta = val.skill;
     const contentHash = await computeSkillHash(stagedDir);
 
+    if (options.dryRun) {
+      // Fetch and hash only: nothing is copied and the lockfile is untouched (update --check).
+      const dryTarget = path.join(
+        getSkillsDirectory({ scope, workspaceRoot, userHome }),
+        declaredName,
+      );
+      return {
+        name: declaredName,
+        source: options.source,
+        targetDir: dryTarget,
+        trust: "untrusted" as SkillTrust,
+        contentHash,
+        resolved,
+        meta,
+      };
+    }
+
     // Target installation directory: ~/.rylow/skills/<name> or <workspaceRoot>/.rylow/skills/<name>
     const destSkillsDir = getSkillsDirectory({ scope, workspaceRoot, userHome });
     const targetDir = path.join(destSkillsDir, declaredName);
@@ -466,10 +485,23 @@ export async function updateSkills(options: UpdateSkillOptions): Promise<UpdateS
       continue;
     }
 
+    if (entry.source === "local") {
+      // Written by a trust decision, not by an install: there is no source to update from.
+      results.push({
+        name,
+        updated: false,
+        previousHash: entry.contentHash,
+        trust: entry.trust,
+        error: `'${name}' was not installed from a source, so it cannot be updated.`,
+      });
+      continue;
+    }
+
     try {
       const installRes = await installSkill({
         source: entry.source,
         name,
+        dryRun: options.check === true,
         scope,
         trust: options.trust ?? false, // Default reset to untrusted on change per SKILLS.md §5
         workspaceRoot,
@@ -478,12 +510,27 @@ export async function updateSkills(options: UpdateSkillOptions): Promise<UpdateS
       });
 
       const hasChanges = installRes.contentHash !== entry.contentHash;
+      if (options.check) {
+        results.push({
+          name,
+          updated: false,
+          previousHash: entry.contentHash,
+          newHash: installRes.contentHash,
+          trust: entry.trust,
+          hasChanges,
+        });
+        continue;
+      }
       // Per SKILLS.md §5: A content hash change -> back to untrusted
-      const finalTrust: SkillTrust = options.trust
-        ? "trusted"
-        : hasChanges
-          ? "untrusted"
-          : entry.trust;
+      // A block is sticky: an update never lifts it, not even with --trust.
+      const finalTrust: SkillTrust =
+        entry.trust === "blocked"
+          ? "blocked"
+          : options.trust
+            ? "trusted"
+            : hasChanges
+              ? "untrusted"
+              : entry.trust;
 
       if (finalTrust !== installRes.trust) {
         await setLockfileTrust(lockfilePath, name, finalTrust);

@@ -1,7 +1,7 @@
 import * as path from "node:path";
 import type { RiskLevel } from "@rylow/protocol";
 import { isForbiddenEnvKey } from "../env-policy.js";
-import { isSecretPath, isWithin } from "../path-jail.js";
+import { isProtectedPath, isSecretPath, isWithin } from "../path-jail.js";
 import {
   BUILD_DEV_COMMANDS,
   DANGEROUS_SYSTEM_COMMANDS,
@@ -393,17 +393,22 @@ function isNetworkUpload(cmd: string, argv: string[]): boolean {
   }
 
   if (c === "curl") {
-    return lowerArgs.some(
-      (a) =>
-        a === "-d" ||
-        a.startsWith("-d@") ||
-        a === "--data" ||
-        a.startsWith("--data-") ||
-        a === "-f" ||
-        a === "--form" ||
-        a === "-t" ||
-        a === "--upload-file",
-    );
+    // Case-sensitive: -d/-F/-T upload, -D dumps headers. Short flags may be clustered (-sd)
+    // or carry an attached value (-dfoo, -Ffile=@x).
+    return argv.slice(1).some((a) => {
+      if (a.startsWith("--")) {
+        return /^--(data|form|upload-file|json)(-[a-z]+)?(=|$)/i.test(a);
+      }
+      return curlShortUpload(a);
+    });
+  }
+
+  if (c === "wget") {
+    return lowerArgs.some((a) => /^--(post-data|post-file|body-data|body-file)(=|$)/.test(a));
+  }
+
+  if (c === "invoke-webrequest" || c === "iwr" || c === "invoke-restmethod" || c === "irm") {
+    return lowerArgs.some((a) => a === "-infile" || a === "-body");
   }
 
   return false;
@@ -758,6 +763,43 @@ function readsOutsideOrSecret(argv: string[], workspaceRoot: string): boolean {
   return false;
 }
 
+/** Commands that write to a destination named in their arguments (no redirect needed). */
+const WRITE_COMMANDS = new Set([
+  "cp",
+  "mv",
+  "tee",
+  "install",
+  "ln",
+  "touch",
+  "mkdir",
+  "set-content",
+  "sc",
+  "add-content",
+  "ac",
+  "out-file",
+  "copy-item",
+  "cpi",
+  "copy",
+  "move-item",
+  "mi",
+  "move",
+  "new-item",
+  "ni",
+]);
+
+/** True when a write command names a destination outside the workspace or a protected path. */
+function writesOutsideOrProtected(argv: string[], workspaceRoot: string): boolean {
+  for (const a of argv.slice(1)) {
+    if (a.startsWith("-") && a.length > 1) continue;
+    if (a === "" || a === "-") continue;
+    if (a.includes("$") || /%[^%]+%/.test(a) || a.startsWith("~")) return true;
+    if (process.platform !== "win32" && isWindowsDriveOrUncPath(a)) return true;
+    const resolved = path.resolve(workspaceRoot, a);
+    if (!isWithin(workspaceRoot, resolved) || isProtectedPath(resolved, workspaceRoot)) return true;
+  }
+  return false;
+}
+
 /** ripgrep options that run external programs (--pre, decompressors, hostname). */
 function rgRunsPrograms(argv: string[]): boolean {
   return argv.slice(1).some((a) => {
@@ -848,6 +890,10 @@ function classifySingle(
     });
 
     if (!isTargetInJail) {
+      redirectRisk = "R3";
+      flags.push("outside-jail");
+    } else if (isProtectedPath(path.resolve(workspaceRoot, r.target), workspaceRoot)) {
+      // .git, .rylow settings/skills/commands/credentials: repository control files
       redirectRisk = "R3";
       flags.push("outside-jail");
     } else {
@@ -1191,6 +1237,17 @@ function classifySingle(
     };
   }
 
+  // 8b. Commands that write to named destinations: outside the workspace or onto protected
+  // paths is R3, like the same write through a redirection.
+  if (WRITE_COMMANDS.has(baseName) && writesOutsideOrProtected(argv, workspaceRoot)) {
+    flags.push("outside-jail");
+    return {
+      cmd: { argv, raw, risk: "R3", class: "write-outside", redirects: checkedRedirects },
+      flags,
+      explanationPart: `'${baseName}' writes outside the workspace or to a protected path`,
+    };
+  }
+
   // 9. Unknown command -> default R2 (or R3 if redirection outside jail)
   return {
     cmd: {
@@ -1372,4 +1429,17 @@ function classifyInternal(
     flags: Array.from(allFlags),
     explanation,
   };
+}
+
+/** curl short options that take a value; what follows them in the same token is that value. */
+const CURL_VALUE_LETTERS = new Set("uHoAeXxwbcmKEQryYzCSVU".split(""));
+
+/** True when a short-option token (-sd, -dfoo, -Ffile=@x, -T file) is an upload; -D is not. */
+function curlShortUpload(token: string): boolean {
+  if (!/^-[A-Za-z]/.test(token)) return false;
+  for (const ch of token.slice(1)) {
+    if (ch === "d" || ch === "F" || ch === "T") return true;
+    if (CURL_VALUE_LETTERS.has(ch)) return false;
+  }
+  return false;
 }

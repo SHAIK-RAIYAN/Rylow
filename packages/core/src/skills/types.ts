@@ -37,4 +37,6 @@ export interface SkillDiscoveryOptions {
 export interface SkillIndexOptions {
   maxTokens?: number | undefined; // Default: 2,000 tokens
   includeUntrustedProject?: boolean | undefined; // Default: true (marked with [needs approval])
+  /** False in an untrusted workspace: project skills that are not trusted are left out. */
+  workspaceTrusted?: boolean | undefined;
 }

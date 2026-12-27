@@ -1041,6 +1041,22 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
       }
 
       const timeoutSecs = Math.round((timeoutMs / 1000) * 10) / 10;
+      if (options.signal?.aborted && !timedOut) {
+        void finish({
+          ok: false,
+          exitCode,
+          signal,
+          timedOut: false,
+          stdout: cleanStdout,
+          stderr: cleanStderr,
+          truncated: isTruncated,
+          durationMs,
+          sandboxed: isSandboxed,
+          error: "CANCELLED: Command was cancelled",
+          code: "CANCELLED",
+        });
+        return;
+      }
       void finish({
         ok: !timedOut,
         exitCode: timedOut ? null : exitCode,

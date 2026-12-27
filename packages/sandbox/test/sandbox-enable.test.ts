@@ -32,7 +32,7 @@ describe("Seatbelt profile (P08-T07)", () => {
   it("allows what real programs need under deny-default", () => {
     const p = generateSeatbeltProfile(policy());
     expect(p).toContain("(allow mach-lookup)");
-    expect(p).toContain("(allow signal (target self))");
+    expect(p).toContain("(allow signal (target same-sandbox))");
     expect(p).toContain("(allow ipc-posix-shm)");
     expect(p).toContain("(allow file-ioctl)");
     expect(p).toContain('(allow file-write* (literal "/dev/null") (regex #"^/dev/tty"))');
