@@ -125,9 +125,9 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
       app.render();
 
       const out = getStdout();
-      // P12-T06: a one-line header; the big banner is for onboarding only.
-      expect(out).toContain("rylow");
-      expect(out).toContain(`v${RYLOW_VERSION}`);
+      // One welcome line (no box in plain mode); the version lives in /status and --version.
+      expect(out).toContain("Welcome to Rylow");
+      expect(out).not.toContain(`v${RYLOW_VERSION}`);
       expect(out).not.toContain("Rylow Coding Agent");
       // The status line (live area, not printed in plain mode) carries the model and mode.
       expect(app.getState().status.model).toBe("mock/echo");
@@ -151,10 +151,13 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
         expect(res.message).toContain("/model");
         expect(res.message).toContain("/mode");
         expect(res.message).toContain("/undo");
-        expect(res.message).toContain("/sessions");
         expect(res.message).toContain("/new");
-        expect(res.message).toContain("/quit");
-        expect(res.message).toContain("Keybindings:");
+        expect(res.message).toContain("Shift+Tab");
+        expect(res.message).not.toMatch(/\bR[0-3]\b/);
+        const all = await executeSlashCommand("/help all", app.getState());
+        expect(all.message).toContain("/sessions");
+        expect(all.message).toContain("/quit");
+        expect(all.message).toContain("Keys");
       } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });
       }

@@ -7,9 +7,9 @@ import { createInputModalState, inputModalComponent, lineWidth } from "@rylow/tu
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InteractiveApp } from "../../src/interactive/app.js";
 import {
+  envVarHint,
   runOnboardingWizard,
   shouldRunOnboarding,
-  summaryBoxLines,
 } from "../../src/interactive/onboarding.js";
 import { createRuntime } from "../../src/runtime/bootstrap.js";
 import { readUserSettings } from "../../src/runtime/settings-io.js";
@@ -103,43 +103,26 @@ describe("onboarding wizard (P13)", () => {
     return a;
   }
 
-  async function ackAndPickProvider(a: InteractiveApp, provider: string) {
-    await waitSelector(a, "Welcome to Rylow");
-    choose(a, "ack");
+  async function pickProvider(a: InteractiveApp, provider: string) {
     await waitSelector(a, "Choose AI Provider");
     choose(a, provider);
   }
 
-  /** Model, effort (when shown), theme and Start. */
-  async function finish(a: InteractiveApp, theme = "nord") {
+  /** Model screen: take the recommended (first) one. */
+  async function pickModel(a: InteractiveApp) {
     await waitSelector(a, "Choose Model");
     press(a, "enter");
-    await until(() =>
-      Boolean(
-        a.getState().selector?.title.includes("Reasoning Effort") ||
-          a.getState().selector?.title.includes("Choose Theme"),
-      ),
-    );
-    if (a.getState().selector?.title.includes("Reasoning Effort")) {
-      press(a, "enter");
-      await waitSelector(a, "Choose Theme");
-    }
-    choose(a, theme);
-    await waitSelector(a, "Setup: Ready");
-    choose(a, "start");
   }
 
-  it("shows the safety notice and a grouped provider list with detected keys", async () => {
+  it("opens on the provider list (no safety wall) with the big logo and detected keys", async () => {
     vi.stubEnv("OPENAI_API_KEY", "sk-env-key-abcdefghijklmnop");
     const a = await app();
     const p = runOnboardingWizard(a, credManager(), { fetchFn: noOllama });
-    await waitSelector(a, "Welcome to Rylow");
-    const text = scrollback(a);
-    expect(text).toContain("Rylow can read, edit, and run commands in this folder.");
-    expect(text).toContain("You approve risky actions.");
-    expect(text).toContain("Use `plan` mode to explore safely.");
-    choose(a, "ack");
     await waitSelector(a, "Choose AI Provider");
+    const text = scrollback(a);
+    expect(text).toContain("██");
+    expect(text).not.toContain("Rylow can read, edit, and run commands");
+    expect(text).not.toContain("I understand");
     const items = a.getState().selector?.items ?? [];
     expect(items.find((i) => i.id === "ollama")?.group).toBe("Local (no key)");
     expect(items.find((i) => i.id === "ollama")?.description).toContain("Ollama not running");
@@ -149,28 +132,38 @@ describe("onboarding wizard (P13)", () => {
     await p;
   });
 
-  it("choice is saved at Start and a restart uses it without asking again", async () => {
+  it("takes three screens (provider, key, model), then saves and says it is ready", async () => {
     const a = await app();
     const cm = credManager();
     const ok = (async () => new Response("{}", { status: 200 })) as unknown as typeof fetch;
     const p = runOnboardingWizard(a, cm, { fetchFn: ok });
-    await ackAndPickProvider(a, "google");
-    await waitSelector(a, "API key");
-    choose(a, "enter");
+    const screens: string[] = [];
+    await waitSelector(a, "Choose AI Provider");
+    screens.push("provider");
+    choose(a, "google");
     await waitModal(a, "Google");
+    screens.push("key");
     typeText(a, "AIzaSyTestKey1234567890");
     press(a, "enter");
-    await finish(a, "nord");
+    await waitSelector(a, "Choose Model");
+    screens.push("model");
+    // Nothing is stored until the model is chosen.
+    expect((await cm.getStatus(["google"]))[0]?.hasCredential).toBe(false);
+    press(a, "enter");
     const res = await p;
+    expect(screens).toEqual(["provider", "key", "model"]);
 
     const want = new ModelCatalog().defaultFor("google");
     expect(res.completed).toBe(true);
     expect(res.model).toBe(want);
     const saved = await readUserSettings(home);
     expect((saved.model as { main: string }).main).toBe(want);
-    expect((saved.ui as { theme: string }).theme).toBe("nord");
     expect((saved.onboarding as { completed: boolean }).completed).toBe(true);
     expect((await cm.getStatus(["google"]))[0]?.hasCredential).toBe(true);
+    const text = scrollback(a);
+    expect(text).toContain("✓ Key saved to");
+    expect(text).toContain("✓ Ready. Ask anything.");
+    expect(a.getState().selector).toBeFalsy();
 
     const rt = await createRuntime({
       cwd: tmp,
@@ -179,7 +172,6 @@ describe("onboarding wizard (P13)", () => {
     });
     try {
       expect(rt.model).toBe(want);
-      expect(rt.theme).toBe("nord");
       expect(
         shouldRunOnboarding(false, {
           modelResolved: Boolean(rt.model),
@@ -191,6 +183,18 @@ describe("onboarding wizard (P13)", () => {
     }
   });
 
+  it("an existing key skips the key screen: two screens only", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "sk-env-key-abcdefghijklmnop");
+    const a = await app();
+    const p = runOnboardingWizard(a, credManager(), { fetchFn: noOllama });
+    await pickProvider(a, "openai");
+    await waitSelector(a, "Choose Model");
+    expect(a.getState().inputModal).toBeFalsy();
+    press(a, "enter");
+    await p;
+    expect(scrollback(a)).toContain("✓ Ready. Ask anything.");
+  });
+
   it("a 401 re-prompts with the provider's message and stores only the good key", async () => {
     const a = await app();
     const cm = credManager();
@@ -199,9 +203,7 @@ describe("onboarding wizard (P13)", () => {
       return new Response("{}", { status: h.includes("BADKEYBADKEY12345") ? 401 : 200 });
     }) as unknown as typeof fetch;
     const p = runOnboardingWizard(a, cm, { fetchFn });
-    await ackAndPickProvider(a, "google");
-    await waitSelector(a, "API key");
-    choose(a, "enter");
+    await pickProvider(a, "google");
     await waitModal(a, "Google");
     typeText(a, "AIzaBADKEYBADKEY12345");
     press(a, "enter");
@@ -209,19 +211,58 @@ describe("onboarding wizard (P13)", () => {
     expect(scrollback(a)).toContain("key rejected by");
     typeText(a, "AIzaGOODKEYGOODKEY12345");
     press(a, "enter");
-    await finish(a);
+    await pickModel(a);
     await p;
     const cred = await cm.resolve("google");
     expect(cred?.value).toBe("AIzaGOODKEYGOODKEY12345");
   });
 
-  it("Skip is remembered; Esc is not", async () => {
+  it("no key entered: says so honestly instead of claiming it is ready", async () => {
+    const a = await app();
+    const cm = credManager();
+    const p = runOnboardingWizard(a, cm, { fetchFn: noOllama });
+    await pickProvider(a, "google");
+    await waitModal(a, "Google");
+    press(a, "escape");
+    await pickModel(a);
+    const res = await p;
+    expect(res.completed).toBe(true);
+    const text = scrollback(a);
+    expect(text).toContain("no API key yet: run /login google");
+    expect(text).not.toContain("✓ Ready");
+    expect((await cm.getStatus(["google"]))[0]?.hasCredential).toBe(false);
+  });
+
+  it("the environment-variable tip uses PowerShell syntax on Windows, export elsewhere", () => {
+    expect(envVarHint("GEMINI_API_KEY", "win32")).toBe('$env:GEMINI_API_KEY = "your-key"');
+    expect(envVarHint("GEMINI_API_KEY", "linux")).toBe("export GEMINI_API_KEY=your-key");
+    expect(envVarHint("GEMINI_API_KEY", "darwin")).not.toContain("$env:");
+  });
+
+  it("Esc at the key or model step keeps nothing: no key, no settings", async () => {
+    const a = await app();
+    const cm = credManager();
+    const ok = (async () => new Response("{}", { status: 200 })) as unknown as typeof fetch;
+    const p = runOnboardingWizard(a, cm, { fetchFn: ok });
+    await pickProvider(a, "google");
+    await waitModal(a, "Google");
+    typeText(a, "AIzaSyTestKey1234567890");
+    press(a, "enter");
+    await waitSelector(a, "Choose Model");
+    press(a, "escape");
+    expect((await p).skipped).toBe(true);
+    expect((await cm.getStatus(["google"]))[0]?.hasCredential).toBe(false);
+    await expect(fs.access(path.join(home, "settings.json"))).rejects.toThrow();
+  });
+
+  it("'I'll set this up later' is remembered; Esc is not", async () => {
     const a = await app();
     const p = runOnboardingWizard(a, credManager(), { fetchFn: noOllama });
-    await waitSelector(a, "Welcome to Rylow");
+    await waitSelector(a, "Choose AI Provider");
     choose(a, "skip");
     const res = await p;
     expect(res.skipped).toBe(true);
+    expect(scrollback(a)).toContain("Type /setup anytime");
     const saved = await readUserSettings(home);
     expect((saved.onboarding as { skipped: boolean }).skipped).toBe(true);
     const rt = await createRuntime({
@@ -245,8 +286,6 @@ describe("onboarding wizard (P13)", () => {
     await fs.rm(path.join(home, "settings.json"));
     const b = await app();
     const p2 = runOnboardingWizard(b, credManager(), { fetchFn: noOllama });
-    await waitSelector(b, "Welcome to Rylow");
-    choose(b, "ack");
     await waitSelector(b, "Choose AI Provider");
     press(b, "escape");
     expect((await p2).skipped).toBe(true);
@@ -261,8 +300,6 @@ describe("onboarding wizard (P13)", () => {
     );
     const a = await app();
     const p = runOnboardingWizard(a, credManager(), { fetchFn: ollamaUp() });
-    await waitSelector(a, "Welcome to Rylow");
-    choose(a, "ack");
     await waitSelector(a, "Choose AI Provider");
     const ollama = a.getState().selector?.items.find((i) => i.id === "ollama");
     expect(ollama?.badge).toContain("running");
@@ -271,24 +308,17 @@ describe("onboarding wizard (P13)", () => {
     await waitSelector(a, "Choose Model");
     expect(offered(a)).toEqual(["ollama/qwen2.5-coder:7b", "ollama/llama3.2"]);
     press(a, "enter");
-    await until(() => Boolean(a.getState().selector?.title.match(/Effort|Theme/)));
-    if (a.getState().selector?.title.includes("Effort")) press(a, "enter");
-    await waitSelector(a, "Choose Theme");
-    press(a, "enter");
-    await waitSelector(a, "Setup: Ready");
-    choose(a, "start");
     const res = await p;
     expect(res.model).toBe("ollama/qwen2.5-coder:7b");
     const saved = await readUserSettings(home);
     expect((saved.model as { main: string }).main).toBe("ollama/qwen2.5-coder:7b");
     expect((saved.model as { effort?: string }).effort).toBeUndefined();
+    expect(scrollback(a)).toContain("✓ Ready. Ask anything.");
   });
 
   it("Ollama not running: says so and returns to the provider list", async () => {
     const a = await app();
     const p = runOnboardingWizard(a, credManager(), { fetchFn: noOllama });
-    await waitSelector(a, "Welcome to Rylow");
-    choose(a, "ack");
     await waitSelector(a, "Choose AI Provider");
     choose(a, "ollama");
     await until(() => scrollback(a).includes("Ollama is not running"));
@@ -296,36 +326,6 @@ describe("onboarding wizard (P13)", () => {
     expect(a.getState().selector?.title).toContain("Choose AI Provider");
     press(a, "escape");
     await p;
-  });
-
-  it("the theme is previewed while moving, and Esc restores it", async () => {
-    const a = await app();
-    const seen: string[] = [];
-    const st = a.getState();
-    st.setTheme = (name: string) => {
-      seen.push(name);
-      st.theme = name;
-      return true;
-    };
-    const ok = (async () => new Response("{}", { status: 200 })) as unknown as typeof fetch;
-    const p = runOnboardingWizard(a, credManager(), { fetchFn: ok });
-    await ackAndPickProvider(a, "google");
-    await waitSelector(a, "API key");
-    choose(a, "skip_auth");
-    await waitSelector(a, "Choose Model");
-    press(a, "enter");
-    await until(() => Boolean(a.getState().selector?.title.match(/Effort|Theme/)));
-    if (a.getState().selector?.title.includes("Effort")) {
-      press(a, "enter");
-      await waitSelector(a, "Choose Theme");
-    }
-    press(a, "down");
-    press(a, "down");
-    expect(seen).toEqual(["light", "tokyo-night"]);
-    press(a, "escape");
-    await p;
-    expect(seen[seen.length - 1]).toBe("dark");
-    await expect(fs.access(path.join(home, "settings.json"))).rejects.toThrow();
   });
 
   it("Ctrl+C in the wizard closes the modal and exits with 130", async () => {
@@ -340,10 +340,33 @@ describe("onboarding wizard (P13)", () => {
     });
     apps.push(a);
     const started = a.start();
-    await waitSelector(a, "Welcome to Rylow");
+    await waitSelector(a, "Choose AI Provider");
     ctrlC(a);
     await expect(started).resolves.toBe(130);
     expect(a.getState().selector).toBeFalsy();
+  });
+
+  it("Ctrl+C in the API-key input ends the program: no later screen, nothing saved", async () => {
+    const { io } = createMockIo(100, 30);
+    const a = new InteractiveApp({
+      workspaceRoot: tmp,
+      io,
+      plain: false,
+      trusted: true,
+      modelClient: new ScriptedClient([]),
+      processEvents: new EventEmitter(),
+    });
+    apps.push(a);
+    const started = a.start();
+    await waitSelector(a, "Choose AI Provider");
+    choose(a, "google");
+    await waitModal(a, "Google");
+    typeText(a, "AIzaSyTestKey1234567890");
+    ctrlC(a);
+    await expect(started).resolves.toBe(130);
+    expect(a.getState().selector).toBeFalsy();
+    expect(a.getState().inputModal).toBeFalsy();
+    await expect(fs.access(path.join(home, "settings.json"))).rejects.toThrow();
   });
 
   it("starts the wizard only when no model resolved", async () => {
@@ -363,6 +386,24 @@ describe("onboarding wizard (P13)", () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(a.getState().selector).toBeFalsy();
   });
+
+  it("with no model the welcome box says /setup and the wizard opens by itself", async () => {
+    const { io } = createMockIo(100, 30);
+    const a = new InteractiveApp({
+      workspaceRoot: tmp,
+      io,
+      plain: false,
+      trusted: true,
+      modelClient: new ScriptedClient([]),
+      processEvents: new EventEmitter(),
+    });
+    apps.push(a);
+    void a.start();
+    await waitSelector(a, "Choose AI Provider");
+    const text = scrollback(a);
+    expect(text).toContain("No model yet · type /setup to choose one");
+    expect(text).not.toContain('Run "rylow"');
+  });
 });
 
 describe("wizard layout (P13)", () => {
@@ -373,19 +414,6 @@ describe("wizard layout (P13)", () => {
     for (const width of [40, 80, 120]) {
       const lines = inputModalComponent.render(modal, { width, rows: 24 } as never);
       for (const line of lines) expect(lineWidth(line)).toBeLessThanOrEqual(width);
-    }
-  });
-
-  it("the summary box is exactly cols - 1 wide on every row, whatever the value", () => {
-    const rows: Array<[string, string]> = [
-      ["Provider", "Google (Gemini)"],
-      ["Model", "google/a-model-id-that-is-far-too-long-to-fit-in-a-narrow-terminal-window"],
-      ["Auth", "Stored in keychain (AIza…7890)"],
-      ["Theme", "日本語のテーマ"],
-    ];
-    for (const cols of [40, 80, 100]) {
-      const widths = summaryBoxLines(rows, cols).map((l) => lineWidth(l));
-      expect(new Set(widths)).toEqual(new Set([cols - 1]));
     }
   });
 });

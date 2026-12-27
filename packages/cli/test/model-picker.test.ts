@@ -58,6 +58,14 @@ describe("model pickers derive from the catalog (P06-T09)", () => {
     expect(none.map((i) => i.id)).toEqual(["default"]);
   });
 
+  it("effort items describe the trade-off, not the raw API parameter (UX-COPY-14)", () => {
+    const opus = effortPickerItems(catalog.getModel("anthropic/claude-opus-5-5"));
+    const byId = Object.fromEntries(opus.map((i) => [i.id, i.description ?? ""]));
+    expect(byId.low).toMatch(/faster|cheaper/i);
+    expect(byId.max).toMatch(/slow|thorough/i);
+    for (const i of opus) expect(i.description).not.toMatch(/=|Sends|effort_|reasoning_/);
+  });
+
   it("lists installed Ollama models from /api/tags", async () => {
     const fetchFn = (async () =>
       new Response(JSON.stringify({ models: [{ name: "qwen3:8b" }] }))) as unknown as typeof fetch;

@@ -1,3 +1,4 @@
+import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import process from "node:process";
@@ -14,12 +15,13 @@ import {
   type ToolApprovalResponse,
   type ToolRegistry,
 } from "@rylow/core";
-import { type ApprovalMode, RYLOW_VERSION, type RylowEvent } from "@rylow/protocol";
+import type { ApprovalMode, RylowEvent } from "@rylow/protocol";
 import { DIFF_PREVIEW_TOOLS, previewChange, previewWriteDiff } from "@rylow/tools";
 import {
   APPROVAL_DIFF_ROWS,
   type AutocompleteItem,
   approvalCardComponent,
+  assistantMessageComponent,
   autocompleteComponent,
   type BackgroundColor,
   backgroundFromEnv,
@@ -36,27 +38,38 @@ import {
   type InputEvent,
   inputModalComponent,
   isKnownCommand,
+  lineWidth,
   probeTerminal,
   type RenderCtx,
   type Renderer,
-  renderBanner,
-  renderHeader,
   rylowDarkTheme,
   type SelectorItem,
   type SelectorState,
   SPINNER_INTERVAL_MS,
   selectorComponent,
   shortenHome,
+  type ThemeResolver,
   themeNeedsBackground,
+  toolCardComponent,
 } from "@rylow/tui";
-import { createRuntime, NO_MODEL_MESSAGE, type Runtime } from "../runtime/bootstrap.js";
+import { createRuntime, NO_MODEL_TUI_MESSAGE, type Runtime } from "../runtime/bootstrap.js";
 import { confirmSkillViaSelector } from "./commands/skills.js";
 import { executeSlashCommand, isBlockedWhileRunning } from "./commands.js";
-import { formatActionableError } from "./errors.js";
+import { formatActionableError, formatNotice, formatStopReason } from "./errors.js";
 import { appendHistory, type HistoryFile, historyFile, loadHistory } from "./history.js";
 import { runOnboardingWizard, shouldRunOnboarding } from "./onboarding.js";
-import { buildFrame, reduceEvent, replayTranscript } from "./reducer.js";
+import {
+  buildFrame,
+  pauseTimer,
+  reduceEvent,
+  replayTranscript,
+  resumeTimer,
+  toggleToolOutput,
+  toToolCardProps,
+} from "./reducer.js";
+import { createShellOnceClient } from "./shell-turn.js";
 import type { InteractiveAppOptions, InteractiveState, SelectorOptions } from "./types.js";
+import { welcomeBox } from "./welcome.js";
 
 /** Slash commands after which the system prompt must be rebuilt. */
 const PROMPT_AFFECTING_COMMANDS = new Set([
@@ -106,6 +119,10 @@ export class InteractiveApp {
   private historyErrorShown = false;
   /** Set when a shell command ran this turn, so the git branch is re-read when it ends. */
   private branchMayHaveChanged = false;
+  /** The mode changed during a turn: the system prompt is rebuilt when the turn ends. */
+  private promptStale = false;
+  /** Turns started this run; the exit line offers "resume" only when there is something to resume. */
+  private promptsSent = 0;
   /** True on a live TUI (not plain, not a screen reader), where spinners and timers redraw. */
   private animate = false;
   /** Terminal background, probed once at startup when the theme depends on it. */
@@ -161,10 +178,11 @@ export class InteractiveApp {
 
     const rendererKind = this.options.plain ? "plain" : isTTY ? "pi-tui" : "plain";
 
-    // A theme that follows the terminal ("auto") needs its background: ask the
-    // terminal once, quickly, and only on a real TTY; fall back to COLORFGBG, then dark.
+    // COLORFGBG is read for every theme, so /theme auto later still knows the background.
+    // A theme that follows the terminal ("auto") also asks the terminal (OSC 11) once,
+    // quickly, and only on a real TTY; then COLORFGBG, then dark.
+    this.terminalBackground = backgroundFromEnv(env);
     if (themeNeedsBackground(this.runtime.theme, this.runtime.customThemes)) {
-      this.terminalBackground = backgroundFromEnv(env);
       if (isTTY && rendererKind === "pi-tui" && caps.colorDepth > 0) {
         this.terminalBackground =
           (await this.probeBackground(stdin, stdout, env)) ?? this.terminalBackground;
@@ -189,6 +207,9 @@ export class InteractiveApp {
       rows: (stdout as { rows?: number }).rows,
       screenReader,
       reducedMotion: ui.reducedMotion,
+      // ui.mouse: false turns mouse capture off (so the terminal's own selection works).
+      // Passed through for renderers that expose the option.
+      ...({ mouse: (ui as { mouse?: boolean }).mouse !== false } as object),
     });
     this.animate = rendererKind === "pi-tui" && !screenReader;
 
@@ -252,7 +273,7 @@ export class InteractiveApp {
           ): Promise<SelectorItem<T> | null> => {
             return this.openSelector(title, items, options);
           },
-      openTextInput: this.options.plain
+      openTextInput: !this.canPromptSecret()
         ? undefined
         : async (
             title: string,
@@ -315,28 +336,23 @@ export class InteractiveApp {
       this.handleInput(ev);
     });
 
-    if (!this.options.plain) {
-      this.state.committedLines.push(
-        ...renderBanner(
-          {
-            model: this.state.model,
-            mode: this.state.mode,
-            version: RYLOW_VERSION,
-          },
-          this.renderCtx,
-        ),
-      );
-    }
+    // One welcome box, and nothing else: no second header, no safety wall.
     this.state.committedLines.push(
-      renderHeader(
+      ...welcomeBox(
         {
-          version: RYLOW_VERSION,
           cwd: shortenHome(this.workspaceRoot, os.homedir()),
           branch: gitBranch,
+          hasModel: Boolean(this.state.model),
         },
         this.renderCtx,
+        Boolean(this.options.plain) || screenReader,
       ),
     );
+    if (this.state.mode === "yolo") {
+      this.state.committedLines.push([
+        { text: "yolo mode: actions run without asking", style: "status.segment.ctx.warn" },
+      ]);
+    }
     // Settings problems are shown once, right under the banner.
     for (const warning of this.runtime.settingsWarnings) {
       this.state.committedLines.push([{ text: `⚠ ${warning}`, style: "status.segment.ctx.warn" }]);
@@ -426,6 +442,11 @@ export class InteractiveApp {
     return this.options.orchestrator ?? this.runtime.orchestrator;
   }
 
+  /** The render context (width, theme, capabilities) the app draws with. */
+  renderContext(): RenderCtx {
+    return this.renderCtx;
+  }
+
   getRenderer(): Renderer {
     return this.renderer;
   }
@@ -461,6 +482,9 @@ export class InteractiveApp {
     items: SelectorItem<T>[],
     options?: SelectorOptions<T>,
   ): Promise<SelectorItem<T> | null> {
+    if (this.isExiting) return null;
+    // A second selector replaces the first: the first one's caller gets "cancelled".
+    this.selectorResolve?.(null);
     return new Promise<SelectorItem<T> | null>((resolve) => {
       this.state.selector = createSelectorState(
         title,
@@ -478,9 +502,16 @@ export class InteractiveApp {
     title: string,
     options?: { placeholder?: string; masked?: boolean },
   ): Promise<string | null> {
+    if (this.isExiting) return null;
+    this.inputModalResolve?.(null);
+    // Plain output has no raw mode of its own: a secret must not echo while typed.
+    const releaseRaw = options?.masked ? this.holdRawMode() : undefined;
     return new Promise<string | null>((resolve) => {
       this.state.inputModal = createInputModalState(title, options);
-      this.inputModalResolve = resolve;
+      this.inputModalResolve = (val) => {
+        releaseRaw?.();
+        resolve(val);
+      };
       this.scheduleRender();
     });
   }
@@ -500,18 +531,31 @@ export class InteractiveApp {
     // Any other key dismisses a transient notice.
     if (this.state.notice && ev.type === "key") this.state.notice = undefined;
 
-    // Esc answers an open approval with "deny" and interrupts a running turn;
-    // it never exits. (Selectors and input modals handle Esc themselves.)
+    // Esc, in order: deny the open approval (that action only; the turn goes on),
+    // close an open autocomplete or shortcuts panel, interrupt a running turn. It
+    // never exits. (Selectors and input modals handle Esc themselves.)
     if (
       ev.type === "key" &&
       ev.key === "escape" &&
+      ev.kind !== "release" &&
       !this.state.selector &&
-      !this.state.inputModal &&
-      (this.state.approvalPrompt || this.state.isRunning)
+      !this.state.inputModal
     ) {
-      this.interrupt();
-      this.scheduleRender();
-      return;
+      if (this.state.approvalPrompt) {
+        void this.resolveApproval("deny").catch((err) => this.showError(err));
+        return;
+      }
+      if (this.state.shortcutsOpen) {
+        this.state.shortcutsOpen = false;
+        this.scheduleRender();
+        return;
+      }
+      const popupOpen = (this.state.autocomplete?.items.length ?? 0) > 0;
+      if (!popupOpen && this.state.isRunning) {
+        this.interrupt();
+        this.scheduleRender();
+        return;
+      }
     }
 
     // 0. Input Modal mode (e.g. API key entry)
@@ -594,6 +638,36 @@ export class InteractiveApp {
       return;
     }
 
+    // 2b. Keys that work whatever the composer holds.
+    if (ev.type === "key" && ev.kind !== "release") {
+      // Shift+Tab cycles the approval mode.
+      if (ev.key === "tab" && ev.shift && !ev.ctrl && !ev.alt) {
+        this.cycleMode();
+        return;
+      }
+      // ctrl+o expands (or collapses) the latest tool output; alt+o does it for all.
+      if (ev.key === "char" && ev.text === "o" && (ev.ctrl || ev.alt) && !this.options.plain) {
+        if (!toggleToolOutput(this.state, this.renderCtx, ev.alt && !ev.ctrl)) {
+          this.showNotice("No tool output to expand", 1500);
+        }
+        this.scheduleRender();
+        return;
+      }
+      // "?" on an empty composer toggles the shortcuts panel.
+      if (
+        ev.key === "char" &&
+        ev.text === "?" &&
+        !ev.ctrl &&
+        !ev.alt &&
+        this.state.composer.buffer === "" &&
+        !this.options.plain
+      ) {
+        this.state.shortcutsOpen = !this.state.shortcutsOpen;
+        this.scheduleRender();
+        return;
+      }
+    }
+
     // 3. Autocomplete popup interaction
     if (this.state.autocomplete && this.state.autocomplete.items.length > 0) {
       if (ev.type === "key" && (ev.key === "up" || ev.key === "down")) {
@@ -648,22 +722,25 @@ export class InteractiveApp {
       return;
     }
 
-    // Handle chat viewport scrolling in fullscreen mode (PageUp / PageDown / End on empty buffer / mouse wheel)
+    // Chat viewport scrolling in fullscreen mode: PgUp/PgDn, mouse wheel, End on an
+    // empty composer or Ctrl+End to jump to the latest, Ctrl+Home to the oldest.
     if (!this.options.plain) {
       if (ev.type === "key" && ev.kind !== "release") {
         const pageStep = Math.max(3, Math.floor((this.renderer.size.rows - 6) / 2));
         if (ev.key === "pageup") {
-          this.state.chatScrollOffset = (this.state.chatScrollOffset ?? 0) + pageStep;
-          this.scheduleRender();
+          this.scrollBy(pageStep);
           return;
         }
         if (ev.key === "pagedown") {
-          this.state.chatScrollOffset = Math.max(0, (this.state.chatScrollOffset ?? 0) - pageStep);
-          this.scheduleRender();
+          this.scrollBy(-pageStep);
           return;
         }
-        if (ev.key === "end" && this.state.composer.buffer === "") {
-          if ((this.state.chatScrollOffset ?? 0) !== 0) {
+        if (ev.key === "home" && ev.ctrl) {
+          this.scrollBy(Number.MAX_SAFE_INTEGER);
+          return;
+        }
+        if (ev.key === "end" && (ev.ctrl || this.state.composer.buffer === "")) {
+          if ((this.state.chatScrollOffset ?? 0) !== 0 || ev.ctrl) {
             this.state.chatScrollOffset = 0;
             this.scheduleRender();
             return;
@@ -672,9 +749,7 @@ export class InteractiveApp {
       } else if (ev.type === "mouse") {
         if (ev.action === "wheel") {
           // SGR wheel: bit 0 === 0 is wheel up (64), bit 0 === 1 is wheel down (65)
-          const delta = (ev.button & 1) === 0 ? 3 : -3;
-          this.state.chatScrollOffset = Math.max(0, (this.state.chatScrollOffset ?? 0) + delta);
-          this.scheduleRender();
+          this.scrollBy((ev.button & 1) === 0 ? 3 : -3);
         }
         return;
       }
@@ -691,9 +766,11 @@ export class InteractiveApp {
       return;
     }
 
-    // 5. Update autocomplete state based on buffer prefix
+    // 5. Update autocomplete state based on buffer prefix. Text recalled from the
+    // history is not a command being typed: Up/Down keep walking the history.
+    if (this.state.composer.buffer !== "") this.state.shortcutsOpen = false;
     const buf = this.state.composer.buffer.trimStart();
-    if (buf.startsWith("/")) {
+    if (buf.startsWith("/") && this.state.composer.historyIndex === -1) {
       const suggestions = getFilteredSuggestions(buf);
       this.state.autocomplete = {
         prefix: buf,
@@ -709,14 +786,86 @@ export class InteractiveApp {
   }
 
   /**
+   * Plain output has no raw mode of its own, so a secret typed there would echo.
+   * Holds raw mode on for the prompt (returns the release function), or returns
+   * undefined where it is not needed or not possible.
+   */
+  private holdRawMode(): (() => void) | undefined {
+    if (!this.options.plain) return undefined;
+    const stdin = (this.options.io?.stdin ?? process.stdin) as unknown as {
+      isTTY?: boolean;
+      setRawMode?: (mode: boolean) => void;
+    };
+    if (!stdin.isTTY || typeof stdin.setRawMode !== "function") return undefined;
+    try {
+      stdin.setRawMode(true);
+    } catch {
+      return undefined;
+    }
+    return () => {
+      try {
+        stdin.setRawMode?.(false);
+      } catch {
+        // not a TTY any more
+      }
+    };
+  }
+
+  /** True when a masked prompt can be shown without echoing the key (plain output on a real terminal). */
+  private canPromptSecret(): boolean {
+    if (!this.options.plain) return true;
+    const stdin = (this.options.io?.stdin ?? process.stdin) as unknown as {
+      isTTY?: boolean;
+      setRawMode?: unknown;
+    };
+    return Boolean(stdin.isTTY) && typeof stdin.setRawMode === "function";
+  }
+
+  /** Most lines the chat can scroll up: the renderer's own figure when it reports one, else an estimate. */
+  private maxScroll(): number {
+    const r = this.renderer as unknown as { getMaxScroll?: () => number; maxScroll?: number };
+    if (typeof r.getMaxScroll === "function") return Math.max(0, r.getMaxScroll());
+    if (typeof r.maxScroll === "number") return Math.max(0, r.maxScroll);
+    const cols = Math.max(1, this.renderCtx.width);
+    let rows = 0;
+    for (const line of this.state.committedLines) {
+      rows += Math.max(1, Math.ceil(lineWidth(line) / cols));
+    }
+    return Math.max(0, rows - 1);
+  }
+
+  /** Scrolls the chat by `delta` lines (positive is up), never past the oldest line or below the latest. */
+  private scrollBy(delta: number): void {
+    const max = this.maxScroll();
+    const next = (this.state.chatScrollOffset ?? 0) + delta;
+    this.state.chatScrollOffset = Math.min(max, Math.max(0, next));
+    this.scheduleRender();
+  }
+
+  /** Shift+Tab: ask, auto-edit, auto, plan, and back to ask (yolo is only ever chosen with /mode). */
+  private cycleMode(): void {
+    const order: ApprovalMode[] = ["ask", "auto-edit", "auto", "plan"];
+    const at = order.indexOf(this.state.mode);
+    const next = order[(at + 1) % order.length] as ApprovalMode;
+    this.state.mode = next;
+    this.state.status.mode = next;
+    this.showNotice(`Mode: ${next}`, 1500);
+    if (this.state.isRunning) {
+      this.promptStale = true;
+    } else {
+      void this.runtime
+        .refreshSystemPrompt({ mode: this.state.mode, model: this.state.model })
+        .catch((err) => this.showError(err));
+    }
+  }
+
+  /**
    * Ctrl+C: first undo whatever is in progress (approval, selector or modal,
    * running turn); otherwise clear the composer; otherwise a second press
    * within 2 s exits with code 130.
    */
   private handleCtrlC(): void {
     const now = this.now();
-    const pressedRecently = now - this.lastSigintTime < 2000;
-    this.lastSigintTime = now;
 
     // Ctrl+C in the setup wizard: close the open modal, then leave (130).
     if (this.setupActive) {
@@ -725,21 +874,26 @@ export class InteractiveApp {
       return;
     }
 
+    // A press that interrupted or cleared something does nothing more: only a press
+    // that had nothing else to do arms the exit, and the next one within 2 s exits.
     if (this.interrupt()) {
+      this.lastSigintTime = Number.NEGATIVE_INFINITY;
       this.scheduleRender();
       return;
     }
     if (this.state.composer.buffer.length > 0) {
+      this.lastSigintTime = Number.NEGATIVE_INFINITY;
       this.state.composer.buffer = "";
       this.state.composer.cursor = 0;
       this.state.autocomplete = null;
       this.scheduleRender();
       return;
     }
-    if (pressedRecently) {
+    if (now - this.lastSigintTime < 2000) {
       this.exit(130);
       return;
     }
+    this.lastSigintTime = now;
     this.showNotice("Press Ctrl+C again to exit", 2000);
   }
 
@@ -753,6 +907,7 @@ export class InteractiveApp {
     const approval = this.state.approvalPrompt;
     if (approval) {
       this.state.approvalPrompt = null;
+      resumeTimer(this.state);
       approval.resolve({ decision: "deny", reason: "Interrupted" });
       handled = true;
     }
@@ -775,6 +930,17 @@ export class InteractiveApp {
     if (this.state.isRunning && controller && !controller.signal.aborted) {
       controller.abort();
       this.state.interrupting = true;
+      // Prompts queued behind the interrupted turn are dropped, not started.
+      const dropped = this.state.queuedPrompts.length;
+      this.state.queuedPrompts = [];
+      if (dropped > 0) {
+        this.state.committedLines.push(
+          ...formatNotice(
+            `Dropped ${dropped} queued ${dropped === 1 ? "prompt" : "prompts"}`,
+            "info",
+          ),
+        );
+      }
       handled = true;
     }
     return handled;
@@ -815,6 +981,7 @@ export class InteractiveApp {
     if (!prompt) return;
 
     this.state.approvalPrompt = null;
+    resumeTimer(this.state);
 
     let decision: "approve_once" | "approve_session" | "approve_always" | "deny" | "edit" =
       "approve_once";
@@ -875,9 +1042,23 @@ export class InteractiveApp {
       return;
     }
 
-    // Slash command branch
-    if (text.startsWith("/")) {
-      const name = text.split(/\s+/)[0]?.toLowerCase() ?? "";
+    // "!command" runs a shell command through the normal tool path.
+    if (text.startsWith("!") && text.length > 1 && !text.startsWith("!!")) {
+      await this.runShellCommand(text.slice(1).trim());
+      return;
+    }
+
+    // "//path ..." sends a prompt that starts with a slash (an absolute path).
+    if (text.startsWith("//")) {
+      await this.runTurn(text.slice(1));
+      return;
+    }
+
+    // Slash command branch. A first word with a second "/" in it (an absolute
+    // path such as /usr/bin/node) is a prompt, not a command.
+    const firstWord = text.split(/\s+/)[0] ?? "";
+    if (text.startsWith("/") && !firstWord.slice(1).includes("/")) {
+      const name = firstWord.toLowerCase();
       if (this.state.isRunning && isBlockedWhileRunning(text)) {
         this.state.committedLines.push([
           { text: BLOCKED_WHILE_RUNNING_MESSAGE, style: "status.segment.ctx.warn" },
@@ -906,10 +1087,26 @@ export class InteractiveApp {
     await this.runTurn(text);
   }
 
-  async runTurn(prompt: string): Promise<void> {
-    if (!this.state.model) {
+  /** `!command`: one shell call, approved and classified like any other. */
+  private async runShellCommand(command: string): Promise<void> {
+    if (this.state.isRunning) {
+      this.state.committedLines.push(
+        ...formatNotice("Wait for the current turn to finish before running a command.", "warning"),
+      );
+      this.scheduleRender();
+      return;
+    }
+    await this.runTurn(`!${command}`, { modelClient: createShellOnceClient(command) });
+  }
+
+  async runTurn(
+    prompt: string,
+    overrides: { modelClient?: ModelClient | undefined } = {},
+  ): Promise<void> {
+    const shellOnly = overrides.modelClient !== undefined;
+    if (!this.state.model && !shellOnly) {
       this.state.committedLines.push([
-        { text: NO_MODEL_MESSAGE, style: "status.segment.ctx.warn" },
+        { text: NO_MODEL_TUI_MESSAGE, style: "status.segment.ctx.warn" },
       ]);
       this.scheduleRender();
       return;
@@ -924,11 +1121,17 @@ export class InteractiveApp {
       return;
     }
     this.state.isRunning = true;
+    this.promptsSent += 1;
     this.state.lifecycleStatus = undefined;
     this.state.interrupting = false;
     this.state.reasoning = undefined;
     this.state.turnStartedAt = this.now();
-    this.activeAbortController = new AbortController();
+    this.state.pausedMs = 0;
+    this.state.pauseStartedAt = undefined;
+    // This turn's own controller: a later turn's controller is never touched by
+    // this turn's clean-up.
+    const controller = new AbortController();
+    this.activeAbortController = controller;
     this.startTicker();
     this.scheduleRender();
 
@@ -938,8 +1141,8 @@ export class InteractiveApp {
           prompt,
           projectRoot: this.workspaceRoot,
           session: this.state.session,
-          model: this.state.model,
-          modelInfo: this.runtime.modelInfoFor(this.state.model),
+          model: this.state.model || "local/shell",
+          modelInfo: this.state.model ? this.runtime.modelInfoFor(this.state.model) : undefined,
           effort: this.state.status.effort,
           mode: this.state.mode,
           // Read per tool call: /mode and approvals given mid-turn apply at once.
@@ -954,12 +1157,12 @@ export class InteractiveApp {
           maxTurns: this.runtime.settings.budget.maxTurns,
           maxCostUsd: this.runtime.settings.budget.maxCostUsd,
           checks: {
-            verifyOnFinish: this.runtime.settings.checks.verifyAfterEdit,
+            verifyOnFinish: shellOnly ? false : this.runtime.settings.checks.verifyAfterEdit,
             kinds: this.runtime.settings.checks.verifyKinds,
             maxFixAttempts: this.runtime.settings.checks.maxFixAttempts,
           },
           systemPrompt: this.runtime.systemPrompt,
-          signal: this.activeAbortController.signal,
+          signal: controller.signal,
           onEvent: (event: RylowEvent) => {
             reduceEvent(this.state, event, this.renderCtx);
             if (event.type === "tool.started" && event.data.name === "shell") {
@@ -989,6 +1192,11 @@ export class InteractiveApp {
               );
               if (preview) diff = redactSecrets(preview);
             }
+            // The turn was interrupted while the preview was computed: no stale card.
+            if (controller.signal.aborted || this.activeAbortController !== controller) {
+              return { decision: "deny", reason: "Interrupted" };
+            }
+            pauseTimer(this.state);
             return new Promise((resolve) => {
               this.state.approvalPrompt = {
                 ...promptData,
@@ -1001,7 +1209,7 @@ export class InteractiveApp {
           },
         },
         {
-          modelClient: this.modelClient,
+          modelClient: overrides.modelClient ?? this.modelClient,
           toolRegistry: this.toolRegistry,
           sessionStore: this.state.session,
           checkpointManager: this.checkpointManager,
@@ -1010,57 +1218,112 @@ export class InteractiveApp {
         },
       );
 
+      this.settleLiveRegion(controller.signal.aborted);
+      const ascii = this.renderCtx.caps?.unicode === "ascii";
       if (outcome?.status === "cancelled") {
         this.state.committedLines.push([
           { text: "⊘ Interrupted by user", style: "tool.cancelled" },
         ]);
-      } else if (outcome?.status === "blocked_checks") {
-        const errorLines = formatActionableError(
-          new Error(outcome.finalAnswer || "Verification checks failed"),
-          {
-            model: this.state.model,
-            workspaceRoot: this.workspaceRoot,
-            mode: this.state.mode,
-          },
+      } else if (
+        outcome?.status === "budget_exceeded" ||
+        outcome?.status === "policy_denied" ||
+        outcome?.status === "blocked_loop" ||
+        outcome?.status === "blocked_checks"
+      ) {
+        // A run that stops for budget, denials, the loop guard or failed checks says why.
+        this.state.committedLines.push(
+          ...formatStopReason(outcome.status, outcome.finalAnswer, { ascii }),
         );
-        this.state.committedLines.push(...errorLines);
       }
     } catch (err) {
-      if (this.activeAbortController?.signal.aborted) {
+      this.settleLiveRegion(controller.signal.aborted);
+      if (controller.signal.aborted) {
         this.state.committedLines.push([
           { text: "⊘ Interrupted by user", style: "tool.cancelled" },
         ]);
       } else {
-        const errorLines = formatActionableError(err, {
-          model: this.state.model,
-          workspaceRoot: this.workspaceRoot,
-          mode: this.state.mode,
-        });
-        this.state.committedLines.push(...errorLines);
+        this.state.committedLines.push(
+          ...formatActionableError(err, {
+            model: this.state.model,
+            workspaceRoot: this.workspaceRoot,
+            mode: this.state.mode,
+            ascii: this.renderCtx.caps?.unicode === "ascii",
+          }),
+        );
       }
-      if (process.env.DEBUG || process.env.RYLOW_DEBUG) {
-        console.error("[Rylow Fatal Error]:", err);
+      if (process.env.RYLOW_DEBUG === "1") {
+        this.writeDebugLog(err);
       }
     } finally {
+      // Leave the live region clean: commit or drop what the turn left open, then
+      // clear the turn's own state before isRunning goes false.
+      this.settleLiveRegion(controller.signal.aborted);
+      resumeTimer(this.state);
+      this.state.approvalPrompt = null;
+      if (this.activeAbortController === controller) this.activeAbortController = null;
       this.state.isRunning = false;
       this.state.interrupting = false;
       this.state.lifecycleStatus = undefined;
       this.stopTicker();
+      this.scheduleRender();
       // A shell command may have switched branches: look again (git runs inside the
       // turn's lifetime, bounded to 1 s, so nothing outlives it).
       if (this.branchMayHaveChanged) {
         this.branchMayHaveChanged = false;
         this.state.status.gitBranch = await currentGitBranch(this.workspaceRoot);
+        this.scheduleRender();
       }
-      // An interrupted run may leave its approval card open; it no longer applies.
-      this.state.approvalPrompt = null;
-      this.activeAbortController = null;
-      this.scheduleRender();
+      if (this.promptStale && !this.isExiting) {
+        this.promptStale = false;
+        await this.runtime
+          .refreshSystemPrompt({ mode: this.state.mode, model: this.state.model })
+          .catch((err) => this.showError(err));
+      }
     }
 
+    // After an interrupt the queue was emptied; otherwise the next prompt runs now.
     const next = this.state.queuedPrompts.shift();
     if (next !== undefined && !this.isExiting) {
       await this.runTurn(next);
+    }
+  }
+
+  /**
+   * End-of-turn clean-up of what the live region may still hold. Streamed text
+   * that was cut off is kept in scrollback (it was already on screen); open tool
+   * cards are closed as interrupted (or failed when the turn ended another way).
+   */
+  private settleLiveRegion(interrupted: boolean): void {
+    const state = this.state;
+    if (state.currentAssistantStreaming.trim().length > 0) {
+      const lines = assistantMessageComponent.render(
+        { content: state.currentAssistantStreaming },
+        this.renderCtx,
+      );
+      state.committedLines.push(...lines, []);
+    }
+    state.currentAssistantStreaming = "";
+    state.streamHeaderCommitted = false;
+    state.reasoning = undefined;
+    for (const card of state.activeToolCards.values()) {
+      card.status = interrupted ? "cancelled" : "failed";
+      if (!interrupted) card.error = "Stopped before it finished";
+      card.diff = undefined;
+      state.committedLines.push(
+        ...toolCardComponent.render(toToolCardProps(card, this.now()), this.renderCtx),
+      );
+    }
+    state.activeToolCards.clear();
+  }
+
+  /** RYLOW_DEBUG=1: the redacted error goes to a log file, never into the live screen. */
+  private writeDebugLog(err: unknown): void {
+    try {
+      const file = path.join(this.runtime.rylowHome, "debug.log");
+      const detail = err instanceof Error ? (err.stack ?? err.message) : String(err);
+      fs.appendFileSync(file, `${new Date().toISOString()} ${redactSecrets(detail)}\n`);
+    } catch {
+      // The log is a convenience; failing to write it must not hide the real error.
     }
   }
 
@@ -1078,6 +1341,7 @@ export class InteractiveApp {
     this.render();
     await this.confirmWorkspaceTrust();
 
+    let wizardRan = false;
     // First-run wizard: only when the runtime found no model to use (no flag, no
     // RYLOW_MODEL, no saved model, no provider with a key, no local Ollama model)
     // and the person has not skipped it before.
@@ -1089,15 +1353,7 @@ export class InteractiveApp {
         skipped: this.runtime.settings.onboarding?.skipped === true,
       })
     ) {
-      if (this.options.plain) {
-        this.state.committedLines.push(
-          ...renderBanner(
-            { model: this.state.model, mode: this.state.mode, compact: true },
-            this.renderCtx,
-          ),
-        );
-        this.render();
-      }
+      wizardRan = true;
       this.setupActive = true;
       try {
         await runOnboardingWizard(this);
@@ -1110,9 +1366,10 @@ export class InteractiveApp {
       }
     }
 
-    if (!this.state.model) {
+    // The welcome box already says so when the wizard did not run.
+    if (!this.state.model && wizardRan && !this.isExiting) {
       this.state.committedLines.push([
-        { text: NO_MODEL_MESSAGE, style: "status.segment.ctx.warn" },
+        { text: NO_MODEL_TUI_MESSAGE, style: "status.segment.ctx.warn" },
       ]);
       this.render();
     }
@@ -1194,19 +1451,31 @@ export class InteractiveApp {
    */
   private async confirmWorkspaceTrust(): Promise<void> {
     if (!this.runtime.trustDecided && this.state.openSelector) {
-      const choice = await this.state.openSelector(`Trust this folder? ${this.workspaceRoot}`, [
-        { id: "no", label: "No", description: "Ask before every edit and command" },
-        { id: "yes", label: "Yes", description: "Allow your approval mode and project settings" },
-      ]);
-      try {
-        await this.runtime.setTrusted(choice?.id === "yes");
-      } catch (err) {
-        this.state.committedLines.push([
+      const choice = await this.state.openSelector(
+        `Trust this folder? ${shortenHome(this.workspaceRoot, os.homedir())}`,
+        [
           {
-            text: `⚠ ${err instanceof Error ? err.message : String(err)}`,
-            style: "status.segment.ctx.warn",
+            id: "no",
+            label: "No, ask me first",
+            description: "Ask before every edit and command; ignore this folder's settings",
           },
-        ]);
+          {
+            id: "yes",
+            label: "Yes, trust it",
+            description: "Load this folder's .rylow settings, MCP servers and skills",
+          },
+        ],
+      );
+      // Dismissing the prompt (Esc or Ctrl+C) decides nothing: the folder is treated
+      // as untrusted for this session only and is asked about again next time.
+      if (choice) {
+        try {
+          await this.runtime.setTrusted(choice.id === "yes");
+        } catch (err) {
+          this.state.committedLines.push(
+            ...formatNotice(err instanceof Error ? err.message : String(err), "warning"),
+          );
+        }
       }
     }
     if (!this.runtime.trusted) {
@@ -1225,6 +1494,28 @@ export class InteractiveApp {
     await this.runtime?.dispose();
   }
 
+  /**
+   * After the terminal is restored: the fullscreen transcript goes into normal
+   * scrollback (so nothing is lost), then how to come back to this session.
+   */
+  private printExitSummary(): void {
+    if (!this.state) return;
+    const stdout = (this.options.io?.stdout ?? process.stdout) as { write: (s: string) => unknown };
+    const out: string[] = [];
+    if (!this.options.plain) {
+      const resolver = (
+        this.renderer as unknown as { getResolver?: () => ThemeResolver }
+      ).getResolver?.();
+      for (const line of this.state.committedLines) {
+        out.push(resolver ? resolver.formatLine(line) : line.map((s) => s.text).join(""));
+      }
+    }
+    if (this.promptsSent > 0) {
+      out.push("", `Resume this session: rylow resume ${this.state.sessionId}`);
+    }
+    if (out.length > 0) stdout.write(`${out.join("\n")}\n`);
+  }
+
   exit(code = 0): void {
     if (this.isExiting) return;
     this.isExiting = true;
@@ -1239,6 +1530,7 @@ export class InteractiveApp {
     this.interrupt();
     this.renderer
       .stop()
+      .then(() => this.printExitSummary())
       .then(() => this.runtime?.dispose())
       .catch((err) => {
         const stderr = (this.options.io?.stderr ?? process.stderr) as {
