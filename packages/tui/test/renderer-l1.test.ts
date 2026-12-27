@@ -238,6 +238,7 @@ describe("scroll viewport (TUI-RENDERER-07, getMaxScroll, hint)", () => {
     const committed: Line[] = [text("alpha ".repeat(12))];
     r.render({ committed, live: [text("> ")] });
     const narrowRows = r.getMaxScroll();
+    vt.out.columns = 20; // a real terminal reports its new size on stdout
     r.size.cols = 20;
     r.render({ committed, live: [text("> ")] });
     await vt.flush();
