@@ -46,7 +46,7 @@ An untrusted workspace is forced to `ask`. See `SECURITY.md`.
 | `Ctrl+K` / `Ctrl+U` / `Ctrl+W`, `Ctrl+Y` | Cut to line end / line start / previous word; paste it back |
 | `Alt+B` / `Alt+F`, `Ctrl+Left` / `Ctrl+Right`, `Alt+D` | Move by word; delete the next word |
 | `Esc` `Esc` | Clear the draft; `Up` or `Ctrl+Z` brings it back |
-| `Esc` | Dismiss a popup; skip a question; interrupt a running turn (with prompts queued and an empty prompt it takes the last queued one back to edit) |
+| `Esc` | Dismiss a popup; skip a question; interrupt a running turn |
 | `Ctrl+C` | Cancel the running turn, clear the prompt, or press twice to exit |
 | `Ctrl+D` | Exit on an empty prompt |
 

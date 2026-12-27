@@ -39,7 +39,7 @@ export function queuedRows(state: InteractiveState, renderCtx: RenderCtx): Line[
     const firstLine = prompt.split("\n")[0]?.trim() ?? "";
     const more = prompt.includes("\n") ? " …" : "";
     // The newest one says how to take it back (when nothing is typed, Esc and Up do that).
-    const edit = i === lastIndex && state.composer.buffer === "" ? "  (Esc to edit)" : "";
+    const edit = i === lastIndex && state.composer.buffer === "" ? "  (↑ to edit)" : "";
     const row: Line = [{ text: `  Queued: ${firstLine}${more}${edit}`, style: "text.subtle" }];
     rows.push(stringWidth(row[0]?.text ?? "") > room ? truncateLine(row, room) : row);
   }
