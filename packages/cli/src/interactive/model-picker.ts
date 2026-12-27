@@ -144,6 +144,16 @@ export async function localOllamaItems(
   }
 }
 
+/** What each effort level costs and buys, in plain words (the native parameter stays in debug output). */
+const EFFORT_TRADEOFF: Record<string, string> = {
+  minimal: "Fastest and cheapest, little deliberate thinking",
+  low: "Faster and cheaper, lighter thinking",
+  medium: "Balanced speed and thoroughness",
+  high: "Slower, more thorough",
+  xhigh: "Much slower, very thorough",
+  max: "Slowest, most thorough",
+};
+
 /**
  * Effort choices for a model: its catalog-mapped levels (default first), or a
  * single "provider default" item when the catalog maps none.
@@ -166,6 +176,6 @@ export function effortPickerItems(model: ModelInfo | undefined): SelectorItem<st
     id: level,
     label: level,
     badge: level === def ? "model default" : undefined,
-    description: `Sends ${info.param ?? "effort"}=${info.mappings[level]}`,
+    description: EFFORT_TRADEOFF[level] ?? "Between faster and more thorough",
   }));
 }

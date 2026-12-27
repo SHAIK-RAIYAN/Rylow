@@ -637,7 +637,10 @@ Providers: ${providerList}`,
           apiKey = input.trim();
         }
         if (!apiKey) {
-          return { handled: true, message: `Usage: /login ${provId} <your-api-key>` };
+          return {
+            handled: true,
+            message: `No key given. Set ${envVarName} in your environment, or pipe it in: <key-source> | rylow auth login ${provId} --with-key-stdin`,
+          };
         }
 
         const val = validateKeyFormat(provId, apiKey);

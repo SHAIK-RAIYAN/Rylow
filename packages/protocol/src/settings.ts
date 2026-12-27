@@ -252,6 +252,8 @@ export const settingsSchema = z.object({
       colors: uiColorsSchema.default({}),
       // Draw boxes, glyphs and spinners with plain ASCII characters.
       ascii: z.boolean().default(false),
+      // Capture the mouse wheel for chat scrolling; false leaves text selection to the terminal.
+      mouse: z.boolean().default(true),
       // Model reasoning: one collapsed line, the full text, or nothing.
       showReasoning: z.enum(["collapsed", "full", "hidden"]).default("collapsed"),
     })
@@ -265,6 +267,7 @@ export const settingsSchema = z.object({
       reducedMotion: false,
       colors: {},
       ascii: false,
+      mouse: true,
       showReasoning: "collapsed",
     }),
 

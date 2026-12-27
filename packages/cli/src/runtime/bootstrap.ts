@@ -60,6 +60,10 @@ export const VALID_MODES: readonly ApprovalMode[] = ["plan", "ask", "auto-edit",
 export const NO_MODEL_MESSAGE =
   'No model configured. Run "rylow" to set up, or pass --model provider/model.';
 
+/** The same situation seen from inside the app, where "rylow" is already running. */
+export const NO_MODEL_TUI_MESSAGE =
+  "No model selected. Type /setup to choose one, or /model <provider/model>.";
+
 export interface RuntimeFlags {
   model?: string | undefined;
   mode?: ApprovalMode | string | undefined;

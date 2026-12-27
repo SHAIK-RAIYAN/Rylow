@@ -123,7 +123,7 @@ describe("exit gate 1: a full turn with tools, a diff and a code block", () => {
     const screen = vt.content();
     const text = screen.join("\n");
 
-    expect(text).toContain("● rylow");
+    expect(text).toContain("Welcome to Rylow");
     expect(text).toContain("> fix the failing boundary check");
     expect(text).toMatch(/● Read a\.ts/);
     expect(text).toContain("⎿ 5 lines");

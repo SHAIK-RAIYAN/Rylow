@@ -61,7 +61,7 @@ describe("Ctrl+C / Esc never deadlock; terminal always restored (P05-T08)", () =
     return app;
   }
 
-  it("Ctrl+C during an approval settles the turn, a second Ctrl+C exits with 130", async () => {
+  it("Ctrl+C during an approval settles the turn; exit needs two more presses with a warning between", async () => {
     const a = makeApp(new EventEmitter());
     const started = a.start();
     await until(() => Boolean(a.getState()));
@@ -75,6 +75,10 @@ describe("Ctrl+C / Esc never deadlock; terminal always restored (P05-T08)", () =
     expect(a.getState().isRunning).toBe(false);
     expect(a.getState().approvalPrompt).toBeNull();
 
+    // The press that interrupted did not arm the exit: this one only warns.
+    a.handleInput(ctrlC);
+    expect(a.getState().notice?.text).toBe("Press Ctrl+C again to exit");
+    expect((a as unknown as { isExiting: boolean }).isExiting).toBe(false);
     a.handleInput(ctrlC);
     await expect(started).resolves.toBe(130);
   });

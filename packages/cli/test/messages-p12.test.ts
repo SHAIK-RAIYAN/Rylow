@@ -199,13 +199,17 @@ describe("/help adapts to the terminal width (P12-T06)", () => {
   it("/help all lists every slash command from the registry the autocomplete popup uses", async () => {
     const res = await executeSlashCommand("/help all", stateWith(120));
     const text = res.message ?? "";
+    // Every command is listed (an alias is folded into the command it repeats).
     for (const c of DEFAULT_SLASH_COMMANDS) expect(text).toContain(c.command);
-    expect(text).toContain("Keybindings:");
+    expect(text).toContain("Essentials");
+    expect(text.indexOf("Essentials")).toBeLessThan(text.indexOf("Advanced"));
+    expect(text).not.toMatch(/^ {2}\/todo /m);
+    expect(text).toContain("Keys");
     for (const line of text.split("\n")) expect(line.length).toBeLessThanOrEqual(119);
   });
 });
 
-describe("session header with the git branch (P12-T06)", () => {
+describe("welcome line with the git branch (P12-T06)", () => {
   let dir: string;
   beforeEach(async () => {
     dir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-hdr-"));
@@ -242,14 +246,16 @@ describe("session header with the git branch (P12-T06)", () => {
     run("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init");
     const { header, branch } = await headerOf(dir);
     expect(branch).toBe("feat-x");
-    expect(header).toContain(`● rylow  v${RYLOW_VERSION}`);
-    expect(header.endsWith("·  feat-x")).toBe(true);
+    expect(header).toContain("Welcome to Rylow");
+    expect(header).not.toContain(RYLOW_VERSION);
+    expect(header).toContain("· feat-x");
   });
 
   it("has no branch segment outside a repository", async () => {
     const { header, branch } = await headerOf(dir);
     expect(branch).toBeUndefined();
-    expect(header).toContain("● rylow");
-    expect(header.split("·")).toHaveLength(2);
+    expect(header).toContain("Welcome to Rylow");
+    expect(header).toContain("cwd:");
+    expect(header).not.toContain("· feat");
   });
 });

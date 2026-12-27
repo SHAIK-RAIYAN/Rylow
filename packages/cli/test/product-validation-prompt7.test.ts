@@ -484,15 +484,14 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
       const err = new Error("401 Unauthorized: Invalid API key provided");
       const actionable = classifyInteractiveError(err, { provider: "anthropic" });
 
-      expect(actionable.title).toContain("Authentication / API Key Error");
-      expect(actionable.what).toContain("Provider 'anthropic' rejected credentials");
+      expect(actionable.title).toContain("Authentication");
+      expect(actionable.what).toContain("Provider 'anthropic' rejected the credentials");
       expect(actionable.next.some((s) => s.includes("/login anthropic"))).toBe(true);
 
       const lines = formatActionableError(err, { provider: "anthropic" });
       const text = lines.map((l) => l.map((s) => s.text).join("")).join("\n");
-      expect(text).toContain("What happened:");
-      expect(text).toContain("Why it happened:");
-      expect(text).toContain("What to do next:");
+      expect(text).toContain("✗ 401 Unauthorized: Invalid API key provided");
+      expect(text).toContain("⎿ Run /login anthropic");
     });
 
     // Journey 11: Interrupt running request
@@ -806,13 +805,11 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
       expect(text).toContain("3. No, tell Rylow what to do instead");
     });
 
-    it("State 9: Actionable error screen (What / Why / Next)", () => {
+    it("State 9: Error screen (real message + one next step)", () => {
       const lines = formatActionableError(new Error("401 Unauthorized"), { provider: "openai" });
       const text = lines.map((l) => l.map((s) => s.text).join("")).join("\n");
-      expect(text).toContain("What happened:");
-      expect(text).toContain("Why it happened:");
-      expect(text).toContain("What to do next:");
-      expect(text).toContain("/login openai");
+      expect(text).toContain("✗ 401 Unauthorized");
+      expect(text).toContain("⎿ Run /login openai");
     });
 
     it("State 10: Help documentation screen", () => {

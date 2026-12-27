@@ -4,24 +4,22 @@ import process from "node:process";
 import {
   defaultCredentialManager,
   defaultRegistry,
-  formatFingerprint,
-  getModelEffortInfo,
   ModelCatalog,
   PROVIDER_ENV_VARS,
   type ProviderRegistry,
   verifyApiKey,
 } from "@rylow/ai";
-import { type Line, lineWidth, type SelectorItem, stringWidth, truncateLine } from "@rylow/tui";
+import type { SelectorItem } from "@rylow/tui";
 import { deleteUserSetting, rylowHomeDir, updateUserSettings } from "../runtime/settings-io.js";
 import type { InteractiveApp } from "./app.js";
 import {
   bareId,
   describeModel,
-  effortPickerItems,
   hostedProviders,
   localOllamaItems,
   providerPickerItems,
 } from "./model-picker.js";
+import { wizardLogo } from "./welcome.js";
 
 export interface OnboardingResult {
   completed: boolean;
@@ -165,50 +163,17 @@ export function validateKeyFormat(
   return { valid: true };
 }
 
-/** Built-in themes offered by the wizard (custom ones from ~/.rylow/themes follow). */
-const THEME_CHOICES: Array<[string, string]> = [
-  ["dark", "Default modern dark palette"],
-  ["light", "Clean daylight theme"],
-  ["tokyo-night", "Vibrant dark with cyan/purple accents"],
-  ["nord", "Arctic, cool blue palette"],
-  ["solarized-dark", "Precision color dark palette"],
-  ["solarized-light", "Warm solarized light palette"],
-  ["high-contrast", "Maximum contrast for accessibility"],
-  ["mono", "Monochrome, zero colors"],
-  ["auto", "Follows the terminal background"],
-];
-
-/** Settings box for the final step: exactly `cols - 1` wide (never touches the right edge). */
-export function summaryBoxLines(rows: Array<[string, string]>, cols: number): Line[] {
-  const total = Math.max(30, cols - 1);
-  const inner = total - 4;
-  const title = "Rylow Configuration";
-  const top: Line = [
-    {
-      text: `╭─ ${title} ${"─".repeat(Math.max(0, total - 5 - stringWidth(title)))}╮`,
-      style: "border",
-    },
-  ];
-  const body = rows.map(([label, value]): Line => {
-    const labelText = `${label}:`.padEnd(12);
-    const room = Math.max(1, inner - labelText.length);
-    const shown = truncateLine([{ text: value, style: "text" }], room);
-    const pad = " ".repeat(Math.max(0, room - lineWidth(shown)));
-    return [
-      { text: "│ ", style: "border" },
-      { text: labelText, style: "prompt.symbol" },
-      ...shown,
-      { text: `${pad} │`, style: "border" },
-    ];
-  });
-  const bottom: Line = [{ text: `╰${"─".repeat(total - 2)}╯`, style: "border" }];
-  return [top, ...body, bottom];
+/** How to set an environment variable for the current shell: PowerShell syntax on Windows. */
+export function envVarHint(name: string, platform: string = process.platform): string {
+  return platform === "win32" ? `$env:${name} = "your-key"` : `export ${name}=your-key`;
 }
 
 /**
- * Runs the interactive first-run wizard: safety notice, provider, API key (checked
- * against the provider), model, effort, theme, then a summary. Nothing is saved until
- * "Start"; "Skip" is remembered so the wizard does not return on every launch.
+ * Runs the first-run wizard: at most three screens (provider, API key when one is
+ * needed, model). Effort, theme and approval mode keep their defaults and can be
+ * changed later. Nothing is stored until the model is chosen; "I'll set this up
+ * later" is remembered so the wizard does not return on every launch. The last line
+ * says honestly whether Rylow is ready, and what is missing when it is not.
  */
 export async function runOnboardingWizard(
   app: InteractiveApp,
@@ -231,24 +196,12 @@ export async function runOnboardingWizard(
     const saved = await updateUserSettings({ onboarding: { skipped: true } });
     if (!saved.ok)
       note(`⚠ Could not save settings to ${saved.path}: ${saved.error}`, "status.segment.ctx.warn");
-    note("Setup skipped. Run /setup or /model anytime to configure.", "status.segment.mode");
+    note("Setup skipped. Type /setup anytime to choose a model.", "status.segment.mode");
     return { completed: false, skipped: true };
   };
-  const previousTheme = state.theme ?? "dark";
-  const restoreTheme = () => {
-    state.setTheme?.(previousTheme);
-  };
 
-  // 0. Safety notice
-  note("Rylow can read, edit, and run commands in this folder.", "warning");
-  note("You approve risky actions.");
-  note("Use `plan` mode to explore safely.");
-  const ack = await app.openSelector("Welcome to Rylow: press Enter to continue", [
-    { id: "ack", label: "I understand, continue", description: "Set up a provider and model" },
-    { id: "skip", label: "Skip setup", description: "Configure later with /setup or /model" },
-  ]);
-  if (!ack) return cancelled();
-  if (ack.id === "skip") return skipRemembered();
+  // The big logo appears here and nowhere else.
+  state.committedLines.push(...wizardLogo(app.renderContext()));
 
   // 1. Provider: local servers (no key) and cloud providers
   const ollamaDef = registry.get("ollama");
@@ -290,8 +243,8 @@ export async function runOnboardingWizard(
     }
     providers.push(...cloudItems, {
       id: "skip",
-      label: "I'll configure this later",
-      description: "Launch without a model",
+      label: "I'll set this up later",
+      description: "Start without a model; /setup opens this again",
     });
     const chosen = await app.openSelector("Setup: Choose AI Provider", providers);
     if (!chosen) return cancelled();
@@ -306,53 +259,30 @@ export async function runOnboardingWizard(
     chosenLabel = chosen.label;
   }
 
-  // 2. API key (cloud): checked against the provider; a rejected key is asked for again
-  let authStatus = "Local execution (no key needed)";
+  // 2. API key (cloud), skipped when one is already available. The key is checked
+  // against the provider now, but only kept in memory until the model is chosen.
+  let pendingKey: string | undefined;
+  let keyReady = provId === "ollama";
   if (provId !== "ollama") {
     const def = registry.get(provId);
     const existingCred = await credentialManager.resolve(provId);
     const envVarName = (PROVIDER_ENV_VARS[provId] ?? [])[0] ?? `${provId.toUpperCase()}_API_KEY`;
-    const authChoices: SelectorItem<string>[] = [];
     if (existingCred) {
-      authChoices.push({
-        id: "keep",
-        label: `Use existing credential (${existingCred.source})`,
-        badge: "● key found",
-        description: `Masked key: ${existingCred.fingerprint || formatFingerprint(existingCred.value)}`,
-      });
-    }
-    authChoices.push(
-      {
-        id: "enter",
-        label: existingCred ? "Enter a different API key" : "Enter API key now",
-        badge: "securely stored",
-        description: "Stored in the OS keychain or the credentials file",
-      },
-      {
-        id: "env",
-        label: `I'll set ${envVarName} in my environment`,
-        description: "Configure the key yourself",
-      },
-      {
-        id: "skip_auth",
-        label: "Skip authentication for now",
-        description: "Continue without a key",
-      },
-    );
-    const chosenAuth = await app.openSelector(`Setup: ${chosenLabel} API key`, authChoices);
-    if (!chosenAuth) return cancelled();
-
-    if (chosenAuth.id === "keep") {
-      authStatus = `Ready (${existingCred?.source ?? "env"})`;
-    } else if (chosenAuth.id === "enter") {
-      authStatus = "Skipped key entry";
+      keyReady = true;
+      note(`✓ Using the ${chosenLabel} key from ${existingCred.source}.`, "status.segment.mode");
+    } else {
       let problem = "";
       for (;;) {
         const rawKey = await app.openTextInput(
           `API key for ${chosenLabel}${problem ? ` (${problem})` : ""}`,
-          { masked: true, placeholder: "Paste or type API key (Esc to skip)" },
+          { masked: true, placeholder: "Paste your API key (Esc to add it later)" },
         );
-        if (!rawKey) break;
+        if (!rawKey) {
+          note(
+            `No key entered. Add it later with /login ${provId}, or set ${envVarName}: ${envVarHint(envVarName)}`,
+          );
+          break;
+        }
         const key = rawKey.trim();
         const format = validateKeyFormat(provId, key);
         const check = def ? await verifyApiKey(def, key, fetchFn) : undefined;
@@ -371,21 +301,10 @@ export async function runOnboardingWizard(
           continue;
         }
         if (check && !check.ok)
-          note(`⚠ ${check.message}. Saving it anyway.`, "status.segment.ctx.warn");
-        try {
-          const res = await credentialManager.store(provId, key);
-          authStatus = `Stored in ${res.source} (${res.fingerprint})`;
-          break;
-        } catch (err) {
-          problem = `could not save: ${(err as Error).message}`;
-          note(`Error saving key: ${(err as Error).message}`, "error");
-        }
+          note(`⚠ ${check.message}. Keeping it anyway.`, "status.segment.ctx.warn");
+        pendingKey = key;
+        break;
       }
-    } else if (chosenAuth.id === "env") {
-      authStatus = `Awaiting ${envVarName} in environment`;
-      note(`Tip: set ${envVarName}=<your_key> in your shell or .env.`);
-    } else {
-      authStatus = "Skipped";
     }
   }
 
@@ -417,80 +336,43 @@ export async function runOnboardingWizard(
   if (!chosenModel) return cancelled();
   const modelId = chosenModel.id;
 
-  // 4. Effort: only for models that support it
-  let effort: string | undefined;
-  if (getModelEffortInfo(catalog.getModel(modelId)).supported) {
-    const chosenEffort = await app.openSelector(
-      "Setup: Reasoning Effort",
-      effortPickerItems(catalog.getModel(modelId)),
-    );
-    if (!chosenEffort) return cancelled();
-    effort = chosenEffort.id === "default" ? undefined : chosenEffort.id;
+  // Done: store the key (if one was typed), save the choice, and say what is true.
+  if (pendingKey) {
+    try {
+      const res = await credentialManager.store(provId, pendingKey);
+      keyReady = true;
+      note(`✓ Key saved to ${res.source} (${res.fingerprint}).`, "status.segment.mode");
+    } catch (err) {
+      note(
+        `⚠ Could not save the key: ${(err as Error).message}. Run /login ${provId} to try again.`,
+        "status.segment.ctx.warn",
+      );
+    }
   }
-
-  // 5. Theme, previewed live while moving through the list
-  const themeItems: SelectorItem<string>[] = [
-    ...THEME_CHOICES.map(([id, description]) => ({
-      id,
-      label: id,
-      badge: id === previousTheme ? "current" : undefined,
-      description,
-    })),
-    ...(state.customThemeNames ?? []).map((name) => ({
-      id: name,
-      label: name,
-      badge: name === previousTheme ? "current" : undefined,
-      description: "Custom theme from ~/.rylow/themes",
-    })),
-  ];
-  const chosenTheme = await app.openSelector("Setup: Choose Theme", themeItems, {
-    onHighlight: (item) => {
-      state.setTheme?.(item.id);
-    },
-  });
-  if (!chosenTheme) {
-    restoreTheme();
-    return cancelled();
-  }
-  const theme = chosenTheme.id;
-  state.setTheme?.(theme);
-
-  // 6. Summary, then Start (nothing is saved before this)
-  const width = state.columns?.() ?? 80;
-  const summary: Array<[string, string]> = [
-    ["Provider", chosenLabel],
-    ["Model", modelId],
-    ["Effort", effort ?? "provider default"],
-    ["Theme", theme],
-    ["Auth", authStatus],
-  ];
-  state.committedLines.push(...summaryBoxLines(summary, width));
-  const go = await app.openSelector("Setup: Ready", [
-    { id: "start", label: "Start", description: "Save these settings and begin" },
-    { id: "cancel", label: "Cancel", description: "Discard these choices" },
-  ]);
-  if (go?.id !== "start") {
-    restoreTheme();
-    return cancelled();
-  }
-
   state.model = modelId;
   state.status.model = modelId;
-  state.status.effort = effort;
-  state.theme = theme;
+  state.status.effort = undefined;
   const saved = await updateUserSettings({
-    model: { main: modelId, ...(effort ? { effort } : {}) },
-    ui: { theme },
+    model: { main: modelId },
     onboarding: { completed: true, completedAt: new Date().toISOString() },
   });
   if (saved.ok) {
-    // A model without effort levels must not keep the previous model's saved level.
-    if (!effort) await deleteUserSetting(["model", "effort"]);
+    // The new model starts at its own default effort, not the previous model's level.
+    await deleteUserSetting(["model", "effort"]);
     await deleteUserSetting(["onboarding", "skipped"]);
   } else {
     note(`⚠ Could not save settings to ${saved.path}: ${saved.error}`, "status.segment.ctx.warn");
   }
-  note("✓ Configuration saved! Ready for your prompts.", "status.segment.mode");
+  if (!saved.ok) {
+    note(`Using ${modelId} for this session only.`, "status.segment.ctx.warn");
+  } else if (!keyReady) {
+    note(
+      `Model saved, but no API key yet: run /login ${provId} before asking.`,
+      "status.segment.ctx.warn",
+    );
+  } else {
+    note("✓ Ready. Ask anything.", "status.segment.mode");
+  }
 
-  return { completed: true, provider: provId, model: modelId, effort };
+  return { completed: true, provider: provId, model: modelId };
 }

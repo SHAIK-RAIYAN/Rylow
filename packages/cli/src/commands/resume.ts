@@ -1,3 +1,4 @@
+import { readdir } from "node:fs/promises";
 import * as path from "node:path";
 import process from "node:process";
 import {
@@ -10,6 +11,37 @@ import {
 } from "@rylow/core";
 import type { ParsedArgs } from "../args.js";
 import type { CliIO } from "../cli.js";
+
+/** Length of the short id the exit line prints: "ses_" plus 12 characters. */
+export const SHORT_SESSION_ID_LENGTH = 16;
+
+export function shortSessionId(id: string): string {
+  return id.slice(0, SHORT_SESSION_ID_LENGTH);
+}
+
+type PrefixResult =
+  | { kind: "exact" | "none" }
+  | { kind: "match"; id: string }
+  | { kind: "ambiguous"; matches: string[] };
+
+/** Looks `idOrPrefix` up among the session folders; an exact folder name always wins. */
+export async function resolveSessionIdPrefix(
+  projectSessionsDir: string,
+  idOrPrefix: string,
+): Promise<PrefixResult> {
+  let names: string[];
+  try {
+    names = await readdir(projectSessionsDir);
+  } catch {
+    // No sessions folder yet: the normal resume path reports "not found".
+    return { kind: "none" };
+  }
+  if (names.includes(idOrPrefix)) return { kind: "exact" };
+  const matches = names.filter((n) => n.startsWith(idOrPrefix));
+  if (matches.length === 1) return { kind: "match", id: matches[0] as string };
+  if (matches.length > 1) return { kind: "ambiguous", matches };
+  return { kind: "none" };
+}
 
 /**
  * Executes the `rylow resume [session-id]` CLI command.
@@ -46,7 +78,19 @@ export async function runResumeCommand(parsed: ParsedArgs, io: CliIO = {}): Prom
       env.RYLOW_HOME || path.join(env.USERPROFILE || env.HOME || ".", ".rylow"),
       "sessions",
     );
-  const sessionDir = path.join(rootSessionsDir, projectId, targetSessionId);
+  // A short id (the first characters of a session id, as the exit line prints) resolves
+  // to the one session it starts.
+  const projectSessionsDir = path.join(rootSessionsDir, projectId);
+  const resolved = await resolveSessionIdPrefix(projectSessionsDir, targetSessionId);
+  if (resolved.kind === "ambiguous") {
+    stderr.write(
+      `'${targetSessionId}' matches ${resolved.matches.length} sessions. Use more characters of the id.
+`,
+    );
+    return 1;
+  }
+  if (resolved.kind === "match") targetSessionId = resolved.id;
+  const sessionDir = path.join(projectSessionsDir, targetSessionId);
 
   // Check if session is an active background process
   const backgroundMeta = await readBackgroundMeta(sessionDir);

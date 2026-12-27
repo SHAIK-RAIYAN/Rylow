@@ -91,6 +91,7 @@ Generated from the settings schema (`npm run gen:guide`). Nested keys are writte
 | `ui.colors.warning` | string \| null |  |
 | `ui.colors.error` | string \| null |  |
 | `ui.ascii` | boolean | `false` |
+| `ui.mouse` | boolean | `true` |
 | `ui.showReasoning` | "collapsed" \| "full" \| "hidden" | `"collapsed"` |
 | `privacy.acknowledged` | object | `{}` |
 | `mcp.enabled` | boolean | `true` |

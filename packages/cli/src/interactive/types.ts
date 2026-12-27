@@ -93,6 +93,14 @@ export interface PendingApproval {
   }) => void;
 }
 
+/** A finished tool card's output block under it in scrollback (ctrl+o expands it). */
+export interface ToolOutputRegion {
+  lines: string[];
+  /** The Line objects currently in committedLines for this block. */
+  region: Line[];
+  expanded: boolean;
+}
+
 export interface InteractiveState {
   workspaceRoot: string;
   sessionId: string;
@@ -117,6 +125,16 @@ export interface InteractiveState {
   /** Reasoning text streamed so far this turn (shown collapsed, in full, or not at all). */
   reasoning?: { text: string; startedAt: number; endedAt?: number | undefined } | undefined;
   showReasoning?: "collapsed" | "full" | "hidden" | undefined;
+  /** Time already spent waiting for the person this turn; it does not count as working time. */
+  pausedMs?: number | undefined;
+  /** Set while the person is being asked something (approval); the working timer is frozen. */
+  pauseStartedAt?: number | undefined;
+  /** Output blocks under finished tool cards, for ctrl+o. */
+  toolOutputs?: ToolOutputRegion[] | undefined;
+  /** True once the person expanded all tool outputs; later ones start expanded. */
+  expandAllOutputs?: boolean | undefined;
+  /** The compact shortcuts panel ("?" on an empty composer) is open. */
+  shortcutsOpen?: boolean | undefined;
   /** True from the moment an interrupt is sent until the turn settles. */
   interrupting?: boolean | undefined;
   /** A short message shown above the status line until it expires; never put in scrollback. */
