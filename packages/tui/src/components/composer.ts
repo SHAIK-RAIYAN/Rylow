@@ -18,6 +18,7 @@ export interface ComposerState {
   historyIndex: number;
   placeholder?: string | undefined;
   promptSymbol?: string | undefined;
+  /** Fixed number of visible rows; unset: the composer grows to about 40% of the terminal rows. */
   maxVisibleLines?: number | undefined;
   /** First visible row; kept up to date by `handleInput`, never by `render`. */
   scrollOffset?: number | undefined;
@@ -25,17 +26,55 @@ export interface ComposerState {
   draft?: string | undefined;
   /** Large pastes collapsed to a chip in `buffer`: chip text -> the real text (restored on submit). */
   pastes?: Record<string, string> | undefined;
+  /** Number of the last paste chip made in this draft (chips are numbered #1, #2, ...). */
+  chipSeq?: number | undefined;
   /** A turn is running: the composer is dimmed and says Enter queues the prompt. */
   running?: boolean | undefined;
+  /** Text removed by the last kill command (Ctrl+K/U/W, Alt+D); Ctrl+Y inserts it. */
+  killRing?: string | undefined;
+  /** The previous key was a kill: the next kill in the same direction extends the ring. */
+  lastKill?: "back" | "forward" | undefined;
+  /** Column that Up/Down try to keep while moving through lines of different lengths. */
+  goalCol?: number | undefined;
+  /** Shell mode: "!" typed on an empty prompt. The buffer holds the command without the "!". */
+  shellMode?: boolean | undefined;
+  /** The last draft cleared with Esc Esc or Ctrl+C; Up or Ctrl+Z on an empty prompt brings it back once. */
+  clearedDraft?:
+    | {
+        buffer: string;
+        pastes?: Record<string, string> | undefined;
+        shellMode?: boolean | undefined;
+      }
+    | undefined;
+  /** When Esc was last pressed on a draft (for Esc Esc). */
+  lastEscAt?: number | undefined;
+  /** Clock for Esc Esc (default Date.now); the app injects its own. */
+  clock?: (() => number) | undefined;
+  /** Reverse history search (Ctrl+R) in progress. */
+  search?: HistorySearch | undefined;
 }
 
-/** Pastes of more than this many lines collapse to a `[Pasted N lines]` chip. */
-export const PASTE_COLLAPSE_LINES = 10;
+/** State of the Ctrl+R reverse incremental search. */
+export interface HistorySearch {
+  query: string;
+  /** Index in `history` of the current match, or -1 when nothing matches. */
+  match: number;
+  /** What the composer held before the search began; Esc puts it back. */
+  origBuffer: string;
+  origCursor: number;
+  origShell: boolean;
+}
+
+/** A paste of more than this many lines collapses to a `[Pasted text #1 · N lines]` chip. */
+export const PASTE_COLLAPSE_LINES = 3;
 
 /** A paste longer than this many characters collapses too, even on one line. */
-export const PASTE_COLLAPSE_CHARS = 2000;
+export const PASTE_COLLAPSE_CHARS = 800;
 
-const PASTE_CHIP_RE = /\[Pasted \d+ (?:lines?|chars)(?: #\d+)?\]/g;
+/** Longest Esc-to-Esc gap that counts as a double Esc. */
+export const DOUBLE_ESC_MS = 500;
+
+const PASTE_CHIP_RE = /\[Pasted text #\d+ · \d+ (?:lines?|chars)\]/g;
 
 /**
  * The text a submit sends: every paste chip still in the buffer is replaced by
@@ -48,17 +87,57 @@ export function expandPastes(state: Pick<ComposerState, "buffer" | "pastes">): s
   return state.buffer.replace(PASTE_CHIP_RE, (chip) => pastes[chip] ?? chip);
 }
 
+// Bidi controls, zero-width spaces/marks and the BOM.
+const INVISIBLE_ALWAYS = /[​‎‏‪-‮⁦-⁩﻿]/g;
+
+/**
+ * Removes characters that are invisible but change what a prompt means (bidi
+ * overrides, zero-width spaces, BOM: "Trojan source" tricks). Everything else
+ * is kept. ZWJ and ZWNJ stay between two non-ASCII characters, where emoji
+ * sequences and Persian or Indic scripts need them, and go anywhere else.
+ */
+export function stripInvisibleControls(text: string): string {
+  let out = text.replace(INVISIBLE_ALWAYS, "");
+  if (out.includes("‌") || out.includes("‍")) {
+    const chars = Array.from(out);
+    out = chars
+      .filter((c, i) => {
+        if (c !== "‌" && c !== "‍") return true;
+        const prev = chars[i - 1];
+        const next = chars[i + 1];
+        return (
+          prev !== undefined &&
+          next !== undefined &&
+          (prev.codePointAt(0) ?? 0) > 127 &&
+          (next.codePointAt(0) ?? 0) > 127
+        );
+      })
+      .join("");
+  }
+  return out;
+}
+
+/** True when every non-empty line of a paste looks like a file path or file URL. */
+function looksLikePaths(text: string): boolean {
+  const lines = text.split("\n").filter((l) => l.trim() !== "");
+  if (lines.length === 0) return false;
+  return lines.every((l) =>
+    /^\s*["']?(?:file:\/\/|[A-Za-z]:[\\/]|\\\\|\/|~[\\/]|\.{1,2}[\\/])[^\n]*$/.test(l),
+  );
+}
+
+function pasteLineCount(text: string): number {
+  return text.replace(/\n+$/, "").split("\n").length;
+}
+
+/** Makes the chip for a big paste and remembers the text it stands for. */
 function collapsePaste(state: ComposerState, text: string): string {
-  const lines = text.split("\n").length;
-  const pastes = state.pastes ?? {};
-  // One very long line has no line count worth showing: say how long it is.
-  const base =
-    lines === 1
-      ? `[Pasted ${text.length} chars`
-      : `[Pasted ${lines} ${lines === 1 ? "line" : "lines"}`;
-  let chip = `${base}]`;
-  for (let n = 2; chip in pastes && state.buffer.includes(chip); n++) chip = `${base} #${n}]`;
-  state.pastes = { ...pastes, [chip]: text };
+  const lines = pasteLineCount(text);
+  const n = (state.chipSeq ?? 0) + 1;
+  state.chipSeq = n;
+  const size = lines > 1 ? `${lines} lines` : `${text.length} chars`;
+  const chip = `[Pasted text #${n} · ${size}]`;
+  state.pastes = { ...(state.pastes ?? {}), [chip]: text };
   return chip;
 }
 
@@ -80,7 +159,6 @@ export function createComposerState(
     historyIndex: -1,
     placeholder,
     promptSymbol: "> ",
-    maxVisibleLines: 6,
     scrollOffset: 0,
   };
 }
@@ -305,6 +383,43 @@ export function effectiveScroll(
   return Math.max(0, Math.min(offset, Math.max(0, totalRows - maxVisible)));
 }
 
+/** Rows of text the composer shows at once: fixed when set, else about 40% of the terminal. */
+export function composerMaxRows(
+  state: Pick<ComposerState, "maxVisibleLines">,
+  ctx?: Pick<RenderCtx, "rows">,
+): number {
+  if (state.maxVisibleLines !== undefined) return Math.max(1, state.maxVisibleLines);
+  const rows = ctx?.rows;
+  if (!rows) return 6;
+  // 40% of the screen, less the box's two border rows.
+  return Math.max(3, Math.floor(rows * 0.4) - 2);
+}
+
+/** The prompt symbol: "! " in shell mode, else the configured one. */
+function symbolOf(state: ComposerState): string {
+  return state.shellMode ? "! " : state.promptSymbol || "> ";
+}
+
+interface Geometry {
+  symbol: string;
+  innerWidth: number;
+  prefixWidth: number;
+}
+
+const CONT_PREFIX_WIDTH = 2;
+
+function geometryOf(state: ComposerState, ctx?: RenderCtx): Geometry {
+  const symbol = symbolOf(state);
+  const width = Math.max(ctx?.width || 80, 20);
+  const boxWidth = composerBoxWidthFor(width);
+  return { symbol, innerWidth: Math.max(10, boxWidth - 4), prefixWidth: stringWidth(symbol) };
+}
+
+function layoutOf(state: ComposerState, ctx?: RenderCtx): VisualLine[] {
+  const g = geometryOf(state, ctx);
+  return splitIntoVisualLines(state.buffer, g.innerWidth, g.prefixWidth, CONT_PREFIX_WIDTH);
+}
+
 /**
  * Computes hardware terminal cursor position relative to composer top-left.
  */
@@ -312,47 +427,56 @@ export function getComposerCursorPosition(
   state: ComposerState,
   ctx?: RenderCtx,
 ): { row: number; col: number } | null {
-  const symbol = state.promptSymbol || "> ";
-  const width = Math.max(ctx?.width || 80, 20);
-  const boxWidth = composerBoxWidthFor(width);
-  const innerWidth = Math.max(10, boxWidth - 4);
-  const prefixWidth = stringWidth(symbol);
-  const contPrefixWidth = 2;
+  const g = geometryOf(state, ctx);
 
   if (ctx?.density === "compact") {
-    if (!state.buffer) {
-      return { row: 0, col: prefixWidth };
-    }
-    const visualLines = splitIntoVisualLines(
-      state.buffer,
-      innerWidth,
-      prefixWidth,
-      contPrefixWidth,
-    );
+    if (!state.buffer) return { row: 0, col: g.prefixWidth };
+    const visualLines = layoutOf(state, ctx);
     const { visualRow, visualCol } = getCursorVisualPosition(visualLines, state.cursor);
-    const prefixW = visualRow === 0 ? prefixWidth : contPrefixWidth;
+    const prefixW = visualRow === 0 ? g.prefixWidth : CONT_PREFIX_WIDTH;
     return { row: visualRow, col: prefixW + visualCol };
   }
 
   // Bordered Box
-  if (!state.buffer) {
-    return { row: 1, col: 2 + prefixWidth };
-  }
+  if (!state.buffer) return { row: 1, col: 2 + g.prefixWidth };
 
-  const visualLines = splitIntoVisualLines(state.buffer, innerWidth, prefixWidth, contPrefixWidth);
+  const visualLines = layoutOf(state, ctx);
   const { visualRow, visualCol } = getCursorVisualPosition(visualLines, state.cursor);
   const scrollOffset = effectiveScroll(
     state.scrollOffset ?? 0,
     visualRow,
     visualLines.length,
-    state.maxVisibleLines ?? 6,
+    composerMaxRows(state, ctx),
   );
 
   const rowInBox = 1 + (visualRow - scrollOffset);
-  const prefixW = visualRow === 0 ? prefixWidth : contPrefixWidth;
-  const colInBox = 2 + prefixW + visualCol;
+  const prefixW = visualRow === 0 ? g.prefixWidth : CONT_PREFIX_WIDTH;
+  return { row: rowInBox, col: 2 + prefixW + visualCol };
+}
 
-  return { row: rowInBox, col: colInBox };
+/** The "search:" row shown above the composer during Ctrl+R, or undefined when no search runs. */
+export function historySearchLine(state: ComposerState, ctx: RenderCtx): Line | undefined {
+  const search = state.search;
+  if (!search) return undefined;
+  const dot = ctx.caps.unicode === "ascii" ? "-" : "·";
+  const found = search.match >= 0 || search.query === "";
+  const row: Line = [
+    { text: "  search: ", style: "text.muted" },
+    { text: search.query, style: found ? "accent" : "error" },
+    ...(search.query !== "" && search.match < 0
+      ? [{ text: "  no match", style: "text.subtle" }]
+      : []),
+    {
+      text: `  ${dot} Ctrl+R older ${dot} Enter use ${dot} Esc cancel`,
+      style: "text.subtle",
+    },
+  ];
+  return truncateLine(row, Math.max(1, ctx.width - 1));
+}
+
+/** Terminal column of the cursor in the search row. */
+export function historySearchCursorCol(state: ComposerState): number {
+  return 10 + stringWidth(state.search?.query ?? "");
 }
 
 const WORD_CHAR = /[\p{L}\p{N}_]/u;
@@ -391,50 +515,130 @@ export function nextWordOffset(buffer: string, cursor: number): number {
   return i;
 }
 
-/** Removes buffer[from, to) and puts the cursor at `from`. */
-function deleteRange(state: ComposerState, from: number, to: number): void {
-  if (to <= from) return;
-  state.buffer = state.buffer.slice(0, from) + state.buffer.slice(to);
-  state.cursor = from;
-  state.historyIndex = -1;
-}
-
-/** The paste chip that ends exactly at `offset`, if any. */
-function chipEndingAt(buffer: string, offset: number): string | undefined {
-  for (const m of buffer.slice(0, offset).matchAll(PASTE_CHIP_RE)) {
-    if ((m.index ?? 0) + m[0].length === offset) return m[0];
-  }
-  return undefined;
-}
-
-/** The paste chip that starts exactly at `offset`, if any. */
-function chipStartingAt(buffer: string, offset: number): string | undefined {
-  const m = new RegExp(PASTE_CHIP_RE.source, "y");
-  m.lastIndex = offset;
-  return m.exec(buffer)?.[0];
-}
-
-/** Splits text into spans, giving paste chips their own style. */
-function textSpans(source: string, style: string): Line {
-  // A tab is drawn as the TAB_WIDTH spaces it is measured as.
-  const text = source.includes("\t") ? source.replace(/\t/g, " ".repeat(TAB_WIDTH)) : source;
-  const out: Line = [];
-  let last = 0;
-  for (const m of text.matchAll(PASTE_CHIP_RE)) {
+/** [start, end) of every paste chip in the buffer. */
+function chipRanges(buffer: string): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  if (!buffer.includes("[Pasted text #")) return out;
+  for (const m of buffer.matchAll(PASTE_CHIP_RE)) {
     const at = m.index ?? 0;
-    if (at > last) out.push({ text: text.slice(last, at), style });
-    out.push({ text: m[0], style: "prompt.chip" });
-    last = at + m[0].length;
+    out.push([at, at + m[0].length]);
   }
-  if (last < text.length || out.length === 0) out.push({ text: text.slice(last), style });
+  return out;
+}
+
+/** Widens [from, to) so no paste chip is cut in half: a chip goes whole or stays. */
+function widenToChips(buffer: string, from: number, to: number): [number, number] {
+  let a = from;
+  let b = to;
+  for (const [s, e] of chipRanges(buffer)) {
+    if (s < b && e > a) {
+      a = Math.min(a, s);
+      b = Math.max(b, e);
+    }
+  }
+  return [a, b];
+}
+
+/** Moves the cursor out of a chip: a chip is one unit, the cursor sits before or after it. */
+function snapOutOfChip(state: ComposerState, before: number): void {
+  for (const [s, e] of chipRanges(state.buffer)) {
+    if (state.cursor > s && state.cursor < e) {
+      state.cursor = state.cursor >= before ? e : s;
+      return;
+    }
+  }
+}
+
+/** Removes buffer[from, to) (whole chips only) and puts the cursor at the start; returns the removed text. */
+function deleteRange(state: ComposerState, from: number, to: number): string {
+  const [a, b] = widenToChips(state.buffer, from, to);
+  if (b <= a) return "";
+  const removed = state.buffer.slice(a, b);
+  state.buffer = state.buffer.slice(0, a) + state.buffer.slice(b);
+  state.cursor = a;
+  state.historyIndex = -1;
+  return removed;
+}
+
+/** A kill: deletes the range and keeps the text for Ctrl+Y; kills in a row extend one entry. */
+function kill(
+  state: ComposerState,
+  from: number,
+  to: number,
+  dir: "back" | "forward",
+  prev: "back" | "forward" | undefined,
+): void {
+  const removed = deleteRange(state, from, to);
+  if (!removed) {
+    return;
+  }
+  if (prev === dir && state.killRing !== undefined) {
+    state.killRing = dir === "back" ? removed + state.killRing : state.killRing + removed;
+  } else {
+    state.killRing = removed;
+  }
+  state.lastKill = dir;
+}
+
+
+interface StyleRange {
+  start: number;
+  end: number;
+  style: string;
+}
+
+/** Spans of the buffer that get their own style: paste chips, a leading /command, @file mentions. */
+function highlightRanges(state: ComposerState): StyleRange[] {
+  const buffer = state.buffer;
+  const out: StyleRange[] = [];
+  for (const [start, end] of chipRanges(buffer)) out.push({ start, end, style: "prompt.chip" });
+  if (!state.shellMode) {
+    // "/help" is a command; "/usr/bin/node" is a path and stays plain.
+    const cmd = /^\/[^\s/]*(?=\s|$)/.exec(buffer);
+    if (cmd) out.push({ start: 0, end: cmd[0].length, style: "accent" });
+  }
+  for (const m of buffer.matchAll(/(^|\s)(@[^\s@]+)/g)) {
+    const start = (m.index ?? 0) + (m[1]?.length ?? 0);
+    out.push({ start, end: start + (m[2]?.length ?? 0), style: "accent.secondary" });
+  }
+  out.sort((a, b) => a.start - b.start);
+  return out;
+}
+
+/** A tab is drawn as the TAB_WIDTH spaces it is measured as. */
+const expandTabs = (text: string): string =>
+  text.includes("\t") ? text.replace(/\t/g, " ".repeat(TAB_WIDTH)) : text;
+
+/** The spans of one visual line: base style with the highlight ranges laid over it. */
+function lineSpans(v: VisualLine, ranges: StyleRange[], base: string): Line {
+  const out: Line = [];
+  let at = v.startOffset;
+  for (const r of ranges) {
+    if (r.end <= v.startOffset || r.start >= v.endOffset) continue;
+    const s = Math.max(r.start, v.startOffset);
+    const e = Math.min(r.end, v.endOffset);
+    if (s > at)
+      out.push({
+        text: expandTabs(v.text.slice(at - v.startOffset, s - v.startOffset)),
+        style: base,
+      });
+    out.push({
+      text: expandTabs(v.text.slice(s - v.startOffset, e - v.startOffset)),
+      style: r.style,
+    });
+    at = e;
+  }
+  if (at < v.endOffset || out.length === 0) {
+    out.push({ text: expandTabs(v.text.slice(at - v.startOffset)), style: base });
+  }
   return out;
 }
 
 /** The prompt symbol and a hint, clipped (with "…") to `room` columns. */
-function fitPrompt(symbol: string, hint: string, room: number): Line {
+function fitPrompt(symbol: string, symbolStyle: string, hint: string, room: number): Line {
   return truncateLine(
     [
-      { text: symbol, style: "prompt.symbol" },
+      { text: symbol, style: symbolStyle },
       { text: hint, style: "prompt.placeholder" },
     ],
     room,
@@ -444,15 +648,20 @@ function fitPrompt(symbol: string, hint: string, room: number): Line {
 export const composerComponent: Component<ComposerState> = {
   id: "composer",
   render(state: ComposerState, ctx?: RenderCtx): Line[] {
-    const symbol = state.promptSymbol || "> ";
+    const g = geometryOf(state, ctx);
+    const { symbol, innerWidth, prefixWidth } = g;
     const width = Math.max(ctx?.width || 80, 20);
     const boxWidth = composerBoxWidthFor(width);
-    const innerWidth = Math.max(10, boxWidth - 4); // 2 borders + 2 paddings
     const isAscii = ctx?.caps?.unicode === "ascii";
     // Focused: accent border. While a turn runs the box stays but turns muted.
     const borderStyle = state.running ? "border.default" : "border.focus";
     const textStyle = state.running ? "text.muted" : "prompt.text";
-    const hint = state.running ? "Enter to queue" : state.placeholder || "";
+    const symbolStyle = state.shellMode && !state.running ? "warning" : "prompt.symbol";
+    const hint = state.running
+      ? "Enter to queue"
+      : state.shellMode
+        ? "Run a shell command"
+        : state.placeholder || "";
 
     const cornerTL = isAscii ? "+" : "╭";
     const cornerTR = isAscii ? "+" : "╮";
@@ -461,37 +670,24 @@ export const composerComponent: Component<ComposerState> = {
     const borderH = isAscii ? "-" : "─";
     const borderV = isAscii ? "|" : "│";
 
-    const prefixWidth = stringWidth(symbol);
-    const contPrefixWidth = 2;
+    const ranges = state.buffer ? highlightRanges(state) : [];
 
     // No cursor glyph is drawn: the renderer places the hardware cursor at
     // getComposerCursorPosition, so there is exactly one cursor.
     if (ctx?.density === "compact") {
       if (!state.buffer) {
-        return [fitPrompt(symbol, hint, Math.max(1, width - 1))];
+        return [fitPrompt(symbol, symbolStyle, hint, Math.max(1, width - 1))];
       }
-
-      const visualLines = splitIntoVisualLines(
-        state.buffer,
-        innerWidth,
-        prefixWidth,
-        contPrefixWidth,
-      );
-      return visualLines.map((v, i) => [
-        { text: i === 0 ? symbol : "  ", style: "prompt.symbol" },
-        ...textSpans(v.text, textStyle),
+      return layoutOf(state, ctx).map((v, i) => [
+        { text: i === 0 ? symbol : "  ", style: symbolStyle },
+        ...lineSpans(v, ranges, textStyle),
       ]);
     }
 
     // Bordered Box rendering
-    const visualLines = splitIntoVisualLines(
-      state.buffer,
-      innerWidth,
-      prefixWidth,
-      contPrefixWidth,
-    );
+    const visualLines = layoutOf(state, ctx);
     const { visualRow } = getCursorVisualPosition(visualLines, state.cursor);
-    const maxVisible = state.maxVisibleLines ?? 6;
+    const maxVisible = composerMaxRows(state, ctx);
 
     // Rendering never writes to the state: the first visible row is derived here
     // from the stored offset and the cursor (the input handler stores it).
@@ -525,7 +721,7 @@ export const composerComponent: Component<ComposerState> = {
 
     if (!state.buffer) {
       // The symbol and the hint are cut to the box: the right border never moves.
-      const prompt = fitPrompt(symbol, hint, innerWidth);
+      const prompt = fitPrompt(symbol, symbolStyle, hint, innerWidth);
       const padding = " ".repeat(Math.max(0, innerWidth - lineWidth(prompt)));
       result.push([
         { text: `${borderV} `, style: borderStyle },
@@ -539,14 +735,14 @@ export const composerComponent: Component<ComposerState> = {
         if (!v) continue;
         const actualRow = scrollOffset + r;
         const prefix = actualRow === 0 ? symbol : "  ";
-        const curPrefixWidth = actualRow === 0 ? prefixWidth : contPrefixWidth;
+        const curPrefixWidth = actualRow === 0 ? prefixWidth : CONT_PREFIX_WIDTH;
         const usedWidth = curPrefixWidth + stringWidth(v.text);
         const padding = " ".repeat(Math.max(0, innerWidth - usedWidth));
 
         result.push([
           { text: `${borderV} `, style: borderStyle },
-          { text: prefix, style: "prompt.symbol" },
-          ...textSpans(v.text, textStyle),
+          { text: prefix, style: actualRow === 0 ? symbolStyle : "prompt.symbol" },
+          ...lineSpans(v, ranges, textStyle),
           { text: padding },
           { text: ` ${borderV}`, style: borderStyle },
         ]);
@@ -574,7 +770,9 @@ export const composerComponent: Component<ComposerState> = {
   },
 
   handleInput(ev: InputEvent, state: ComposerState, ctx?: RenderCtx): string | null {
+    const before = state.cursor;
     const result = handleKeyEvent(ev, state, ctx);
+    if (state.cursor !== before) snapOutOfChip(state, before);
     syncScroll(state, ctx);
     return result;
   },
@@ -583,56 +781,216 @@ export const composerComponent: Component<ComposerState> = {
 /** Stores the first visible row for the cursor's new position (the one place it is written). */
 function syncScroll(state: ComposerState, ctx?: RenderCtx): void {
   if (ctx?.density === "compact") return;
-  const symbol = state.promptSymbol || "> ";
-  const boxWidth = composerBoxWidthFor(Math.max(ctx?.width || 80, 20));
-  const visualLines = splitIntoVisualLines(
-    state.buffer,
-    Math.max(10, boxWidth - 4),
-    stringWidth(symbol),
-    2,
-  );
+  const visualLines = layoutOf(state, ctx);
   const { visualRow } = getCursorVisualPosition(visualLines, state.cursor);
   state.scrollOffset = effectiveScroll(
     state.scrollOffset ?? 0,
     visualRow,
     visualLines.length,
-    state.maxVisibleLines ?? 6,
+    composerMaxRows(state, ctx),
   );
 }
 
-function handleKeyEvent(ev: InputEvent, state: ComposerState, ctx?: RenderCtx): string | null {
-  const symbol = state.promptSymbol || "> ";
-  const width = Math.max(ctx?.width || 80, 20);
-  const boxWidth = composerBoxWidthFor(width);
-  const innerWidth = Math.max(10, boxWidth - 4);
-  const prefixWidth = stringWidth(symbol);
-  const contPrefixWidth = 2;
+/** Puts text into the composer as if typed or recalled: a leading "!" means shell mode. */
+export function loadComposerText(state: ComposerState, text: string): void {
+  if (text.startsWith("!") && !text.startsWith("!!") && text.length > 1) {
+    state.shellMode = true;
+    state.buffer = text.slice(1);
+  } else {
+    state.shellMode = false;
+    state.buffer = text;
+  }
+  state.cursor = state.buffer.length;
+  state.scrollOffset = 0;
+}
 
+/** Empties the composer but keeps the draft so Up or Ctrl+Z can bring it back. */
+export function clearDraft(state: ComposerState): void {
+  if (state.buffer !== "") {
+    state.clearedDraft = {
+      buffer: state.buffer,
+      pastes: state.pastes,
+      shellMode: state.shellMode,
+    };
+  }
+  state.buffer = "";
+  state.cursor = 0;
+  state.historyIndex = -1;
+  state.draft = undefined;
+  state.pastes = undefined;
+  state.chipSeq = undefined;
+  state.shellMode = false;
+  state.scrollOffset = 0;
+  state.lastEscAt = undefined;
+}
+
+/** Brings back the last cleared draft (once). Only on an empty composer. */
+export function restoreClearedDraft(state: ComposerState): boolean {
+  const saved = state.clearedDraft;
+  if (!saved || state.buffer !== "") return false;
+  state.clearedDraft = undefined;
+  state.buffer = saved.buffer;
+  state.pastes = saved.pastes;
+  state.shellMode = saved.shellMode === true;
+  state.cursor = state.buffer.length;
+  state.historyIndex = -1;
+  state.scrollOffset = 0;
+  return true;
+}
+
+function insertText(state: ComposerState, text: string): void {
+  state.buffer = state.buffer.slice(0, state.cursor) + text + state.buffer.slice(state.cursor);
+  state.cursor += text.length;
+  state.historyIndex = -1;
+}
+
+// --- Ctrl+R reverse incremental search --------------------------------------------------
+
+/** Index of the newest history entry at or before `from` that contains `query` (case-insensitive), or -1. */
+export function findHistoryMatch(history: readonly string[], query: string, from: number): number {
+  const needle = query.toLowerCase();
+  for (let i = Math.min(from, history.length - 1); i >= 0; i--) {
+    if ((history[i] ?? "").toLowerCase().includes(needle)) return i;
+  }
+  return -1;
+}
+
+function startSearch(state: ComposerState): void {
+  state.search = {
+    query: "",
+    match: -1,
+    origBuffer: state.buffer,
+    origCursor: state.cursor,
+    origShell: state.shellMode === true,
+  };
+  searchStep(state, state.history.length - 1);
+}
+
+/** Looks for a match at or before `from` and shows it in the composer (or the original draft when none). */
+function searchStep(state: ComposerState, from: number): void {
+  const s = state.search;
+  if (!s) return;
+  s.match = findHistoryMatch(state.history, s.query, from);
+  if (s.match >= 0) {
+    loadComposerText(state, state.history[s.match] ?? "");
+  } else {
+    state.buffer = s.origBuffer;
+    state.cursor = s.origCursor;
+    state.shellMode = s.origShell;
+  }
+}
+
+function endSearch(state: ComposerState, accept: boolean): void {
+  const s = state.search;
+  if (!s) return;
+  state.search = undefined;
+  if (accept && s.match >= 0) {
+    state.historyIndex = s.match;
+    state.draft = s.origShell ? `!${s.origBuffer}` : s.origBuffer;
+  } else {
+    state.buffer = s.origBuffer;
+    state.cursor = s.origCursor;
+    state.shellMode = s.origShell;
+  }
+}
+
+/** Keys while a search runs. Returns true when the key was used up by the search. */
+function handleSearchKey(ev: InputEvent, state: ComposerState): boolean {
+  const s = state.search;
+  if (!s || ev.type !== "key") return false;
+  if (ev.key === "escape") {
+    endSearch(state, false);
+    return true;
+  }
+  if (ev.key === "enter" && !ev.shift && !ev.alt) {
+    endSearch(state, true);
+    return true;
+  }
+  if (ev.key === "char" && ev.ctrl && !ev.alt) {
+    if (ev.text === "r") {
+      if (s.match >= 0) searchStep(state, s.match - 1);
+      else if (s.query === "") searchStep(state, state.history.length - 1);
+      return true;
+    }
+    if (ev.text === "g" || ev.text === "c") {
+      endSearch(state, false);
+      return true;
+    }
+    if (ev.text === "u") {
+      s.query = "";
+      searchStep(state, state.history.length - 1);
+      return true;
+    }
+  }
+  if (ev.key === "backspace") {
+    s.query = s.query.slice(0, getPreviousGraphemeOffset(s.query, s.query.length));
+    searchStep(state, state.history.length - 1);
+    return true;
+  }
+  if (ev.key === "char" && ev.text && !ev.ctrl && !ev.alt) {
+    s.query += ev.text;
+    const current = s.match >= 0 ? s.match : state.history.length - 1;
+    searchStep(state, current);
+    return true;
+  }
+  // Any other key (arrows, Home, Ctrl+A ...) takes the match and then does its normal job.
+  endSearch(state, true);
+  return false;
+}
+
+// --- keys -------------------------------------------------------------------------------
+
+function handleKeyEvent(ev: InputEvent, state: ComposerState, ctx?: RenderCtx): string | null {
   if (ev.type === "paste") {
+    if (state.search) endSearch(state, true);
+    state.lastKill = undefined;
+    state.goalCol = undefined;
     // Tabs stay tabs: the text sent to the model is what was pasted. They are
     // measured and drawn as TAB_WIDTH columns (see graphemeWidth).
-    const normalized = ev.text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+    let normalized = ev.text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+    // One line copied with its line break: the break is not part of what was meant.
+    if (normalized.endsWith("\n") && !normalized.slice(0, -1).includes("\n")) {
+      normalized = normalized.slice(0, -1);
+    }
     // A big paste (many lines, or very long) is shown as a chip; the real text goes out on submit.
-    const inserted =
-      normalized.split("\n").length > PASTE_COLLAPSE_LINES ||
-      normalized.length > PASTE_COLLAPSE_CHARS
-        ? collapsePaste(state, normalized)
-        : normalized;
-    state.buffer =
-      state.buffer.slice(0, state.cursor) + inserted + state.buffer.slice(state.cursor);
-    state.cursor += inserted.length;
-    state.historyIndex = -1;
+    // File paths stay as text: the model should see them where they were typed.
+    const collapse =
+      !looksLikePaths(normalized) &&
+      (pasteLineCount(normalized) > PASTE_COLLAPSE_LINES ||
+        normalized.length > PASTE_COLLAPSE_CHARS);
+    insertText(state, collapse ? collapsePaste(state, normalized) : normalized);
     return null;
   }
 
   if (ev.type !== "key" || ev.kind === "release") return null;
 
+  if (state.search && handleSearchKey(ev, state)) return null;
+
+  // Bookkeeping that depends on what the previous key was.
+  const wasKill = state.lastKill;
+  state.lastKill = undefined;
+  const goal = ev.key === "up" || ev.key === "down" ? state.goalCol : undefined;
+  state.goalCol = undefined;
+  if (ev.key !== "escape") state.lastEscAt = undefined;
+
+  if (ev.key === "escape") {
+    if (state.buffer === "") {
+      if (state.shellMode) state.shellMode = false;
+      return null;
+    }
+    const now = (state.clock ?? Date.now)();
+    if (state.lastEscAt !== undefined && now - state.lastEscAt <= DOUBLE_ESC_MS) {
+      clearDraft(state);
+    } else {
+      state.lastEscAt = now;
+    }
+    return null;
+  }
+
   if (ev.key === "enter") {
     if (ev.shift || ev.alt) {
       // Shift+Enter / Alt+Enter / Ctrl+J: newline
-      state.buffer = `${state.buffer.slice(0, state.cursor)}\n${state.buffer.slice(state.cursor)}`;
-      state.cursor++;
-      state.historyIndex = -1;
+      insertText(state, "\n");
       return null;
     }
     if (state.cursor > 0 && state.buffer[state.cursor - 1] === "\\") {
@@ -642,7 +1000,9 @@ function handleKeyEvent(ev: InputEvent, state: ComposerState, ctx?: RenderCtx): 
       return null;
     }
     // Paste chips are replaced by the text they stand for.
-    const submitted = expandPastes(state);
+    const body = stripInvisibleControls(expandPastes(state));
+    if (state.shellMode && !body.trim()) return null;
+    const submitted = state.shellMode ? `!${body}` : body;
     if (submitted.trim()) {
       state.history.push(submitted);
     }
@@ -651,6 +1011,9 @@ function handleKeyEvent(ev: InputEvent, state: ComposerState, ctx?: RenderCtx): 
     state.historyIndex = -1;
     state.draft = undefined;
     state.pastes = undefined;
+    state.chipSeq = undefined;
+    state.shellMode = false;
+    state.clearedDraft = undefined;
     state.scrollOffset = 0;
     return submitted;
   }
@@ -658,27 +1021,25 @@ function handleKeyEvent(ev: InputEvent, state: ComposerState, ctx?: RenderCtx): 
   if (ev.key === "backspace") {
     if (ev.alt || ev.ctrl) {
       // Alt+Backspace and Ctrl+Backspace: delete the word before the cursor.
-      deleteRange(state, previousWordOffset(state.buffer, state.cursor), state.cursor);
+      kill(state, previousWordOffset(state.buffer, state.cursor), state.cursor, "back", wasKill);
       return null;
     }
     if (state.cursor > 0) {
-      // A whole paste chip goes at once.
-      const chip = chipEndingAt(state.buffer, state.cursor);
-      const prevOffset = chip
-        ? state.cursor - chip.length
-        : getPreviousGraphemeOffset(state.buffer, state.cursor);
-      deleteRange(state, prevOffset, state.cursor);
+      // A whole paste chip goes at once (deleteRange widens to chips).
+      deleteRange(state, getPreviousGraphemeOffset(state.buffer, state.cursor), state.cursor);
+    } else if (state.shellMode) {
+      state.shellMode = false;
     }
     return null;
   }
 
   if (ev.key === "delete") {
+    if (ev.ctrl || ev.alt) {
+      kill(state, state.cursor, nextWordOffset(state.buffer, state.cursor), "forward", wasKill);
+      return null;
+    }
     if (state.cursor < state.buffer.length) {
-      const chip = chipStartingAt(state.buffer, state.cursor);
-      const nextOffset = chip
-        ? state.cursor + chip.length
-        : getNextGraphemeOffset(state.buffer, state.cursor);
-      deleteRange(state, state.cursor, nextOffset);
+      deleteRange(state, state.cursor, getNextGraphemeOffset(state.buffer, state.cursor));
     }
     return null;
   }
@@ -703,32 +1064,21 @@ function handleKeyEvent(ev: InputEvent, state: ComposerState, ctx?: RenderCtx): 
   }
 
   if (ev.key === "home") {
-    const visualLines = splitIntoVisualLines(
-      state.buffer,
-      innerWidth,
-      prefixWidth,
-      contPrefixWidth,
-    );
-    const { visualRow } = getCursorVisualPosition(visualLines, state.cursor);
-    const v = visualLines[visualRow];
-    state.cursor = v ? v.startOffset : 0;
+    // Start of the visual line (the row as drawn); Ctrl+Home is the chat's, not ours.
+    const lines = layoutOf(state, ctx);
+    const { visualRow } = getCursorVisualPosition(lines, state.cursor);
+    state.cursor = lines[visualRow]?.startOffset ?? 0;
     return null;
   }
 
   if (ev.key === "end") {
-    const visualLines = splitIntoVisualLines(
-      state.buffer,
-      innerWidth,
-      prefixWidth,
-      contPrefixWidth,
-    );
-    const { visualRow } = getCursorVisualPosition(visualLines, state.cursor);
-    const v = visualLines[visualRow];
-    state.cursor = v ? v.endOffset : state.buffer.length;
+    const lines = layoutOf(state, ctx);
+    const { visualRow } = getCursorVisualPosition(lines, state.cursor);
+    state.cursor = lines[visualRow]?.endOffset ?? state.buffer.length;
     return null;
   }
 
-  // Alt+B / Alt+F move by word (readline style).
+  // Alt+B / Alt+F / Alt+D (readline style).
   if (ev.key === "char" && ev.alt && !ev.ctrl) {
     if (ev.text === "b") {
       state.cursor = previousWordOffset(state.buffer, state.cursor);
@@ -738,84 +1088,114 @@ function handleKeyEvent(ev: InputEvent, state: ComposerState, ctx?: RenderCtx): 
       state.cursor = nextWordOffset(state.buffer, state.cursor);
       return null;
     }
+    if (ev.text === "d") {
+      kill(state, state.cursor, nextWordOffset(state.buffer, state.cursor), "forward", wasKill);
+      return null;
+    }
   }
 
   // Ctrl shortcuts. A / E / U / K work on the current line (between newlines), not the whole buffer.
-  if (ev.key === "char" && ev.ctrl) {
-    if (ev.text === "a") {
-      state.cursor = lineStartOf(state.buffer, state.cursor);
-      return null;
-    }
-    if (ev.text === "e") {
-      state.cursor = lineEndOf(state.buffer, state.cursor);
-      return null;
-    }
-    if (ev.text === "u") {
-      deleteRange(state, lineStartOf(state.buffer, state.cursor), state.cursor);
-      return null;
-    }
-    if (ev.text === "k") {
-      deleteRange(state, state.cursor, lineEndOf(state.buffer, state.cursor));
-      return null;
-    }
-    if (ev.text === "w") {
-      deleteRange(state, previousWordOffset(state.buffer, state.cursor), state.cursor);
-      return null;
-    }
-    if (ev.text === "d") {
-      // Ctrl+D deletes char under cursor if buffer not empty
-      if (state.cursor < state.buffer.length) {
-        const nextOffset = getNextGraphemeOffset(state.buffer, state.cursor);
-        state.buffer = state.buffer.slice(0, state.cursor) + state.buffer.slice(nextOffset);
-        state.historyIndex = -1;
+  if (ev.key === "char" && ev.ctrl && !ev.alt) {
+    switch (ev.text) {
+      case "a":
+        state.cursor = lineStartOf(state.buffer, state.cursor);
+        return null;
+      case "e":
+        state.cursor = lineEndOf(state.buffer, state.cursor);
+        return null;
+      case "b":
+        if (state.cursor > 0) state.cursor = getPreviousGraphemeOffset(state.buffer, state.cursor);
+        return null;
+      case "f":
+        if (state.cursor < state.buffer.length) {
+          state.cursor = getNextGraphemeOffset(state.buffer, state.cursor);
+        }
+        return null;
+      case "u": {
+        const start = lineStartOf(state.buffer, state.cursor);
+        // At the start of a line, Ctrl+U joins it to the line above (so repeating clears everything).
+        kill(
+          state,
+          start === state.cursor && start > 0 ? start - 1 : start,
+          state.cursor,
+          "back",
+          wasKill,
+        );
+        return null;
       }
-      return null;
+      case "k": {
+        const end = lineEndOf(state.buffer, state.cursor);
+        // At the end of a line, Ctrl+K takes the line break (joins the next line up).
+        kill(
+          state,
+          state.cursor,
+          end === state.cursor && end < state.buffer.length ? end + 1 : end,
+          "forward",
+          wasKill,
+        );
+        return null;
+      }
+      case "w":
+        kill(state, previousWordOffset(state.buffer, state.cursor), state.cursor, "back", wasKill);
+        return null;
+      case "y":
+        if (state.killRing) insertText(state, state.killRing);
+        return null;
+      case "d":
+        // Ctrl+D deletes the character under the cursor (the app exits on an empty prompt).
+        if (state.cursor < state.buffer.length) {
+          deleteRange(state, state.cursor, getNextGraphemeOffset(state.buffer, state.cursor));
+        }
+        return null;
+      case "r":
+        startSearch(state);
+        return null;
+      case "z":
+        restoreClearedDraft(state);
+        return null;
+      default:
+        break;
     }
   }
 
-  // Arrow Up: navigate visual line up, or history if at first line
+  // Arrow Up: the line above, or the history from the top row
   if (ev.key === "up") {
-    const visualLines = splitIntoVisualLines(
-      state.buffer,
-      innerWidth,
-      prefixWidth,
-      contPrefixWidth,
-    );
-    const { visualRow, visualCol } = getCursorVisualPosition(visualLines, state.cursor);
+    const lines = layoutOf(state, ctx);
+    const { visualRow, visualCol } = getCursorVisualPosition(lines, state.cursor);
 
     if (visualRow > 0) {
-      state.cursor = getOffsetFromVisualPosition(visualLines, visualRow - 1, visualCol);
+      const col = goal ?? visualCol;
+      state.cursor = getOffsetFromVisualPosition(lines, visualRow - 1, col);
+      state.goalCol = col;
       return null;
     }
+
+    // A draft cleared with Esc Esc comes back before the history is walked.
+    if (state.buffer === "" && state.historyIndex === -1 && restoreClearedDraft(state)) return null;
 
     // History navigation
     if (state.history.length > 0) {
       if (state.historyIndex === -1) {
         // Keep what is being typed; Down past the newest entry brings it back.
-        state.draft = state.buffer;
+        state.draft = (state.shellMode ? "!" : "") + state.buffer;
         state.historyIndex = state.history.length - 1;
       } else if (state.historyIndex > 0) {
         state.historyIndex--;
       }
-      state.buffer = state.history[state.historyIndex] ?? "";
-      state.cursor = state.buffer.length;
-      state.scrollOffset = 0;
+      loadComposerText(state, state.history[state.historyIndex] ?? "");
     }
     return null;
   }
 
-  // Arrow Down: navigate visual line down, or history if at last line
+  // Arrow Down: the line below, or the history from the bottom row
   if (ev.key === "down") {
-    const visualLines = splitIntoVisualLines(
-      state.buffer,
-      innerWidth,
-      prefixWidth,
-      contPrefixWidth,
-    );
-    const { visualRow, visualCol } = getCursorVisualPosition(visualLines, state.cursor);
+    const lines = layoutOf(state, ctx);
+    const { visualRow, visualCol } = getCursorVisualPosition(lines, state.cursor);
 
-    if (visualRow < visualLines.length - 1) {
-      state.cursor = getOffsetFromVisualPosition(visualLines, visualRow + 1, visualCol);
+    if (visualRow < lines.length - 1) {
+      const col = goal ?? visualCol;
+      state.cursor = getOffsetFromVisualPosition(lines, visualRow + 1, col);
+      state.goalCol = col;
       return null;
     }
 
@@ -823,22 +1203,23 @@ function handleKeyEvent(ev: InputEvent, state: ComposerState, ctx?: RenderCtx): 
     if (state.historyIndex !== -1) {
       if (state.historyIndex < state.history.length - 1) {
         state.historyIndex++;
-        state.buffer = state.history[state.historyIndex] ?? "";
+        loadComposerText(state, state.history[state.historyIndex] ?? "");
       } else {
         state.historyIndex = -1;
-        state.buffer = state.draft ?? "";
+        loadComposerText(state, state.draft ?? "");
         state.draft = undefined;
       }
-      state.cursor = state.buffer.length;
-      state.scrollOffset = 0;
     }
     return null;
   }
 
   if (ev.text && !ev.ctrl && !ev.alt) {
-    state.buffer = state.buffer.slice(0, state.cursor) + ev.text + state.buffer.slice(state.cursor);
-    state.cursor += ev.text.length;
-    state.historyIndex = -1;
+    // "!" on an empty prompt switches to shell mode (the "!" itself is the prompt symbol).
+    if (ev.text === "!" && state.buffer === "" && !state.shellMode) {
+      state.shellMode = true;
+      return null;
+    }
+    insertText(state, ev.text);
   }
 
   return null;
