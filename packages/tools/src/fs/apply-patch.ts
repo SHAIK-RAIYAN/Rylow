@@ -2,10 +2,25 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { defineToolContract, type ToolContract, type ToolExecutionResult } from "@rylow/protocol";
-import { canonicalWorkspaceRoot, isSecretPath, moveToTrash, resolveInJail } from "@rylow/sandbox";
+import {
+  canonicalWorkspaceRoot,
+  isSecretPath,
+  moveToTrash,
+  redactSecrets,
+  resolveInJail,
+} from "@rylow/sandbox";
 import { z } from "zod";
 import { type PreparedWrite, prepareAtomicWrite } from "./atomic-write.js";
-import { detectEol, findClosestLine, generateUnifiedDiff, stripUtf8Bom } from "./diff-util.js";
+import {
+  decodeForEdit,
+  detectEol,
+  encodingError,
+  findClosestLine,
+  generateUnifiedDiff,
+  introducesRedactionPlaceholder,
+  REDACTED_WRITE_ERROR,
+  restoreRegionEols,
+} from "./diff-util.js";
 import { findLineBlock, indentDelta, MATCH_TIERS, reindent } from "./match-tiers.js";
 import { defaultReadTracker, type ReadTracker } from "./read-tracker.js";
 
@@ -394,7 +409,7 @@ function applyHunks(
       const near = hint !== undefined ? ` near line ${hint + 1}` : "";
       const candidate =
         closest >= 0
-          ? `closest match at line ${closest + 1}: "${clip(lines[closest] ?? "")}"`
+          ? `closest match at line ${closest + 1}: "${redactSecrets(clip(lines[closest] ?? ""))}"`
           : "no similar line found";
       return fail(
         "PATCH_CONFLICT",
@@ -455,6 +470,8 @@ interface VirtualFile {
   content: string;
   eol: "\r\n" | "\n";
   bom: boolean;
+  /** Raw text the content was derived from; untouched lines keep its line endings. */
+  regionBase?: string;
   /** True once read-before-write was verified or the file was produced by this patch. */
   verified: boolean;
 }
@@ -512,7 +529,11 @@ export async function executeApplyPatch(
     };
     if (stat) {
       const buf = await fs.readFile(check.resolvedPath);
-      const { hasBom, content } = stripUtf8Bom(buf);
+      const decoded = decodeForEdit(buf);
+      if (!decoded.ok) {
+        return fail("ENCODING_UNSUPPORTED", encodingError(relPath, decoded.encoding));
+      }
+      const { hasBom, content } = decoded;
       Object.assign(vf, {
         origExists: true,
         origContent: content,
@@ -608,6 +629,7 @@ export async function executeApplyPatch(
       source.content = "";
     }
     target.exists = true;
+    target.regionBase = source.origContent;
     target.content = applied.lines.join("\n");
     target.verified = true;
     results.push({
@@ -627,7 +649,14 @@ export async function executeApplyPatch(
   const diffs = changed
     .map((vf) => generateUnifiedDiff(vf.relPath, vf.origContent, vf.exists ? vf.content : ""))
     .filter(Boolean);
-  const data = { files: results, diff: diffs.join("\n\n") };
+  const data = { files: results, diff: redactSecrets(diffs.join("\n\n")) };
+
+  // read_file shows secrets as [REDACTED:...]: never write that placeholder back.
+  for (const vf of changed) {
+    if (vf.exists && introducesRedactionPlaceholder(vf.origContent, vf.content)) {
+      return fail("REDACTED_PLACEHOLDER", REDACTED_WRITE_ERROR);
+    }
+  }
 
   if (input.dryRun) return { ok: true, data };
 
@@ -638,7 +667,13 @@ export async function executeApplyPatch(
   try {
     for (const vf of writes) {
       prepared.push(
-        await prepareAtomicWrite(vf.targetPath, vf.content, { eol: vf.eol, bom: vf.bom }),
+        vf.regionBase !== undefined
+          ? await prepareAtomicWrite(
+              vf.targetPath,
+              restoreRegionEols(vf.regionBase, vf.content, vf.eol),
+              { bom: vf.bom },
+            )
+          : await prepareAtomicWrite(vf.targetPath, vf.content, { eol: vf.eol, bom: vf.bom }),
       );
     }
   } catch (err) {
