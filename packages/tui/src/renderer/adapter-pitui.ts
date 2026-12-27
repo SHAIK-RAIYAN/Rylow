@@ -11,6 +11,7 @@ import { wrapRuns } from "../components/markdown.js";
 import type { RenderCtx } from "../components/types.js";
 import { lineWidth, splitLineOnNewlines, truncateLine } from "../components/utils.js";
 import { lineToAscii } from "../theme/ascii.js";
+import { resolveColorRgb } from "../theme/palette.js";
 import { ThemeResolver } from "../theme/resolver.js";
 import type { Theme } from "../theme/tokens.js";
 import { blockEditCount, blockOfLine, type HistoryBlock } from "./history-blocks.js";
@@ -128,6 +129,11 @@ export class PiTuiRenderer implements Renderer {
   private focused = true;
   private lastNotifyAt = Number.NEGATIVE_INFINITY;
   private readonly probeEnabled: boolean;
+  /** Fill the fullscreen screen with the theme background (see paintBackground in RendererOptions). */
+  private paintBg: boolean;
+  private readonly setTerminalBg: boolean;
+  /** The OSC 11 color last sent, so it is restored (OSC 111) on exit. */
+  private terminalBgSent = false;
   private readonly themeForBackground: RendererOptions["themeForBackground"];
   /** The probe runs at most once per renderer, whatever happens to start()/stop(). */
   private probeStarted = false;
@@ -171,6 +177,8 @@ export class PiTuiRenderer implements Renderer {
     this.screen = options.screen;
     this.focusEvents = options.focusEvents === true;
     this.probeEnabled = options.probe === true;
+    this.paintBg = options.paintBackground === true;
+    this.setTerminalBg = options.terminalBackground === true;
     this.themeForBackground = options.themeForBackground;
     this.caps = {
       synchronizedOutput: caps.synchronizedOutput,
@@ -242,6 +250,31 @@ export class PiTuiRenderer implements Renderer {
     this.resolver.setTheme(theme);
     // Blocks are laid out again with the new theme.
     this.themeVersion += 1;
+    this.syncTerminalBackground();
+  }
+
+  setPaintBackground(on: boolean): void {
+    if (this.paintBg === on) return;
+    this.paintBg = on;
+    // Every row changes: draw the whole screen again.
+    this.lastScreenLines = [];
+    if (this.isStarted && this.lastFrame) this.render(this.lastFrame);
+  }
+
+  /** Painting is on, and there is a screen to paint (fullscreen only; inline keeps the terminal's background). */
+  private painting(): boolean {
+    return this.paintBg && this.mode === "fullscreen" && this.caps.colorDepth > 0;
+  }
+
+  /** OSC 11: the terminal's own background follows the theme (opt-in); restored by OSC 111. */
+  private syncTerminalBackground(): void {
+    if (!this.setTerminalBg || !this.isStarted || this.caps.colorDepth < 24) return;
+    const style = this.resolver.resolveStyle("bg");
+    const rgb = style?.bg ? resolveColorRgb(style.bg, this.resolver.getTheme().palette) : null;
+    if (!rgb) return;
+    const h = (n: number): string => n.toString(16).padStart(2, "0");
+    this.terminalBgSent = true;
+    this.write(`\x1b]11;#${h(rgb.r)}${h(rgb.g)}${h(rgb.b)}\x1b\\`);
   }
 
   /** Scroll offset (rows above the bottom of the chat) the last fullscreen frame drew at. */
@@ -302,6 +335,7 @@ export class PiTuiRenderer implements Renderer {
     if (this.kittyPushed) setupSeq += KITTY_PUSH;
     if (this.modifyOtherKeysOn) setupSeq += MODIFY_OTHER_KEYS_ON;
     this.write(setupSeq);
+    this.syncTerminalBackground();
 
     // Wire stdin if available with raw mode
     if (this.stdin) {
@@ -723,10 +757,10 @@ export class PiTuiRenderer implements Renderer {
 
     const screenLines: string[] = new Array<string>(rows).fill("");
     for (let i = 0; i < visibleChat.length; i++) {
-      screenLines[i] = this.formatRow(visibleChat[i] as Line);
+      screenLines[i] = this.formatScreenRow(visibleChat[i] as Line);
     }
     for (let i = 0; i < pinnedLive.length; i++) {
-      screenLines[liveStartRow + i] = this.formatRow(pinnedLive[i] as Line);
+      screenLines[liveStartRow + i] = this.formatScreenRow(pinnedLive[i] as Line);
     }
 
     this.paintScreen(
@@ -751,7 +785,9 @@ export class PiTuiRenderer implements Renderer {
     const ellipsis = this.caps.unicode === "ascii" ? "..." : "…";
     const screenLines: string[] = new Array<string>(rows).fill("");
     view.lines.slice(0, rows).forEach((line, i) => {
-      screenLines[i] = this.formatRow(truncateLine(this.displayLine(line), maxWidth, ellipsis));
+      screenLines[i] = this.formatScreenRow(
+        truncateLine(this.displayLine(line), maxWidth, ellipsis),
+      );
     });
     const cursor =
       view.cursor && view.cursor.row < rows
@@ -770,25 +806,31 @@ export class PiTuiRenderer implements Renderer {
     const screenCursorCol = cursor ? cursor.col : 0;
     const visible = cursor !== null;
 
+    // Painting: rows with no content are painted rows too, and a row rewrite needs no
+    // erase first (every painted row runs to the right edge).
+    const painted = this.painting();
+    const blank = painted ? this.formatScreenRow([]) : "";
     const fullRepaint = this.resizedSinceRender || this.lastScreenLines.length !== rows;
     let buffer = "";
     if (fullRepaint) {
       this.resizedSinceRender = false;
-      buffer = "\x1b[H\x1b[2J";
+      buffer = painted ? `${this.resolver.bgOpenFor("bg")}\x1b[H\x1b[2J` : "\x1b[H\x1b[2J";
       for (let r = 0; r < rows; r++) {
-        const line = screenLines[r] ?? "";
+        const line = screenLines[r] || blank;
         if (line.length > 0) {
           buffer += `\x1b[${r + 1};1H${line}`;
         }
       }
     } else {
       for (let r = 0; r < rows; r++) {
-        const next = screenLines[r] ?? "";
-        if (next !== this.lastScreenLines[r]) {
-          buffer += `\x1b[${r + 1};1H\x1b[2K${next}`;
+        const next = screenLines[r] || blank;
+        const before = this.lastScreenLines[r] || blank;
+        if (next !== before) {
+          buffer += `\x1b[${r + 1};1H${painted ? "" : "\x1b[2K"}${next}`;
         }
       }
     }
+    if (painted && buffer.length > 0) buffer += "\x1b[0m";
 
     const cursorMoved =
       fullRepaint ||
@@ -995,6 +1037,12 @@ export class PiTuiRenderer implements Renderer {
     return line.some((span) => span.text.includes("\x1b")) ? `${out}\x1b[0m` : out;
   }
 
+  /** One fullscreen row: painted edge to edge on the theme background, or as a plain row. */
+  private formatScreenRow(line: Line): string {
+    if (!this.painting()) return this.formatRow(line);
+    return this.resolver.formatPaintedLine(line, "bg");
+  }
+
   /** Moves from the parked cursor row to column 0 of the live region's first row. */
   private moveToLiveTop(): string {
     return this.lastCursorRow > 0 ? `\x1b[${this.lastCursorRow}A\r` : "\r";
@@ -1119,7 +1167,7 @@ export class PiTuiRenderer implements Renderer {
     const keyboardRestore =
       (this.kittyPushed ? KITTY_POP : "") + (this.modifyOtherKeysOn ? MODIFY_OTHER_KEYS_OFF : "");
     if (this.mode === "fullscreen") {
-      seq += `${this.mouseOn ? MOUSE_OFF : ""}${this.focusOn ? FOCUS_OFF : ""}${keyboardRestore}\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[0m\x1b[?1049l`;
+      seq += `${this.mouseOn ? MOUSE_OFF : ""}${this.focusOn ? FOCUS_OFF : ""}${keyboardRestore}\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[0m\x1b[?1049l${this.terminalBgSent ? "\x1b]111\x1b\\" : ""}`;
       // The alternate screen vanishes with its content: put the conversation
       // into normal scrollback so it is not lost (and the resume hint after it).
       if (this.stopReason !== "suspend") seq += this.transcript();

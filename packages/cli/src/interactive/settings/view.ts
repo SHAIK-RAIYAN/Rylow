@@ -4,6 +4,8 @@ import {
   type Line,
   lineWidth,
   stringWidth,
+  swatchSpans,
+  swatchWidth,
   truncateLine,
   truncateMiddle,
   withBg,
@@ -630,18 +632,42 @@ export class SettingsView {
   private choiceRows(width: number, rows: number): Line[] {
     const c = this.choice as ChoiceState;
     const labelW = Math.max(...c.items.map((i) => stringWidth(i.label))) + 2;
+    const swatchCols = Math.max(0, ...c.items.map((i) => (i.swatch ? swatchWidth(i.swatch) : 0)));
     const out: Line[] = [[{ text: ` ${c.title}`, style: "accent" }], []];
     const room = Math.max(1, rows - out.length);
-    const start = Math.max(0, Math.min(c.index - Math.floor(room / 2), c.items.length - room));
-    for (const [i, item] of c.items.slice(start, start + room).entries()) {
-      const on = start + i === c.index;
+    // Display rows: a heading above the first item of each group, then the items.
+    const display: ({ heading: string } | { item: Choice; at: number })[] = [];
+    let lastGroup: string | undefined;
+    c.items.forEach((item, at) => {
+      if (item.group && item.group !== lastGroup) display.push({ heading: item.group });
+      lastGroup = item.group;
+      display.push({ item, at });
+    });
+    const selectedRow = display.findIndex((d) => "item" in d && d.at === c.index);
+    const start = Math.max(0, Math.min(selectedRow - Math.floor(room / 2), display.length - room));
+    for (const entry of display.slice(start, start + room)) {
+      if ("heading" in entry) {
+        out.push([{ text: ` ${entry.heading}`, style: "text.subtle" }]);
+        continue;
+      }
+      const { item } = entry;
+      const on = entry.at === c.index;
       const here = c.current !== undefined && item.value === c.current;
       let line: Line = [
         { text: on ? " ▸ " : "   ", style: on ? "accent" : "text.subtle" },
         { text: item.label, style: on ? "accent" : "text" },
         { text: here ? " ●" : "  ", style: "text.subtle" },
       ];
-      if (item.hint) {
+      if (swatchCols > 0) {
+        line.push({
+          text: " ".repeat(Math.max(0, labelW - stringWidth(item.label) - 2) + 1),
+          style: "text",
+        });
+        if (item.swatch) line.push(...swatchSpans(item.swatch));
+        else line.push({ text: " ".repeat(swatchCols), style: "text" });
+        line.push({ text: "  ", style: "text" });
+        if (item.hint) line.push({ text: item.hint, style: "text.subtle" });
+      } else if (item.hint) {
         line.push({
           text: " ".repeat(Math.max(1, labelW - stringWidth(item.label))),
           style: "text",

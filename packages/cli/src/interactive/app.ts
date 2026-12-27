@@ -27,8 +27,10 @@ import {
   type BackgroundColor,
   backgroundFromEnv,
   buildTheme,
+  bumpBlock,
   clearDraft,
   composerComponent,
+  createBlock,
   createComposerState,
   createInputModalState,
   createQuestionState,
@@ -39,6 +41,7 @@ import {
   expandPastes,
   getFilteredItems,
   getFilteredSuggestions,
+  type HistoryBlock,
   handleQuestionInput,
   type InputEvent,
   inputModalComponent,
@@ -49,6 +52,8 @@ import {
   type MotionProfile,
   type RenderCtx,
   type Renderer,
+  renderBlockLines,
+  renderWordmark,
   resolveMotionProfile,
   resolveScreenMode,
   rylowDarkTheme,
@@ -166,6 +171,10 @@ export class InteractiveApp {
   private promptsSent = 0;
   /** True on a live TUI (not plain, not a screen reader), where spinners and timers redraw. */
   private animate = false;
+  /** The big wordmark block at the top of the session (ui.banner), for live changes. */
+  private wordmarkBlock: HistoryBlock | undefined;
+  /** True when the chat runs on the alternate screen (not inline, not plain). */
+  private fullscreenChat = false;
   /** Terminal background, probed once at startup when the theme depends on it. */
   private terminalBackground: BackgroundColor | undefined;
   /** Workspace files for @mentions; built in the background the first time "@" is typed. */
@@ -223,6 +232,7 @@ export class InteractiveApp {
     });
 
     const rendererKind = this.options.plain ? "plain" : isTTY ? "pi-tui" : "plain";
+    // Does this theme's background fill the screen? (fullscreen only; see wantsPaint)
 
     // COLORFGBG is read for every theme, so /theme auto later still knows the background.
     // The terminal itself is asked (OSC 11) by the renderer probe after the first paint;
@@ -234,6 +244,14 @@ export class InteractiveApp {
       background: this.terminalBackground,
     });
     if (built.warning) this.runtime.settingsWarnings.push(built.warning);
+
+    const screenMode = resolveScreenMode({
+      setting: ui.screen,
+      noAltScreen: this.options.noAltScreen,
+      screenReader: ui.screenReader === "on" || env.RYLOW_SCREEN_READER === "1",
+      env,
+    });
+    this.fullscreenChat = rendererKind === "pi-tui" && screenMode === "fullscreen";
 
     // Screen readers get linear output with no animation (RYLOW_SCREEN_READER=1 is
     // also honored by createRenderer).
@@ -249,12 +267,10 @@ export class InteractiveApp {
       reducedMotion: ui.reducedMotion,
       // ui.mouse: false turns mouse capture off (so the terminal's own selection works).
       mouse: ui.mouse !== false,
-      screen: resolveScreenMode({
-        setting: ui.screen,
-        noAltScreen: this.options.noAltScreen,
-        screenReader,
-        env,
-      }),
+      screen: screenMode,
+      paintBackground: this.wantsPaint(this.runtime.theme),
+      // ui.terminalBackground set|force: the terminal's own background follows the theme (OSC 11).
+      terminalBackground: ui.terminalBackground !== "off",
       probe: rendererKind === "pi-tui",
       focusEvents: true,
       themeForBackground: (bg) => this.themeForProbedBackground(bg),
@@ -312,6 +328,7 @@ export class InteractiveApp {
       theme: this.runtime.theme,
       orchestrator: this.orchestrator(),
       customThemeNames: this.runtime.customThemes.map((t) => t.name),
+      applyLook: () => this.applyLook(),
       setTheme: (themeName: string) => {
         const next = buildTheme(themeName, {
           custom: this.runtime.customThemes,
@@ -321,6 +338,7 @@ export class InteractiveApp {
         this.state.theme = themeName;
         if (!this.renderer.setTheme) return false;
         this.renderer.setTheme(next.theme);
+        this.renderer.setPaintBackground?.(this.wantsPaint(themeName));
         this.renderCtx.theme = next.theme as RenderCtx["theme"];
         this.render();
         return true;
@@ -413,7 +431,7 @@ export class InteractiveApp {
         isBackpressured: () => this.renderer.isBackpressured?.() ?? false,
         workingMs: () => workingMs(this.state, this.now()),
       },
-      { maxFps: ui.maxFps, fullscreen: !this.options.plain },
+      { maxFps: ui.maxFps, fullscreen: !this.options.plain && this.fullscreenChat },
     );
     this.state.onBlockCommitted = (block, kind) => this.motion.transitionIn(block, kind);
 
@@ -437,6 +455,29 @@ export class InteractiveApp {
     };
     const welcomePlain = Boolean(this.options.plain) || screenReader;
     const welcomeBase = { ...this.renderCtx };
+    // The big RYLOW wordmark above the box (ui.banner "big"; one line when "compact" or narrow).
+    // Plain and screen-reader output have no art: the welcome line says it.
+    if (!welcomePlain) {
+      const reveal = { fraction: 1 };
+      const block = createBlock(
+        "welcome",
+        (at) =>
+          renderWordmark({
+            cols: at.width,
+            unicode: at.caps?.unicode,
+            colorDepth: at.caps?.colorDepth,
+            compact: this.runtime.settings.ui.banner === "compact",
+            reveal: reveal.fraction,
+          }),
+        "wordmark",
+      );
+      this.wordmarkBlock = block;
+      // Full motion draws it left to right once (300 ms); otherwise it is simply there.
+      this.motion.startReveal(block, (f) => {
+        reveal.fraction = f;
+      });
+      this.state.committedLines.push(...renderBlockLines(block, this.renderCtx));
+    }
     // A block: the box is laid out again at the width it is drawn at (resize, theme).
     commitBlock(
       this.state,
@@ -499,6 +540,26 @@ export class InteractiveApp {
     });
     if (this.renderCtx) this.renderCtx.theme = next.theme as RenderCtx["theme"];
     return next.theme;
+  }
+
+  /**
+   * Does the theme's background fill the screen? ui.paintBackground: "on" always, "off"
+   * never, "auto" when a theme was chosen by name (not "auto", which follows the
+   * terminal). Only the fullscreen chat paints; inline and plain keep the terminal's.
+   */
+  private wantsPaint(themeName: string | undefined): boolean {
+    if (!this.fullscreenChat) return false;
+    const mode = this.runtime.settings.ui.paintBackground;
+    if (mode === "off") return false;
+    if (mode === "on") return true;
+    return !themeNeedsBackground(themeName, this.runtime.customThemes);
+  }
+
+  /** ui.paintBackground and ui.banner changed: apply them to the running screen. */
+  private applyLook(): void {
+    this.renderer.setPaintBackground?.(this.wantsPaint(this.state.theme ?? this.runtime.theme));
+    if (this.wordmarkBlock) bumpBlock(this.wordmarkBlock);
+    this.scheduleRender();
   }
 
   private now(): number {
@@ -615,6 +676,10 @@ export class InteractiveApp {
         items as SelectorItem<unknown>[],
         options?.maxVisible,
       ) as SelectorState<unknown>;
+      if (options?.initial !== undefined) {
+        const at = items.findIndex((item) => item.id === options.initial);
+        if (at > 0) this.state.selector.selectedIndex = at;
+      }
       if (options?.fuzzy) this.state.selector.fuzzy = true;
       if (options?.footer) this.state.selector.footer = options.footer;
       if (options?.hotkeys) this.state.selector.hotkeys = options.hotkeys;

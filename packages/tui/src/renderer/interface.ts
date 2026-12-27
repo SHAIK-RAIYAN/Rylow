@@ -103,6 +103,17 @@ export interface RendererOptions {
    * scrollback). Used by start() when it is called without a mode.
    */
   screen?: ScreenMode | undefined;
+  /**
+   * Fullscreen only: fill every cell of the screen with the theme's background
+   * (bg and bg.panel tokens) and put the terminal back on exit. Off keeps the
+   * terminal's own background. Can be changed later with setPaintBackground.
+   */
+  paintBackground?: boolean | undefined;
+  /**
+   * Also set the terminal's own default background (OSC 11) to the theme's while
+   * running; OSC 111 restores it on exit. Opt-in (ui.terminalBackground).
+   */
+  terminalBackground?: boolean | undefined;
   /** Ask the terminal for focus events (?1004) so notify() can tell when it is unfocused. */
   focusEvents?: boolean | undefined;
   /** Environment used to pick a renderer (default process.env); TERM=dumb gets the plain renderer. */
@@ -122,6 +133,8 @@ export interface Renderer {
   /** Synchronously restores terminal modes (raw mode, cursor, protocols); idempotent. */
   restoreTerminalSync?(reason?: "exit" | "crash" | "suspend"): void;
   setTheme?(theme: string | Theme): void;
+  /** Turns background painting (fullscreen) on or off at run time; repaints the screen. */
+  setPaintBackground?(on: boolean): void;
   /**
    * Largest useful Frame.scrollOffset for the last rendered frame (chat rows
    * above the visible viewport). 0 outside fullscreen or before the first render.

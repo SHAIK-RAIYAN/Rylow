@@ -36,6 +36,10 @@ export interface MotionOptions {
   clearTimer?: ((h: unknown) => void) | undefined;
 }
 
+/** The wordmark is drawn left to right over this long, once. */
+export const REVEAL_MS = 300;
+const REVEAL_STEP_MS = 40;
+
 /** A new card eases in over this long (3-4 steps), and its glyph flashes for FLASH_MS. */
 export const FADE_MS = 120;
 export const FLASH_MS = 160;
@@ -390,6 +394,37 @@ export class MotionDriver {
     }
     if (this.transitions.length === 0) this.clock.stop("fx");
     return changed;
+  }
+
+  /**
+   * Draws a block left to right over REVEAL_MS: `set` gets 0..1 (then the block is laid out
+   * again). Only in full motion on the fullscreen chat; returns false (and does nothing)
+   * otherwise, so the caller shows the finished block at once.
+   */
+  startReveal(block: HistoryBlock, set: (fraction: number) => void, ms = REVEAL_MS): boolean {
+    if (!this.profile.fade || !this.fullscreen) return false;
+    const startedAt = this.clock.now();
+    let last = -1;
+    set(0);
+    bumpBlock(block);
+    this.clock.start({
+      id: "reveal",
+      intervalMs: REVEAL_STEP_MS,
+      tick: (now) => {
+        const f = Math.min(1, (now - startedAt) / ms);
+        const step = f >= 1 ? 1 : Math.floor(f * 12) / 12;
+        const done = f >= 1;
+        const changed = step !== last;
+        if (changed) {
+          last = step;
+          set(step);
+          bumpBlock(block);
+        }
+        if (done) this.clock.stop("reveal");
+        return changed;
+      },
+    });
+    return true;
   }
 
   get activeTransitions(): number {

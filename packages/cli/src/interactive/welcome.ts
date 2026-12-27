@@ -1,4 +1,4 @@
-import { type Line, type RenderCtx, renderWelcomeBox, stringWidth } from "@rylow/tui";
+import { type Line, type RenderCtx, renderWelcomeBox, renderWordmark } from "@rylow/tui";
 
 export interface WelcomeOptions {
   /** Working folder, already shortened (`~/proj`). */
@@ -7,22 +7,6 @@ export interface WelcomeOptions {
   /** False when no model is configured: the box then points at /setup. */
   hasModel: boolean;
 }
-
-const RYLOW_WORDMARK = [
-  "  ██████  ██   ██ ██       ██████  ██     ██",
-  "  ██   ██  ██ ██  ██      ██    ██ ██     ██",
-  "  ██████    ███   ██      ██    ██ ██  █  ██",
-  "  ██   ██   ███   ██      ██    ██ ██ ███ ██",
-  "  ██   ██   ███   ███████  ██████   ███ ███ ",
-];
-
-const RYLOW_WORDMARK_ASCII = [
-  "  #####  #   # #      ####  #   #",
-  "  #   #   # #  #     #    # #   #",
-  "  #####    #   #     #    # # # #",
-  "  #  #     #   #     #    # ## ##",
-  "  #   #    #   #####  ####  #   #",
-];
 
 /**
  * The one welcome box committed at start-up. It names neither the version nor a
@@ -53,11 +37,11 @@ export function welcomeBox(options: WelcomeOptions, ctx: RenderCtx, plain = fals
   });
 }
 
-/** The big wordmark, shown only inside the first-run wizard. */
+/** The big wordmark of the first-run wizard (the same lettering as the session start). */
 export function wizardLogo(ctx: RenderCtx): Line[] {
-  const ascii = ctx.caps?.unicode === "ascii";
-  const rows = ascii ? RYLOW_WORDMARK_ASCII : RYLOW_WORDMARK;
-  const fits = rows.every((r) => stringWidth(r) < ctx.width);
-  if (!fits) return [[{ text: "Rylow", style: "accent" }], []];
-  return [...rows.map((r): Line => [{ text: r, style: "accent" }]), []];
+  return renderWordmark({
+    cols: ctx.width,
+    unicode: ctx.caps?.unicode,
+    colorDepth: ctx.caps?.colorDepth,
+  });
 }

@@ -95,6 +95,9 @@ export class ThemeResolver {
     if (styleRef.startsWith("mix:") || styleRef.startsWith("fade:")) {
       return this.resolveMotion(styleRef);
     }
+    // Literal colors (the theme picker's swatches): "fg=#rrggbb" and "bg=#rrggbb".
+    if (styleRef.startsWith("fg=")) return { fg: styleRef.slice(3) };
+    if (styleRef.startsWith("bg=")) return { bg: styleRef.slice(3) };
     // At 16 colors or fewer the theme's ansi16 override wins: hex tokens
     // quantize badly to the 16 ANSI slots, so a theme names ANSI colors itself.
     if (this.colorDepth <= 4 && this.theme.ansi16) {
@@ -171,7 +174,7 @@ export class ThemeResolver {
    * With `keepBg`, the closing sequence leaves the background alone (the row
    * background stays active for what follows).
    */
-  formatText(text: string, styleRef?: string, keepBg?: string): string {
+  formatText(text: string, styleRef?: string, keepBg?: string, restoreBg = true): string {
     if (!text) return "";
 
     const cleanText = this.unicode === "ascii" ? toAscii(text) : text;
@@ -190,7 +193,8 @@ export class ThemeResolver {
 
     // After a close, put the row background back (it was part of the open of
     // an earlier span, or the close dropped it).
-    return `${open}${cleanText}${close}${close && keepBg ? keepBg : ""}`;
+    // (`restoreBg` false: the span has no background of its own, so the close left the row's.)
+    return `${open}${cleanText}${close}${close && keepBg && restoreBg ? keepBg : ""}`;
   }
 
   /**
@@ -209,6 +213,44 @@ export class ThemeResolver {
       .filter((ch) => ch.charCodeAt(0) > 31 && ch.charCodeAt(0) !== 127)
       .join("");
     return `${OSC8_OPEN}${url}${OSC8_ST}${text}${OSC8_OPEN}${OSC8_ST}`;
+  }
+
+  /** The escape that sets the background of a token (e.g. "bg"), or "" at color depth 0 or without one. */
+  bgOpenFor(token: string): string {
+    const style = this.resolveStyle(token);
+    if (!style?.bg || this.colorDepth === 0) return "";
+    return formatAnsiOpen({ bg: style.bg }, this.colorDepth, this.theme.palette);
+  }
+
+  /**
+   * One screen row painted edge to edge: the row background is set once, spans
+   * restore it after each close, and an erase-to-end-of-line (which takes the
+   * active background) fills the rest of the row, so no space padding is sent.
+   * A last span with its own background (a panel, the status line) extends that
+   * background to the edge. Without a background token (or at color depth 0) the
+   * row is formatted as usual.
+   */
+  formatPaintedLine(line: Line, bgToken = "bg"): string {
+    const bgOpen = this.bgOpenFor(bgToken);
+    if (!bgOpen) return line.map((span) => this.formatSpan(span)).join("");
+    let out = bgOpen;
+    let embedded = false;
+    for (const span of line) {
+      // Unstyled text takes the theme's text color: the terminal's own foreground may not read on this background.
+      const ref = span.style ?? "text";
+      const own = Boolean(this.resolveStyle(ref)?.bg);
+      out += this.linked(span, this.formatText(span.text, ref, bgOpen, own));
+      if (span.text.includes("\x1b")) embedded = true;
+    }
+    const last = line[line.length - 1];
+    const lastBg = last?.style ? this.resolveStyle(last.style)?.bg : undefined;
+    const tail = lastBg ? formatAnsiOpen({ bg: lastBg }, this.colorDepth, this.theme.palette) : "";
+    // A span's own escapes may have reset the background: set it again before the erase.
+    if (tail) out += tail;
+    else if (embedded) out += bgOpen;
+    // Every span closed its own attributes, so the row ends on the row background alone;
+    // only text that carried its own escapes needs a full reset (the renderer also resets after a paint).
+    return `${out}\x1b[K${embedded ? "\x1b[0m" : ""}`;
   }
 
   /**
@@ -237,6 +279,6 @@ export class ThemeResolver {
     if (opts.fillWidth !== undefined && opts.fillWidth > width) {
       out += " ".repeat(opts.fillWidth - width);
     }
-    return `${out}[0m`;
+    return `${out}\x1b[0m`;
   }
 }

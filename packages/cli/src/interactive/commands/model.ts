@@ -12,7 +12,7 @@ import {
   validateEffortLevel,
 } from "@rylow/ai";
 import { type ApprovalMode, generateEventId } from "@rylow/protocol";
-import type { SelectorItem } from "@rylow/tui";
+import { getBuiltInTheme, type SelectorItem, themePickerEntries } from "@rylow/tui";
 import {
   deleteUserSetting,
   readUserSettings,
@@ -437,16 +437,12 @@ export async function handleModelCommand(
 
     case "/theme": {
       const themeArg = args[0]?.toLowerCase();
+      // dark and light first (they are what most people mean), then the rest in picker order.
+      const pickerIds = themePickerEntries().map((e) => e.id);
       const themes = [
         "dark",
         "light",
-        "oled",
-        "tokyo-night",
-        "nord",
-        "solarized-dark",
-        "solarized-light",
-        "high-contrast",
-        "mono",
+        ...pickerIds.filter((id) => !["auto", "dark", "light"].includes(id)),
         "auto",
         "safe",
         ...(state.customThemeNames ?? []),
@@ -455,67 +451,35 @@ export async function handleModelCommand(
       if (!themeArg) {
         if (state.openSelector) {
           const currentRaw = state.theme ?? "dark";
-          const current = THEME_ALIASES[currentRaw] ?? currentRaw;
+          // "catppuccin" and "mocha" are the same theme as "catppuccin-mocha"; dark and light are Rylow's.
+          const canon = getBuiltInTheme(currentRaw)?.name ?? currentRaw;
+          const current = THEME_ALIASES[canon] ?? canon;
           const here = (id: string): string | undefined =>
             current === id ? "★ current" : undefined;
-          const themeItems: SelectorItem<string>[] = [
-            {
-              id: "auto",
-              label: "auto",
-              badge: here("auto"),
-              description: "Light or dark, following your terminal",
-            },
-            { id: "dark", label: "dark", badge: here("dark"), description: "Dark background" },
-            {
-              id: "light",
-              label: "light",
-              badge: here("light"),
-              description: "Light background",
-            },
-            {
-              id: "oled",
-              label: "oled",
-              badge: here("oled"),
-              description: "Pure black, for OLED screens",
-            },
-            {
-              id: "safe",
-              label: "safe",
-              badge: here("high-contrast"),
-              description: "High contrast, safe for color blindness",
-            },
-            {
-              id: "tokyo-night",
-              label: "tokyo-night",
-              badge: here("tokyo-night"),
-              description: "Dark, cyan and purple",
-            },
-            { id: "nord", label: "nord", badge: here("nord"), description: "Dark, cool blue" },
-            {
-              id: "solarized-dark",
-              label: "solarized-dark",
-              badge: here("solarized-dark"),
-              description: "Dark, soft contrast",
-            },
-            {
-              id: "solarized-light",
-              label: "solarized-light",
-              badge: here("solarized-light"),
-              description: "Light, warm",
-            },
-            { id: "mono", label: "mono", badge: here("mono"), description: "No colors" },
-          ];
+          // Grouped Dark / Light, each with a swatch of its own colors on its own background.
+          const themeItems: SelectorItem<string>[] = themePickerEntries().map((e) => ({
+            id: e.id,
+            label: e.label,
+            badge: here(e.id),
+            description: e.description,
+            group: e.group,
+            swatch: e.swatch,
+          }));
           for (const custom of state.customThemeNames ?? []) {
             themeItems.push({
               id: custom,
               label: custom,
               badge: here(custom),
               description: "Your own theme",
+              group: "Custom",
             });
           }
           // The theme changes live as the person moves through the list; Esc restores it.
           const before = state.theme ?? "dark";
           const picked = await state.openSelector("Select Terminal Theme", themeItems, {
+            initial: current,
+            maxVisible: 12,
+            footer: "   ↑ ↓ Preview   Enter Choose   Esc Keep current   Type to filter",
             onHighlight: (item) => {
               state.setTheme?.(THEME_ALIASES[item.id] ?? item.id);
             },
@@ -545,6 +509,8 @@ export async function handleModelCommand(
 
       const name = THEME_ALIASES[themeArg] ?? themeArg;
       if (
+        name !== "auto" &&
+        !getBuiltInTheme(name) &&
         !themes.some((t) => t.toLowerCase() === name) &&
         !Object.values(THEME_ALIASES).includes(name)
       ) {

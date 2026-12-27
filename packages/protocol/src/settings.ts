@@ -245,7 +245,16 @@ export const settingsSchema = z.object({
     .object({
       theme: z.string().default("auto"),
       maxFps: z.number().int().min(10).max(60).default(30),
-      paintBackground: z.boolean().default(false),
+      // Fill the whole fullscreen screen with the theme background. auto: when a theme is chosen by
+      // name (not "auto"); on: always; off: never. Older files wrote true/false.
+      paintBackground: z
+        .preprocess(
+          (v) => (v === true ? "on" : v === false ? "off" : v),
+          z.enum(["auto", "on", "off"]),
+        )
+        .default("auto"),
+      // The big RYLOW wordmark above the welcome box, or one compact line.
+      banner: z.enum(["big", "compact"]).default("big"),
       terminalBackground: z.enum(["off", "set", "force"]).default("off"),
       hyperlinks: z.enum(["auto", "on", "off"]).default("auto"),
       screenReader: z.enum(["auto", "on", "off"]).default("auto"),
@@ -267,7 +276,8 @@ export const settingsSchema = z.object({
     .default({
       theme: "auto",
       maxFps: 30,
-      paintBackground: false,
+      paintBackground: "auto",
+      banner: "big",
       terminalBackground: "off",
       hyperlinks: "auto",
       screenReader: "auto",
