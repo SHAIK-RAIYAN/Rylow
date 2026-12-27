@@ -210,6 +210,8 @@ export interface InteractiveState {
   theme?: string | undefined;
   orchestrator?: Orchestrator | undefined;
   setTheme?: ((themeName: string) => boolean) | undefined;
+  /** Re-reads ui.paintBackground and ui.banner and applies them to the running screen. */
+  applyLook?: (() => void) | undefined;
   /** Names of custom themes from ~/.rylow/themes, offered by /theme. */
   customThemeNames?: string[] | undefined;
   selector?: SelectorState<unknown> | null | undefined;

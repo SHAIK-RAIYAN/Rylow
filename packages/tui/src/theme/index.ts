@@ -6,3 +6,4 @@ export * from "./palette.js";
 export * from "./resolver.js";
 export * from "./themes/index.js";
 export * from "./tokens.js";
+export * from "./wordmark.js";

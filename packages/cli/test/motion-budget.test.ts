@@ -110,8 +110,13 @@ describe("motion budgets (UX2-M06)", () => {
 
   it("idle: zero timers armed and zero bytes written", async () => {
     const { a, probe } = await make();
+    // The wordmark draws itself once at start (300 ms); after that nothing runs.
+    await advance(400, 40);
     expect(a.motion.clock.armed).toBe(false);
     expect(a.motion.clock.size).toBe(0);
+    probe.writes = 0;
+    probe.bytes = 0;
+    probe.data = [];
     await advance(30_000, 1000);
     expect(probe.writes).toBe(0);
     expect(probe.bytes).toBe(0);

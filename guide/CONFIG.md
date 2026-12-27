@@ -78,7 +78,8 @@ Generated from the settings schema (`npm run gen:guide`). Nested keys are writte
 | `routing.mode` | "off" \| "suggest" \| "auto" | `"suggest"` |
 | `ui.theme` | string | `"auto"` |
 | `ui.maxFps` | integer | `30` |
-| `ui.paintBackground` | boolean | `false` |
+| `ui.paintBackground` | "auto" \| "on" \| "off" | `"auto"` |
+| `ui.banner` | "big" \| "compact" | `"big"` |
 | `ui.terminalBackground` | "off" \| "set" \| "force" | `"off"` |
 | `ui.hyperlinks` | "auto" \| "on" \| "off" | `"auto"` |
 | `ui.screenReader` | "auto" \| "on" \| "off" | `"auto"` |
