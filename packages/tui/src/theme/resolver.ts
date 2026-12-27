@@ -95,6 +95,9 @@ export class ThemeResolver {
     if (styleRef.startsWith("mix:") || styleRef.startsWith("fade:")) {
       return this.resolveMotion(styleRef);
     }
+    // Literal colors (the theme picker's swatches): "fg=#rrggbb" and "bg=#rrggbb".
+    if (styleRef.startsWith("fg=")) return { fg: styleRef.slice(3) };
+    if (styleRef.startsWith("bg=")) return { bg: styleRef.slice(3) };
     // At 16 colors or fewer the theme's ansi16 override wins: hex tokens
     // quantize badly to the 16 ANSI slots, so a theme names ANSI colors itself.
     if (this.colorDepth <= 4 && this.theme.ansi16) {

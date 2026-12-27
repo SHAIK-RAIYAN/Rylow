@@ -24,6 +24,8 @@ export interface SelectorOptions<T = string> {
   hotkeys?: string[] | undefined;
   /** Rows shown at once (default 8). */
   maxVisible?: number | undefined;
+  /** The item (by id) the highlight starts on. */
+  initial?: T | undefined;
 }
 
 export interface CliStreamWriter {

@@ -378,10 +378,11 @@ describe("settings view", () => {
     const { view } = viewFor(service);
     view.jumpTo("theme");
     view.handleInput(key("enter"));
-    expect(text(view, 100, 30).join("\n")).toContain("high-contrast");
+    expect(text(view, 100, 30).join("\n")).toContain("catppuccin-mocha");
     view.handleInput(key("down"));
     view.handleInput(key("down"));
-    await vi.waitFor(() => expect(themes.at(-1)).toBe("light"));
+    // Auto first, then the dark themes (dark, oled ...), then the light ones.
+    await vi.waitFor(() => expect(themes.at(-1)).toBe("oled"));
     view.handleInput(key("escape"));
     await vi.waitFor(() => expect(themes.at(-1)).toBe("auto"));
     expect(settings.ui.theme).toBe("auto");
@@ -393,6 +394,35 @@ describe("settings view", () => {
     await vi.waitFor(async () =>
       expect((await readUserSettings(h.home())).ui).toEqual({ theme: "dark" }),
     );
+  });
+
+  it("the theme list is grouped Dark and Light, with a color swatch per theme", async () => {
+    const { service } = await setup();
+    const { view } = viewFor(service);
+    view.jumpTo("theme");
+    view.handleInput(key("enter"));
+    const rows = text(view, 100, 44);
+    const at = (label: string) => rows.findIndex((r) => r.includes(label));
+    const heading = (name: string) => rows.findIndex((r) => r.split("│")[1]?.trim() === name);
+    expect(heading("Auto")).toBeGreaterThan(-1);
+    expect(heading("Dark")).toBeGreaterThan(heading("Auto"));
+    expect(heading("Light")).toBeGreaterThan(heading("Dark"));
+    expect(heading("Accessible")).toBeGreaterThan(heading("Light"));
+    // Light themes sit under the Light heading, dark ones above it.
+    expect(at("catppuccin-latte")).toBeGreaterThan(heading("Light"));
+    expect(at("catppuccin-mocha")).toBeLessThan(heading("Light"));
+    expect(at("high-contrast")).toBeGreaterThan(heading("Accessible"));
+    // A swatch row: six dots drawn after the theme name, on that theme's own background.
+    const line = view.render(100, 44).lines.find((l) =>
+      l
+        .map((sp) => sp.text)
+        .join("")
+        .includes("nord"),
+    ) as Line;
+    expect(line.filter((sp) => sp.text === "● ")).toHaveLength(6);
+    expect(
+      line.some((sp) => sp.style?.startsWith("fg=#") && sp.style.includes("+bg=#2e3440")),
+    ).toBe(true);
   });
 
   it("a number uses the text box and shows one-line errors", async () => {

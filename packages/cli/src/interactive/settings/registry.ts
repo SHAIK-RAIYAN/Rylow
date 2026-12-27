@@ -17,6 +17,7 @@
  * Rows that depend on runtime data (the list of providers) come from registerDynamic().
  */
 import type { Settings } from "@rylow/protocol";
+import { type ThemeSwatch, themePickerEntries } from "@rylow/tui";
 import type { InteractiveState } from "../types.js";
 
 export type SectionId =
@@ -49,6 +50,10 @@ export interface Choice {
   value: string | number | boolean;
   label: string;
   hint?: string | undefined;
+  /** A heading the list shows above the first item of each group (Dark, Light). */
+  group?: string | undefined;
+  /** Color dots drawn after the label (themes). */
+  swatch?: ThemeSwatch | undefined;
 }
 
 export type OptionKind =
@@ -233,24 +238,20 @@ export function displayValue(option: SettingOption, env: SettingsEnv): string {
 }
 
 /** Theme names the picker offers: the built-in ones, then the person's own. */
-export const BUILTIN_THEMES: Choice[] = [
-  { value: "auto", label: "auto", hint: "Light or dark, following your terminal" },
-  { value: "dark", label: "dark", hint: "Dark background" },
-  { value: "light", label: "light", hint: "Light background" },
-  { value: "oled", label: "oled", hint: "Pure black, for OLED screens" },
-  { value: "high-contrast", label: "high-contrast", hint: "Strong contrast, color-blind safe" },
-  { value: "tokyo-night", label: "tokyo-night", hint: "Dark, cyan and purple" },
-  { value: "nord", label: "nord", hint: "Dark, cool blue" },
-  { value: "solarized-dark", label: "solarized-dark", hint: "Dark, soft contrast" },
-  { value: "solarized-light", label: "solarized-light", hint: "Light, warm" },
-  { value: "mono", label: "mono", hint: "No colors" },
-];
+export const BUILTIN_THEMES: Choice[] = themePickerEntries().map((e) => ({
+  value: e.id,
+  label: e.label,
+  hint: e.description,
+  group: e.group,
+  swatch: e.swatch,
+}));
 
 function themeChoices(env: SettingsEnv): Choice[] {
   const custom = (env.state.customThemeNames ?? []).map((name) => ({
     value: name,
     label: name,
     hint: "Your own theme",
+    group: "Custom",
   }));
   return [...BUILTIN_THEMES, ...custom];
 }

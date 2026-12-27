@@ -676,6 +676,10 @@ export class InteractiveApp {
         items as SelectorItem<unknown>[],
         options?.maxVisible,
       ) as SelectorState<unknown>;
+      if (options?.initial !== undefined) {
+        const at = items.findIndex((item) => item.id === options.initial);
+        if (at > 0) this.state.selector.selectedIndex = at;
+      }
       if (options?.fuzzy) this.state.selector.fuzzy = true;
       if (options?.footer) this.state.selector.footer = options.footer;
       if (options?.hotkeys) this.state.selector.hotkeys = options.hotkeys;

@@ -1,4 +1,5 @@
 import type { InputEvent, Line } from "../renderer/interface.js";
+import { swatchSpans, swatchWidth, type ThemeSwatch } from "../theme/picker.js";
 import type { Component, RenderCtx } from "./types.js";
 import {
   boxRow,
@@ -19,6 +20,8 @@ export interface SelectorItem<T = string> {
   keywords?: string | undefined;
   /** A warning drawn after the description ("no tools"); only set when it is known to be true. */
   warn?: string | undefined;
+  /** Color dots drawn after the label (the theme pickers). */
+  swatch?: ThemeSwatch | undefined;
   /** Set on the item handed back when a hotkey (not Enter) chose it, e.g. "tab". */
   via?: string | undefined;
 }
@@ -116,6 +119,14 @@ export const selectorComponent: Component<SelectorState<unknown>> = {
     const innerWidth = Math.max(10, boxWidth - 4);
     const filtered = getFilteredItems(state);
     const maxVis = state.maxVisible ?? 8;
+    // Items with a swatch line their dots up after the longest label.
+    const swatchCols = Math.max(
+      0,
+      ...filtered.map((item) => (item.swatch ? swatchWidth(item.swatch) : 0)),
+    );
+    const swatchLabelWidth = filtered.some((item) => item.swatch)
+      ? Math.max(...filtered.map((item) => stringWidth(item.label)))
+      : 0;
 
     // Clamp selectedIndex
     const selectedIdx = Math.max(
@@ -172,6 +183,18 @@ export const selectorComponent: Component<SelectorState<unknown>> = {
           { text: isSelected ? "▶ " : "  ", style: isSelected ? "accent" : "text.subtle" },
           { text: item.label, style: isSelected ? "accent" : "text" },
         ];
+        if (item.swatch) {
+          const pad = Math.max(1, swatchLabelWidth - stringWidth(item.label) + 1);
+          content.push({ text: " ".repeat(pad), style: "text" });
+          content.push(...swatchSpans(item.swatch, ctx?.caps?.unicode === "ascii"));
+        } else if (swatchLabelWidth > 0) {
+          content.push({
+            text: " ".repeat(
+              Math.max(1, swatchLabelWidth - stringWidth(item.label) + 1) + swatchCols,
+            ),
+            style: "text",
+          });
+        }
         if (item.badge) content.push({ text: ` [${item.badge}]`, style: "status.segment.mode" });
         if (item.description) content.push({ text: `  ${item.description}`, style: "text.subtle" });
         if (item.warn) content.push({ text: `  ${item.warn}`, style: "status.segment.ctx.warn" });
