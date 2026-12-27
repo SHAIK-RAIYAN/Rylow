@@ -232,7 +232,7 @@ export function classifyInteractiveError(
         title: "Error",
         what: message || "The run stopped on an error.",
         why: "Rylow hit a condition it could not handle.",
-        next: ["Retry, or run /debug for details (RYLOW_DEBUG=1 for a log)"],
+        next: ["Retry, or restart with RYLOW_DEBUG=1 and read ~/.rylow/debug.log"],
       };
   }
 }

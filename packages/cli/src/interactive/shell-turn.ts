@@ -6,8 +6,13 @@ import type { ModelClient, NormalizedRequest, StreamEvent } from "@rylow/ai";
  * finish. The call then runs through the normal loop (classifier, approval
  * mode, checkpoints, sandbox), exactly like a command the model proposed.
  */
+let bangCounter = 0;
+
 export function createShellOnceClient(command: string): ModelClient {
   let calls = 0;
+  // Unique per call: the id lands in session history, and providers reject repeated tool ids.
+  bangCounter += 1;
+  const callId = `bang_${Date.now().toString(36)}_${bangCounter}`;
   return {
     async *stream(req: NormalizedRequest): AsyncIterable<StreamEvent> {
       calls += 1;
@@ -21,7 +26,7 @@ export function createShellOnceClient(command: string): ModelClient {
             content: [
               {
                 type: "tool_call",
-                id: "bang_1",
+                id: callId,
                 name: "shell",
                 args: { command, description: command.replace(/\s+/g, " ").slice(0, 200) },
               },

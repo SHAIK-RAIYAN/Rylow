@@ -64,20 +64,23 @@ export function toolOutputAllLines(output: string | undefined): string[] {
     .filter((l) => l.trim());
 }
 
+/**
+ * The tail of the output (a test or build run ends with its pass/fail summary),
+ * with a "+N earlier lines" note above it when lines are hidden.
+ */
 function outputRegionLines(lines: string[], expanded: boolean, ascii: boolean): Line[] {
-  const shown = expanded
-    ? lines.slice(0, EXPANDED_OUTPUT_MAX)
-    : lines.slice(0, COLLAPSED_OUTPUT_LINES);
-  const out: Line[] = shown.map((l) => [{ text: `     ${l}`, style: "text.subtle" }]);
+  const shown = expanded ? lines.slice(-EXPANDED_OUTPUT_MAX) : lines.slice(-COLLAPSED_OUTPUT_LINES);
+  const out: Line[] = [];
   const hidden = lines.length - shown.length;
   if (hidden > 0) {
     out.push([
       {
-        text: `     ${ascii ? "..." : "…"} +${hidden} lines (ctrl+o to expand)`,
+        text: `     ${ascii ? "..." : "…"} +${hidden} earlier lines (ctrl+o to expand)`,
         style: "text.subtle",
       },
     ]);
   }
+  out.push(...shown.map((l): Line => [{ text: `     ${l}`, style: "text.subtle" }]));
   return out;
 }
 
@@ -88,6 +91,8 @@ function commitToolOutput(
   renderCtx: RenderCtx,
 ): void {
   const lines = toolOutputAllLines(card.outputPreview);
+  // Only the last TOOL_OUTPUT_TAIL_CHARS are kept, so a full buffer starts mid-line: drop that piece.
+  if ((card.outputPreview?.length ?? 0) >= TOOL_OUTPUT_TAIL_CHARS) lines.shift();
   if (lines.length === 0) return;
   const ascii = renderCtx.caps?.unicode === "ascii";
   const expanded = state.expandAllOutputs === true;
@@ -108,7 +113,11 @@ export function toggleToolOutput(
   renderCtx: RenderCtx,
   all = false,
 ): boolean {
-  const regions = state.toolOutputs ?? [];
+  // /clear and friends empty the scrollback: forget outputs that are no longer on screen.
+  const regions = (state.toolOutputs ?? []).filter(
+    (r) => r.region[0] !== undefined && state.committedLines.includes(r.region[0]),
+  );
+  state.toolOutputs = regions;
   const expandable = regions.filter((r) => r.lines.length > COLLAPSED_OUTPUT_LINES);
   if (expandable.length === 0) return false;
   const ascii = renderCtx.caps?.unicode === "ascii";

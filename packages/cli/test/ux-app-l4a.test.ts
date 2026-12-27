@@ -288,10 +288,10 @@ describe("tool output: collapsed to three lines, ctrl+o expands (spec)", () => {
     const s = makeState();
     finishedShell(s, 43);
     let out = text(s.committedLines);
-    expect(out).toContain("     c1-line 1");
-    expect(out).toContain("     c1-line 3");
-    expect(out).not.toContain("line 4\n");
-    expect(out).toContain("… +40 lines (ctrl+o to expand)");
+    expect(out).toContain("     c1-line 43");
+    expect(out).toContain("     c1-line 41");
+    expect(out).not.toContain("c1-line 40");
+    expect(out).toContain("… +40 earlier lines (ctrl+o to expand)");
     s.committedLines.push([{ text: "after", style: "text" }]);
 
     expect(toggleToolOutput(s, rctx())).toBe(true);
@@ -301,8 +301,8 @@ describe("tool output: collapsed to three lines, ctrl+o expands (spec)", () => {
     expect(out.endsWith("after")).toBe(true);
 
     expect(toggleToolOutput(s, rctx())).toBe(true);
-    expect(text(s.committedLines)).toContain("… +40 lines (ctrl+o to expand)");
-    expect(text(s.committedLines)).not.toContain("c1-line 43");
+    expect(text(s.committedLines)).toContain("… +40 earlier lines (ctrl+o to expand)");
+    expect(text(s.committedLines)).not.toContain("c1-line 1\n");
   });
 
   it("targets the latest output; 'all' expands every one", () => {
@@ -310,10 +310,10 @@ describe("tool output: collapsed to three lines, ctrl+o expands (spec)", () => {
     finishedShell(s, 10, "a");
     finishedShell(s, 12, "b");
     toggleToolOutput(s, rctx());
-    expect(text(s.committedLines)).toContain("b-line 12");
-    expect(text(s.committedLines)).not.toContain("a-line 10\n");
+    expect(text(s.committedLines)).toContain("b-line 1\n");
+    expect(text(s.committedLines)).not.toContain("a-line 1\n");
     toggleToolOutput(s, rctx(), true);
-    expect(text(s.committedLines)).toContain("a-line 10");
+    expect(text(s.committedLines)).toContain("a-line 1\n");
   });
 
   it("does nothing (and says so) when there is no long output", () => {
@@ -341,8 +341,9 @@ describe("tool output: collapsed to three lines, ctrl+o expands (spec)", () => {
     );
     reduceEvent(s, ev("tool.completed", { callId: "c", content: "{}" }), rctx(80, "ascii"));
     const out = text(s.committedLines);
-    expect(out).toContain("     red");
-    expect(out).toContain("... +2 lines");
+    expect(out).toContain("     5");
+    expect(out).not.toContain("red");
+    expect(out).toContain("... +2 earlier lines");
     expect(out).not.toContain("\x1b");
   });
 });
@@ -595,13 +596,15 @@ describe("InteractiveApp (L4a)", () => {
       await app.init();
       // 50 committed lines, whatever the welcome box added.
       for (let i = 0; i < 50; i++) app.getState().committedLines.push([{ text: `row ${i}` }]);
+      (app as unknown as { render(): void }).render(); // the renderer reports its limit as of the last frame
       return app;
     }
 
     it("PgUp past the top stops at the top, so PgDn moves at once", async () => {
       const a = await scrollApp();
       const max = (a as unknown as { maxScroll(): number }).maxScroll();
-      expect(max).toBeGreaterThan(40);
+      expect(max).toBeGreaterThan(30);
+      expect(max).toBeLessThan(a.getState().committedLines.length); // the chat area stays on screen
       for (let i = 0; i < 60; i++) a.handleInput(key("pageup"));
       expect(a.getState().chatScrollOffset).toBe(max);
       const before = a.getState().chatScrollOffset ?? 0;
@@ -889,7 +892,8 @@ describe("InteractiveApp (L4a)", () => {
       const id = a.getState().sessionId;
       a.exit(0);
       await new Promise((r) => setTimeout(r, 50));
-      expect(getOutput()).toContain(`Resume this session: rylow resume ${id}`);
+      expect(getOutput()).toContain(`Resume this session: rylow resume ${id.slice(0, 16)}`);
+      expect(getOutput()).not.toContain(id);
 
       const { app: b, getOutput: out2 } = make([]);
       await b.init();
@@ -928,5 +932,58 @@ describe("InteractiveApp (L4a)", () => {
     const bg = (a as unknown as { terminalBackground?: { r: number; g: number; b: number } })
       .terminalBackground;
     expect(bg?.r).toBeGreaterThan(200); // a light terminal
+  });
+});
+
+describe("tool output tail and ctrl+o after /clear (review 8, 9)", () => {
+  function finish(s: InteractiveState, output: string, id = "t") {
+    reduceEvent(
+      s,
+      ev("tool.proposed", { callId: id, name: "shell", args: { command: "x" }, risk: "R2" }),
+      rctx(),
+    );
+    reduceEvent(s, ev("tool.started", { callId: id, name: "shell", args: {} }), rctx());
+    reduceEvent(
+      s,
+      ev("tool.output.delta", { callId: id, outputDelta: output, stream: "stdout" }),
+      rctx(),
+    );
+    reduceEvent(s, ev("tool.completed", { callId: id, content: "{}" }), rctx());
+  }
+
+  it("keeps the pass/fail summary at the end visible", () => {
+    const s = makeState();
+    finish(
+      s,
+      `${Array.from({ length: 30 }, (_, i) => `test ${i} ok`).join("\n")}\nTests  30 passed (30)`,
+    );
+    expect(text(s.committedLines)).toContain("Tests  30 passed (30)");
+  });
+
+  it("drops the half line a full 4 KB buffer starts with", () => {
+    const s = makeState();
+    const out = `cut-off-start ${"x".repeat(4100)}\nline b\nline c\nline d\nline e`;
+    reduceEvent(
+      s,
+      ev("tool.proposed", { callId: "k", name: "shell", args: {}, risk: "R2" }),
+      rctx(),
+    );
+    reduceEvent(
+      s,
+      ev("tool.output.delta", { callId: "k", outputDelta: out, stream: "stdout" }),
+      rctx(),
+    );
+    reduceEvent(s, ev("tool.completed", { callId: "k", content: "{}" }), rctx());
+    const shown = text(s.committedLines);
+    expect(shown).toContain("line e");
+    expect(shown).not.toContain("xxxx");
+  });
+
+  it("ctrl+o reports nothing to expand once the scrollback was cleared", () => {
+    const s = makeState();
+    finish(s, Array.from({ length: 12 }, (_, i) => `l${i}`).join("\n"));
+    expect(toggleToolOutput(s, rctx())).toBe(true);
+    s.committedLines.length = 0; // what /clear does
+    expect(toggleToolOutput(s, rctx())).toBe(false);
   });
 });

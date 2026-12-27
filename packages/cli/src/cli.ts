@@ -367,7 +367,7 @@ ${piped}`
   }
 
   // A lone word that is a typo of a command ("rylow modle") must not start a paid run.
-  if (parsed.command && !KNOWN_COMMANDS.has(parsed.command)) {
+  if (parsed.command && parsed.positionals.length === 0 && !KNOWN_COMMANDS.has(parsed.command)) {
     const guess = suggestCommand(parsed.command, KNOWN_COMMANDS);
     if (guess) {
       const word = [parsed.command, ...parsed.positionals].join(" ");
