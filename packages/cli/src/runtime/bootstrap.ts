@@ -180,6 +180,12 @@ export interface Runtime {
    * AGENTS.md, or /memory adds a fact. Returns the new prompt.
    */
   refreshSystemPrompt(update?: { mode?: ApprovalMode; model?: string }): Promise<string>;
+  /**
+   * Makes `next` the live session after /new or /resume: recall indexing, compaction,
+   * tools, subagents and dispose() all follow it, helpers still running for the old one
+   * are stopped, and the old store is closed (unless the caller injected it).
+   */
+  replaceSession(next: SessionStore): Promise<void>;
   dispose(): Promise<void>;
 }
 
@@ -410,7 +416,7 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
     failClosed: sandbox.failClosed,
   };
   const projectId = computeProjectId(workspaceRoot);
-  const session =
+  let session =
     opts.session ??
     (opts.resumeSessionId
       ? await SessionStore.open({
@@ -426,13 +432,27 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
         }));
   const checkpoints = opts.checkpoints ?? new CheckpointManager({ workspaceRoot, projectId });
 
+  // Tools and subagents hold this stand-in, so they follow the session when /new or
+  // /resume swaps it (see replaceSession); everything else reads the `session` variable.
+  const sessionProxy = new Proxy({} as SessionStore, {
+    get(_target, prop) {
+      const value = Reflect.get(session, prop, session) as unknown;
+      return typeof value === "function" ? value.bind(session) : value;
+    },
+    set(_target, prop, value) {
+      return Reflect.set(session, prop, value, session);
+    },
+  });
+
   // Recall index: one persistent DB shared by sessions, kept live by the session store.
   let sessionIndex: SqliteSessionIndex | undefined;
+  let indexerWarn: ((msg: string) => void) | undefined;
   try {
     if (SqliteSessionIndex.isAvailable()) {
       await fsp.mkdir(rylowHome, { recursive: true });
       sessionIndex = new SqliteSessionIndex(path.join(rylowHome, "index.db"));
       new SessionIndexer(sessionIndex, session, (msg) => settingsWarnings.push(msg)).attach();
+      indexerWarn = (msg) => settingsWarnings.push(msg);
     } else {
       settingsWarnings.push(
         "Recall index unavailable: node:sqlite with FTS5 is missing on this Node.",
@@ -451,7 +471,7 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
     : await createToolRegistry({
         workspaceRoot,
         settings,
-        session,
+        session: sessionProxy,
         sandbox,
         origins,
         trusted,
@@ -486,8 +506,7 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
     const agentSettings = settings.agents;
     orchestrator = new Orchestrator({
       workspaceRoot,
-      sessionStore: session,
-      sessionId: session.getState().meta.id,
+      sessionStore: sessionProxy,
       checkpointManager: checkpoints,
       currentDepth: 0,
       settings: {
@@ -503,7 +522,7 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
         modelClient,
         modelInfoFor: (ref) => (ref ? resolveModelInfo(ref, catalog, registry) : undefined),
         baseRegistry: toolRegistry,
-        parentSession: session,
+        parentSession: sessionProxy,
         mainModel: () => agentSource.model?.() ?? runtime.model,
         getParentPolicy: parentPolicy,
       }),
@@ -711,7 +730,7 @@ ${data?.rawTail ?? ""}`.trim(),
       const note = res.fallbackUsed
         ? " The summary model gave unusable output twice, so a ledger-based summary was used."
         : "";
-      return `Context compacted: ${res.beforeTokens.toLocaleString()} → ${res.afterTokens.toLocaleString()} tokens (${res.turns} turns summarized).${note}`;
+      return `Context compacted: ${res.beforeTokens.toLocaleString("en-US")} → ${res.afterTokens.toLocaleString("en-US")} tokens (${res.turns} turns summarized).${note}`;
     },
     systemPrompt: await promptFor(mode, model),
     async refreshSystemPrompt(update = {}) {
@@ -719,6 +738,32 @@ ${data?.rawTail ?? ""}`.trim(),
       promptModel = update.model ?? promptModel;
       runtime.systemPrompt = await promptFor(promptMode, promptModel);
       return runtime.systemPrompt;
+    },
+    async replaceSession(next) {
+      const previous = session;
+      if (next === previous) return;
+      // Helpers of the old chat write into its folder: stop them before it is closed.
+      if (orchestrator) {
+        const live = orchestrator
+          .listAgents()
+          .filter((a) => ["pending", "ready", "running"].includes(String(a.status)))
+          .map((a) => a.id);
+        if (live.length > 0) await orchestrator.agentCancel({ ids: live, reason: "Chat changed" });
+      }
+      previous.setOnAppended(undefined);
+      session = next;
+      runtime.session = next;
+      if (sessionIndex) {
+        try {
+          new SessionIndexer(sessionIndex, next, indexerWarn).attach();
+        } catch (err) {
+          settingsWarnings.push(
+            `Recall index could not follow the new chat: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+      // A session the caller injected stays theirs to close.
+      if (previous !== opts.session) await previous.close();
     },
     async dispose() {
       // Stop subagents first: they use the session and tools closed below.
@@ -737,7 +782,7 @@ ${data?.rawTail ?? ""}`.trim(),
       } catch {
         // already closed
       }
-      if (!opts.session) await session.close();
+      if (session !== opts.session) await session.close();
     },
   };
   return runtime;

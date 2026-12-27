@@ -1,4 +1,5 @@
 import { DEFAULT_SLASH_COMMANDS, type SelectorItem, stringWidth, wrapRuns } from "@rylow/tui";
+import { MODE_DESCRIPTIONS } from "./commands/shared.js";
 
 /** One help row: a label (command, key, term) and its explanation. A row with no text is a sub-heading. */
 export type HelpRow = readonly [label: string, text: string];
@@ -158,11 +159,9 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
       ["R2 execute", "Shell commands and external processes."],
       ["R3 dangerous", "Always asks; 'always allow' is never offered."],
       ["Approval modes (/mode <mode>)", ""],
-      ["ask", "Default: asks before R1 and R2 actions."],
-      ["plan", "Read-only exploration and planning; no edits."],
-      ["auto-edit", "Approves R1 edits; asks for R2 commands."],
-      ["auto", "Approves safe checks; asks for changes it cannot verify."],
-      ["yolo", "Runs on its own (needs permissions.allowYolo); use with care."],
+      ...(["ask", "plan", "auto-edit", "auto", "yolo"] as const).map(
+        (m): HelpRow => [m, MODE_DESCRIPTIONS[m]],
+      ),
     ],
   ),
 

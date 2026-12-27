@@ -162,6 +162,18 @@ export interface InteractiveState {
   mcp?: import("../runtime/mcp.js").McpController | undefined;
   /** Folds past session events into scrollback (/resume); set by the app. */
   replay?: ((events: readonly import("@rylow/protocol").RylowEvent[]) => void) | undefined;
+  /**
+   * Makes `next` the live session in the runtime (recall index, compaction, tools,
+   * subagents, cleanup) and drops approvals given for the old one; the old store is closed.
+   * Set by the app; without it only the state fields change.
+   */
+  replaceSession?: ((next: SessionStore) => Promise<void>) | undefined;
+  /** Rebuilds the system prompt after a command changed the model or mode. Set by the app. */
+  refreshPrompt?: (() => Promise<void>) | undefined;
+  /** Aborted by Ctrl+C / Esc while a slash command that makes model calls (/review) runs. */
+  commandAbort?: AbortController | undefined;
+  /** Puts text on the clipboard with OSC 52; false when the terminal cannot take it. Set by the app. */
+  copyToClipboard?: ((text: string) => boolean) | undefined;
   /** Checkpoint ids /undo has already restored, so repeating it walks back. */
   restoredCheckpoints?: Set<string> | undefined;
   /** fetch used to check API keys (/login); tests inject a fake. Default global fetch. */

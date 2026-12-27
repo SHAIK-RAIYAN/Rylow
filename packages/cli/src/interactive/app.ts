@@ -50,10 +50,17 @@ import {
   themeNeedsBackground,
 } from "@rylow/tui";
 import { createRuntime, NO_MODEL_MESSAGE, type Runtime } from "../runtime/bootstrap.js";
+import { osc52Sequence, osc52Supported } from "./commands/shared.js";
 import { confirmSkillViaSelector } from "./commands/skills.js";
 import { executeSlashCommand, isBlockedWhileRunning } from "./commands.js";
 import { formatActionableError } from "./errors.js";
-import { appendHistory, type HistoryFile, historyFile, loadHistory } from "./history.js";
+import {
+  appendHistory,
+  type HistoryFile,
+  historyFile,
+  loadHistory,
+  sanitizeHistoryText,
+} from "./history.js";
 import { runOnboardingWizard, shouldRunOnboarding } from "./onboarding.js";
 import { buildFrame, reduceEvent, replayTranscript } from "./reducer.js";
 import type { InteractiveAppOptions, InteractiveState, SelectorOptions } from "./types.js";
@@ -264,13 +271,20 @@ export class InteractiveApp {
       app: this,
       mcp: this.runtime.mcp,
       compact: (focus) => this.runtime.compactNow({ model: this.state.model, focus }),
-      review: {
-        reviewerFn: createModelReviewer({
-          modelClient: this.runtime.modelClient,
-          modelInfoFor: (ref) => this.runtime.modelInfoFor(ref),
-          sessionId: session.getState().meta.id,
-        }),
-        catalog: this.runtime.catalog,
+      review: this.reviewDeps(session.getState().meta.id),
+      replaceSession: async (next) => {
+        await this.runtime.replaceSession(next);
+        // Approvals given with "yes, for this session" belong to the chat that is ending.
+        this.ruleManager.clearSessionRules();
+        this.state.review = this.reviewDeps(next.getState().meta.id);
+      },
+      refreshPrompt: async () => {
+        await this.runtime.refreshSystemPrompt({ mode: this.state.mode, model: this.state.model });
+      },
+      copyToClipboard: (text) => {
+        if (!osc52Supported(env, isTTY)) return false;
+        (stdout as { write: (s: string) => unknown }).write(osc52Sequence(text));
+        return true;
       },
       sessionIndex: this.runtime.sessionIndex,
     };
@@ -771,6 +785,12 @@ export class InteractiveApp {
       resolve?.(null);
       handled = true;
     }
+    // A slash command that calls models (/review) stops on the same keys.
+    const commandAbort = this.state.commandAbort;
+    if (commandAbort && !commandAbort.signal.aborted) {
+      commandAbort.abort();
+      handled = true;
+    }
     const controller = this.activeAbortController;
     if (this.state.isRunning && controller && !controller.signal.aborted) {
       controller.abort();
@@ -790,6 +810,13 @@ export class InteractiveApp {
   /** Saves a submitted prompt to the history file; a save problem is shown once as a notice. */
   private recordHistory(text: string): void {
     if (!this.history) return;
+    // The composer already put the raw line in the Up-arrow list: keep only what may be remembered.
+    const kept = sanitizeHistoryText(text);
+    const list = this.state.composer.history;
+    if (kept !== text && list[list.length - 1] === text) {
+      if (kept === undefined) list.pop();
+      else list[list.length - 1] = kept;
+    }
     const problem = appendHistory(this.history, text, this.now());
     if (problem && !this.historyErrorShown) {
       this.historyErrorShown = true;
@@ -1218,6 +1245,18 @@ export class InteractiveApp {
       ]);
     }
     this.render();
+  }
+
+  /** What /review needs: a reviewer on the runtime's model client, tagged with the chat it belongs to. */
+  private reviewDeps(sessionId: string): NonNullable<InteractiveState["review"]> {
+    return {
+      reviewerFn: createModelReviewer({
+        modelClient: this.runtime.modelClient,
+        modelInfoFor: (ref) => this.runtime.modelInfoFor(ref),
+        sessionId,
+      }),
+      catalog: this.runtime.catalog,
+    };
   }
 
   /** Releases runtime resources (session store, recall index) without running the UI loop. */
