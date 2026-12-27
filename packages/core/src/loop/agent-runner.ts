@@ -46,6 +46,7 @@ import {
 import { createModelSummarizer } from "../context/summarizer.js";
 import { PolicyEngine } from "../policy/engine.js";
 import { SessionStore } from "../session/store.js";
+import { coerceToolArgs } from "../tools/coerce.js";
 import {
   type ExecutedToolResult,
   type ScheduledToolCall,
@@ -53,6 +54,7 @@ import {
 } from "../tools/executor.js";
 import { canFastPathReply, classifyPromptIntent } from "./conversational.js";
 import { DoomLoopGuard, readCheckOutcome } from "./guards.js";
+import { resolveToolName } from "./tool-names.js";
 import type { RunInput, RunnerDeps, RunOutcome } from "./types.js";
 
 /** Model turns per run unless settings.budget.maxTurns says otherwise. */
@@ -84,6 +86,17 @@ interface FailingCheck {
   kind: string;
   failures?: CheckFailure[] | undefined;
   message: string;
+}
+
+/** One short reason why tool-call text is not JSON. */
+function describeBadJson(raw: string): string {
+  if (!raw.trim()) return "the arguments were empty";
+  try {
+    JSON.parse(raw);
+    return "the arguments were not a JSON object";
+  } catch (err) {
+    return (err instanceof Error ? err.message : String(err)).slice(0, 100);
+  }
 }
 
 /** Short digest of a tool result, so the guard tells "same call, same answer" from progress. */
@@ -321,6 +334,8 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
   let turn = 1;
   let fixAttempts = 0;
   let consecutiveDenials = 0;
+  // Calls the model got wrong in a row (bad JSON, unknown tool, invalid input).
+  let mistakes = 0;
   let finalAnswer: string | undefined;
   // Text of answers cut off by the output limit, awaiting their continuation.
   let partialAnswer = "";
@@ -446,8 +461,10 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
    * feeds the doom-loop guard or the denial count.
    */
   const runToolBatch = async (
-    calls: Array<{ id: string; name: string; args: unknown }>,
+    rawCalls: Array<{ id: string; name: string; args: unknown }>,
     verification: boolean,
+    /** Calls whose arguments the provider could not parse: callId -> short reason. */
+    invalidArgs: ReadonlyMap<string, string> = new Map(),
   ): Promise<{
     results: ExecutedToolResult[];
     stoppedForDenials: boolean;
@@ -482,7 +499,29 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
       }
     };
 
+    // Wrong tool names are mapped and stringly typed arguments repaired BEFORE policy
+    // runs, so policy, approval and execution all see exactly the same arguments.
+    const calls = rawCalls.map((c) => {
+      const name = resolveToolName((n) => deps.toolRegistry.has(n), c.name);
+      const schema = deps.toolRegistry.get(name)?.contract.inputSchema;
+      return { ...c, name, args: schema ? coerceToolArgs(schema, c.args) : c.args };
+    });
+
     for (const call of calls) {
+      const badArgs = invalidArgs.get(call.id);
+      if (badArgs !== undefined) {
+        order.push(call.id);
+        mistakes += 1;
+        await settle(call.id, () =>
+          emitEvent("tool.failed", {
+            callId: call.id,
+            name: call.name,
+            error: `The arguments were not valid JSON: ${badArgs}; resend the call with valid JSON.`,
+            code: "TOOL_ARGS_INVALID",
+          }),
+        );
+        continue;
+      }
       const reg = deps.toolRegistry.get(call.name);
       const risk: RiskLevel = safeRisk(reg, call.args, input.projectRoot);
       const concurrencySafe = reg?.contract.concurrencySafe ?? false;
@@ -675,6 +714,8 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
       },
       async (result) => {
         if (!verification) {
+          if (result.code === "TOOL_UNKNOWN" || result.code === "TOOL_INVALID_INPUT") mistakes += 1;
+          else if (result.ok) mistakes = 0;
           if (result.ok) consecutiveDenials = 0;
           // P7: Record & guard
           if (
@@ -1047,6 +1088,8 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
       attachRequestPerf(normalizedReq, perf);
 
       let assistantContent: ContentBlock[] = [];
+      const toolIndexToId = new Map<number, string>();
+      const invalidArgsThisTurn = new Map<string, string>();
       let stopReason: string | undefined;
       let sawEnd = false;
 
@@ -1188,6 +1231,12 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
                 (streamEvt.usage.cacheWriteTokens ?? 0),
               lastRawEstimate,
             );
+          } else if (streamEvt.type === "tool_call.start") {
+            toolIndexToId.set(streamEvt.index, streamEvt.id);
+          } else if (streamEvt.type === "tool_call.end") {
+            const id = toolIndexToId.get(streamEvt.index);
+            if (id && !streamEvt.valid)
+              invalidArgsThisTurn.set(id, describeBadJson(streamEvt.argsRaw));
           } else if (streamEvt.type === "end") {
             assistantContent = streamEvt.message.content;
             stopReason = streamEvt.stopReason;
@@ -1466,7 +1515,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
       }
 
       // P5 / P6: Tool execution phase
-      const toolPhase = await runToolBatch(toolCallBlocks, false);
+      const toolPhase = await runToolBatch(toolCallBlocks, false, invalidArgsThisTurn);
 
       if (toolPhase.stoppedForDenials) {
         const stopMessage = `Stopped after ${MAX_CONSECUTIVE_DENIALS} consecutive policy denials. Change the approval mode or adjust the request, then try again.`;

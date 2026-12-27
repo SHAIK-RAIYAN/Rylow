@@ -2,7 +2,6 @@ import type { RiskLevel, ToolExecutionResult } from "@rylow/protocol";
 import type { Orchestrator } from "../orchestrator/orchestrator.js";
 import type { SqliteSessionIndex } from "../session/index-sqlite.js";
 import type { SessionStore } from "../session/store.js";
-import { coerceToolArgs } from "./coerce.js";
 import type { ToolRegistry } from "./registry.js";
 
 export interface ScheduledToolCall {
@@ -270,12 +269,7 @@ export class ToolExecutor {
     }
 
     // Validate input schema with Zod
-    let parsed = registered.contract.inputSchema.safeParse(call.args);
-    if (!parsed.success) {
-      // Small models send "5" for 5 or a JSON string for a list: repair, then validate again.
-      const repaired = coerceToolArgs(registered.contract.inputSchema, call.args);
-      parsed = registered.contract.inputSchema.safeParse(repaired);
-    }
+    const parsed = registered.contract.inputSchema.safeParse(call.args);
     if (!parsed.success) {
       const issues = parsed.error.issues
         .map((iss) => `${iss.path.join(".") || "root"}: ${iss.message}`)
