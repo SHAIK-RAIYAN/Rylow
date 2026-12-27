@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { RiskLevel } from "@rylow/protocol";
+import { auditLog } from "@rylow/sandbox";
 import { commandOf, normalizePolicyPath, pathsOf, urlHostOf } from "./paths.js";
 import type { PolicyRule } from "./types.js";
 
@@ -155,6 +156,14 @@ export class ApprovalRuleManager {
    */
   async resolveDecision(options: ResolveApprovalOptions): Promise<ApprovalResult> {
     const { decision, tool, args, risk, workspaceRoot, denyReason } = options;
+    auditLog({
+      type: "approval",
+      tool,
+      decision,
+      risk,
+      command: commandOf(args) || undefined,
+      paths: pathsOf(args),
+    });
 
     if (decision === "deny") {
       return {

@@ -6,9 +6,12 @@ import type { SandboxProvider } from "./types.js";
 
 export const SANDBOX_LAYER = "sandbox";
 
+export * from "./audit.js";
 export * from "./classifier/index.js";
+export * from "./egress-proxy.js";
 export * from "./env-policy.js";
 export * from "./ignore.js";
+export { isPrivateOrReservedIP } from "./net-safety.js";
 export * from "./path-jail.js";
 export * from "./providers/bwrap-srt.js";
 export * from "./providers/none.js";
@@ -19,6 +22,7 @@ export * from "./runner.js";
 export * from "./threat-matrix.js";
 export * from "./trash.js";
 export * from "./types.js";
+export * from "./untrusted.js";
 export * from "./windows-eval.js";
 
 /**

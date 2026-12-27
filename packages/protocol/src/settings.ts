@@ -124,8 +124,18 @@ export const settingsSchema = z.object({
       // if the sandbox cannot start); "off" = never.
       enabled: z.enum(["auto", "on", "off"]).default("auto"),
       network: z.enum(["off", "allowlist", "on"]).default("allowlist"),
+      // Extra hosts sandboxed commands may reach when network is "allowlist" (added to the
+      // package registries). A host also matches its subdomains.
+      allowedHosts: z.array(z.string()).default([]),
     })
-    .default({ mode: "auto", enabled: "auto", network: "allowlist" }),
+    .default({ mode: "auto", enabled: "auto", network: "allowlist", allowedHosts: [] }),
+
+  // Audit log of decisions (approvals, denials, refused env, blocked egress) in ~/.rylow/audit
+  audit: z
+    .object({
+      enabled: z.boolean().default(true),
+    })
+    .default({ enabled: true }),
 
   // Shell
   shell: z

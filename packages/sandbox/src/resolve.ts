@@ -1,4 +1,6 @@
 import process from "node:process";
+import { egressDenyHook } from "./audit.js";
+import { configureSandboxEgress } from "./egress-proxy.js";
 import { createSandboxProvider } from "./index.js";
 import type { SandboxProbeResult, SandboxProvider } from "./types.js";
 
@@ -30,13 +32,16 @@ export interface ResolvedSandbox {
  *  - "auto" (default): macOS when sandbox-exec works, Linux when bwrap works, never on Windows.
  *  - "on": like auto, but a missing sandbox is an error (failClosed) instead of a fallback.
  *
- * A network mode of "allowlist" cannot be enforced without a filtering proxy (not built yet),
- * so it runs as "on" and says so in `notes`; see KNOWN_ISSUES.md.
+ * A network mode of "allowlist" is enforced through the local filtering proxy where the
+ * provider can confine egress to loopback (Seatbelt). Elsewhere (bwrap, which would need a
+ * socket bridge into its network namespace) it runs as "on" and says so in `notes`.
  */
 export async function resolveSandbox(
   options: {
     setting?: SandboxSetting | undefined;
     network?: SandboxNetworkSetting | undefined;
+    /** sandbox.allowedHosts: extra hosts for the egress proxy. */
+    allowedHosts?: readonly string[] | undefined;
     platform?: NodeJS.Platform | undefined;
     /** Test seam. */
     createProvider?: ((platform: NodeJS.Platform) => SandboxProvider) | undefined;
@@ -46,7 +51,7 @@ export async function resolveSandbox(
   const platform = options.platform ?? process.platform;
   const network = options.network ?? "allowlist";
   const notes: string[] = [];
-  const effectiveNetwork: SandboxNetworkSetting = network === "allowlist" ? "on" : network;
+  configureSandboxEgress({ allowedHosts: options.allowedHosts, onDeny: egressDenyHook });
 
   const make = options.createProvider ?? ((p: NodeJS.Platform) => createSandboxProvider("auto", p));
   const inner = make(platform);
@@ -61,13 +66,17 @@ export async function resolveSandbox(
   }
 
   const active = probe.available;
+  // The allowlist is enforced only where the provider can confine egress to the local proxy.
+  const enforced = active && inner.enforcesAllowlist === true;
+  const effectiveNetwork: SandboxNetworkSetting =
+    network === "allowlist" ? (enforced ? "allowlist" : "on") : network;
   if (!active && probe.reason) notes.push(probe.reason);
   if (setting === "on" && !active) {
     notes.push('sandbox.enabled is "on": commands are refused while the sandbox is unavailable');
   }
-  if (active && network === "allowlist") {
+  if (active && network === "allowlist" && !enforced) {
     notes.push(
-      "sandbox.network=allowlist is not enforced yet (no filtering proxy): outbound network is open inside the sandbox",
+      "sandbox.network=allowlist is not enforced on this platform: outbound network is open inside the sandbox",
     );
   }
 
@@ -76,6 +85,7 @@ export async function resolveSandbox(
     probe: async () => probe,
     wrap: (cmd, policy) => inner.wrap(cmd, policy),
     dispose: () => inner.dispose(),
+    enforcesAllowlist: inner.enforcesAllowlist,
   };
 
   return {

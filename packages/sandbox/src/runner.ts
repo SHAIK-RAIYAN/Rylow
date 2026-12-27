@@ -3,6 +3,8 @@ import { existsSync } from "node:fs";
 import * as path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { promisify } from "node:util";
+import { auditLog } from "./audit.js";
+import { getSharedEgressProxy, proxyEnvironment } from "./egress-proxy.js";
 import { findForbiddenEnvKeys } from "./env-policy.js";
 import { createSandboxProvider } from "./index.js";
 import { resolveInJail } from "./path-jail.js";
@@ -658,6 +660,7 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
   // The model may not set variables that load or run code (LD_PRELOAD, NODE_OPTIONS, PATH, GIT_*...).
   const forbiddenEnv = findForbiddenEnvKeys(options.env);
   if (forbiddenEnv.length > 0) {
+    auditLog({ type: "env_forbidden", keys: forbiddenEnv });
     return {
       ok: false,
       exitCode: null,
@@ -744,7 +747,20 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
         code: "SANDBOX_UNAVAILABLE",
       };
     }
+    if (!probe.available) {
+      auditLog({ type: "sandbox_fallback", reason: probe.reason ?? "unavailable" });
+    }
     if (probe.available) {
+      let proxyPort: number | undefined;
+      if (
+        !options.sandboxPolicy &&
+        options.sandboxNetwork === "allowlist" &&
+        provider.enforcesAllowlist
+      ) {
+        const proxy = await getSharedEgressProxy();
+        proxyPort = proxy.port;
+        childEnv = { ...childEnv, ...proxyEnvironment(proxy) };
+      }
       const policy =
         options.sandboxPolicy ??
         buildDefaultSandboxPolicy(options.workspaceRoot, {
@@ -755,6 +771,7 @@ export async function runProcess(options: ProcessRunOptions): Promise<ProcessRun
                   mode: options.sandboxNetwork,
                   allowDomains: [...DEFAULT_ALLOW_DOMAINS],
                   denyDomains: [],
+                  ...(proxyPort ? { proxyPort } : {}),
                 },
               }
             : {}),

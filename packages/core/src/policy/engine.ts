@@ -1,5 +1,5 @@
 import type { ApprovalMode, RiskLevel } from "@rylow/protocol";
-import { type ShellDialect, tokenizeCommand } from "@rylow/sandbox";
+import { auditLog, type ShellDialect, tokenizeCommand } from "@rylow/sandbox";
 import { commandOf, matchesPathPattern, normalizePolicyPath, pathsOf, urlHostOf } from "./paths.js";
 import type { PolicyDecision, PolicyInput, PolicyRule, RuleEffect } from "./types.js";
 
@@ -247,6 +247,25 @@ export class PolicyEngine {
    * 5. Rule overrides (escalate allow to ask, or permit ask to allow)
    */
   evaluate(input: PolicyInput): PolicyDecision {
+    const decision = this.evaluateCore(input);
+    // Every non-allow decision is recorded (metadata only; the command is redacted and cut).
+    if (decision.effect !== "allow") {
+      auditLog({
+        type: "policy",
+        tool: input.tool,
+        effect: decision.effect,
+        risk: decision.risk,
+        code: decision.code,
+        reason: decision.reason,
+        mode: input.mode,
+        command: commandOf(input.args) || undefined,
+        paths: pathsOf(input.args),
+      });
+    }
+    return decision;
+  }
+
+  private evaluateCore(input: PolicyInput): PolicyDecision {
     // 1. Untrusted workspace: nothing runs without approval (mode capped at
     // "ask"; "plan" stays "plan") and the repository's own allow rules do not count.
     const trusted = input.workspace.trusted;

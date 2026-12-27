@@ -8,6 +8,8 @@ export interface SandboxNetworkPolicy {
   mode: "off" | "allowlist" | "on";
   allowDomains: string[];
   denyDomains: string[];
+  /** Loopback port of the egress proxy; with mode "allowlist" it is the only reachable address. */
+  proxyPort?: number | undefined;
 }
 
 export interface SandboxLimits {
@@ -51,6 +53,11 @@ export interface SandboxProvider {
     policy: SandboxPolicy,
   ): Promise<WrappedCommand>;
   dispose(): Promise<void>;
+  /**
+   * True when the provider can restrict egress to the local filtering proxy
+   * (sandbox.network = "allowlist" is then enforced instead of running open).
+   */
+  readonly enforcesAllowlist?: boolean | undefined;
 }
 
 export const DEFAULT_ALLOW_DOMAINS: readonly string[] = [

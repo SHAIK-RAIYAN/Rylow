@@ -145,8 +145,12 @@ export function generateSeatbeltProfile(policy: SandboxPolicy): string {
   if (policy.network.mode === "off") {
     lines.push("(deny network*)");
   } else if (policy.network.mode === "allowlist") {
-    // Only allow loopback proxy port connection in allowlist mode
-    lines.push('(allow network* (local ip "localhost:*"))');
+    if (policy.network.proxyPort) {
+      // Egress only to the local filtering proxy, which checks every host.
+      lines.push(`(allow network-outbound (remote ip "localhost:${policy.network.proxyPort}"))`);
+    } else {
+      lines.push('(allow network* (local ip "localhost:*"))');
+    }
   } else {
     lines.push("(allow network*)");
   }
@@ -159,6 +163,7 @@ export function generateSeatbeltProfile(policy: SandboxPolicy): string {
  */
 export class SeatbeltSandboxProvider implements SandboxProvider {
   readonly kind = "seatbelt";
+  readonly enforcesAllowlist = true;
   private execFn: SeatbeltProbeExec;
   private platform: NodeJS.Platform;
 
