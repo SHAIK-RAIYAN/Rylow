@@ -13,7 +13,8 @@
     { "path": "../sandbox" },
     { "path": "../integrations" },
     { "path": "../tui" },
-    { "path": "../bench" }
+    { "path": "../bench" },
+    { "path": "../voice" }
   ],
   "include": ["src/**/*"]
 }

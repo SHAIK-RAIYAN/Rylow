@@ -10,6 +10,8 @@ export const ALLOWED_DEPENDENCIES = {
   tools: ["@rylow/protocol", "@rylow/sandbox"],
   integrations: ["@rylow/protocol", "@rylow/core"],
   tui: ["@rylow/protocol"],
+  // Optional native-dependency package; loaded lazily by the CLI only.
+  voice: [],
   testkit: ["@rylow/protocol", "@rylow/ai", "@rylow/core"],
   bench: ["@rylow/testkit", "@rylow/core", "@rylow/tui", "@rylow/protocol"],
   cli: [
@@ -21,6 +23,7 @@ export const ALLOWED_DEPENDENCIES = {
     "@rylow/integrations",
     "@rylow/tui",
     "@rylow/bench",
+    "@rylow/voice",
   ],
 };
 

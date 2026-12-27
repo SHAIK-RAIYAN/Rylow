@@ -1,0 +1,14 @@
+{
+  "name": "@rylow/voice",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Optional voice input engine for Rylow: capture, local and cloud speech-to-text, developer vocabulary.",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "optionalDependencies": {
+    "@picovoice/pvrecorder-node": "1.2.9",
+    "sherpa-onnx-node": "2.0.4"
+  }
+}

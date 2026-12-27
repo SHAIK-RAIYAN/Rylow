@@ -39,9 +39,12 @@
     "@rylow/protocol": "*",
     "@rylow/sandbox": "*",
     "@rylow/tools": "*",
-    "@rylow/tui": "*"
+    "@rylow/tui": "*",
+    "@rylow/voice": "*"
   },
   "optionalDependencies": {
-    "@napi-rs/keyring": "2.1.2"
+    "@napi-rs/keyring": "2.1.2",
+    "@picovoice/pvrecorder-node": "1.2.9",
+    "sherpa-onnx-node": "2.0.4"
   }
 }
