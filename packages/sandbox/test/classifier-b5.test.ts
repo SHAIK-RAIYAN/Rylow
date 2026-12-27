@@ -161,12 +161,16 @@ describe("provider hardening (SANDBOX-SBX-01/02)", () => {
 
   it("bwrap unshares pid/ipc, starts a new session and keeps /tmp private", async () => {
     const { buildBwrapArgs } = await import("../src/index.js");
-    const args = buildBwrapArgs({ file: "ls", argv: [], cwd: "/work" }, policy, (p) =>
-      p === "/run/user" || p === "/var/run/docker.sock"
-        ? p === "/run/user"
-          ? "dir"
-          : "file"
-        : undefined,
+    const args = buildBwrapArgs(
+      { file: "ls", argv: [], cwd: "/work" },
+      policy,
+      (p) =>
+        p === "/run/user" || p === "/var/run/docker.sock"
+          ? p === "/run/user"
+            ? "dir"
+            : "file"
+          : undefined,
+      (p) => p,
     );
     for (const f of ["--unshare-pid", "--unshare-ipc", "--new-session"]) {
       expect(args).toContain(f);
@@ -175,6 +179,20 @@ describe("provider hardening (SANDBOX-SBX-01/02)", () => {
     expect(binds).toEqual(["/work"]);
     expect(args.join(" ")).toContain("--tmpfs /run/user");
     expect(args.join(" ")).toContain("--ro-bind /dev/null /var/run/docker.sock");
+  });
+
+  it("bwrap masks a socket path through its real path, once (/var/run is a symlink to /run)", async () => {
+    const { buildBwrapArgs } = await import("../src/index.js");
+    const real = (p: string) => p.replace(/^\/var\/run\//, "/run/");
+    const args = buildBwrapArgs(
+      { file: "ls", argv: [], cwd: "/work" },
+      policy,
+      (p) => (p === "/run/dbus" ? "dir" : undefined),
+      real,
+    );
+    const joined = args.join(" ");
+    expect(joined).not.toContain("/var/run/dbus");
+    expect(joined.split("--tmpfs /run/dbus").length - 1).toBe(1);
   });
 
   it("seatbelt denies LaunchServices and AppleEvents lookups after the broad allow", async () => {

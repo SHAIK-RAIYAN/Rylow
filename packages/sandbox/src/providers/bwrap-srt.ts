@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { statSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import process from "node:process";
@@ -63,6 +63,14 @@ function kindOf(p: string): "dir" | "file" | undefined {
   }
 }
 
+function realPathOrSelf(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p; // missing on this host: pathKind skips it
+  }
+}
+
 /** Host paths holding sockets a sandboxed process could use to escape (masked when present). */
 const HOST_SOCKET_MASKS = [
   "/run/user",
@@ -85,6 +93,8 @@ export function buildBwrapArgs(
   policy: SandboxPolicy,
   /** Test seam: how to classify a host path (default: stat). */
   pathKind: (p: string) => "dir" | "file" | undefined = kindOf,
+  /** Test seam: the real path of a host path (default: realpath, or the path when missing). */
+  realPath: (p: string) => string = realPathOrSelf,
 ): string[] {
   // New pid/ipc/uts namespaces and a new session (no TIOCSTI keystroke injection).
   const args: string[] = [
@@ -133,7 +143,13 @@ export function buildBwrapArgs(
   }
 
   // 5b. Host sockets that give a way out of the sandbox (D-Bus session bus, container engines).
-  for (const sock of HOST_SOCKET_MASKS) {
+  //     bwrap cannot mount through a symlink (/var/run -> /run on most distros): mask the
+  //     real path, once.
+  const seen = new Set<string>();
+  for (const listed of HOST_SOCKET_MASKS) {
+    const sock = realPath(listed);
+    if (seen.has(sock)) continue;
+    seen.add(sock);
     const kind = pathKind(sock);
     if (kind === "dir") args.push("--tmpfs", sock);
     else if (kind === "file") args.push("--ro-bind", "/dev/null", sock);
