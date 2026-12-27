@@ -12,8 +12,14 @@ export async function runModelCommand(
   catalogInstance?: ModelCatalog,
 ): Promise<number> {
   const stdout = io.stdout ?? process.stdout;
+  // Errors never go to stdout: --json output must stay parseable.
+  const stderr = io.stderr ?? io.stdout ?? process.stderr;
   const subcommand = args.positionals[0] ?? "list";
-  if (!catalogInstance) await applyUserProviderSettings(defaultRegistry);
+  if (!catalogInstance) {
+    for (const w of await applyUserProviderSettings(defaultRegistry)) {
+      stderr.write(`Warning: ${w}\n`);
+    }
+  }
   const catalog =
     catalogInstance ?? new ModelCatalog({ registry: defaultRegistry, loadCache: true });
 
@@ -62,13 +68,13 @@ export async function runModelCommand(
   if (subcommand === "info") {
     const ref = args.positionals[1];
     if (!ref) {
-      stdout.write("Error: Missing model reference.\nUsage: rylow model info <provider/model>\n");
+      stderr.write("Error: Missing model reference.\nUsage: rylow model info <provider/model>\n");
       return 1;
     }
 
     const model = catalog.getModel(ref);
     if (!model) {
-      stdout.write(`Model '${ref}' not found in catalog.\n`);
+      stderr.write(`Model '${ref}' not found in catalog.\n`);
       return 1;
     }
 
@@ -144,7 +150,21 @@ export async function runModelCommand(
   if (subcommand === "set") {
     const ref = args.positionals[1];
     if (!ref) {
-      stdout.write("Error: Missing model reference.\nUsage: rylow model set <provider/model>\n");
+      stderr.write("Error: Missing model reference.\nUsage: rylow model set <provider/model>\n");
+      return 1;
+    }
+    // Saving a value the runtime cannot parse would break the next start.
+    const slash = ref.indexOf("/");
+    if (slash <= 0 || slash === ref.length - 1) {
+      stderr.write(
+        `Error: '${ref}' is not a model reference. Use <provider>/<model>, for example google/gemini-2.5-flash.\n`,
+      );
+      return 1;
+    }
+    if (!defaultRegistry.has(ref.slice(0, slash))) {
+      stderr.write(
+        `Error: Unknown provider '${ref.slice(0, slash)}'. Run 'rylow provider list' to see the providers.\n`,
+      );
       return 1;
     }
 
@@ -155,7 +175,7 @@ export async function runModelCommand(
 
     const saved = await updateUserSettings({ model: { main: ref } });
     if (!saved.ok) {
-      stdout.write(`Failed to update settings: ${saved.error}\n`);
+      stderr.write(`Failed to update settings: ${saved.error}\n`);
       return 1;
     }
     stdout.write(`Default model set to ${ref}\n`);
@@ -194,7 +214,7 @@ export async function runModelCommand(
     return result.failed.length > 0 && result.refreshed.length === 0 ? 1 : 0;
   }
 
-  stdout.write(
+  stderr.write(
     `Unknown model subcommand: ${subcommand}\nUsage: rylow model [list|info|set|refresh] [model-ref]\n`,
   );
   return 1;

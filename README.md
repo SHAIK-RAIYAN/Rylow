@@ -63,7 +63,7 @@ rylow run "add tests for src/utils.ts"
 
 ## Docs
 
-[Install](./guide/INSTALL.md) · [Usage](./guide/USAGE.md) · [Providers](./guide/PROVIDERS.md) · [Config](./guide/CONFIG.md) · [MCP](./guide/MCP.md) · [Security](./guide/SECURITY.md) · [Troubleshooting](./guide/TROUBLESHOOTING.md)
+[Install](./guide/INSTALL.md) · [Usage](./guide/USAGE.md) · [Headless](./guide/HEADLESS.md) · [Providers](./guide/PROVIDERS.md) · [Config](./guide/CONFIG.md) · [MCP](./guide/MCP.md) · [Security](./guide/SECURITY.md) · [Troubleshooting](./guide/TROUBLESHOOTING.md)
 
 ## Contributing
 
