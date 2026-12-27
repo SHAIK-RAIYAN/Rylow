@@ -143,7 +143,7 @@ class Session implements VoiceSession {
     this.setState("starting");
     try {
       if (isSshSession(this.o.env ?? process.env) && !this.o.recorderFactory) throw sshNoMic();
-      await this.createEngine();
+      await this.createEngine(epoch);
       // Capture starts at once; the engine may still be loading. Audio is buffered.
       const handlers: RecorderHandlers = {
         onFrame: (pcm) => this.onFrame(pcm, epoch),
@@ -248,7 +248,7 @@ class Session implements VoiceSession {
     });
   }
 
-  private async createEngine(): Promise<void> {
+  private async createEngine(epoch: number): Promise<void> {
     const want = this.o.engine ?? "local";
     this.engineId = want;
     if (this.o.engineFactory) {
@@ -280,8 +280,14 @@ class Session implements VoiceSession {
           this.fail(err, false);
           this.cloudFailed = err;
           this.engineId = "local";
-          this.engine = this.newLocal();
-          await this.engine.start();
+          const local = this.newLocal();
+          this.engine = local;
+          await local.start();
+          if (epoch !== this.epoch) {
+            // Cancelled while the fallback was loading: it was created after teardown, so stop it here.
+            local.cancel();
+            return;
+          }
           this.engineOk = true;
           this.flushToEngine();
           return;
@@ -517,13 +523,13 @@ class Session implements VoiceSession {
     const rec = this.recorder;
     const eng = this.engine;
     this.recorder = undefined;
+    this.finalizing = undefined;
     try {
       eng?.cancel();
     } catch {
       /* ignore */
     }
     await rec?.stop().catch(() => {});
-    this.finalizing = undefined;
   }
 }
 

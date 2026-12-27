@@ -169,11 +169,14 @@ export class WorkerClient {
           if (f.type === 1) this.onMessage(JSON.parse(f.payload.toString("utf8")) as FromWorker);
         }
       } catch (e) {
+        // The stream is out of sync for good: reject what waits and stop the child.
         this.fail(
           new VoiceError("ENGINE_FAILED", `engine protocol error: ${(e as Error).message}`),
         );
+        this.kill();
       }
     });
+    this.child.stdio[3]?.on("error", () => {});
     this.child.stderr?.on("data", (d: Buffer) => {
       this.stderrTail = (this.stderrTail + String(d)).slice(-2000);
     });

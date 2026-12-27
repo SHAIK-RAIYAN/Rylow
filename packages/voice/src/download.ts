@@ -229,15 +229,15 @@ async function installOne(m: ModelEntry, root: string, emit: Emit, opts: EnsureM
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(abortError());
-    const t = setTimeout(resolve, ms);
-    signal?.addEventListener(
-      "abort",
-      () => {
-        clearTimeout(t);
-        reject(abortError());
-      },
-      { once: true },
-    );
+    const onAbort = () => {
+      clearTimeout(t);
+      reject(abortError());
+    };
+    const t = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
   });
 }
 
@@ -297,6 +297,11 @@ async function downloadResumable(
   }
   if (!append) have = 0; // server ignored Range: it sends the whole file
   const out = fs.createWriteStream(partFile, { flags: append ? "a" : "w" });
+  // A write failure (disk full) must reject the download, not crash the app or hang on drain.
+  let writeError: Error | undefined;
+  out.on("error", (e) => {
+    writeError = e;
+  });
   let received = have;
   let lastEmit = 0;
   try {
@@ -308,7 +313,14 @@ async function downloadResumable(
         await reader.cancel().catch(() => {});
         throw abortError();
       }
-      if (!out.write(value)) await new Promise<void>((r) => out.once("drain", () => r()));
+      if (writeError) throw writeError;
+      if (!out.write(value)) {
+        await new Promise<void>((r) => {
+          out.once("drain", r);
+          out.once("error", r);
+        });
+        if (writeError) throw writeError;
+      }
       received += value.byteLength;
       const now = Date.now();
       if (now - lastEmit > 100) {
@@ -320,7 +332,7 @@ async function downloadResumable(
     if ((e as Error).name === "AbortError") throw e;
     throw retryable(fail(m, (e as Error).message));
   } finally {
-    await new Promise<void>((r) => out.end(() => r()));
+    if (!out.destroyed) await new Promise<void>((r) => out.end(() => r()));
   }
   emit("download", Math.min(received, m.sizeBytes));
   if (received < m.sizeBytes) throw retryable(fail(m, "connection closed early"));

@@ -525,6 +525,24 @@ describe("setup", () => {
     expect(r.saved).toEqual([]);
   });
 
+  it("disposing the controller aborts a running download", async () => {
+    const r = makeRig({ enabled: false }, emptyStatus());
+    let aborted = false;
+    r.fv.onEnsure = (_progress, signal) =>
+      new Promise((_res, rej) => {
+        signal?.addEventListener("abort", () => {
+          aborted = true;
+          rej(Object.assign(new Error("aborted"), { name: "AbortError" }));
+        });
+      });
+    const p = r.controller.setup({ enable: true });
+    await settle(10);
+    expect(r.controller.ui.phase).toBe("setup");
+    r.controller.dispose();
+    await p;
+    expect(aborted).toBe(true);
+  });
+
   it("an install failure is one line with the way to do it by hand", async () => {
     const r = makeRig({ enabled: false }, emptyStatus());
     r.installResult.value = {
