@@ -24,14 +24,26 @@ export function isValidSkillName(name: string): boolean {
   return /^[a-z0-9]+(-[a-z0-9]+)*$/.test(name);
 }
 
+/** The skill file name present in a directory: SKILL.md, else skill.md. Throws when neither exists. */
+async function findSkillFileName(skillDir: string): Promise<string> {
+  const names = await fs.readdir(skillDir);
+  for (const candidate of ["SKILL.md", "skill.md"]) {
+    if (names.includes(candidate)) return candidate;
+  }
+  throw new Error(`No SKILL.md in ${skillDir}`);
+}
+
 /**
  * Computes deterministic SHA-256 hash for a skill directory based on SKILL.md and files.
  */
 export async function computeSkillHash(skillDir: string): Promise<string> {
   const hash = createHash("sha256");
 
-  try {
-    const skillMdPath = path.join(skillDir, "SKILL.md");
+  // validateSkill accepts SKILL.md or skill.md; hash whichever file really exists. Read
+  // errors propagate: a partial or empty hash would make trust survive any content change.
+  const skillMdName = await findSkillFileName(skillDir);
+  {
+    const skillMdPath = path.join(skillDir, skillMdName);
     const skillMdContent = await fs.readFile(skillMdPath, "utf8");
     hash.update("SKILL.md\0");
     hash.update(skillMdContent.replace(/\r\n/g, "\n"));
@@ -46,7 +58,7 @@ export async function computeSkillHash(skillDir: string): Promise<string> {
         if (item.isDirectory()) {
           if (item.name === "node_modules" || item.name === ".git") continue;
           await walk(fullPath, base);
-        } else if (item.isFile() && item.name !== "SKILL.md") {
+        } else if (item.isFile() && !(dir === skillDir && item.name === skillMdName)) {
           const content = await fs.readFile(fullPath);
           fileEntries.push({ relPath, content });
         }
@@ -60,8 +72,6 @@ export async function computeSkillHash(skillDir: string): Promise<string> {
       hash.update(`\0${f.relPath}\0`);
       hash.update(f.content);
     }
-  } catch {
-    // If directory read fails, hash whatever we have
   }
 
   return `sha256:${hash.digest("hex")}`;
@@ -256,7 +266,13 @@ export async function validateSkill(options: {
     return { valid: false, errors, warnings };
   }
 
-  const contentHash = await computeSkillHash(dir);
+  let contentHash: string;
+  try {
+    contentHash = await computeSkillHash(dir);
+  } catch (err: unknown) {
+    errors.push(`Could not hash skill: ${err instanceof Error ? err.message : String(err)}`);
+    return { valid: false, errors, warnings };
+  }
 
   const skill: SkillMeta = {
     name: String(name),
