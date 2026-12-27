@@ -25,7 +25,7 @@ describe("1.0 Release Readiness & Verification Checklist (M6-T08)", () => {
     expect(pkg.types).toBeUndefined();
     expect(pkg.main).toBeUndefined();
     expect(pkg.repository?.url).toBe("git+https://github.com/SHAIK-RAIYAN/Rylow.git");
-    expect(pkg.license).toBe("Apache-2.0");
+    expect(pkg.license).toBe("AGPL-3.0-only");
   });
 
   it("verifies generated settings JSON schema is valid and synchronizes with protocol", async () => {

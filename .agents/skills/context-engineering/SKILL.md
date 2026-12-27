@@ -1,7 +1,7 @@
 ---
 name: context-engineering
 description: Implement Rylow's context engine — token budgeter, stable cache-friendly prefix, context manifest, deterministic task ledger, tiered compaction (T0 tool-output stubs, T1 structured summary, T2 working-set re-attach), FTS5 recall over raw events, repo map, project memory and AGENTS.md loading. Use for packages/core/src/context, session index, memory, and the longctx benchmark.
-license: Apache-2.0
+license: AGPL-3.0-only
 metadata:
   project: rylow
   blueprint-version: "2026-11-15"

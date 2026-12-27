@@ -1,7 +1,7 @@
 ---
 name: terminal-ui-design
 description: Use when designing, changing or reviewing Rylow's terminal UI at the design level: layout and hierarchy, colors and themes, keybindings, streaming output, markdown/diff/code rendering, spinners, plain and accessible modes, resize, and terminal compatibility. Complements terminal-ui-engineering (which covers the renderer code). Not for web UI.
-license: Apache-2.0
+license: AGPL-3.0-only
 metadata:
   project: rylow
   scope: packages/tui, packages/cli/src/interactive

@@ -1,7 +1,7 @@
 ---
 name: packaging-and-performance
 description: Handle Rylow distribution and performance — @rylow-ai/cli package shape (bin, engines, files, optionalDependencies), tsdown bundling, npx/bunx/global install on Windows/macOS/Linux, npm trusted publishing with provenance via GitHub Actions OIDC, CI matrices, update notices, and performance budgets (startup, frame time, memory, bundle size). Use for release, CI, bundling, or perf work.
-license: Apache-2.0
+license: AGPL-3.0-only
 metadata:
   project: rylow
   blueprint-version: "2026-11-15"

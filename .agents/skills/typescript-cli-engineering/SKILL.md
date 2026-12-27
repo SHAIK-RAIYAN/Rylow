@@ -1,7 +1,7 @@
 ---
 name: typescript-cli-engineering
 description: Build and modify the Rylow CLI entry point and commands in TypeScript (packages/cli) — argument parsing, command routing, lazy imports for fast startup, headless/NDJSON output, exit codes, and tsdown bundling. Use for any task touching packages/cli, startup time, or the published package shape.
-license: Apache-2.0
+license: AGPL-3.0-only
 metadata:
   project: rylow
   blueprint-version: "2026-11-15"

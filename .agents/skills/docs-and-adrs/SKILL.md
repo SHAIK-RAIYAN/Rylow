@@ -1,7 +1,7 @@
 ---
 name: docs-and-adrs
 description: Maintain Rylow's living documentation — IMPLEMENTATION_STATUS.md, DECISIONS.md, KNOWN_ISSUES.md, decision-log updates when a decision changes, user guides in `guide/` (install, commands, settings, themes, troubleshooting), and end-of-session reports. Use at the start and end of every session and whenever a decision or deviation occurs.
-license: Apache-2.0
+license: AGPL-3.0-only
 metadata:
   project: rylow
   blueprint-version: "2026-11-15"

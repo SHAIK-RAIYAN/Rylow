@@ -1,7 +1,7 @@
 ---
 name: docs-sync
 description: Synchronizes documentation with codebase changes and detects documentation drift when public API signatures, CLI commands, tools, or exported interfaces are modified.
-license: Apache-2.0
+license: AGPL-3.0-only
 metadata:
   project: rylow
   blueprint-version: "2026-11-15"
