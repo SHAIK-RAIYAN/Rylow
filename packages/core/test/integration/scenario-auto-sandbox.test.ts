@@ -71,7 +71,7 @@ describe("Integration Scenario: Auto Mode & Sandbox Unlock (M2-T11)", () => {
     let toolExecuted = false;
 
     const r2Contract = defineToolContract({
-      name: "run_test_suite",
+      name: "run_check",
       description: "Runs tests",
       inputSchema: z.object({ suite: z.string() }),
       outputSchema: z.object({ passed: z.boolean() }),
@@ -88,7 +88,7 @@ describe("Integration Scenario: Auto Mode & Sandbox Unlock (M2-T11)", () => {
       },
     });
 
-    const mockClient = createScriptedClient([{ name: "run_test_suite", args: { suite: "unit" } }]);
+    const mockClient = createScriptedClient([{ name: "run_check", args: { suite: "unit" } }]);
 
     const session = await SessionStore.create({
       projectRoot: workspaceRoot,

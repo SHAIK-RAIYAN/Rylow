@@ -8,6 +8,8 @@ export interface SandboxNetworkPolicy {
   mode: "off" | "allowlist" | "on";
   allowDomains: string[];
   denyDomains: string[];
+  /** Loopback port of the egress proxy; with mode "allowlist" it is the only reachable address. */
+  proxyPort?: number | undefined;
 }
 
 export interface SandboxLimits {
@@ -44,13 +46,30 @@ export interface SandboxProbeResult {
 }
 
 export interface SandboxProvider {
-  readonly kind: "seatbelt" | "bwrap" | "srt-windows" | "container" | "native-minimal" | "none";
+  readonly kind:
+    | "seatbelt"
+    | "bwrap"
+    | "srt-windows"
+    | "container"
+    | "wsl"
+    | "native-minimal"
+    | "none";
+  /**
+   * Set when commands run in a POSIX shell inside the provider (container, WSL): the runner
+   * then uses it instead of the host's PowerShell for string commands.
+   */
+  readonly innerShell?: { file: string; args: (command: string) => string[] } | undefined;
   probe(): Promise<SandboxProbeResult>;
   wrap(
     cmd: { file: string; argv: string[]; cwd: string },
     policy: SandboxPolicy,
   ): Promise<WrappedCommand>;
   dispose(): Promise<void>;
+  /**
+   * True when the provider can restrict egress to the local filtering proxy
+   * (sandbox.network = "allowlist" is then enforced instead of running open).
+   */
+  readonly enforcesAllowlist?: boolean | undefined;
 }
 
 export const DEFAULT_ALLOW_DOMAINS: readonly string[] = [
@@ -82,6 +101,19 @@ export function buildDefaultSandboxPolicy(
     path.join(home, ".aws"),
     path.join(home, ".gnupg"),
     path.join(home, ".rylow"),
+    // Credential preset: cloud, container, registry and git credentials stay unreadable.
+    path.join(home, ".kube"),
+    path.join(home, ".azure"),
+    path.join(home, ".docker", "config.json"),
+    path.join(home, ".config", "gcloud"),
+    path.join(home, ".config", "gh"),
+    path.join(home, ".config", "op"),
+    path.join(home, ".git-credentials"),
+    path.join(home, ".netrc"),
+    path.join(home, ".npmrc"),
+    path.join(home, ".pypirc"),
+    path.join(home, ".cargo", "credentials.toml"),
+    path.join(home, ".cargo", "credentials"),
   ];
   const defaultDenyWrite = [
     path.join(workspaceRoot, ".git"),

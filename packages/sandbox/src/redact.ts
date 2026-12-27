@@ -4,7 +4,8 @@
  * Layer 2: Pattern-based heuristic redaction for provider keys, tokens, and certificates.
  */
 
-const SECRET_ENV_REGEX = /(_API_KEY|_TOKEN|_SECRET|PASSWORD|_PAT)$/i;
+const SECRET_ENV_REGEX =
+  /(_API_KEY|_TOKEN|_SECRET|_SECRET_KEY|_ACCESS_KEY|_PRIVATE_KEY|PASSWORD|_PAT|_CREDENTIALS?)$|^(DATABASE_URL|REDIS_URL|MONGODB_URI|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN)$/i;
 
 export interface SecretPattern {
   name: string;
@@ -17,6 +18,19 @@ export const DEFAULT_PATTERNS: SecretPattern[] = [
   {
     name: "PRIVATE_KEY",
     regex: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
+    replace: () => "[REDACTED:PRIVATE_KEY]",
+  },
+
+  // 1b. A private key block cut off before its END line (truncated output)
+  {
+    name: "PRIVATE_KEY_PARTIAL",
+    regex: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*$/g,
+    replace: () => "[REDACTED:PRIVATE_KEY]",
+  },
+  {
+    name: "PGP_KEY",
+    regex:
+      /-----BEGIN PGP PRIVATE KEY BLOCK-----[\s\S]*?(?:-----END PGP PRIVATE KEY BLOCK-----|$)/g,
     replace: () => "[REDACTED:PRIVATE_KEY]",
   },
 
@@ -62,11 +76,33 @@ export const DEFAULT_PATTERNS: SecretPattern[] = [
   // 4. AWS Access Keys
   {
     name: "AWS_KEY",
-    regex: /\b(AKIA[0-9A-Z]{16})\b/g,
+    regex: /\b((?:AKIA|ASIA)[0-9A-Z]{16})\b/g,
     replace: () => "[REDACTED:AWS_KEY]",
   },
 
+  // 4b. npm, Slack and Stripe tokens
+  {
+    name: "NPM_TOKEN",
+    regex: /\b(npm_[A-Za-z0-9]{30,})\b/g,
+    replace: () => "[REDACTED:NPM_TOKEN]",
+  },
+  {
+    name: "SLACK_TOKEN",
+    regex: /\b(xox[abprs]-[A-Za-z0-9-]{10,})\b/g,
+    replace: () => "[REDACTED:SLACK_TOKEN]",
+  },
+  {
+    name: "STRIPE_KEY",
+    regex: /\b((?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,})\b/g,
+    replace: () => "[REDACTED:STRIPE_KEY]",
+  },
+
   // 5. Bearer / Authorization Headers
+  {
+    name: "BASIC_AUTH",
+    regex: /\b(Authorization:\s*Basic\s+)[A-Za-z0-9+/=]{12,}/gi,
+    replace: (_match, p1) => `${p1}[REDACTED:BASIC_AUTH]`,
+  },
   {
     name: "BEARER_TOKEN",
     regex: /\bBearer\s+([A-Za-z0-9._~+/-]{20,})\b/gi,
@@ -83,6 +119,7 @@ export const DEFAULT_PATTERNS: SecretPattern[] = [
   // 7. Passwords in Connection Strings (postgres://user:pass@host)
   {
     name: "URI_PASSWORD",
+    // The lookbehind keeps a long run of letters from being rescanned from every position (it was quadratic).
     // userinfo is scheme://user:password@ . A port followed by a later "@" (for example
     // https://registry.npmjs.org:443/@types/node) has a "/" before the "@", so it is not userinfo.
     // The lookbehind lets a match start only at the beginning of a scheme-like run: without it
@@ -193,4 +230,42 @@ defaultRedactor.registerFromEnvironment();
 
 export function redactSecrets(input: string): string {
   return defaultRedactor.redact(input);
+}
+
+/**
+ * Redacts a stream chunk by chunk without leaking a secret split across chunks: output is
+ * released up to the last whitespace, so a partial token (or an unfinished private-key
+ * block) is held until the rest arrives. Call flush() at the end of the stream.
+ */
+export class StreamRedactor {
+  private carry = "";
+
+  constructor(
+    private readonly redact: (text: string) => string = redactSecrets,
+    private readonly maxHold = 4096,
+  ) {}
+
+  push(text: string): string {
+    const all = this.carry + text;
+    let cut = 0;
+    for (let i = all.length - 1; i >= 0; i--) {
+      if (/\s/.test(all[i] ?? "")) {
+        cut = i + 1;
+        break;
+      }
+    }
+    // A private-key block without its END line is held whole.
+    const begin = all.lastIndexOf("-----BEGIN ");
+    if (begin >= 0 && begin < cut && all.indexOf("-----END ", begin) < 0) cut = begin;
+    // Never hold more than maxHold chars (a long run with no whitespace is emitted).
+    if (all.length - cut > this.maxHold) cut = all.length - this.maxHold;
+    this.carry = all.slice(cut);
+    return cut > 0 ? this.redact(all.slice(0, cut)) : "";
+  }
+
+  flush(): string {
+    const rest = this.carry;
+    this.carry = "";
+    return rest ? this.redact(rest) : "";
+  }
 }

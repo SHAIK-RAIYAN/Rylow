@@ -43,6 +43,13 @@ Generated from the settings schema (`npm run gen:guide`). Nested keys are writte
 | `sandbox.mode` | "auto" \| "off" \| "srt" \| "docker" | `"auto"` |
 | `sandbox.enabled` | "auto" \| "on" \| "off" | `"auto"` |
 | `sandbox.network` | "off" \| "allowlist" \| "on" | `"allowlist"` |
+| `sandbox.allowedHosts` | string[] | `[]` |
+| `sandbox.provider` | "auto" \| "none" \| "wsl" \| "docker" | `"auto"` |
+| `sandbox.image` | string | `"node:22-bookworm"` |
+| `audit.enabled` | boolean | `true` |
+| `hooks.preToolUse` | string[] | `[]` |
+| `hooks.postToolUse` | string[] | `[]` |
+| `hooks.timeoutMs` | integer | `10000` |
 | `shell.windowsShell` | "pwsh" \| "powershell" \| "cmd" \| "gitbash" | `"pwsh"` |
 | `shell.maxOutputBytes` | integer | `30000` |
 | `shell.envAllowlist` | string[] | `[]` |

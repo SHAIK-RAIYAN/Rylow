@@ -13,8 +13,7 @@ const APPEND_ARRAY_KEYS = new Set([
   "permissions.rules",
   "permissions.additionalDirectories",
   "context.exclude",
-  "sandbox.denyDomains",
-  "shell.dangerousCommands",
+  "web.deniedDomains",
 ]);
 
 const USER_OR_MANAGED_ONLY_KEYS = new Set([
@@ -41,6 +40,22 @@ export function isScopeForbidden(keyPath: string, scope: SettingsScope): boolean
   }
 
   if (USER_OR_MANAGED_ONLY_KEYS.has(keyPath)) {
+    return true;
+  }
+
+  // Hooks run commands, the audit switch hides decisions, and the sandbox provider and egress
+  // allowlist widen what a command can reach: a repository must not set any of them.
+  if (
+    keyPath === "hooks" ||
+    keyPath.startsWith("hooks.") ||
+    keyPath === "audit" ||
+    keyPath.startsWith("audit.") ||
+    keyPath === "sandbox.allowedHosts" ||
+    keyPath === "sandbox.provider" ||
+    keyPath === "web.allowPrivateNetwork" ||
+    keyPath === "web.searxngUrl" ||
+    keyPath === "sandbox.image"
+  ) {
     return true;
   }
 
@@ -143,7 +158,8 @@ export function mergeLayer(
         keyPath !== "permissions" &&
         keyPath !== "context" &&
         keyPath !== "ui" &&
-        !keyPath.startsWith("context.") &&
+        keyPath !== "context.compactAt" &&
+        keyPath !== "context.maxTokens" &&
         !keyPath.startsWith("ui.") &&
         keyPath !== "effort"
       ) {
@@ -156,8 +172,12 @@ export function mergeLayer(
     }
 
     // 3. Tighten-only check for permissions.mode in project scope (P↓)
-    if (scope === "project" && keyPath === "permissions.mode") {
-      const currentMode = (target.mode ?? "auto-edit") as ApprovalMode;
+    if ((scope === "project" || scope === "local") && keyPath === "permissions.mode") {
+      // The schema default does not count as the user's choice: the safe baseline is "ask".
+      const origin = origins.get(keyPath);
+      const userChoseMode =
+        origin !== undefined && origin.scope !== "defaults" && target.mode !== undefined;
+      const currentMode = (userChoseMode ? target.mode : "ask") as ApprovalMode;
       const proposedMode = sourceVal as ApprovalMode;
       const currentLevel = MODE_ORDER[currentMode] ?? 2;
       const proposedLevel = MODE_ORDER[proposedMode] ?? 2;

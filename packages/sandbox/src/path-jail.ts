@@ -110,6 +110,8 @@ export function isSecretPath(resolvedPath: string): boolean {
     basename === ".npmrc" ||
     basename === ".pypirc" ||
     basename === ".netrc" ||
+    basename === ".git-credentials" ||
+    basename === ".dockercfg" ||
     (basename.startsWith("credentials") && basename.endsWith(".json")) ||
     basename.endsWith(".kdbx")
   ) {
@@ -128,6 +130,11 @@ export function isSecretPath(resolvedPath: string): boolean {
       firstPart === ".ssh" ||
       firstPart === ".aws" ||
       firstPart === ".gnupg" ||
+      firstPart === ".kube" ||
+      firstPart === ".azure" ||
+      (firstPart === ".docker" && parts[1] === "config.json") ||
+      (firstPart === ".cargo" && (parts[1] ?? "").startsWith("credentials")) ||
+      (firstPart === ".config" && (parts[1] === "git" || parts[1] === "op")) ||
       (firstPart === ".config" && (parts[1] === "gcloud" || parts[1] === "gh"))
     ) {
       return true;
@@ -145,8 +152,8 @@ export function isProtectedPath(resolvedPath: string, workspaceRoot: string): bo
   const normRel = CASE_INSENSITIVE ? rel.toLowerCase() : rel;
   const parts = normRel.split(path.sep);
 
-  // .git directory or pointer
-  if (parts[0] === ".git") {
+  // .git directory or pointer, at the root or nested (submodules, vendored repos)
+  if (parts.includes(".git")) {
     return true;
   }
 
@@ -158,7 +165,10 @@ export function isProtectedPath(resolvedPath: string, workspaceRoot: string): bo
       sub === "settings.local.json" ||
       sub === "skills" ||
       sub === "commands" ||
-      sub === "credentials.json"
+      sub === "credentials.json" ||
+      sub === "skills-lock.json" ||
+      sub === "project-trust.json" ||
+      sub === "trust.json"
     ) {
       return true;
     }

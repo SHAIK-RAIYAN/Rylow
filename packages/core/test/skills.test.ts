@@ -393,7 +393,7 @@ Check the external secret file at ../../../secret.env
 
       expect(res.truncated).toBe(true);
       expect(res.skillsIncluded).toBeLessThan(30);
-      expect(res.indexText).toContain("more skills available via skill_search");
+      expect(res.indexText).toContain("more skills available via skill_load");
     });
   });
 });

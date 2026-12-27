@@ -54,6 +54,7 @@ import {
 } from "@rylow/protocol";
 import {
   canonicalWorkspaceRoot,
+  configureAudit,
   defaultRedactor,
   pruneTrash,
   type ResolvedSandbox,
@@ -525,6 +526,8 @@ async function createRuntimeInner(
       requestTimeoutMs: settings.network.requestTimeoutMs,
     });
 
+  configureAudit({ enabled: settings.audit.enabled, dir: path.join(rylowHome, "audit") });
+
   const projectId = computeProjectId(workspaceRoot);
 
   // Run independent startup operations in parallel: theme loading, sandbox probe,
@@ -536,11 +539,17 @@ async function createRuntimeInner(
       resolveSandbox({
         setting: settings.sandbox.enabled,
         network: settings.sandbox.network,
+        allowedHosts: settings.sandbox.allowedHosts,
+        provider: settings.sandbox.provider,
+        image: settings.sandbox.image,
       }),
     ) ??
       resolveSandbox({
         setting: settings.sandbox.enabled,
         network: settings.sandbox.network,
+        allowedHosts: settings.sandbox.allowedHosts,
+        provider: settings.sandbox.provider,
+        image: settings.sandbox.image,
       }),
     perf
       ? perf.measure("session_store", () =>

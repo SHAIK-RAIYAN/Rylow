@@ -1,6 +1,25 @@
 import type { ApprovalMode, RiskLevel } from "@rylow/protocol";
-import { tokenizeCommand } from "@rylow/sandbox";
+import { auditLog, type ShellDialect, tokenizeCommand } from "@rylow/sandbox";
+import { commandOf, matchesPathPattern, normalizePolicyPath, pathsOf, urlHostOf } from "./paths.js";
 import type { PolicyDecision, PolicyInput, PolicyRule, RuleEffect } from "./types.js";
+
+/** Tools whose process runs inside the OS sandbox. MCP, web and integration tools do not. */
+export const SANDBOXED_TOOLS: ReadonlySet<string> = new Set(["shell", "run_check"]);
+
+/** The dialect the shell tool really runs on this host (PowerShell on Windows, bash elsewhere). */
+function hostDialect(): ShellDialect {
+  return process.platform === "win32" ? "pwsh" : "bash";
+}
+
+/** Host match: exact, trailing wildcard, or a leading wildcard (*.example.com, also the bare domain). */
+function matchesDomain(pattern: string, host: string): boolean {
+  if (pattern === "*" || pattern === host) return true;
+  if (pattern.startsWith("*.")) {
+    const suffix = pattern.slice(1); // ".example.com"
+    return host.endsWith(suffix) || host === pattern.slice(2);
+  }
+  return matchesWildcard(pattern, host);
+}
 
 /**
  * Checks if a string pattern with simple trailing wildcard matches a value.
@@ -27,8 +46,11 @@ function isLiteralPattern(pattern: string): boolean {
  * reliably: unparseable, or it hides commands in $(...), backticks, subshells or process
  * substitution. `redirects` is true when any segment writes to a real file with > or >>.
  */
-function splitShellSegments(cmd: string): { ok: boolean; segments: string[]; redirects: boolean } {
-  const res = tokenizeCommand(cmd);
+function splitShellSegments(
+  cmd: string,
+  dialect: ShellDialect,
+): { ok: boolean; segments: string[]; redirects: boolean } {
+  const res = tokenizeCommand(cmd, dialect);
   if (!res.ok || res.hasSubshellOrSubstitution || res.subcommands.length === 0) {
     // Conservative fallback so deny/ask rules still see every piece.
     const naive = cmd
@@ -54,22 +76,37 @@ function splitShellSegments(cmd: string): { ok: boolean; segments: string[]; red
  *   equal to the whole command is also accepted (that is what "approve for session" stores).
  * - deny / ask: any segment matching is enough, so `echo hi; curl x` trips a `curl*` rule.
  */
-function matchesCommandPattern(rule: PolicyRule, pattern: string, cmd: string): boolean {
+function matchesCommandPattern(
+  rule: PolicyRule,
+  pattern: string,
+  cmd: string,
+  dialect: ShellDialect,
+): boolean {
   const trimmed = cmd.trim();
   if (isLiteralPattern(pattern) && pattern.trim() === trimmed) return true;
-  const { ok, segments, redirects } = splitShellSegments(trimmed);
+  const { ok, segments, redirects } = splitShellSegments(trimmed, dialect);
   if (rule.effect === "allow") {
     if (!ok || segments.length === 0) return false;
     if (redirects && !/[<>]/.test(pattern)) return false;
     return segments.every((seg) => matchesWildcard(pattern, seg));
   }
-  return matchesWildcard(pattern, trimmed) || segments.some((seg) => matchesWildcard(pattern, seg));
+  // Deny and ask are case-insensitive: `CURL x` and `Curl x` must not slip past `curl*`.
+  const lowerPattern = pattern.toLowerCase();
+  return (
+    matchesWildcard(lowerPattern, trimmed.toLowerCase()) ||
+    segments.some((seg) => matchesWildcard(lowerPattern, seg.toLowerCase()))
+  );
 }
 
 /**
  * Evaluates whether a PolicyRule applies to a tool call and its arguments.
  */
-export function matchesRule(rule: PolicyRule, tool: string, args?: unknown): boolean {
+export function matchesRule(
+  rule: PolicyRule,
+  tool: string,
+  args?: unknown,
+  dialect: ShellDialect = hostDialect(),
+): boolean {
   // 1. Tool match
   if (!matchesWildcard(rule.tool, tool)) {
     return false;
@@ -79,21 +116,24 @@ export function matchesRule(rule: PolicyRule, tool: string, args?: unknown): boo
 
   // 2. Pattern match (for shell command)
   if (rule.pattern) {
-    const cmd = typeof argsObj?.command === "string" ? argsObj.command : "";
-    if (!matchesCommandPattern(rule, rule.pattern, cmd)) {
+    // argv-array commands are matched as the quoted command line they run as.
+    const cmd = commandOf(argsObj);
+    if (!matchesCommandPattern(rule, rule.pattern, cmd, dialect)) {
       return false;
     }
   }
 
   // 3. Path match
   if (rule.path) {
-    const targetPath =
-      typeof argsObj?.path === "string"
-        ? argsObj.path
-        : typeof argsObj?.file === "string"
-          ? argsObj.file
-          : "";
-    if (!matchesWildcard(rule.path, targetPath)) {
+    // Every path the call touches counts (apply_patch bodies, from/to, items[].path ...):
+    // deny/ask rules fire on any match, an allow rule needs all of them to match.
+    const targets = pathsOf(argsObj);
+    const rulePath = rule.path;
+    if (targets.length === 0) {
+      if (!matchesWildcard(rulePath, "")) return false;
+    } else if (rule.effect === "allow") {
+      if (!targets.every((t) => matchesPathPattern(rulePath, t))) return false;
+    } else if (!targets.some((t) => matchesPathPattern(rulePath, t))) {
       return false;
     }
   }
@@ -101,13 +141,8 @@ export function matchesRule(rule: PolicyRule, tool: string, args?: unknown): boo
   // 4. Domain match
   if (rule.domain) {
     const urlStr = typeof argsObj?.url === "string" ? argsObj.url : "";
-    let host = "";
-    try {
-      host = new URL(urlStr).hostname;
-    } catch {
-      host = urlStr;
-    }
-    if (!matchesWildcard(rule.domain, host)) {
+    const host = urlHostOf(argsObj) || urlStr;
+    if (!matchesDomain(rule.domain.toLowerCase(), host.toLowerCase())) {
       return false;
     }
   }
@@ -118,6 +153,11 @@ export function matchesRule(rule: PolicyRule, tool: string, args?: unknown): boo
 /** project/local settings live in the repository; they are not the person's own choice. */
 function isRepoControlledScope(scope: PolicyRule["scope"]): boolean {
   return scope === "project" || scope === "local";
+}
+
+/** A rule with no pattern, path or domain approves every call to its tool. */
+function isBroadRule(rule: PolicyRule): boolean {
+  return !rule.pattern && !rule.path && !rule.domain;
 }
 
 /** Only rules the person set themselves (user, managed, session) may auto-allow R3. */
@@ -133,6 +173,11 @@ function normalizeGuardPath(p: string): string {
 
 const SECRET_NAME_IN_COMMAND =
   /(?:^|[\s/\\"'=:])(\.env(?:\.[\w.-]+)?|id_(?:rsa|ed25519|ecdsa|dsa)[\w.-]*|credentials[\w.-]*\.json|\.npmrc|\.pypirc|\.netrc)(?=$|[\s"'])/gi;
+
+/** Globs or wildcards aimed at the credential store (`cat ~/.rylow/*`, `type .rylow\\cred*`). */
+function commandTouchesRylowStore(command: string): boolean {
+  return /\.rylow[\\/]+(?:[^\s"']*[*?[]|cred)/i.test(command);
+}
 
 /** True when a shell command names a secret file (.env, id_rsa, credentials.json, .npmrc, ...). */
 function commandReferencesSecretFile(command: string): boolean {
@@ -202,6 +247,25 @@ export class PolicyEngine {
    * 5. Rule overrides (escalate allow to ask, or permit ask to allow)
    */
   evaluate(input: PolicyInput): PolicyDecision {
+    const decision = this.evaluateCore(input);
+    // Every non-allow decision is recorded (metadata only; the command is redacted and cut).
+    if (decision.effect !== "allow") {
+      auditLog({
+        type: "policy",
+        tool: input.tool,
+        effect: decision.effect,
+        risk: decision.risk,
+        code: decision.code,
+        reason: decision.reason,
+        mode: input.mode,
+        command: commandOf(input.args) || undefined,
+        paths: pathsOf(input.args),
+      });
+    }
+    return decision;
+  }
+
+  private evaluateCore(input: PolicyInput): PolicyDecision {
     // 1. Untrusted workspace: nothing runs without approval (mode capped at
     // "ask"; "plan" stays "plan") and the repository's own allow rules do not count.
     const trusted = input.workspace.trusted;
@@ -235,18 +299,13 @@ export class PolicyEngine {
     // 3. Hard invariants: protect credential storage
     const argsObj =
       input.args && typeof input.args === "object" ? (input.args as Record<string, unknown>) : null;
-    const targetPath = normalizeGuardPath(
-      typeof argsObj?.path === "string"
-        ? argsObj.path
-        : typeof argsObj?.file === "string"
-          ? argsObj.file
-          : "",
-    );
-    const commandText = typeof argsObj?.command === "string" ? argsObj.command : "";
+    const targetPaths = pathsOf(argsObj).map((p) => normalizeGuardPath(normalizePolicyPath(p)));
+    const commandText = commandOf(argsObj);
 
     if (
-      targetPath.includes(".rylow/credentials.json") ||
+      targetPaths.some((p) => p.includes(".rylow/credentials")) ||
       normalizeGuardPath(commandText).includes(".rylow/credentials.json") ||
+      commandTouchesRylowStore(commandText) ||
       commandReferencesSecretFile(commandText)
     ) {
       return {
@@ -258,7 +317,9 @@ export class PolicyEngine {
     }
 
     // 4. Baseline mode table lookup
-    const sandboxActive = input.sandbox?.active ?? false;
+    // The OS sandbox only wraps shell and run_check. MCP, web and integration tools run in
+    // this process, so they never get the sandbox's R2 relaxation.
+    const sandboxActive = (input.sandbox?.active ?? false) && SANDBOXED_TOOLS.has(input.tool);
     const failClosed = input.sandbox?.failClosed ?? false;
     const baselineEffect = PolicyEngine.evaluateMode(
       effectiveMode,
@@ -314,17 +375,33 @@ export class PolicyEngine {
       };
     }
 
-    // 6. Baseline is ask (e.g. ask mode or R2/R3 in auto-edit): check for matching allow rules
+    // 6. Baseline is ask (e.g. ask mode or R2/R3 in auto-edit): check for matching allow rules.
+    // An ask rule that also matches wins over the allow rule.
+    const matchingAskRule = rules.find(
+      (r) => r.effect === "ask" && matchesRule(r, input.tool, input.args),
+    );
+    if (matchingAskRule) {
+      return {
+        effect: "ask",
+        risk: input.risk,
+        reason: `Action requires approval per policy rule '${matchingAskRule.tool}'`,
+        matchedRule: matchingAskRule,
+      };
+    }
     const matchingAllow = rules.find(
       (r) => r.effect === "allow" && matchesRule(r, input.tool, input.args),
     );
     if (matchingAllow) {
       // For R3 actions, project-scope rules cannot auto-allow; only user/managed scopes can
-      if (input.risk === "R3" && !canAutoAllowR3(matchingAllow.scope)) {
+      if (
+        input.risk === "R3" &&
+        (!canAutoAllowR3(matchingAllow.scope) ||
+          (matchingAllow.scope === "session" && isBroadRule(matchingAllow)))
+      ) {
         return {
           effect: "ask",
           risk: input.risk,
-          reason: "Project-scope rules cannot auto-allow dangerous R3 actions; approval required",
+          reason: "This rule cannot auto-allow dangerous R3 actions; approval required",
           matchedRule: matchingAllow,
         };
       }

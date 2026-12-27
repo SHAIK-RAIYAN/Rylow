@@ -1,6 +1,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { RiskLevel } from "@rylow/protocol";
+import { auditLog } from "@rylow/sandbox";
+import { commandOf, normalizePolicyPath, pathsOf, urlHostOf } from "./paths.js";
 import type { PolicyRule } from "./types.js";
 
 export interface SettingsLocalFile {
@@ -39,7 +41,11 @@ export function generalizeCommandPattern(command: string): string {
     parts.length >= 2 &&
     (parts[0] === "npm" || parts[0] === "pnpm" || parts[0] === "yarn" || parts[0] === "cargo")
   ) {
-    return `${parts[0]} ${parts[1]}*`;
+    // `npm run <script>` and `npx`-like subcommands run arbitrary scripts: keep the full command.
+    const sub = parts[1] ?? "";
+    if (!["run", "exec", "x", "dlx", "create", "init", "install", "i", "add"].includes(sub)) {
+      return `${parts[0]} ${sub}*`;
+    }
   }
   return trimmed;
 }
@@ -150,6 +156,14 @@ export class ApprovalRuleManager {
    */
   async resolveDecision(options: ResolveApprovalOptions): Promise<ApprovalResult> {
     const { decision, tool, args, risk, workspaceRoot, denyReason } = options;
+    auditLog({
+      type: "approval",
+      tool,
+      decision,
+      risk,
+      command: commandOf(args) || undefined,
+      paths: pathsOf(args),
+    });
 
     if (decision === "deny") {
       return {
@@ -167,11 +181,25 @@ export class ApprovalRuleManager {
     }
 
     // Pattern determination
+    // Narrow the stored rule to what was approved: the command, the path or the URL host.
+    // A tool-wide rule would approve every later call to that tool, other paths included.
     let pattern = options.pattern;
-    if (!pattern && args && typeof args === "object") {
-      const cmd = (args as Record<string, unknown>).command;
-      if (typeof cmd === "string") {
-        pattern = decision === "always" ? generalizeCommandPattern(cmd) : cmd;
+    let rulePath: string | undefined;
+    let domain: string | undefined;
+    const cmd = commandOf(args);
+    if (!pattern && cmd) {
+      pattern = decision === "always" ? generalizeCommandPattern(cmd) : cmd;
+    }
+    if (!cmd) {
+      const paths = pathsOf(args);
+      const host = urlHostOf(args);
+      if (paths.length === 1 && !host) {
+        rulePath = normalizePolicyPath(paths[0] ?? "");
+      } else if (host && paths.length === 0) {
+        domain = host;
+      } else if (paths.length > 0 || host) {
+        // Several targets cannot be narrowed to one rule: approve this call only.
+        return { approved: true, decision: "once" };
       }
     }
 
@@ -179,6 +207,8 @@ export class ApprovalRuleManager {
       effect: "allow",
       tool,
       pattern,
+      ...(rulePath ? { path: rulePath } : {}),
+      ...(domain ? { domain } : {}),
       scope: decision === "session" ? "session" : "local",
     };
 

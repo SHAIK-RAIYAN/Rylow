@@ -72,6 +72,8 @@ export interface RunInput {
    * in "ask" mode and ignore project-scope allow rules. Defaults to true.
    */
   isTrusted?: boolean | undefined;
+  /** Opt-in user hooks around tool calls (see createToolHooks); never set from project settings. */
+  toolHooks?: import("../hooks/tool-hooks.js").ToolHooks | undefined;
   /** permissions.allowYolo. When false, mode "yolo" is enforced as "ask". Default: not capped. */
   allowYolo?: boolean | undefined;
   checks?:

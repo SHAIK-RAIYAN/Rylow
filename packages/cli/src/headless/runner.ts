@@ -1,6 +1,7 @@
 import process from "node:process";
 import {
   classifyPromptIntent,
+  createToolHooks,
   runAgent,
   type ToolApprovalPrompt,
   type ToolApprovalResponse,
@@ -324,6 +325,11 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
         extraSpend: () => runtime.orchestrator?.getSubagentSpend() ?? { tokens: 0, costUsd: 0 },
         signal: abort.signal,
         isTrusted: runtime.trusted,
+        toolHooks: createToolHooks({
+          settings: runtime.settings.hooks,
+          workspaceRoot,
+          isTrusted: () => runtime.trusted,
+        }),
         sandbox: runtime.sandboxContext,
         allowYolo: runtime.settings.permissions.allowYolo,
         checks: {
