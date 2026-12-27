@@ -211,6 +211,40 @@ export class ThemeResolver {
     return `${OSC8_OPEN}${url}${OSC8_ST}${text}${OSC8_OPEN}${OSC8_ST}`;
   }
 
+  /** The escape that sets the background of a token (e.g. "bg"), or "" at color depth 0 or without one. */
+  bgOpenFor(token: string): string {
+    const style = this.resolveStyle(token);
+    if (!style?.bg || this.colorDepth === 0) return "";
+    return formatAnsiOpen({ bg: style.bg }, this.colorDepth, this.theme.palette);
+  }
+
+  /**
+   * One screen row painted edge to edge: the row background is set once, spans
+   * restore it after each close, and an erase-to-end-of-line (which takes the
+   * active background) fills the rest of the row, so no space padding is sent.
+   * A last span with its own background (a panel, the status line) extends that
+   * background to the edge. Without a background token (or at color depth 0) the
+   * row is formatted as usual.
+   */
+  formatPaintedLine(line: Line, bgToken = "bg"): string {
+    const bgOpen = this.bgOpenFor(bgToken);
+    if (!bgOpen) return line.map((span) => this.formatSpan(span)).join("");
+    let out = bgOpen;
+    let embedded = false;
+    for (const span of line) {
+      // Unstyled text takes the theme's text color: the terminal's own foreground may not read on this background.
+      out += this.linked(span, this.formatText(span.text, span.style ?? "text", bgOpen));
+      if (span.text.includes("\x1b")) embedded = true;
+    }
+    const last = line[line.length - 1];
+    const lastBg = last?.style ? this.resolveStyle(last.style)?.bg : undefined;
+    const tail = lastBg ? formatAnsiOpen({ bg: lastBg }, this.colorDepth, this.theme.palette) : "";
+    // A span's own escapes may have reset the background: set it again before the erase.
+    if (tail) out += tail;
+    else if (embedded) out += bgOpen;
+    return `${out}\x1b[K\x1b[0m`;
+  }
+
   /**
    * Formats an entire Line of StyledSpans into a single rendered string.
    * With `bg` every span is drawn on that background: the background SGR is
@@ -237,6 +271,6 @@ export class ThemeResolver {
     if (opts.fillWidth !== undefined && opts.fillWidth > width) {
       out += " ".repeat(opts.fillWidth - width);
     }
-    return `${out}[0m`;
+    return `${out}\x1b[0m`;
   }
 }
