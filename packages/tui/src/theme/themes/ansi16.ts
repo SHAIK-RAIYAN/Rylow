@@ -1,6 +1,11 @@
 import type { Theme } from "../tokens.js";
 
 /**
+ * Secondary text (muted, subtle, placeholders, comments) names a color slot
+ * instead of the SGR dim attribute: many terminals ignore dim, and then the
+ * text would look like primary text. Dark themes use ANSI white (light gray),
+ * light themes ANSI bright black (mid gray).
+ *
  * Overrides used at 16-color depth or less. Hex palettes quantize badly to the
  * 16 ANSI slots (several tokens collapse into one color), so the important
  * tokens name an ANSI color directly. The terminal's own palette then decides
@@ -12,15 +17,15 @@ export const ANSI16_BASE: NonNullable<Theme["ansi16"]> = {
   "border.default": { fg: "brightBlack" },
   border: { fg: "brightBlack" },
   "prompt.symbol": { fg: "magenta", bold: true },
-  "prompt.placeholder": { dim: true },
+  "prompt.placeholder": { fg: "white" },
   "role.user": { fg: "cyan", bold: true },
   spinner: { fg: "magenta" },
-  "text.muted": { dim: true },
-  "text.subtle": { dim: true },
-  "status.text": { dim: true },
-  "tool.args": { dim: true },
-  "tool.queued": { dim: true },
-  "role.reasoning": { dim: true, italic: true },
+  "text.muted": { fg: "white" },
+  "text.subtle": { fg: "white" },
+  "status.text": { fg: "white" },
+  "tool.args": { fg: "white" },
+  "tool.queued": { fg: "white" },
+  "role.reasoning": { fg: "white", italic: true },
   success: { fg: "green" },
   warning: { fg: "yellow" },
   error: { fg: "red", bold: true },
@@ -29,7 +34,7 @@ export const ANSI16_BASE: NonNullable<Theme["ansi16"]> = {
   "tool.error": { fg: "red", bold: true },
   "tool.approval": { fg: "yellow", bold: true },
   "status.mode.plan": { fg: "brightBlue", bold: true },
-  "status.mode.ask": { dim: true },
+  "status.mode.ask": { fg: "white" },
   "status.mode.auto-edit": { fg: "yellow", bold: true },
   "status.mode.auto": { fg: "magenta", bold: true },
   "status.mode.yolo": { fg: "red", bold: true, inverse: true },
@@ -50,11 +55,11 @@ export const ANSI16_BASE: NonNullable<Theme["ansi16"]> = {
   "syntax.keyword": { fg: "magenta" },
   "syntax.string": { fg: "green" },
   "syntax.number": { fg: "yellow" },
-  "syntax.comment": { dim: true, italic: true },
+  "syntax.comment": { fg: "white", italic: true },
   "syntax.function": { fg: "brightBlue" },
   "syntax.type": { fg: "yellow" },
   "syntax.variable": {},
-  "syntax.punctuation": { dim: true },
+  "syntax.punctuation": { fg: "white" },
 };
 
 /**
@@ -67,15 +72,15 @@ export const ANSI16_LIGHT: NonNullable<Theme["ansi16"]> = {
   "border.default": { fg: "brightBlack" },
   border: { fg: "brightBlack" },
   "prompt.symbol": { fg: "magenta", bold: true },
-  "prompt.placeholder": { dim: true },
+  "prompt.placeholder": { fg: "brightBlack" },
   "role.user": { fg: "blue", bold: true },
   spinner: { fg: "magenta" },
-  "text.muted": { dim: true },
-  "text.subtle": { dim: true },
-  "status.text": { dim: true },
-  "tool.args": { dim: true },
-  "tool.queued": { dim: true },
-  "role.reasoning": { dim: true, italic: true },
+  "text.muted": { fg: "brightBlack" },
+  "text.subtle": { fg: "brightBlack" },
+  "status.text": { fg: "brightBlack" },
+  "tool.args": { fg: "brightBlack" },
+  "tool.queued": { fg: "brightBlack" },
+  "role.reasoning": { fg: "brightBlack", italic: true },
   success: { fg: "green", bold: true },
   warning: { fg: "red" },
   error: { fg: "red", bold: true },
@@ -84,7 +89,7 @@ export const ANSI16_LIGHT: NonNullable<Theme["ansi16"]> = {
   "tool.error": { fg: "red", bold: true },
   "tool.approval": { fg: "red", bold: true },
   "status.mode.plan": { fg: "blue", bold: true },
-  "status.mode.ask": { dim: true },
+  "status.mode.ask": { fg: "brightBlack" },
   "status.mode.auto-edit": { fg: "blue", bold: true },
   "status.mode.auto": { fg: "magenta", bold: true },
   "status.mode.yolo": { fg: "red", bold: true, inverse: true },
@@ -105,11 +110,11 @@ export const ANSI16_LIGHT: NonNullable<Theme["ansi16"]> = {
   "syntax.keyword": { fg: "magenta" },
   "syntax.string": { fg: "green" },
   "syntax.number": { fg: "blue" },
-  "syntax.comment": { dim: true, italic: true },
+  "syntax.comment": { fg: "brightBlack", italic: true },
   "syntax.function": { fg: "blue" },
   "syntax.type": { fg: "magenta" },
   "syntax.variable": {},
-  "syntax.punctuation": { dim: true },
+  "syntax.punctuation": { fg: "brightBlack" },
 };
 
 /**

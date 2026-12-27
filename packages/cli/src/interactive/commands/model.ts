@@ -324,6 +324,7 @@ export async function handleModelCommand(
       const themes = [
         "dark",
         "light",
+        "oled",
         "tokyo-night",
         "nord",
         "solarized-dark",
@@ -354,6 +355,12 @@ export async function handleModelCommand(
               label: "light",
               badge: here("light"),
               description: "Light background",
+            },
+            {
+              id: "oled",
+              label: "oled",
+              badge: here("oled"),
+              description: "Pure black, for OLED screens",
             },
             {
               id: "safe",

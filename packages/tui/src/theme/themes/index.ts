@@ -1,6 +1,7 @@
 import type { Theme } from "../tokens.js";
 import { highContrastTheme } from "./high-contrast.js";
 import { nordTheme } from "./nord.js";
+import { oledTheme } from "./oled.js";
 import { rylowDarkTheme } from "./rylow-dark.js";
 import { rylowLightTheme } from "./rylow-light.js";
 import { rylowMonoTheme } from "./rylow-mono.js";
@@ -10,6 +11,7 @@ import { tokyoNightTheme } from "./tokyo-night.js";
 
 export * from "./high-contrast.js";
 export * from "./nord.js";
+export * from "./oled.js";
 export * from "./rylow-dark.js";
 export * from "./rylow-light.js";
 export * from "./rylow-mono.js";
@@ -27,6 +29,9 @@ const BUILT_IN_THEMES: Record<string, Theme> = {
   "tokyo-night": tokyoNightTheme,
   tokyonight: tokyoNightTheme,
   nord: nordTheme,
+  oled: oledTheme,
+  "rylow-oled": oledTheme,
+  black: oledTheme,
   "solarized-dark": solarizedDarkTheme,
   "solarized-light": solarizedLightTheme,
   "high-contrast": highContrastTheme,
@@ -48,6 +53,7 @@ export function listThemes(): Theme[] {
   return [
     rylowDarkTheme,
     rylowLightTheme,
+    oledTheme,
     tokyoNightTheme,
     nordTheme,
     solarizedDarkTheme,
