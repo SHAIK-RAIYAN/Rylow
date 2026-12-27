@@ -4,16 +4,17 @@ import * as path from "node:path";
 import process from "node:process";
 import {
   applyProviderSettings,
+  chooseStartupModel,
   createAutoModelClient,
   DEFAULT_OLLAMA_NUM_CTX,
   defaultRegistry,
+  LocalDetector,
   ModelCatalog,
   type ModelClient,
   type ModelInfo,
-  ollamaContextLength,
-  ollamaHost,
   onCredentialResolved,
   type ProviderRegistry,
+  providerOfRef,
   resolveModelInfo,
 } from "@rylow/ai";
 import {
@@ -129,6 +130,10 @@ export interface Runtime {
   modelInfo: ModelInfo | undefined;
   /** Metadata for any model ref (e.g. after /model switches models mid-session). */
   modelInfoFor(model: string): ModelInfo | undefined;
+  /** Local model servers found in the background (Ollama, LM Studio, llama.cpp, vLLM, Jan). */
+  localDetector: LocalDetector;
+  /** Set when startup picked the model itself (not a flag, env or saved choice): one line to show. */
+  startupNote?: string | undefined;
   mode: ApprovalMode;
   effort?: string | undefined;
   theme: string;
@@ -210,65 +215,98 @@ export function validateMode(mode: string): ApprovalMode {
 }
 
 /**
- * Asks a local Ollama server for its installed models (1 s timeout).
- * Returns "ollama/<first model>" or undefined when Ollama is not reachable.
+ * Sets a local model's window and tool flag to what the server reported, so the context
+ * percentage and the tool list match the real model. Ollama's window is also capped by the
+ * num_ctx Rylow sends. Unknown models keep the conservative defaults.
  */
-async function discoverOllamaModel(
-  registry: ProviderRegistry,
-  fetchFn: typeof fetch,
-): Promise<string | undefined> {
-  const def = registry.get("ollama");
-  if (!def) return undefined;
-  const base = def.baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "");
-  try {
-    const res = await fetchFn(`${base}/api/tags`, { signal: AbortSignal.timeout(1000) });
-    if (!res.ok) return undefined;
-    const body = (await res.json()) as { models?: Array<{ name?: string }> };
-    const first = body.models?.find((m) => typeof m.name === "string" && m.name.length > 0);
-    return first?.name ? `ollama/${first.name}` : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * Sets an Ollama model's context window to what will actually be used:
- * min(the model's real context length from /api/show, num_ctx Rylow sends).
- * Uses the discovery cache when it knows the model; otherwise asks the server
- * (1 s timeout). Leaves the conservative default when Ollama is unreachable.
- */
-async function applyOllamaContext(
+function applyLocalModelFacts(
   info: ModelInfo,
   registry: ProviderRegistry,
-  catalog: ModelCatalog,
-  fetchFn: typeof fetch,
-): Promise<void> {
-  const def = registry.get("ollama");
-  if (!def) return;
-  const numCtx = def.numCtx ?? DEFAULT_OLLAMA_NUM_CTX;
-  const name = info.id.slice("ollama/".length);
-  let real = catalog.getModel(info.id)?.contextWindow ?? null;
-  if (!real) {
-    try {
-      const res = await fetchFn(`${ollamaHost(def.baseUrl)}/api/show`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: name }),
-        signal: AbortSignal.timeout(1000),
-      });
-      if (res.ok) real = ollamaContextLength(await res.json());
-    } catch {
-      // Unreachable: keep the conservative default window.
-    }
+  detector: LocalDetector,
+): void {
+  const local = detector.find(info.id);
+  const def = registry.get(info.provider);
+  if (!local || !def || def.authType !== "none") return;
+  if (local.contextWindow) {
+    info.contextWindow =
+      def.id === "ollama"
+        ? Math.min(local.contextWindow, def.numCtx ?? DEFAULT_OLLAMA_NUM_CTX)
+        : local.contextWindow;
   }
-  if (real) info.contextWindow = Math.min(real, numCtx);
+  if (local.tools === false) info.caps = { ...info.caps, tools: false, parallelTools: false };
+}
+
+/** How long startup waits for local servers when it has no saved model to use. */
+const STARTUP_LOCAL_WAIT_MS = 700;
+
+export interface StartupResolution {
+  model: string;
+  /** One line when the choice was not the person's own ("Using ollama/x (a local model is running)"). */
+  note?: string | undefined;
 }
 
 /**
  * Resolves the main model ref. Precedence:
- * flag -> RYLOW_MODEL -> settings model.main (when set by the user) ->
- * default model of the first provider with credentials -> first local Ollama model -> "".
+ * flag -> RYLOW_MODEL -> the saved model when it can still run -> a running local model with
+ * tools -> a provider with a key (free tier first, then a fixed order) -> "".
+ * Local servers are only waited for (briefly) when there is no saved model to use.
  */
+export async function resolveStartup(input: {
+  flags: RuntimeFlags;
+  env: NodeJS.ProcessEnv;
+  settings: Settings;
+  origins: Map<string, SettingsOrigin>;
+  registry: ProviderRegistry;
+  catalog: ModelCatalog;
+  detector: LocalDetector;
+}): Promise<StartupResolution> {
+  const { flags, env, settings, origins, registry, catalog, detector } = input;
+  if (flags.model) return { model: flags.model };
+  if (env.RYLOW_MODEL) return { model: env.RYLOW_MODEL };
+
+  const lastUsed =
+    isExplicit(origins, "model.main") && settings.model.main ? settings.model.main : undefined;
+  const ready: string[] = [];
+  for (const def of registry.list()) {
+    if (def.authType === "none" || def.id === "gemini") continue;
+    if (await registry.resolveApiKeyAsync(def.id, flags.apiKey)) ready.push(def.id);
+  }
+  const lastProvider = lastUsed ? providerOfRef(lastUsed, registry) : undefined;
+  const lastUsable =
+    lastProvider !== undefined &&
+    (registry.get(lastProvider)?.authType === "none" || ready.includes(lastProvider));
+
+  // Servers are probed in the background; only a missing saved model makes startup wait.
+  if (lastUsable) {
+    detector.start();
+  } else {
+    await Promise.race([
+      detector.refresh(),
+      new Promise((resolve) => setTimeout(resolve, STARTUP_LOCAL_WAIT_MS).unref()),
+    ]);
+  }
+  const choice = chooseStartupModel({
+    lastUsed,
+    readyProviders: ready,
+    localServers: detector.servers(),
+    registry,
+    catalog,
+  });
+  if (!choice) return { model: "" };
+  if (choice.reason === "last-used") return { model: choice.ref };
+  const why =
+    choice.reason === "local"
+      ? "a local model is running"
+      : lastUsed
+        ? `no key for ${lastProvider ?? "the saved provider"}`
+        : choice.reason === "free-key"
+          ? "free tier key found"
+          : "key found";
+  const also = choice.alsoReady.length > 0 ? ` Also ready: ${choice.alsoReady.join(", ")}.` : "";
+  return { model: choice.ref, note: `Using ${choice.ref} (${why}).${also} /model to change.` };
+}
+
+/** The model ref only; see resolveStartup for the note. */
 export async function resolveModel(input: {
   flags: RuntimeFlags;
   env: NodeJS.ProcessEnv;
@@ -277,22 +315,10 @@ export async function resolveModel(input: {
   registry: ProviderRegistry;
   catalog: ModelCatalog;
   fetchFn: typeof fetch;
+  detector?: LocalDetector | undefined;
 }): Promise<string> {
-  const { flags, env, settings, origins, registry, catalog, fetchFn } = input;
-  if (flags.model) return flags.model;
-  if (env.RYLOW_MODEL) return env.RYLOW_MODEL;
-  if (isExplicit(origins, "model.main") && settings.model.main) return settings.model.main;
-
-  for (const def of registry.list()) {
-    // Local servers need no key; "gemini" is an alias of "google".
-    if (def.authType === "none" || def.id === "gemini") continue;
-    const key = await registry.resolveApiKeyAsync(def.id, flags.apiKey);
-    if (!key) continue;
-    const ref = catalog.defaultFor(def.id);
-    if (ref) return ref;
-  }
-
-  return (await discoverOllamaModel(registry, fetchFn)) ?? "";
+  const detector = input.detector ?? new LocalDetector({ fetchFn: input.fetchFn });
+  return (await resolveStartup({ ...input, detector })).model;
 }
 
 /**
@@ -367,15 +393,18 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
     mode = "ask";
   }
 
-  const model = await resolveModel({
+  const localDetector = new LocalDetector({ fetchFn: opts.fetchFn ?? globalThis.fetch, env });
+  const startup = await resolveStartup({
     flags,
     env,
     settings,
     origins,
     registry,
     catalog,
-    fetchFn: opts.fetchFn ?? globalThis.fetch,
+    detector: localDetector,
   });
+  const model = startup.model;
+  if (startup.note) settingsWarnings.push(startup.note);
   if (!model && opts.requireModel) {
     throw createRylowError({
       code: ErrorCode.MODEL_UNRESOLVED,
@@ -384,9 +413,7 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
     });
   }
   const modelInfo = model ? resolveModelInfo(model, catalog, registry) : undefined;
-  if (modelInfo && modelInfo.provider === "ollama") {
-    await applyOllamaContext(modelInfo, registry, catalog, opts.fetchFn ?? globalThis.fetch);
-  }
+  if (modelInfo) applyLocalModelFacts(modelInfo, registry, localDetector);
 
   const effort =
     flags.effort ??
@@ -668,7 +695,13 @@ ${data?.rawTail ?? ""}`.trim(),
     },
     model,
     modelInfo,
-    modelInfoFor: (ref) => (ref ? resolveModelInfo(ref, catalog, registry) : undefined),
+    modelInfoFor: (ref) => {
+      const info = ref ? resolveModelInfo(ref, catalog, registry) : undefined;
+      if (info) applyLocalModelFacts(info, registry, localDetector);
+      return info;
+    },
+    localDetector,
+    startupNote: startup.note,
     mode,
     effort,
     theme,

@@ -12,6 +12,8 @@ export const groqProvider: ProviderDef = {
   authType: "bearer",
   apiKeyEnv: "GROQ_API_KEY",
   defaultModel: "openai/gpt-oss-120b",
+  /** Keys from the Groq console start on a free tier (limits are the provider's). */
+  tier: "free",
   docUrl: "https://console.groq.com/docs",
   quirks: {
     streamUsage: true,
