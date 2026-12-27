@@ -42,6 +42,12 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
       - run: npm test
+      # Replays golden traces through the real agent loop and tools: no network, no model.
+      - name: Bench gate (replay)
+        timeout-minutes: 3
+        run: |
+          node packages/cli/dist/cli.mjs bench edit --baseline bench-baselines/edit.json
+          node packages/cli/dist/cli.mjs bench swe-mini --baseline bench-baselines/swe-mini.json
       - name: Package installs and runs
         run: node scripts/pack-smoke.mjs
 

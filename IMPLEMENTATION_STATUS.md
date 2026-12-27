@@ -43,6 +43,7 @@ Status: **Real** = implemented and tested, **Partial** = works with a stated gap
 | Subagents, `/review` | Unverified | P11 with scripted models | No real-model run (KI-016). Design limits in KI-017 to KI-019, KI-021. |
 | Slash commands (30) and onboarding | Real (fake models) | P13 tests | Listed in `guide/USAGE.md`, generated from the autocomplete registry. |
 | User docs | Real | `guide/*.md`, sync test | Tables generated from code. Prose reviewed by hand, not by a user. |
+| Bench: edit and swe-mini suites (B8) | Real, replay only | `packages/bench/src/swe`, `packages/bench/traces`, `bench-baselines/{edit,swe-mini}.json`, CI step "Bench gate (replay)" | 6 edit tasks and 8 mini SWE tasks run through the real loop and real tools with replayed golden traces (about 15 s, no network). Traces come from the scripted oracle; a real model was never run (KI-034). |
 | Release (0.2.0-alpha.1) | Not done | n/a | P14-T08 needs owner approval: version bump, tag, push, publish. |
 
 ## Withdrawn claims

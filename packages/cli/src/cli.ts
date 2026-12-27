@@ -102,7 +102,15 @@ Run Rylow as an Agent Client Protocol server over stdio, for editors that speak 
 `,
   bench: `rylow bench [list|ci|<suite>]
 
-Run the offline benchmark suites; they never call a model.
+Run the benchmark suites. By default they are offline and never call a model.
+
+  rylow bench swe-mini            Replay the golden traces through the real agent loop
+  rylow bench edit                Same for the edit suite
+  --model ollama/<name>           Run the tasks against a real local or free model
+  --task a,b  --runs N            Pick tasks; repeat each N times
+  --record <dir>                  Save the model stream as a redacted golden trace
+  --baseline <file> --out <file>  Compare with, or save, a result (noise bands apply)
+  --metrics-dir <dir>             Where run metrics go (live runs: ~/.rylow/metrics)
 `,
   update: `rylow update [--check]
 
