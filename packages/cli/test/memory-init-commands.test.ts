@@ -101,13 +101,17 @@ describe("Interactive /memory and /init Commands (M2-T12)", () => {
 
     const resInit = await executeSlashCommand("/init", app.getState());
     expect(resInit.handled).toBe(true);
-    expect(resInit.message).toContain("Generated AGENTS.md for my-awesome-tool");
-    expect(resInit.message).toContain("- Test: npm test");
+    expect(resInit.message).toMatch(/^✓ Wrote AGENTS.md \(\d+ rules\) to /);
+    // One line: the file is not dumped on the screen.
+    expect((resInit.message ?? "").split("\n")).toHaveLength(1);
 
     // Verify file actually created on disk
     const written = await fs.readFile(path.join(tmpDir, "AGENTS.md"), "utf-8");
     expect(written).toContain("# AGENTS.md — my-awesome-tool");
     expect(written).toContain("## Commands");
+    expect(written).toContain("- Test: npm test");
+    expect(written).toContain("- Build: npm run build");
+    expect(written).toContain("- Lint: npm run lint");
     expect(written).toContain("## Always");
     expect(written).toContain("## Never");
   });

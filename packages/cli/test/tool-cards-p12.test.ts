@@ -99,7 +99,7 @@ describe("tool card lifecycle in the reducer (P12-T03)", () => {
       ctx,
     );
     expect(state.activeToolCards.get("c")?.status).toBe("awaiting-approval");
-    expect(text(buildFrame(state, ctx).live)).toContain("? shell");
+    expect(text(buildFrame(state, ctx).live)).toContain("⏸ Bash");
     reduceEvent(
       state,
       ev("tool.approval.resolved", { callId: "c", decision: "approve_once" }),
@@ -108,7 +108,7 @@ describe("tool card lifecycle in the reducer (P12-T03)", () => {
     expect(state.activeToolCards.get("c")?.status).toBe("queued");
   });
 
-  it("a finished card is committed with summary and elapsed time", () => {
+  it("a finished card is committed with its summary, and the time once it is slow", () => {
     const clock = { t: 0 };
     const state = makeState(clock);
     reduceEvent(
@@ -122,7 +122,7 @@ describe("tool card lifecycle in the reducer (P12-T03)", () => {
       ctx,
     );
     reduceEvent(state, ev("tool.started", { callId: "c", name: "grep", args: {} }), ctx);
-    clock.t = 200;
+    clock.t = 2_200;
     const content = JSON.stringify({
       engine: "js",
       results: [
@@ -134,12 +134,13 @@ describe("tool card lifecycle in the reducer (P12-T03)", () => {
     });
     reduceEvent(state, ev("tool.completed", { callId: "c", name: "grep", content, ok: true }), ctx);
     const row = text(state.committedLines);
-    expect(row).toContain('✓ grep  "validateToken"  · 3 matches in 2 files');
-    expect(row).toMatch(/0\.2s$/);
+    expect(row).toContain('● Search "validateToken"');
+    expect(row).toContain("⎿ 3 matches in 2 files");
+    expect(row.split("\n")[0]).toMatch(/2\.2s$/);
     expect(state.activeToolCards.size).toBe(0);
   });
 
-  it("a failed or cancelled card keeps its elapsed time", () => {
+  it("a slow failed card keeps its elapsed time and shows a plain error line", () => {
     const clock = { t: 0 };
     const state = makeState(clock);
     reduceEvent(
@@ -148,13 +149,16 @@ describe("tool card lifecycle in the reducer (P12-T03)", () => {
       ctx,
     );
     reduceEvent(state, ev("tool.started", { callId: "c", name: "shell", args: {} }), ctx);
-    clock.t = 1_500;
+    clock.t = 2_500;
     reduceEvent(
       state,
       ev("tool.failed", { callId: "c", name: "shell", error: "TOOL_FAILED: boom", code: "X" }),
       ctx,
     );
-    expect(text(state.committedLines)).toMatch(/✗ shell {2}x {2}· TOOL_FAILED: boom +1\.5s/);
+    const rows = text(state.committedLines).split("\n");
+    expect(rows[0]).toMatch(/^✗ Bash x +2\.5s$/);
+    // The model-facing code is gone; the message is plain.
+    expect(rows[1]).toBe("  ⎿ boom");
   });
 });
 
@@ -241,10 +245,11 @@ describe("result summaries and diffs (P12-T03, P12-T04)", () => {
       ctx,
     );
     const out = text(state.committedLines).split("\n");
-    expect(out[0]).toContain("✓ edit_file  x.ts  · +1 −1");
-    expect(out[1]).toContain("@@ -1,2 +1,2 @@");
-    expect(out.some((l) => l.includes("-a"))).toBe(true);
-    expect(out.some((l) => l.includes("+b"))).toBe(true);
+    expect(out[0]).toContain("● Edit x.ts");
+    expect(out[1]).toContain("⎿ +1 −1");
+    expect(out[2]).toContain("- a");
+    expect(out.some((l) => l.includes("- a"))).toBe(true);
+    expect(out.some((l) => l.includes("+ b"))).toBe(true);
   });
 });
 
@@ -344,14 +349,16 @@ describe("approval preview and live diffs in the app (P12-T04)", () => {
       // The file is untouched until the user answers.
       expect(await fs.readFile(path.join(dir, "a.ts"), "utf8")).toContain("const x = 1;");
       const frame = text(buildFrame(app.getState(), { ...ctx, width: 80 }).live);
-      expect(frame).toContain("Approve edit to a.ts?");
-      expect(frame).toContain("-const x = 1;");
+      expect(frame).toContain("Edit file?");
+      expect(frame).toContain("a.ts");
+      expect(frame).toContain("- const x = 1;");
       app.handleInput(key("y"));
       await turn;
       expect(await fs.readFile(path.join(dir, "a.ts"), "utf8")).toContain("const x = 2;");
       const committed = text(app.getState().committedLines);
-      expect(committed).toContain("✓ edit_file  a.ts  · +1 −1");
-      expect(committed).toContain("+const x = 2;");
+      expect(committed).toContain("● Edit a.ts");
+      expect(committed).toContain("⎿ +1 −1");
+      expect(committed).toContain("+ const x = 2;");
     } finally {
       await app.dispose();
       await fs.rm(dir, { recursive: true, force: true });
@@ -385,9 +392,9 @@ describe("approval preview and live diffs in the app (P12-T04)", () => {
       await fs.writeFile(path.join(dir, "w.txt"), "old one\nsame\n");
       await app.runTurn("write it");
       const committed = text(app.getState().committedLines);
-      expect(committed).toContain("✓ write_file  w.txt");
-      expect(committed).toContain("-old one");
-      expect(committed).toContain("+new one");
+      expect(committed).toContain("● Write w.txt");
+      expect(committed).toContain("- old one");
+      expect(committed).toContain("+ new one");
     } finally {
       await app.dispose();
       await fs.rm(dir, { recursive: true, force: true });

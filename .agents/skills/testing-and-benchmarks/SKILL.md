@@ -1,7 +1,7 @@
 ---
 name: testing-and-benchmarks
 description: Write Rylow tests and benchmarks — vitest unit/integration/security tests, provider contract fixtures, mock/scripted scenario YAML, mock/summarizer, fixture repos, TUI golden frames with @xterm/headless, offline `rylow bench` suites (longctx, edit, recovery, multiagent, security, perf), baselines and flaky-test policy. Use whenever adding tests or changing behavior that needs verification.
-license: Apache-2.0
+license: AGPL-3.0-only
 metadata:
   project: rylow
   blueprint-version: "2026-11-15"

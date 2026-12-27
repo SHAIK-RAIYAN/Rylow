@@ -1,7 +1,7 @@
 ---
 name: terminal-ui-engineering
 description: Implement Rylow's terminal UI (packages/tui) — renderer adapter, differential inline rendering with synchronized output, components (messages, tool cards, diff, approval, pickers, statusline), theme tokens with color-depth downsampling, terminal capability detection (color depth, kitty keyboard, OSC 10/11, bracketed paste) and golden-frame tests. Use for any visual or input-handling change.
-license: Apache-2.0
+license: AGPL-3.0-only
 metadata:
   project: rylow
   blueprint-version: "2026-11-15"

@@ -251,7 +251,7 @@ describe("ASCII mode (P12-T01)", () => {
       expect(row).toMatch(/^[\x20-\x7e]*$/);
       expect(row.length).toBeLessThanOrEqual(29);
     }
-    expect(vt.content()[0]).toBe("> hi - [v] done > x");
+    expect(vt.content()[0]).toBe("> hi - + done > x");
   });
 });
 

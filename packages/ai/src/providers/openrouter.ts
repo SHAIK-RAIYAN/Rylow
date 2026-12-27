@@ -11,4 +11,7 @@ export const openrouterProvider: ProviderDef = {
     rateLimitHeaders: false,
   },
   defaultModel: "anthropic/claude-sonnet-5.5",
+  /** Shown once when a free (:free) model is chosen; paid models are not covered by it. */
+  dataPolicyNote:
+    "Free models on OpenRouter may log prompts and responses. See https://openrouter.ai/privacy",
 };

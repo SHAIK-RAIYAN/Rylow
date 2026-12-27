@@ -19,6 +19,10 @@ function extractErrorMessage(err: unknown): string {
   return String(err ?? "");
 }
 
+/** Provider wording for "this model cannot call tools" (Ollama, OpenRouter, LM Studio, OpenAI-style). */
+const NO_TOOLS_PATTERN =
+  /(does not support|doesn'?t support|no endpoints found that support|not supported (for|with|by)).{0,40}\b(tools?|function)\b|\b(tool|function)[ _-](use|calling|calls?)\b.{0,30}(not (supported|available|enabled)|unsupported)|\btools? (is|are) not supported/i;
+
 /**
  * Classifies an unknown error into the standard Rylow error taxonomy.
  * Normative reference: docs/blueprint/product/ERROR_TAXONOMY.md §3.1
@@ -88,6 +92,19 @@ export function classifyProviderError(
     });
   }
 
+  // 2b. The model cannot call tools (a request with tools was refused for that reason)
+  if ((status === 400 || status === 404 || status === 422) && NO_TOOLS_PATTERN.test(rawMessage)) {
+    return createRylowError({
+      code: ErrorCode.PROVIDER_REQUEST,
+      class: "provider",
+      retryable: false,
+      userMessage: `Model${context?.model ? ` '${context.model}'` : ""} does not support tool calling.`,
+      detail: rawMessage,
+      audience: "user",
+      cause: { code: "NO_TOOLS", status, message: rawMessage, provider: context?.provider },
+    });
+  }
+
   // 3. Model Not Found (404)
   if (status === 404) {
     return createRylowError({
@@ -120,6 +137,7 @@ export function classifyProviderError(
     lowerMsg.includes("network reset")
   ) {
     const isRateLimit = status === 429 || lowerMsg.includes("rate limit");
+    const hintedWait = (err as { retryAfter?: unknown } | null)?.retryAfter;
     return createRylowError({
       code: ErrorCode.PROVIDER_RETRYABLE,
       class: "provider",
@@ -129,7 +147,14 @@ export function classifyProviderError(
         : `Provider${context?.provider ? ` '${context.provider}'` : ""} is temporarily unavailable or overloaded (HTTP ${status ?? "network"}). Retrying...`,
       detail: rawMessage,
       audience: "user",
-      cause: { status, message: rawMessage, provider: context?.provider },
+      cause: {
+        status,
+        message: rawMessage,
+        provider: context?.provider,
+        ...(typeof hintedWait === "number" && Number.isFinite(hintedWait)
+          ? { retryAfterSec: hintedWait }
+          : {}),
+      },
     });
   }
 

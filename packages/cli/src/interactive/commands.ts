@@ -34,12 +34,17 @@ route(handleMiscCommand, [
   "/git",
   "/review",
   "/init",
+  "/status",
+  "/diff",
+  "/export",
+  "/copy",
 ]);
 route(handleModelCommand, [
   "/model",
   "/effort",
   "/mode",
   "/theme",
+  "/connect",
   "/login",
   "/logout",
   "/platform",
@@ -47,7 +52,7 @@ route(handleModelCommand, [
   "/settings",
   "/cost",
 ]);
-route(handleSessionCommand, ["/resume", "/sessions", "/undo", "/new", "/quit", "/exit"]);
+route(handleSessionCommand, ["/resume", "/sessions", "/undo", "/new", "/clear", "/quit", "/exit"]);
 route(handleContextCommand, ["/context", "/recall", "/compact", "/memory"]);
 route(handleSkillsCommand, ["/skills"]);
 route(handleMcpCommand, ["/mcp"]);
@@ -64,6 +69,22 @@ export async function executeSlashCommand(
   state: InteractiveState,
   checkpointManager?: CheckpointManager | undefined,
 ): Promise<SlashCommandResult> {
+  const modelBefore = state.model;
+  const modeBefore = state.mode;
+  const res = await dispatch(rawInput, state, checkpointManager);
+  // Any command that changed the model or mode (including /provider, /settings and
+  // /resume) leaves the system prompt describing the old one: rebuild it once.
+  if ((state.model !== modelBefore || state.mode !== modeBefore) && state.refreshPrompt) {
+    await state.refreshPrompt();
+  }
+  return res;
+}
+
+async function dispatch(
+  rawInput: string,
+  state: InteractiveState,
+  checkpointManager: CheckpointManager | undefined,
+): Promise<SlashCommandResult> {
   const trimmed = rawInput.trim();
   const parts = trimmed.split(/\s+/);
   const command = parts[0]?.toLowerCase() ?? "";
@@ -73,7 +94,11 @@ export async function executeSlashCommand(
     args,
     state,
     checkpointManager,
-    rerun: (input) => executeSlashCommand(input, state, checkpointManager),
+    // A picker that hands over to another command must not get around the running-turn guard.
+    rerun: async (input) =>
+      state.isRunning && isBlockedWhileRunning(input)
+        ? { handled: true, message: BLOCKED_WHILE_RUNNING_MESSAGE }
+        : dispatch(input, state, checkpointManager),
   };
   const handler = ROUTES[command];
   if (handler) {
@@ -86,12 +111,18 @@ export async function executeSlashCommand(
   };
 }
 
+/** What the person sees when a command has to wait for the running turn. */
+export const BLOCKED_WHILE_RUNNING_MESSAGE = "Finish or interrupt (Esc) the current turn first.";
+
 /** Commands that change the session, model, files or memory: refused while a turn runs. */
 const BLOCKED_WHILE_RUNNING = new Set([
   "/new",
+  "/clear",
   "/resume",
   "/model",
   "/platform",
+  "/provider",
+  "/settings",
   "/setup",
   "/compact",
   "/undo",

@@ -20,14 +20,13 @@ export function resolveColorDepth(
     return 0;
   }
 
-  // 2. FORCE_COLOR convention
+  // 2. FORCE_COLOR convention: 0/false forces color off; any other value is a
+  //    floor, so a truecolor terminal is not capped at 16 colors by FORCE_COLOR=1.
   if (env.FORCE_COLOR !== undefined && env.FORCE_COLOR !== "") {
     const val = env.FORCE_COLOR.toLowerCase();
     if (val === "0" || val === "false") return 0;
-    if (val === "1" || val === "true") return 4;
-    if (val === "2") return 8;
-    if (val === "3") return 24;
-    return 4;
+    const forced: ColorDepth = val === "2" ? 8 : val === "3" ? 24 : 4;
+    return Math.max(forced, terminalColorDepth(env, platform)) as ColorDepth;
   }
 
   // Non-TTY default (when FORCE_COLOR is absent)
@@ -35,22 +34,27 @@ export function resolveColorDepth(
     return 0;
   }
 
+  return terminalColorDepth(env, platform);
+}
+
+/** Color depth the terminal named by the environment supports (ignores NO_COLOR, FORCE_COLOR and TTY-ness). */
+function terminalColorDepth(env: NodeJS.ProcessEnv, platform: string): ColorDepth {
   // TERM=dumb disables colors
   if (env.TERM === "dumb") {
     return 0;
   }
 
-  // 3. COLORTERM=truecolor or 24bit
+  // COLORTERM=truecolor or 24bit
   if (env.COLORTERM === "truecolor" || env.COLORTERM === "24bit") {
     return 24;
   }
 
-  // 4. Windows Terminal session
+  // Windows Terminal session
   if (env.WT_SESSION) {
     return 24;
   }
 
-  // 5. TERM_PROGRAM allowlist for truecolor
+  // TERM_PROGRAM allowlist for truecolor
   const termProgram = env.TERM_PROGRAM;
   if (
     termProgram === "iTerm.app" ||
@@ -61,22 +65,22 @@ export function resolveColorDepth(
     return 24;
   }
 
-  // 5b. Terminal names indicating truecolor
+  // Terminal names indicating truecolor
   if (env.TERM === "xterm-kitty" || env.TERM?.endsWith("-direct")) {
     return 24;
   }
 
-  // 6. 256 colors
+  // 256 colors
   if (env.TERM && /256color/i.test(env.TERM)) {
     return 8;
   }
 
-  // 7. Windows console fallback
+  // Windows console fallback
   if (platform === "win32") {
     return 24;
   }
 
-  // 8. Baseline fallback
+  // Baseline fallback
   return 4;
 }
 
@@ -88,6 +92,11 @@ export function resolveUnicode(
   platform: string,
   windowsConsole?: "windows-terminal" | "conhost" | "vscode" | "other" | undefined,
 ): "full" | "basic" | "ascii" {
+  // A dumb terminal draws no box characters, whatever the locale says.
+  if (env.TERM === "dumb") {
+    return "ascii";
+  }
+
   if (windowsConsole === "conhost") {
     return "basic";
   }
@@ -123,6 +132,13 @@ export function detectCaps(
       windowsConsole = "windows-terminal";
     } else if (env.TERM_PROGRAM === "vscode") {
       windowsConsole = "vscode";
+    } else if (
+      env.TERM_PROGRAM ||
+      env.ConEmuANSI === "ON" ||
+      (env.TERM && env.TERM !== "dumb" && env.TERM !== "")
+    ) {
+      // WezTerm, Alacritty, ConEmu, mintty (Git Bash) and the like: modern terminals.
+      windowsConsole = "other";
     } else if (isTTY) {
       windowsConsole = "conhost";
     } else {
@@ -148,31 +164,62 @@ export function detectCaps(
     source = "env";
   }
 
-  // Known terminals with synchronized output or kitty keyboard
-  const isKitty = env.TERM === "xterm-kitty" || terminalName === "ghostty";
-  const synchronizedOutput = Boolean(
-    env.WT_SESSION ||
-      terminalName === "iTerm.app" ||
-      terminalName === "ghostty" ||
-      env.TERM === "xterm-kitty",
-  );
+  // Known terminals (kept in step with TERMINAL_COMPATIBILITY_MATRIX). A
+  // multiplexer sits between us and the real terminal, so it gets the
+  // conservative baseline; probing can still raise it.
+  const program = env.TERM_PROGRAM;
+  const term = env.TERM;
+  const vte = Number.parseInt(env.VTE_VERSION ?? "", 10) || 0;
+  const direct = multiplexer === null;
+  const kittyKeyboard =
+    direct &&
+    Boolean(
+      env.WT_SESSION ||
+        program === "iTerm.app" ||
+        program === "vscode" ||
+        program === "WezTerm" ||
+        program === "ghostty" ||
+        term === "xterm-kitty" ||
+        term === "xterm-ghostty" ||
+        term === "alacritty",
+    );
+  const synchronizedOutput =
+    direct &&
+    Boolean(
+      env.WT_SESSION ||
+        program === "iTerm.app" ||
+        program === "vscode" ||
+        program === "WezTerm" ||
+        program === "ghostty" ||
+        term === "xterm-kitty" ||
+        term === "xterm-ghostty" ||
+        term === "alacritty" ||
+        vte >= 7800,
+    );
+  // OSC 8 is not color: it depends on the terminal (and a TTY), never on NO_COLOR.
+  const hyperlinks =
+    isTTY &&
+    direct &&
+    Boolean(
+      env.WT_SESSION ||
+        program === "iTerm.app" ||
+        program === "vscode" ||
+        program === "WezTerm" ||
+        program === "ghostty" ||
+        term === "xterm-kitty" ||
+        term === "xterm-ghostty" ||
+        term === "alacritty" ||
+        vte >= 5000,
+    );
 
   return {
     isTTY,
     colorDepth,
-    kittyKeyboard: isKitty,
+    kittyKeyboard,
     synchronizedOutput,
     // Paste protection does not depend on color: NO_COLOR must not turn it off.
     bracketedPaste: isTTY,
-    hyperlinks:
-      colorDepth > 0 &&
-      !env.NO_COLOR &&
-      Boolean(
-        env.WT_SESSION ||
-          terminalName === "iTerm.app" ||
-          terminalName === "vscode" ||
-          terminalName === "ghostty",
-      ),
+    hyperlinks,
     unicode,
     multiplexer,
     remote,

@@ -1,5 +1,6 @@
 import {
   attachRequestPerf,
+  buildRetryStatus,
   classifyProviderError,
   convertHistory,
   defaultRegistry,
@@ -954,6 +955,17 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
           signal: input.signal,
           routing: routingConfig,
           perf,
+          onRetry: (attempt, delayMs, error) => {
+            const status = buildRetryStatus(attempt, routingConfig.maxRetries ?? 5, delayMs, error);
+            void emitEvent("provider.retry", {
+              attempt: status.attempt,
+              maxAttempts: status.maxAttempts,
+              delayMs: status.delayMs,
+              reason: status.reason,
+              ...(status.provider ? { provider: status.provider } : {}),
+              label: status.label,
+            });
+          },
           onFallback: async (fromProvider, toProvider, _fromModel, toModel, reason) => {
             const fallbackEvt: RylowEvent = {
               v: 1,
@@ -1049,7 +1061,12 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
                 inputTokens: streamEvt.usage.inputTokens,
                 outputTokens: streamEvt.usage.outputTokens,
                 cachedInputTokens: streamEvt.usage.cacheReadTokens,
+                cacheWriteTokens: streamEvt.usage.cacheWriteTokens,
+                reasoningTokens: streamEvt.usage.reasoningTokens,
                 costUsd: streamEvt.usage.costUsd,
+                costSource: streamEvt.usage.costSource,
+                model: requestedModel || modelInfo.id,
+                role: input.role ?? "main",
               },
             };
             await emit(usageEvt);

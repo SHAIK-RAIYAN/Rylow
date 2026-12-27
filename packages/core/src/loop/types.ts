@@ -54,6 +54,8 @@ export interface RunInput {
   /** Output token cap; defaults to min(modelInfo.maxOutput ?? 16384, 64000). */
   maxOutputTokens?: number | undefined;
   systemPrompt?: string | undefined;
+  /** Role named on usage events and request metadata; defaults to "main". */
+  role?: string | undefined;
   stop?: string[] | undefined;
   signal?: AbortSignal | undefined;
   sandbox?: SandboxContext | undefined;

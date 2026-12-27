@@ -1,54 +1,169 @@
+# One pipeline for the whole project.
+#
+#   pull request -> checks (the PR title is checked by pr-title.yml)
+#   push to main -> checks, then release: when the commits since the last tag
+#                   contain feat/fix/perf (or a breaking change), publish the next
+#                   version to npm, tag it and create a GitHub Release.
+#
+# The version is never edited by hand: scripts/release.mjs works it out from the
+# commits, writes it into packages/cli/package.json for the build only, and CI
+# never pushes commits. Publishing uses npm Trusted Publishing (OIDC); an
+# NPM_TOKEN secret is used instead when it is set.
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  check:
+    name: Lint, types, build, test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run check:deps
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test
+      - name: Package installs and runs
+        run: node scripts/pack-smoke.mjs
+
   test:
-    name: Test & Build (${{ matrix.os }}, Node ${{ matrix.node }})
+    name: Test (${{ matrix.os }}, Node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        # 22.19.0 is the engines floor; 24 is the current LTS line.
-        node: ["22.19.0", "24"]
-
+        include:
+          - { os: windows-latest, node: 24 }
+          - { os: macos-latest, node: 24 }
+          - { os: ubuntu-latest, node: 22.19.0 } # the minimum in "engines"
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js ${{ matrix.node }}
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
-          cache: "npm"
+          cache: npm
+      # Windows runners default TEMP to an 8.3 short path (C:\Users\RUNNER~1\...),
+      # which the workspace path jail resolves differently; use the long runner path.
+      - name: Use a long-path temp dir
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
 
-      - name: Install dependencies
-        run: npm ci
+  bun:
+    name: Bun install smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: oven-sh/setup-bun@v2
+      - run: npm ci
+      - run: node scripts/bun-smoke.mjs
 
-      - name: Verify code style & lint
-        run: npm run lint
+  release:
+    name: Release to npm
+    needs: [check, test, bun]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # tag + GitHub Release
+      id-token: write # npm Trusted Publishing and provenance
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # tags and history for the version
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          registry-url: https://registry.npmjs.org
+      - name: npm with Trusted Publishing support
+        run: npm install -g npm@11
+      - run: npm ci
 
-      - name: Layer dependency check
-        run: npm run check:deps
+      - name: Work out the version
+        id: version
+        run: |
+          node scripts/release.mjs --write > release.json
+          cat release.json
+          echo "release=$(node -p "require('./release.json').release")" >> "$GITHUB_OUTPUT"
+          echo "version=$(node -p "require('./release.json').version ?? ''")" >> "$GITHUB_OUTPUT"
+          node -p "require('./release.json').notes" > release-notes.md
 
-      - name: Type check
-        run: npm run typecheck
+      - name: Already on npm?
+        id: npm
+        if: steps.version.outputs.release == 'true'
+        run: |
+          if npm view "@rylow-ai/cli@${{ steps.version.outputs.version }}" version > /dev/null 2>&1; then
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Build @rylow-ai/cli
+      - name: Build
+        if: steps.version.outputs.release == 'true'
         run: npm run build
 
-      # npm test already includes the golden frame tests.
-      - name: Run offline unit & integration tests
-        run: npm test
+      - name: Publish
+        if: steps.version.outputs.release == 'true' && steps.npm.outputs.published == 'false'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          PROVENANCE: ${{ github.event.repository.private && 'false' || 'true' }}
+        run: |
+          FLAGS="--workspace @rylow-ai/cli --access public"
+          # Provenance needs a public repository.
+          if [ "$PROVENANCE" = "true" ]; then FLAGS="$FLAGS --provenance"; fi
+          npm publish $FLAGS
+
+      - name: Tag and GitHub Release
+        if: steps.version.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ steps.version.outputs.version }}
+        run: |
+          if ! git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null; then
+            git tag "$TAG"
+            git push origin "$TAG"
+          fi
+          gh release view "$TAG" > /dev/null 2>&1 || \
+            gh release create "$TAG" --title "Rylow $TAG" --notes-file release-notes.md
+
+      - name: Summary
+        run: |
+          if [ "${{ steps.version.outputs.release }}" = "true" ]; then
+            echo "Released @rylow-ai/cli ${{ steps.version.outputs.version }}" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No release: no feat/fix/perf commits since the last tag." >> "$GITHUB_STEP_SUMMARY"
+          fi

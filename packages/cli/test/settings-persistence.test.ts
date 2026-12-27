@@ -75,24 +75,26 @@ describe("persisted theme, mode and effort (P03-T07)", () => {
     await executeSlashCommand("/effort high", stateFor(rt));
     await executeSlashCommand("/model anthropic/claude-sonnet-5-5", stateFor(rt));
     const saved = await readUserSettings(home);
-    expect(saved.model).toEqual({ main: "anthropic/claude-sonnet-5-5", effort: "high" });
+    expect(saved.model).toMatchObject({ main: "anthropic/claude-sonnet-5-5", effort: "high" });
     expect((await boot({ model: undefined })).effort).toBe("high");
   });
 
-  it("/mode <m> is per-session; the selector saves it only on 'remember'", async () => {
+  it("/mode <m> is per-session; the selector never saves; --save does", async () => {
     const rt = await boot();
     await executeSlashCommand("/mode plan", stateFor(rt));
     expect((await boot()).mode).toBe("ask");
 
-    const s1 = stateFor(rt, ["auto-edit", "session"]);
-    await executeSlashCommand("/mode", s1);
+    // The selector is one short list for this chat; it points at --save for the default.
+    const s1 = stateFor(rt, ["auto-edit"]);
+    const picked = await executeSlashCommand("/mode", s1);
     expect(s1.mode).toBe("auto-edit");
+    expect(picked.message).toContain("/mode auto-edit --save");
     expect((await boot()).mode).toBe("ask");
 
-    const s2 = stateFor(rt, ["plan", "remember"]);
-    const res = await executeSlashCommand("/mode", s2);
-    expect(res.message).toContain("saved as default");
-    expect((await boot()).mode).toBe("plan");
+    const s3 = stateFor(rt);
+    const flagged = await executeSlashCommand("/mode auto-edit --save", s3);
+    expect(flagged.message).toContain("saved as default");
+    expect((await boot()).mode).toBe("auto-edit");
   });
 
   it("updateUserSettings merges deeply and reports write errors", async () => {

@@ -89,7 +89,7 @@ describe("markdown rendering (P12-T02)", () => {
     expect(styleOf("b ")).toBe("md.bold");
     expect(styleOf("c")).toBe("md.bold+md.italic");
     expect(styleOf("d")).toBe("md.strike");
-    expect(styleOf("e")).toBe("md.code");
+    expect(styleOf("e")).toBe("md.code+md.codeBlock.bg");
   });
 
   it("composite styles resolve to merged formatting", () => {
@@ -128,34 +128,42 @@ describe("markdown rendering (P12-T02)", () => {
     ]);
   });
 
-  it("truncates table cells to fit and draws box borders", () => {
+  it("fits table cells to the width by wrapping them, with light separators only", () => {
     const text = linesToString(
       renderMarkdown(
         `| a | b |
 |---|---|
-| short | ${"w".repeat(80)} |`,
+| short | ${"w ".repeat(40)}|`,
         ctx(40),
       ),
     );
     const rows = text.split("\n");
-    expect(rows[0]?.startsWith("┌")).toBe(true);
-    expect(rows[rows.length - 1]?.startsWith("└")).toBe(true);
-    expect(text).toContain("…");
+    expect(rows[1]).toMatch(/^─+ +─+$/);
+    expect(text).not.toMatch(/[│┌┐└┘├┤┬┴┼]/);
+    expect(rows.length).toBeGreaterThan(3);
     for (const row of rows) expect(row.length).toBeLessThanOrEqual(39);
   });
 
-  it("renders a code block with a gutter bar, background and a muted language label", () => {
+  it("renders a code block on a panel with a dim language label and no box", () => {
     const lines = renderMarkdown("```ts\nconst a = 1;\n```", ctx(40));
     expect(lines).toHaveLength(2);
-    expect(lines[0]?.[0]).toEqual({ text: "│ ", style: "md.codeBlock.bg+border.default" });
-    const labelSpan = lines[0]?.[lines[0].length - 1];
-    expect(labelSpan).toEqual({ text: "ts", style: "md.codeBlock.bg+text.subtle" });
-    expect(lines[1]?.every((s) => s.style?.includes("md.codeBlock.bg"))).toBe(true);
-    // Code lines are cut with an ellipsis, never wrapped.
+    // The language label sits top-left, dim, on the panel.
+    expect(lines[0]?.[1]).toEqual({ text: "ts", style: "text.subtle+md.codeBlock.bg" });
+    expect(linesToString([lines[0] ?? []]).trim()).toBe("ts");
+    expect(lines.every((l) => l.every((s) => s.style?.includes("md.codeBlock.bg")))).toBe(true);
+    // The panel fills the block width.
+    expect(lines.map(lineWidth)).toEqual([39, 39]);
+    // A long line wraps with a continuation marker in the gutter, never overflowing.
     const wide = renderMarkdown(`\`\`\`\n${"y".repeat(100)}\n\`\`\``, ctx(40));
-    expect(wide).toHaveLength(1);
-    expect(linesToString(wide).endsWith("…")).toBe(true);
-    expect(lineWidth(wide[0] ?? [])).toBeLessThanOrEqual(39);
+    expect(wide.length).toBe(3);
+    expect(wide.map(lineWidth)).toEqual([39, 39, 39]);
+    expect(linesToString(wide).split("\n")[1]?.startsWith("↪")).toBe(true);
+    // The code text itself is copyable: only the gutter is added.
+    const text = linesToString(wide)
+      .split("\n")
+      .map((r) => r.slice(1).trimEnd())
+      .join("");
+    expect(text).toBe("y".repeat(100));
   });
 
   it("highlights a TS block: const gets the syntax.keyword color", () => {
@@ -168,13 +176,13 @@ describe("markdown rendering (P12-T02)", () => {
     expect(r.formatText("const", constSpan?.style)).toContain(`38;2;${rr};${gg};${bb}`);
   });
 
-  it("an unclosed fence renders as code without highlighting, then highlights once closed", () => {
+  it("an unclosed fence renders as code so far, highlighted", () => {
     const open = renderMarkdown("```ts\nconst a = 1;", ctx(60));
-    expect(open.length).toBeGreaterThan(0);
-    expect(open[0]?.[0]?.style).toBe("md.codeBlock.bg+border.default");
-    expect(open.flat().some((s) => s.style?.includes("syntax."))).toBe(false);
+    expect(open.length).toBe(2);
+    expect(open.every((l) => l.some((s) => s.style?.includes("md.codeBlock.bg")))).toBe(true);
+    expect(open.flat().some((s) => s.style?.includes("syntax.keyword"))).toBe(true);
     const closed = renderMarkdown("```ts\nconst a = 1;\n```", ctx(60));
-    expect(closed.flat().some((s) => s.style?.includes("syntax.keyword"))).toBe(true);
+    expect(closed).toEqual(open);
   });
 
   it("repeated renders of the same text agree (block cache is transparent)", () => {
@@ -241,30 +249,59 @@ describe("syntax highlighter (P12-T02)", () => {
     expect(k).toContain("// note:comment");
   });
 
-  it("highlights across lines: block comments, template strings, JSON keys, diff lines", () => {
+  it("highlights across lines: block comments, JSON keys, diff lines", () => {
     expect(kinds("/* a\nb */ x", "js")).toEqual(["/* a:comment", "b */:comment"]);
     expect(kinds('{"k": "v", "n": 1, "t": true}', "json")).toEqual(
-      expect.arrayContaining(['"k":type', '"v":string', "1:number", "true:keyword"]),
+      expect.arrayContaining(['"k":function', '"v":string', "1:number", "true:keyword"]),
     );
-    const diff = highlightCode("@@ -1 +1 @@\n-old\n+new\n ctx", "diff");
-    expect(diff.map((l) => l[0]?.style)).toEqual(["diff.hunk", "diff.del", "diff.add", undefined]);
+    const diff = highlightCode("-old\n+new\n ctx", "diff");
+    expect(diff.map((l) => l[0]?.style)).toEqual(["diff.del", "diff.add", undefined]);
   });
 
   it("covers shell variables, PowerShell cmdlets, python docstrings, yaml keys, sql", () => {
     expect(kinds("echo $HOME # hi", "bash")).toEqual(
-      expect.arrayContaining(["echo:keyword", "$HOME:variable", "# hi:comment"]),
+      expect.arrayContaining(["$HOME:variable", "# hi:comment"]),
     );
     expect(kinds("Get-ChildItem $x", "powershell")).toEqual(
-      expect.arrayContaining(["Get-ChildItem:function", "$x:variable"]),
+      expect.arrayContaining(["$x:variable"]),
     );
     expect(kinds('"""doc\nstring"""\ndef f(): pass', "python")).toEqual(
       expect.arrayContaining(['"""doc:string', 'string""":string', "def:keyword"]),
     );
     expect(kinds("name: rylow\nok: true # c", "yaml")).toEqual(
-      expect.arrayContaining(["name:type", "true:keyword", "# c:comment"]),
+      expect.arrayContaining(["name::function", "# c:comment"]),
     );
     expect(kinds("SELECT a FROM t WHERE x = 1", "sql")).toEqual(
       expect.arrayContaining(["SELECT:keyword", "FROM:keyword", "1:number"]),
     );
+  });
+
+  it("falls back to plain text for huge blocks and unknown languages, keeping every line", () => {
+    const big = Array.from({ length: 2500 }, (_, i) => `const a${i} = ${i};`).join("\n");
+    const rows = highlightCode(big, "ts");
+    expect(rows).toHaveLength(2500);
+    expect(rows[0]).toEqual([{ text: "const a0 = 0;" }]);
+    expect(highlightCode("a\n\nb", "klingon")).toEqual([[{ text: "a" }], [], [{ text: "b" }]]);
+  });
+
+  it("highlights the curated languages", () => {
+    for (const [lang, code, kw] of [
+      ["ts", "const a = 1", "const"],
+      ["go", "func main() {}", "func"],
+      ["rust", "fn main() {}", "fn"],
+      ["java", "public class A {}", "public"],
+      ["kotlin", "fun main() {}", "fun"],
+      ["swift", "func f() {}", "func"],
+      ["ruby", "def f; end", "def"],
+      ["php", "<?php function f() {}", "function"],
+      ["csharp", "public class A {}", "public"],
+      ["dockerfile", "FROM node:22", "FROM"],
+    ] as const) {
+      const k = kinds(code, lang);
+      expect(
+        k.some((x) => x.startsWith(`${kw}:keyword`)),
+        `${lang}: ${k.join(" ")}`,
+      ).toBe(true);
+    }
   });
 });

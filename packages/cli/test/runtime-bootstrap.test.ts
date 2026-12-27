@@ -10,7 +10,12 @@ import {
 import { computeProjectId } from "@rylow/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runHeadless } from "../src/headless/runner.js";
-import { createRuntime, NO_MODEL_MESSAGE, type Runtime } from "../src/runtime/bootstrap.js";
+import {
+  createRuntime,
+  NO_MODEL_MESSAGE,
+  NO_MODEL_TUI_MESSAGE,
+  type Runtime,
+} from "../src/runtime/bootstrap.js";
 
 /** Registry whose credential lookup sees only a temp file store and no keychain. */
 function isolatedRegistry(home: string): ProviderRegistry {
@@ -311,7 +316,7 @@ describe("rylow run with a model but no API key (P03-T02)", () => {
 });
 
 describe("TUI card for missing credentials (P03-T02)", () => {
-  it("renders an auth error with the /login hint", async () => {
+  it("renders an auth error with the /connect hint", async () => {
     const { formatActionableError } = await import("../src/interactive/errors.js");
     const lines = formatActionableError(
       {
@@ -324,7 +329,8 @@ describe("TUI card for missing credentials (P03-T02)", () => {
       { model: "openai/gpt-5.3-codex" },
     );
     const text = lines.map((l) => l.map((s) => s.text).join("")).join("\n");
-    expect(text).toContain("/login openai");
+    expect(text).toContain("No API key for OpenAI.");
+    expect(text).toContain("/connect openai");
   });
 });
 
@@ -515,5 +521,13 @@ describe("settings warnings are visible (P03-T06)", () => {
     } finally {
       await fs.rm(home, { recursive: true, force: true });
     }
+  });
+});
+
+describe("no-model messages (UX-COPY-10)", () => {
+  it("the in-app message points at /connect; only the command-line one says to run rylow", () => {
+    expect(NO_MODEL_TUI_MESSAGE).toContain("/connect");
+    expect(NO_MODEL_TUI_MESSAGE).not.toMatch(/run "?rylow"?/i);
+    expect(NO_MODEL_MESSAGE).toContain("rylow");
   });
 });

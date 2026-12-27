@@ -1,0 +1,42 @@
+Rich rendering
+
+Prose with bold, italic, strike, inline, a link
+(https://example.com/docs) and src/app.ts:42 in a paragraph
+that is long enough to wrap on narrow terminals.
+
+ ts                                                        
+ const total: number = items.reduce((a, b) => a + b.qty, 0 
+>); // sum of the order                                    
+
+ json                                                      
+ {                                                         
+   "ok": true,                                             
+   "items": [                                              
+     1,                                                    
+     2                                                     
+   ],                                                      
+   "meta": {                                               
+     "name": "x"                                           
+   }                                                       
+ }                                                         
+
+Name   Qty                   Notes
+─────  ───  ────────────────────────────────────────
+apple    3  fresh and crunchy fruit from the orchard
+fig     12                   dried
+
+- one
+  * two
+    + three
+[x] done
+[ ] todo
+
+│ quoted
+
+ 1  1   import a from 'a';
+ 2    - const total = items.reduce((a, b) => a + b.qty, 0);
+    2 + const total = items.reduce((a, b) => a + b.price, …
+ 3  3   export {};
+    :
+20    -   return foo(bar, baz);                            
+   20 +   return foo(bar, qux);                            

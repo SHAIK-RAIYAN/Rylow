@@ -365,6 +365,10 @@ export function applyEvent(state: SessionState, event: RylowEvent): void {
         state.usage.cacheReadInputTokens =
           (state.usage.cacheReadInputTokens ?? 0) + event.data.cachedInputTokens;
       }
+      if (event.data.cacheWriteTokens) {
+        state.usage.cacheCreationInputTokens =
+          (state.usage.cacheCreationInputTokens ?? 0) + event.data.cacheWriteTokens;
+      }
       state.usage.totalTokens += event.data.inputTokens + event.data.outputTokens;
       if (event.data.costUsd) {
         state.usage.estimatedCostUsd += event.data.costUsd;

@@ -170,8 +170,11 @@ describe("Performance & Latency Engineering Scenarios (Phases 1-6)", () => {
       });
       const exitPromise = app.start();
       await firstChunkSeen;
-      // Allow setImmediate coalesced render to flush before the second chunk arrives.
-      await new Promise((r) => setTimeout(r, 30));
+      // The first delta must reach the screen while the stream is still open (the second
+      // chunk is gated). The motion driver may pace text by a frame or two, so poll briefly.
+      for (let i = 0; i < 100 && !getStdout().includes("First part"); i++) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
       expect(getStdout()).toContain("First part");
       expect(getStdout()).not.toContain("second part.");
 

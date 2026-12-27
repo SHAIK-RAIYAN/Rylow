@@ -5,6 +5,7 @@ export * from "./deepseek.js";
 export * from "./fireworks.js";
 export * from "./google.js";
 export * from "./groq.js";
+export * from "./jan.js";
 export * from "./llamacpp.js";
 export * from "./lmstudio.js";
 export * from "./mistral.js";

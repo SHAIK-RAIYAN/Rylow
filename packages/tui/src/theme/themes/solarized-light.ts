@@ -1,16 +1,17 @@
 import type { Theme } from "../tokens.js";
-import { ANSI16_LIGHT } from "./ansi16.js";
+import { ANSI16_LIGHT, ANSI256_LIGHT } from "./ansi16.js";
 
 export const solarizedLightTheme: Theme = {
   name: "solarized-light",
   displayName: "Solarized Light",
   version: 1,
   ansi16: ANSI16_LIGHT,
+  ansi256: ANSI256_LIGHT,
   appearance: "light",
   palette: {
-    ink: "#3B4C52",
-    dim: "#52646B",
-    subtle: "#57686F",
+    ink: "#2b3a40",
+    dim: "#425359",
+    subtle: "#566a71",
     night: "#fdf6e3",
     panel: "#eee8d5",
     violet: "#5256A8",
@@ -27,7 +28,7 @@ export const solarizedLightTheme: Theme = {
     bg: { bg: "$night" },
     "bg.panel": { bg: "$panel" },
     "bg.elevated": { bg: "#e4dec7" },
-    "bg.selection": { bg: "#EAE3CE" },
+    "bg.selection": { bg: "#e0d9bd" },
     border: { fg: "$dim" },
     "border.focus": { fg: "$teal" },
     accent: { fg: "$teal", bold: true },
@@ -68,9 +69,11 @@ export const solarizedLightTheme: Theme = {
     "diff.add": { fg: "#596900" },
     "diff.add.bg": { bg: "#e2eccd" },
     "diff.add.word": { fg: "#596900", bold: true },
+    "diff.add.word.bg": { bg: "#c8dc9c" },
     "diff.del": { fg: "$rose" },
     "diff.del.bg": { bg: "#fadbd8" },
     "diff.del.word": { fg: "$rose", bold: true },
+    "diff.del.word.bg": { bg: "#f3b5ae" },
     "diff.hunk": { fg: "$sky", bold: true },
     "diff.lineNumber": { fg: "$dim" },
     "diff.context": { fg: "$ink" },
@@ -88,6 +91,7 @@ export const solarizedLightTheme: Theme = {
     "md.tableBorder": { fg: "$dim" },
     "md.heading": { fg: "$teal", bold: true },
     "md.link": { fg: "$sky", underline: true },
+    "md.path": { fg: "$dim", underline: true },
     "md.strike": { fg: "$dim", strikethrough: true },
     "syntax.keyword": { fg: "$violet" },
     "syntax.string": { fg: "$teal" },

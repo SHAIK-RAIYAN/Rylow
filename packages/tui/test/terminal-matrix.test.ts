@@ -68,8 +68,8 @@ describe("Terminal Compatibility Matrix & Fallbacks (M6-T04)", () => {
 
     expect(ascii).toContain("+---+---+");
     expect(ascii).toContain("| A | B |");
-    expect(ascii).toContain("[v] Passed");
-    expect(ascii).toContain("[x] Failed");
+    expect(ascii).toContain("+ Passed");
+    expect(ascii).toContain("x Failed");
     expect(ascii).toContain("* Active");
     // Ensure no multi-byte unicode box characters remain
     expect(ascii).not.toContain("┌");

@@ -459,3 +459,27 @@ describe("fs tool quality (Phase 07)", () => {
     });
   });
 });
+
+describe("generateUnifiedDiff line counting (UX phantom row)", async () => {
+  const { generateUnifiedDiff } = await import("../src/index.js");
+  it("does not count the trailing newline as an extra blank line", () => {
+    const before = "a\nb\nc\nd\n";
+    const after = "a\nB\nc\nd\n";
+    const diff = generateUnifiedDiff("f.ts", before, after);
+    expect(diff).toContain("@@ -1,4 +1,4 @@");
+    const body = diff.split("\n").slice(3);
+    expect(body).toEqual([" a", "-b", "+B", " c", " d"]);
+  });
+
+  it("shows a newline-only change at the end of the file", () => {
+    const diff = generateUnifiedDiff("f.ts", "a\nb", "a\nb\n");
+    expect(diff).toContain("-b");
+    expect(diff).toContain("\\ No newline at end of file");
+    expect(diff).toContain("+b");
+  });
+
+  it("handles empty files on either side", () => {
+    expect(generateUnifiedDiff("f.ts", "", "x\n")).toContain("@@ -0,0 +1,1 @@");
+    expect(generateUnifiedDiff("f.ts", "x\n", "")).toContain("@@ -1,1 +0,0 @@");
+  });
+});

@@ -1,89 +1,79 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/shaik-raiyan/rylow/main/assets/rylow-banner.webp" alt="RYLOW — Terminal AI Coding Agent" width="760" />
+<img src="https://raw.githubusercontent.com/SHAIK-RAIYAN/Rylow/main/assets/rylow-banner.webp" alt="Rylow" width="720" />
 
-<br />
+**An AI coding agent for your terminal. Any model: free, local, or your own key.**
 
-**A terminal-native, multi-provider AI coding agent built for speed, safety, and control.**
-
-[![npm package](https://img.shields.io/npm/v/%40rylow-ai%2Fcli?color=9D7CFF&label=%40rylow-ai%2Fcli)](https://www.npmjs.com/package/@rylow-ai/cli)
-[![Node.js >= 22.19](https://img.shields.io/badge/Node.js-%3E%3D22.19.0-339933.svg)](https://nodejs.org/)
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](https://github.com/shaik-raiyan/rylow/blob/main/LICENSE)
+[![npm](https://img.shields.io/npm/v/%40rylow-ai%2Fcli?color=9D7CFF&label=npm)](https://www.npmjs.com/package/@rylow-ai/cli)
+[![CI](https://github.com/SHAIK-RAIYAN/Rylow/actions/workflows/ci.yml/badge.svg)](https://github.com/SHAIK-RAIYAN/Rylow/actions/workflows/ci.yml)
+[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](https://github.com/SHAIK-RAIYAN/Rylow/blob/main/LICENSE)
+[![Node](https://img.shields.io/badge/node-%E2%89%A522.19-339933.svg)](https://nodejs.org/)
 
 </div>
 
----
+Rylow reads your code, makes changes, runs commands and checks its work, and asks before anything risky.
+It runs on Windows, macOS and Linux.
 
-## Install & Run
+> **Status:** alpha. Expect rough edges. See [known issues](https://github.com/SHAIK-RAIYAN/Rylow/blob/main/KNOWN_ISSUES.md).
 
-Requires **Node.js >= 22.19.0**.
+## Install
+
+Requires [Node.js](https://nodejs.org) 22.19 or newer.
 
 ```bash
-# Run immediately without installing globally
-npx -y @rylow-ai/cli
-
-# Or install globally with npm
+npx @rylow-ai/cli          # try it
 npm install -g @rylow-ai/cli
-rylow
-
-# Or run with Bun
-bunx @rylow-ai/cli
+rylow                      # start in your project folder
 ```
 
----
+## Quick start
 
-## Why Rylow
+1. Run `rylow` in a project folder.
+2. Pick a model: a **free** one, a **local** one (Ollama, LM Studio, llama.cpp, vLLM, Jan are found automatically), or **your own API key**.
+3. Ask: `fix the failing test in src/auth.ts`
 
-Rylow gives you an interactive AI coding agent directly inside your terminal without vendor lock-in, fragile terminal rendering, or uncontrolled file edits:
+## Features
 
-- **Switch Models Anytime**: Move between OpenAI, Anthropic, Google Gemini, DeepSeek, xAI, Mistral, Groq, OpenRouter, Ollama and other providers (none tested against a live service) mid-conversation without losing context.
-- **Work Safely with `/undo`**: Every file modification is captured automatically in a hidden shadow-git checkpoint. Revert unintended edits instantly without touching your repository's real git history.
-- **Built-In Path Jail & Risk Controls**: Tools are classified by risk (`R0`–`R3`), confined to your workspace directory, and gated by your chosen approval mode (`ask`, `plan`, `auto-edit`, `auto`, or `yolo`).
-- **Clean Terminal UX**: Enclosed multiline prompt box, arrow-key menus (`/model`, `/effort`, `/theme`), `/` slash-command autocomplete, and 8 adaptive color themes.
-- **No Required Native Addons**: Uses Node's built-in `node:sqlite` FTS5 engine for fast full-text session recall and context compaction.
+- **Any model**: 19 providers plus any OpenAI-compatible endpoint. Switch with `/model` without losing your chat.
+- **Safe by default**: asks before edits and commands, stays inside your folder, `/undo` restores files.
+- **Clean terminal UI**: streaming markdown, syntax highlighting, word-level diffs, themes (auto, dark, light, OLED, high contrast).
+- **Built for long sessions**: context compaction, session resume, full-text recall.
+- **Extensible**: MCP servers, agent skills, headless mode for scripts and CI.
 
----
+## Commands
 
-> **Status: alpha.** Checked only on Windows 11 / Node 24 with scripted models. Real providers, MCP servers and non-Windows terminals were never run. See the repository's `KNOWN_ISSUES.md`.
+| Command | What it does |
+| :-- | :-- |
+| `/connect` | Add a provider or API key |
+| `/model` | Switch model |
+| `/mode` | Choose when Rylow asks first |
+| `/undo` | Restore files Rylow changed |
+| `/diff` | Show your changes |
+| `/compact` | Free up context |
+| `/resume` | Continue an earlier chat |
+| `/help` | All commands and keys |
 
-## Quick Start
+Keys: `Enter` send · `Shift+Enter` new line · `Esc` stop · `Shift+Tab` change mode · `?` shortcuts
 
-1. Run `rylow` in any project directory.
-2. On first launch, follow the interactive setup wizard to choose your provider, model, reasoning effort, and API key (or choose **Ollama** for offline local models with no API key).
-3. Type a coding task in plain English, or type `/` to browse slash commands.
-
-### Essential Slash Commands
-
-| Command | Purpose |
-| :--- | :--- |
-| `/help [topic]` | Browse interactive help guides or print command reference |
-| `/setup` | Run the provider, model, and API key setup wizard |
-| `/model [id]` | Open the interactive model selector or switch directly |
-| `/effort [level]` | Set reasoning effort (`minimal`, `low`, `medium`, `high`, `max`) |
-| `/theme [name]` | Switch theme (`rylow-dark`, `tokyo-night`, `nord`, `solarized-dark`, etc.) |
-| `/mode [mode]` | Switch approval mode (`ask`, `plan`, `auto-edit`, `auto`, `yolo`) |
-| `/login` / `/logout` | Manage provider API keys |
-| `/undo` | Revert recent file changes via shadow-git checkpoints |
-| `/review` | Run a model code review on your current git diff |
-| `/mcp` | Manage Model Context Protocol (MCP) servers |
-| `/skills` | Manage Agent Skills (`.agents/skills/`) |
-| `/compact` | Compress conversation history to save context tokens |
-| `/recall <query>` | Search past session messages and tool outputs |
-| `/resume` | Resume a previous session |
-
-### Headless & CLI Commands
+Run once without the UI:
 
 ```bash
-rylow run "Write unit tests for src/auth.ts"          # Run a single prompt
-rylow run --json "Review current git diff"           # Output structured NDJSON
-rylow doctor                                         # Check terminal capabilities
-rylow auth status                                    # Inspect configured API keys
-rylow acp                                            # Start Agent Client Protocol server
+rylow run "add tests for src/utils.ts"
 ```
 
----
+## Docs
 
-## Source & Documentation
+[Install](https://github.com/SHAIK-RAIYAN/Rylow/blob/main/guide/INSTALL.md) · [Usage](https://github.com/SHAIK-RAIYAN/Rylow/blob/main/guide/USAGE.md) · [Providers](https://github.com/SHAIK-RAIYAN/Rylow/blob/main/guide/PROVIDERS.md) · [Config](https://github.com/SHAIK-RAIYAN/Rylow/blob/main/guide/CONFIG.md) · [MCP](https://github.com/SHAIK-RAIYAN/Rylow/blob/main/guide/MCP.md) · [Security](https://github.com/SHAIK-RAIYAN/Rylow/blob/main/guide/SECURITY.md) · [Troubleshooting](https://github.com/SHAIK-RAIYAN/Rylow/blob/main/guide/TROUBLESHOOTING.md)
 
-- **GitHub Repository**: [https://github.com/shaik-raiyan/rylow](https://github.com/shaik-raiyan/rylow)
-- **License**: Apache-2.0
+## Contributing
+
+Contributions are welcome. Read [CONTRIBUTING.md](https://github.com/SHAIK-RAIYAN/Rylow/blob/main/CONTRIBUTING.md) to get started.
+Report security issues privately, see [SECURITY.md](https://github.com/SHAIK-RAIYAN/Rylow/blob/main/SECURITY.md).
+
+## License
+
+Copyright © 2026 Shaik Raiyan. Licensed under the [GNU AGPL-3.0](https://github.com/SHAIK-RAIYAN/Rylow/blob/main/LICENSE).
+
+You can use, study, change and share Rylow freely. If you share a modified version, or run one as a
+service, you must publish its source under the same license. The Rylow name and logo are not covered by
+the license.

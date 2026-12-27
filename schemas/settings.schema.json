@@ -13,12 +13,12 @@
     },
     "model": {
       "default": {
-        "main": "openai/gpt-4o"
+        "main": ""
       },
       "type": "object",
       "properties": {
         "main": {
-          "default": "openai/gpt-4o",
+          "default": "",
           "type": "string"
         },
         "plan": {
@@ -46,6 +46,13 @@
             "xhigh",
             "max"
           ]
+        },
+        "recent": {
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [
@@ -64,6 +71,21 @@
         "xhigh",
         "max"
       ]
+    },
+    "onboarding": {
+      "type": "object",
+      "properties": {
+        "completed": {
+          "type": "boolean"
+        },
+        "completedAt": {
+          "type": "string"
+        },
+        "skipped": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
     },
     "permissions": {
       "default": {
@@ -589,21 +611,24 @@
     },
     "ui": {
       "default": {
-        "theme": "dark",
+        "theme": "auto",
         "maxFps": 30,
         "paintBackground": false,
         "terminalBackground": "off",
         "hyperlinks": "auto",
         "screenReader": "auto",
         "reducedMotion": false,
+        "motion": "full",
         "colors": {},
         "ascii": false,
+        "mouse": true,
+        "screen": "fullscreen",
         "showReasoning": "collapsed"
       },
       "type": "object",
       "properties": {
         "theme": {
-          "default": "dark",
+          "default": "auto",
           "type": "string"
         },
         "maxFps": {
@@ -646,6 +671,15 @@
         "reducedMotion": {
           "default": false,
           "type": "boolean"
+        },
+        "motion": {
+          "default": "full",
+          "type": "string",
+          "enum": [
+            "full",
+            "reduced",
+            "off"
+          ]
         },
         "colors": {
           "default": {},
@@ -746,6 +780,18 @@
           "default": false,
           "type": "boolean"
         },
+        "mouse": {
+          "default": true,
+          "type": "boolean"
+        },
+        "screen": {
+          "default": "fullscreen",
+          "type": "string",
+          "enum": [
+            "fullscreen",
+            "inline"
+          ]
+        },
         "showReasoning": {
           "default": "collapsed",
           "type": "string",
@@ -764,8 +810,11 @@
         "hyperlinks",
         "screenReader",
         "reducedMotion",
+        "motion",
         "colors",
         "ascii",
+        "mouse",
+        "screen",
         "showReasoning"
       ],
       "additionalProperties": false

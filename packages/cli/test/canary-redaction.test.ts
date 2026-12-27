@@ -208,6 +208,12 @@ describe("canary secret never leaves the process (P08-T06)", () => {
     });
     expect(result.exitCode).toBe(6);
     expect(stdout).toContain("POLICY_DENIED");
-    expect(stderr).toBe("");
+    // Where an OS sandbox is active (macOS, Linux) Rylow prints one known notice
+    // that the network allowlist is not enforced yet (KI-008); nothing else may
+    // reach stderr.
+    const unexpected = stderr
+      .split(/\r?\n/)
+      .filter((l) => l.trim() !== "" && !l.startsWith("Warning: sandbox.network=allowlist"));
+    expect(unexpected).toEqual([]);
   });
 });

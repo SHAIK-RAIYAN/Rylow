@@ -159,10 +159,15 @@ describe("editing keys (P12-T07)", () => {
 });
 
 describe("pasted text (P12-T07)", () => {
-  it("tabs become 4 spaces", () => {
+  it("tabs stay tabs in the buffer and the submitted text, and are drawn as 4 columns", () => {
     const s = createComposerState();
     send(s, { type: "paste", text: "a\tb\n\tc" });
-    expect(s.buffer).toBe("a    b\n    c");
+    expect(s.buffer).toBe("a\tb\n\tc");
+    const rows = composerComponent.render(s, ctx(40));
+    expect(linesToString(rows)).toContain("a    b");
+    // What is measured is what is drawn: every row keeps the box width.
+    for (const l of rows) expect(lineWidth(l)).toBe(39);
+    expect(send(s, key("enter"))).toBe("a\tb\n\tc");
   });
 
   it("a paste of more than 10 lines collapses to a chip and expands on submit", () => {
@@ -170,10 +175,10 @@ describe("pasted text (P12-T07)", () => {
     const big = Array.from({ length: 120 }, (_, i) => `line ${i}`).join("\n");
     typeText(s, "see: ");
     send(s, { type: "paste", text: big });
-    expect(s.buffer).toBe("see: [Pasted 120 lines]");
+    expect(s.buffer).toBe("see: [Pasted text #1 · 120 lines]");
     const rendered = composerComponent.render(s, ctx());
-    expect(linesToString(rendered)).toContain("[Pasted 120 lines]");
-    const chip = rendered.flat().find((span) => span.text === "[Pasted 120 lines]");
+    expect(linesToString(rendered)).toContain("[Pasted text #1 · 120 lines]");
+    const chip = rendered.flat().find((span) => span.text === "[Pasted text #1 · 120 lines]");
     expect(chip?.style).toBe("prompt.chip");
     expect(expandPastes(s)).toBe(`see: ${big}`);
     const sent = send(s, key("enter"));
@@ -184,14 +189,14 @@ describe("pasted text (P12-T07)", () => {
     expect(s.buffer).toBe("");
   });
 
-  it("10 lines stay as typed; 11 collapse", () => {
-    const ten = Array.from({ length: 10 }, (_, i) => `l${i}`).join("\n");
+  it("3 lines stay as typed; 4 collapse", () => {
+    const three = Array.from({ length: 3 }, (_, i) => `l${i}`).join("\n");
     const a = createComposerState();
-    send(a, { type: "paste", text: ten });
-    expect(a.buffer).toBe(ten);
+    send(a, { type: "paste", text: three });
+    expect(a.buffer).toBe(three);
     const b = createComposerState();
-    send(b, { type: "paste", text: `${ten}\nl10` });
-    expect(b.buffer).toBe("[Pasted 11 lines]");
+    send(b, { type: "paste", text: `${three}\nl3` });
+    expect(b.buffer).toBe("[Pasted text #1 · 4 lines]");
   });
 
   it("two pastes of the same size get distinct chips and each expands to its own text", () => {
@@ -200,7 +205,7 @@ describe("pasted text (P12-T07)", () => {
     send(s, { type: "paste", text: mk("a") });
     typeText(s, " and ");
     send(s, { type: "paste", text: mk("b") });
-    expect(s.buffer).toBe("[Pasted 12 lines] and [Pasted 12 lines #2]");
+    expect(s.buffer).toBe("[Pasted text #1 · 12 lines] and [Pasted text #2 · 12 lines]");
     expect(expandPastes(s)).toBe(`${mk("a")} and ${mk("b")}`);
   });
 
@@ -223,7 +228,7 @@ describe("pasted text (P12-T07)", () => {
     send(s, { type: "paste", text });
     s.cursor = 3;
     send(s, ch("X"));
-    expect(expandPastes(s)).toBe("[PaXsted 12 lines]");
+    expect(expandPastes(s)).toBe("[PaXsted text #1 · 12 lines]");
   });
 });
 
@@ -263,10 +268,8 @@ describe("placeholder and running state (P12-T07)", () => {
   it("the empty composer shows the planned placeholder in prompt.placeholder", () => {
     const lines = composerComponent.render(createComposerState(), ctx(80));
     const row = lines[1] ?? [];
-    expect(linesToString([row])).toContain(
-      "› Ask rylow…  (/ for commands, Shift+Enter for newline)",
-    );
-    expect(row.find((s) => s.text.startsWith("Ask rylow"))?.style).toBe("prompt.placeholder");
+    expect(linesToString([row])).toContain("> Ask anything, or / for commands");
+    expect(row.find((s) => s.text.startsWith("Ask anything"))?.style).toBe("prompt.placeholder");
     for (const l of lines) expect(lineWidth(l)).toBe(79);
   });
 
@@ -274,8 +277,10 @@ describe("placeholder and running state (P12-T07)", () => {
     const idle = composerComponent.render(createComposerState(), ctx());
     expect(idle[0]?.[0]?.style).toBe("border.focus");
     const running = composerComponent.render({ ...createComposerState(), running: true }, ctx());
+    // One hint rule: the working row owns "esc to interrupt".
+    expect(linesToString(running)).not.toContain("interrupt");
     expect(running[0]?.[0]?.style).toBe("border.default");
-    expect(linesToString(running)).toContain("Enter to queue · Esc to interrupt");
+    expect(linesToString(running)).toContain("Enter to queue");
     expect(linesToString(running)).not.toContain("Ask rylow");
     // Typed text is still shown, dimmed.
     const typing = composerComponent.render({ ...at("hello"), running: true }, ctx());

@@ -1,7 +1,7 @@
 ---
 name: credential-security
 description: Implement Rylow credential handling — API key entry and storage (OS keychain via optional @napi-rs/keyring, permission-restricted file fallback, env vars), credential resolution order, /login and /logout, OAuth only where a provider officially permits third-party use, MCP OAuth token storage keyed by issuer, and secret redaction/canary tests. Use for any auth, keychain, or secrets work.
-license: Apache-2.0
+license: AGPL-3.0-only
 metadata:
   project: rylow
   blueprint-version: "2026-11-15"

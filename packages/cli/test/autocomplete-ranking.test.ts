@@ -29,7 +29,7 @@ describe("autocomplete ranking (P05-T11)", () => {
     // "/re" matches names only: no /effort through its "reasoning" description.
     const re = getFilteredSuggestions("/re").map((i) => i.command);
     expect(re).not.toContain("/effort");
-    expect(re.slice(0, 2)).toEqual(["/review", "/recall"]);
+    expect(re.slice(0, 2)).toEqual(["/resume", "/recall"]);
   });
 
   it("recognises complete commands with or without arguments", () => {

@@ -1,7 +1,7 @@
 ---
 name: secure-fs-and-shell
 description: Implement and harden Rylow's execution safety — workspace path jail (traversal, symlinks, junctions, Windows path forms), command risk classifier for POSIX sh, PowerShell and cmd, process runner with timeouts/output caps/env allowlist, OS sandbox adapters (Seatbelt, bubblewrap via sandbox-runtime), policy engine decisions and approval modes. Use for packages/sandbox, core/src/policy, and any security test.
-license: Apache-2.0
+license: AGPL-3.0-only
 metadata:
   project: rylow
   blueprint-version: "2026-11-15"

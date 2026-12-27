@@ -71,8 +71,10 @@ export function useHarness(): Harness {
         openSelector: picks.length
           ? async <T>(title: string, items: SelectorItem<T>[]) => {
               opened.push({ title, items: items as SelectorItem<unknown>[] });
-              const want = queue.shift();
-              return items.find((i) => i.id === want) ?? null;
+              // "id@tab" answers with a hotkey (this session only in /model).
+              const [wantId, via] = String(queue.shift()).split("@");
+              const hit = items.find((i) => i.id === wantId);
+              return hit ? (via ? { ...hit, via } : hit) : null;
             }
           : undefined,
         ...extra,

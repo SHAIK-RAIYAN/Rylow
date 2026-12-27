@@ -1,6 +1,14 @@
 import type { InputEvent, Line } from "../renderer/interface.js";
+import { swatchSpans, swatchWidth, type ThemeSwatch } from "../theme/picker.js";
 import type { Component, RenderCtx } from "./types.js";
-import { boxRow, boxWidthFor, lineWidth, stringWidth, truncateLine } from "./utils.js";
+import {
+  boxRow,
+  boxWidthFor,
+  getPreviousGraphemeOffset,
+  lineWidth,
+  stringWidth,
+  truncateLine,
+} from "./utils.js";
 
 export interface SelectorItem<T = string> {
   id: T;
@@ -8,6 +16,14 @@ export interface SelectorItem<T = string> {
   badge?: string | undefined;
   description?: string | undefined;
   group?: string | undefined;
+  /** Extra words the filter also searches (provider id, aliases) without showing them. */
+  keywords?: string | undefined;
+  /** A warning drawn after the description ("no tools"); only set when it is known to be true. */
+  warn?: string | undefined;
+  /** Color dots drawn after the label (the theme pickers). */
+  swatch?: ThemeSwatch | undefined;
+  /** Set on the item handed back when a hotkey (not Enter) chose it, e.g. "tab". */
+  via?: string | undefined;
 }
 
 export interface SelectorState<T = string> {
@@ -16,6 +32,12 @@ export interface SelectorState<T = string> {
   selectedIndex: number;
   filterText: string;
   maxVisible?: number | undefined;
+  /** Replaces the default key hints under the box. */
+  footer?: string | undefined;
+  /** Rank by fuzzy match (every word of the filter must match, in order, inside the item). */
+  fuzzy?: boolean | undefined;
+  /** Keys that choose the highlighted item like Enter but tag it (item.via = key name): "tab". */
+  hotkeys?: string[] | undefined;
 }
 
 export function createSelectorState<T = string>(
@@ -32,8 +54,54 @@ export function createSelectorState<T = string>(
   };
 }
 
+/**
+ * Score of a fuzzy match, higher is better; undefined when some word of the query does not
+ * match. Words are matched independently as subsequences; a match at the start of a word, in
+ * a run, or at the start of the text scores more.
+ */
+export function fuzzyScore(query: string, text: string): number | undefined {
+  const hay = text.toLowerCase();
+  let total = 0;
+  for (const word of query.toLowerCase().split(/\s+/).filter(Boolean)) {
+    const exact = hay.indexOf(word);
+    if (exact !== -1) {
+      const boundary = exact === 0 || /[^a-z0-9]/.test(hay[exact - 1] ?? "");
+      total += 100 + (boundary ? 50 : 0) - Math.min(exact, 40);
+      continue;
+    }
+    let pos = 0;
+    let run = 0;
+    let score = 0;
+    for (const ch of word) {
+      const at = hay.indexOf(ch, pos);
+      if (at === -1) return undefined;
+      run = at === pos ? run + 1 : 0;
+      score += 4 + run * 3 + (at === 0 || /[^a-z0-9]/.test(hay[at - 1] ?? "") ? 6 : 0);
+      pos = at + 1;
+    }
+    total += score;
+  }
+  return total;
+}
+
 export function getFilteredItems<T>(state: SelectorState<T>): SelectorItem<T>[] {
   if (!state.filterText) return state.items;
+  if (state.fuzzy) {
+    return state.items
+      .map((item, index) => ({
+        item,
+        index,
+        score: fuzzyScore(
+          state.filterText,
+          `${item.label} ${item.keywords ?? ""} ${item.description ?? ""} ${item.badge ?? ""}`,
+        ),
+      }))
+      .filter(
+        (r): r is { item: SelectorItem<T>; index: number; score: number } => r.score !== undefined,
+      )
+      .sort((a, b) => b.score - a.score || a.index - b.index)
+      .map((r) => r.item);
+  }
   const q = state.filterText.toLowerCase();
   return state.items.filter(
     (item) =>
@@ -51,6 +119,14 @@ export const selectorComponent: Component<SelectorState<unknown>> = {
     const innerWidth = Math.max(10, boxWidth - 4);
     const filtered = getFilteredItems(state);
     const maxVis = state.maxVisible ?? 8;
+    // Items with a swatch line their dots up after the longest label.
+    const swatchCols = Math.max(
+      0,
+      ...filtered.map((item) => (item.swatch ? swatchWidth(item.swatch) : 0)),
+    );
+    const swatchLabelWidth = filtered.some((item) => item.swatch)
+      ? Math.max(...filtered.map((item) => stringWidth(item.label)))
+      : 0;
 
     // Clamp selectedIndex
     const selectedIdx = Math.max(
@@ -66,10 +142,11 @@ export const selectorComponent: Component<SelectorState<unknown>> = {
     const visibleItems = filtered.slice(startIdx, startIdx + maxVis);
 
     const titleStr = state.title;
-    const filterStr = state.filterText ? ` [Filter: ${state.filterText}] ` : " ";
+    // No filter: nothing between the bar and the corner (no stray "─ ─╮").
+    const filterStr = state.filterText ? ` [Filter: ${state.filterText}] ` : "";
     // Header: "╭─ " + title + " " + bar + filter + "─╮" spans exactly boxWidth.
     const filterLine = truncateLine([{ text: filterStr }], Math.max(1, boxWidth - 8));
-    const filterShown = filterLine[0]?.text ?? " ";
+    const filterShown = filterLine[0]?.text ?? "";
     const title = truncateLine(
       [{ text: titleStr, style: "accent" }],
       Math.max(0, boxWidth - 6 - stringWidth(filterShown)),
@@ -97,7 +174,7 @@ export const selectorComponent: Component<SelectorState<unknown>> = {
         const item = visibleItems[i];
         if (!item) continue;
         // A heading whenever the group changes (and at the top of the window).
-        if (item.group && item.group !== lastGroup) {
+        if (!(state.fuzzy && state.filterText) && item.group && item.group !== lastGroup) {
           result.push(boxRow([{ text: item.group, style: "text.subtle" }], innerWidth));
         }
         lastGroup = item.group;
@@ -106,8 +183,21 @@ export const selectorComponent: Component<SelectorState<unknown>> = {
           { text: isSelected ? "▶ " : "  ", style: isSelected ? "accent" : "text.subtle" },
           { text: item.label, style: isSelected ? "accent" : "text" },
         ];
+        if (item.swatch) {
+          const pad = Math.max(1, swatchLabelWidth - stringWidth(item.label) + 1);
+          content.push({ text: " ".repeat(pad), style: "text" });
+          content.push(...swatchSpans(item.swatch, ctx?.caps?.unicode === "ascii"));
+        } else if (swatchLabelWidth > 0) {
+          content.push({
+            text: " ".repeat(
+              Math.max(1, swatchLabelWidth - stringWidth(item.label) + 1) + swatchCols,
+            ),
+            style: "text",
+          });
+        }
         if (item.badge) content.push({ text: ` [${item.badge}]`, style: "status.segment.mode" });
         if (item.description) content.push({ text: `  ${item.description}`, style: "text.subtle" });
+        if (item.warn) content.push({ text: `  ${item.warn}`, style: "status.segment.ctx.warn" });
         result.push(boxRow(content, innerWidth, "│", isSelected ? "bg.selection" : undefined));
       }
     }
@@ -122,7 +212,7 @@ export const selectorComponent: Component<SelectorState<unknown>> = {
       truncateLine(
         [
           {
-            text: "   ↑ ↓ Navigate   Enter Select   Esc Cancel   Type to filter",
+            text: state.footer ?? "   ↑ ↓ Navigate   Enter Select   Esc Cancel   Type to filter",
             style: "text.subtle",
           },
         ],
@@ -144,9 +234,17 @@ export const selectorComponent: Component<SelectorState<unknown>> = {
       return "cancel";
     }
 
+    // Hotkeys: "tab" or "ctrl+<letter>"; they pick the highlighted item like Enter, tagged with the key.
+    const keyName =
+      ev.key === "char" && ev.ctrl && ev.text ? `ctrl+${ev.text.toLowerCase()}` : ev.key;
+    if (state.hotkeys?.includes(keyName) && !ev.alt && !(ev.key === "tab" && ev.shift)) {
+      const hit = filtered[Math.min(state.selectedIndex, filtered.length - 1)];
+      return hit ? { ...hit, via: keyName } : null;
+    }
+
     if (ev.key === "enter") {
-      const selected = filtered[state.selectedIndex];
-      return selected ?? "cancel";
+      // Nothing matches the filter: stay open (Esc cancels), never close by accident.
+      return filtered[Math.min(state.selectedIndex, filtered.length - 1)] ?? null;
     }
 
     if (ev.key === "up") {
@@ -169,7 +267,10 @@ export const selectorComponent: Component<SelectorState<unknown>> = {
 
     if (ev.key === "backspace") {
       if (state.filterText.length > 0) {
-        state.filterText = state.filterText.slice(0, -1);
+        state.filterText = state.filterText.slice(
+          0,
+          getPreviousGraphemeOffset(state.filterText, state.filterText.length),
+        );
         state.selectedIndex = 0;
       }
       return null;

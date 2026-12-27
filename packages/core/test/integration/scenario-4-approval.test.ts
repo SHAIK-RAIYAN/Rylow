@@ -173,7 +173,7 @@ describe("Integration Scenario 4: Approval Flow & Rules (M1-T18)", () => {
       },
     };
 
-    it("renders approval dialog with [a] always for R2 actions", () => {
+    it("renders a run-command approval with a don't-ask-again option for R2 actions", () => {
       const lines = approvalCardComponent.render(
         {
           tool: "shell",
@@ -185,14 +185,15 @@ describe("Integration Scenario 4: Approval Flow & Rules (M1-T18)", () => {
       );
       const text = lines.map((l) => l.map((s) => s.text).join("")).join("\n");
 
-      expect(text).toContain("Approve shell command?");
-      expect(text).toContain(" R2 ");
+      // Plain-word title and options; the risk tier code is not shown to the user.
+      expect(text).toContain("Run command?");
+      expect(text).not.toContain("R2");
       expect(text).toContain("npm test");
       expect(text).toContain("dev build test");
-      expect(text).toContain("[a] always");
+      expect(text).toContain("don't ask again");
     });
 
-    it("hides [a] always option for dangerous R3 actions and ignores 'a' key", () => {
+    it("hides the don't-ask-again option for dangerous R3 actions and ignores 'a' key", () => {
       const lines = approvalCardComponent.render(
         {
           tool: "delete_path",
@@ -203,10 +204,10 @@ describe("Integration Scenario 4: Approval Flow & Rules (M1-T18)", () => {
       );
       const text = lines.map((l) => l.map((s) => s.text).join("")).join("\n");
 
-      expect(text).toContain("Approve delete of src/critical.ts?");
-      expect(text).toContain(" R3 ");
-      expect(text).not.toContain("[a]");
-      expect(text).not.toContain("always");
+      expect(text).toContain("Delete files?");
+      expect(text).toContain("src/critical.ts");
+      expect(text).not.toContain("R3");
+      expect(text).not.toContain("don't ask again");
 
       // Key input handling
       const result = approvalCardComponent.handleInput(
