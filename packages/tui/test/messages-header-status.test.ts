@@ -160,6 +160,14 @@ describe("status line (P12-T06)", () => {
     });
   }
 
+  it("keeps context percent at 40 columns by shortening the model first", () => {
+    const row = linesToString(
+      statusLineComponent.render({ ...props, mode: "auto-edit", costUsd: 0.5 }, ctx(40)),
+    );
+    expect(row).toContain("auto-edit");
+    expect(row).toContain("% ctx");
+  });
+
   it("shows the hint on the left and model · mode · ctx · cost on the right", () => {
     const row = linesToString(statusLineComponent.render(props, ctx(100)));
     expect(row.startsWith(" esc to interrupt")).toBe(true);

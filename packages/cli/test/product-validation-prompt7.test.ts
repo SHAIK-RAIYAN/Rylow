@@ -641,8 +641,8 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
 
       const statusText = linesToString(statusLines);
       expect(statusText.length).toBeGreaterThan(0);
-      // The provider prefix is dropped (P12-T06); the mode stays visible at 38 columns.
-      expect(statusText).toContain("gemini-2.5-flash");
+      // The provider prefix is dropped (P12-T06); the long model name is shortened so mode and context stay.
+      expect(statusText).toMatch(/gemini-.*flash/);
       expect(statusText).toContain("ask");
       expect(statusText).toContain("35% ctx");
 

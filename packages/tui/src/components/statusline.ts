@@ -57,9 +57,9 @@ const DROP_ORDER = [
   "agents",
   "branch",
   "hint",
+  "model-long",
   "cost",
   "ctx",
-  "model-long",
   "model-short",
   "model",
 ] as const;
@@ -80,7 +80,7 @@ export const statusLineComponent: Component<StatusLineProps> = {
 
     // Everything but the mode is optional. When the row is too narrow, segments
     // go in DROP_ORDER (the hint on the left before cost and context, the model
-    // is shortened before it goes); the mode, the one thing that says what the
+    // is shortened before cost and context go); the mode, the one thing that says what the
     // agent may do on its own, is always shown.
     const build = (step: number): { left: StyledSpan[]; right: StyledSpan[] } => {
       const dropped = new Set<string>(DROP_ORDER.slice(0, step));

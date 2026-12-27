@@ -307,3 +307,33 @@ describe("spinner line", () => {
     expect(formatWholeSeconds(3_720_000)).toBe("1h 02m");
   });
 });
+
+describe("spinner line width safety", () => {
+  const sctx = (width: number, unicode: "full" | "ascii") =>
+    ({
+      width,
+      theme: getTheme("rylow-dark"),
+      caps: {
+        colorDepth: 0,
+        unicode,
+        kittyKeyboard: false,
+        synchronizedOutput: false,
+        bracketedPaste: false,
+        hyperlinks: false,
+      },
+    }) as never;
+  it("never overflows, running or paused, at any width", () => {
+    for (const unicode of ["full", "ascii"] as const) {
+      for (const width of [5, 12, 20, 30, 40, 80]) {
+        for (const paused of [false, true]) {
+          const line = renderSpinnerLine({ elapsedMs: 125000, paused }, sctx(width, unicode));
+          expect(lineWidth(line)).toBeLessThanOrEqual(width);
+        }
+      }
+    }
+  });
+  it("keeps the full text when it fits", () => {
+    const s = linesToString([renderSpinnerLine({ elapsedMs: 12000 }, sctx(80, "full"))]);
+    expect(s).toContain("Working… (12s · esc to interrupt)");
+  });
+});

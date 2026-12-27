@@ -1,5 +1,6 @@
 import type { Line } from "../renderer/interface.js";
 import type { RenderCtx } from "./types.js";
+import { lineWidth, truncateLine } from "./utils.js";
 
 export const SPINNER_FRAMES_UNICODE = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const;
 export const SPINNER_FRAMES_ASCII = ["|", "/", "-", "\\"] as const;
@@ -85,11 +86,14 @@ export function renderSpinnerLine(props: SpinnerLineProps, ctx: RenderCtx): Line
   const ascii = ctx.caps.unicode === "ascii";
   const time = formatWholeSeconds(props.elapsedMs);
   if (props.paused) {
-    return [
+    const pausedLine: Line = [
       { text: `${ascii ? PAUSED_GLYPH_ASCII : PAUSED_GLYPH_UNICODE} `, style: "tool.approval" },
       { text: `Waiting for ${props.pausedFor ?? "your approval"}`, style: "text.muted" },
       { text: ` (${time})`, style: "text.subtle" },
     ];
+    return lineWidth(pausedLine) <= Math.max(1, ctx.width)
+      ? pausedLine
+      : truncateLine(pausedLine, Math.max(1, ctx.width));
   }
   let glyph: string;
   if (ascii) glyph = spinnerGlyph(ctx);
@@ -99,9 +103,24 @@ export function renderSpinnerLine(props: SpinnerLineProps, ctx: RenderCtx): Line
     glyph = WORKING_FRAMES_UNICODE[tick % WORKING_FRAMES_UNICODE.length] ?? "✻";
   }
   const hint = props.hint ?? "esc to interrupt";
-  return [
+  const label = `${props.label ?? "Working"}…`;
+  const build = (withHint: boolean, withLabel: boolean): Line => [
     { text: `${glyph} `, style: "spinner" },
-    { text: `${props.label ?? "Working"}…`, style: "text.muted" },
-    { text: ` (${time}${hint ? ` · ${hint}` : ""})`, style: "text.subtle" },
+    ...(withLabel ? [{ text: label, style: "text.muted" }] : []),
+    {
+      text: `${withLabel ? " " : ""}(${time}${withHint && hint ? ` · ${hint}` : ""})`,
+      style: "text.subtle",
+    },
   ];
+  // Too narrow: drop the hint, then the label; never overflow the row.
+  const max = Math.max(1, ctx.width);
+  for (const [h, l] of [
+    [true, true],
+    [false, true],
+    [false, false],
+  ] as const) {
+    const line = build(h, l);
+    if (lineWidth(line) <= max) return line;
+  }
+  return truncateLine(build(false, false), max);
 }

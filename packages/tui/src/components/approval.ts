@@ -93,6 +93,17 @@ export function approvalIsDangerous(props: ApprovalCardProps): boolean {
   return props.risk === "R3" || props.tool === "delete_path";
 }
 
+// Every escape sequence (SGR too, so "ESC[8m" cannot hide text), C0/DEL
+// control character and bidi override/isolate: none may reach the card.
+const UNSAFE_TEXT =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal control characters
+  /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[ -~]?|[\x00-\x08\x0a-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g;
+
+/** Card text with nothing a terminal could act on; tabs become 4 spaces. */
+function safeText(text: string): string {
+  return text.replace(/\t/g, "    ").replace(UNSAFE_TEXT, "");
+}
+
 function dangerWarning(props: ApprovalCardProps): string | undefined {
   if (!approvalIsDangerous(props)) return undefined;
   return props.tool === "delete_path"
@@ -106,7 +117,9 @@ function thingFor(props: ApprovalCardProps): string {
   switch (props.tool) {
     case "shell":
     case "run_check": {
-      const cmd = (commandOf(props) ?? "").trim().replace(/\s+/g, " ");
+      const cmd = safeText(commandOf(props) ?? "")
+        .trim()
+        .replace(/\s+/g, " ");
       const prefix = cmd.split(" ").slice(0, 2).join(" ");
       return prefix ? `\`${truncateMiddle(prefix, 24)}\`` : "commands";
     }
@@ -174,22 +187,22 @@ function subjectRows(props: ApprovalCardProps, inner: number): Line[] {
   const a = argsOf(props);
   const command = commandOf(props);
   if (command !== undefined) {
-    return command.split(/\r\n|\r|\n/).flatMap((l) => wrapPreserved(l, inner, "text"));
+    return command.split(/\r\n|\r|\n/).flatMap((l) => wrapPreserved(safeText(l), inner, "text"));
   }
   if (typeof props.args === "string") {
-    return props.args.split(/\r\n|\r|\n/).flatMap((l) => wrapPreserved(l, inner, "text"));
+    return props.args.split(/\r\n|\r|\n/).flatMap((l) => wrapPreserved(safeText(l), inner, "text"));
   }
   const path = typeof a.path === "string" ? a.path : undefined;
   if (props.tool === "move_path" && typeof a.from === "string" && typeof a.to === "string") {
-    return wrapPreserved(`${a.from} → ${a.to}`, inner, "text");
+    return wrapPreserved(safeText(`${a.from} → ${a.to}`), inner, "text");
   }
-  if (path) return wrapPreserved(path, inner, "text");
+  if (path) return wrapPreserved(safeText(path), inner, "text");
   if (props.diff) return [];
   const text = Object.entries(a)
     .filter(([k]) => k !== "description")
     .map(([k, v]) => `${k}=${typeof v === "object" ? JSON.stringify(v) : String(v)}`)
     .join(" ");
-  return text ? wrapPreserved(text, inner, "text") : [];
+  return text ? wrapPreserved(safeText(text), inner, "text") : [];
 }
 
 /** How many rows the card's scrollable part (diff, else command) has at this width. */
@@ -284,7 +297,7 @@ export const approvalCardComponent: Component<ApprovalCardProps> = {
       const env = envOf(props);
       for (const [k, val] of env.slice(0, MAX_ENV_ROWS)) {
         for (const [i, r] of wrapPreserved(
-          `${k}=${val}`,
+          safeText(`${k}=${val}`),
           Math.max(4, inner - 4),
           "text.muted",
         ).entries()) {
@@ -373,7 +386,7 @@ export const approvalCardComponent: Component<ApprovalCardProps> = {
     props: ApprovalCardProps,
     ctx?: RenderCtx,
   ): ApprovalDecisionChoice | null {
-    if (ev.type !== "key" || ev.kind === "release") return null;
+    if (ev.type !== "key" || ev.kind === "release" || ev.kind === "repeat") return null;
     if (ev.ctrl || ev.alt || ev.meta) return null;
     const options = approvalOptions(props);
     const selected = Math.min(Math.max(0, props.selected ?? 0), options.length - 1);
