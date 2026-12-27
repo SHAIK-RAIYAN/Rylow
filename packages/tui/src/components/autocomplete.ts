@@ -32,7 +32,12 @@ export const DEFAULT_SLASH_COMMANDS: AutocompleteItem[] = [
   { command: "/cost", description: "Show what this chat has cost" },
   { command: "/compact", args: "[focus]", description: "Shorten the chat to free up space" },
   { command: "/init", description: "Create an AGENTS.md for this project" },
-  { command: "/login", args: "[provider]", description: "Add or update an API key" },
+  {
+    command: "/connect",
+    args: "[provider]",
+    description: "Connect a provider: free, key or local",
+  },
+  { command: "/login", args: "[provider]", description: "Same as /connect" },
   { command: "/logout", args: "[provider]", description: "Remove a saved API key" },
   { command: "/effort", args: "[level]", description: "Set how hard the model thinks" },
   { command: "/export", args: "[file]", description: "Save this chat as a Markdown file" },

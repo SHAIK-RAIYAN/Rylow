@@ -27,7 +27,8 @@ import {
   userMessageComponent,
 } from "@rylow/tui";
 import { commitComponent, commitFixedBlock, componentBlock } from "./blocks.js";
-import { formatActionableError, formatNotice } from "./errors.js";
+import { isFreeModel } from "./commands/shared.js";
+import { formatActionableError, formatNotice, isLocalServerDown } from "./errors.js";
 import { shortcutsPanelRows } from "./help.js";
 import { describeToolResult } from "./tool-feedback.js";
 import type { ActiveToolCard, InteractiveState, ToolOutputRegion } from "./types.js";
@@ -603,6 +604,21 @@ export function reduceEvent(
       break;
     }
 
+    case "provider.retry": {
+      // The working row shows the label ("Retrying in 4s (rate limited)"); the countdown can be
+      // drawn from state.retry (startedAt + delayMs). Any later event clears the label.
+      state.lifecycleStatus = event.data.label;
+      state.retry = {
+        attempt: event.data.attempt,
+        maxAttempts: event.data.maxAttempts,
+        delayMs: event.data.delayMs,
+        reason: event.data.reason,
+        label: event.data.label,
+        startedAt: nowOf(state),
+      };
+      break;
+    }
+
     case "usage.recorded": {
       // No catalog price for this usage: the status line shows "$?".
       if (event.data.costUsd === undefined && !state.status.isFree) {
@@ -611,9 +627,7 @@ export function reduceEvent(
       if (event.data.costUsd !== undefined) {
         state.costUsd += event.data.costUsd;
         state.status.costUsd = state.costUsd;
-        state.status.isFree =
-          event.data.costUsd === 0 &&
-          (state.model.startsWith("ollama/") || state.model.includes("free"));
+        state.status.isFree = event.data.costUsd === 0 && isFreeModel(state.model);
       }
       if (event.data.inputTokens !== undefined || event.data.outputTokens !== undefined) {
         state.totalTokens += (event.data.inputTokens ?? 0) + (event.data.outputTokens ?? 0);
@@ -630,7 +644,7 @@ export function reduceEvent(
     case "model.switched": {
       state.model = event.data.newModel;
       state.status.model = event.data.newModel;
-      state.status.isFree = event.data.newModel.startsWith("ollama/");
+      state.status.isFree = isFreeModel(event.data.newModel);
       updateContextPercent(state);
       break;
     }
@@ -696,6 +710,10 @@ export function reduceEvent(
         }),
         renderCtx,
       );
+      // A refused local connection: the list of running servers may be stale, look again.
+      if (isLocalServerDown(event.data.error, { model: state.model })) {
+        void state.localDetector?.noteRefused();
+      }
       break;
     }
   }

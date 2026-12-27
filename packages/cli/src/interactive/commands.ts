@@ -44,6 +44,7 @@ route(handleModelCommand, [
   "/effort",
   "/mode",
   "/theme",
+  "/connect",
   "/login",
   "/logout",
   "/platform",

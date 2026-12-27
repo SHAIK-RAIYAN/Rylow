@@ -376,6 +376,22 @@ export const providerFallbackEventSchema = z.object({
   }),
 });
 
+/** A request is waiting to be retried (rate limit, overload, network). Drives "Retrying in 4s (rate limited)". */
+export const providerRetryEventSchema = z.object({
+  ...eventEnvelopeBase,
+  type: z.literal("provider.retry"),
+  data: z.object({
+    /** 1-based number of the retry about to run. */
+    attempt: z.number().int().positive(),
+    maxAttempts: z.number().int().positive(),
+    delayMs: z.number().int().nonnegative(),
+    reason: z.enum(["rate_limited", "overloaded", "network", "server"]),
+    provider: z.string().optional(),
+    /** Ready-to-show text, e.g. "Retrying in 4s (rate limited)". */
+    label: z.string(),
+  }),
+});
+
 // 10. Usage & Budgets
 export const usageRecordedEventSchema = z.object({
   ...eventEnvelopeBase,
@@ -517,6 +533,7 @@ export const rylowEventSchema = z.discriminatedUnion("type", [
   agentMergeConflictEventSchema,
   modelSwitchedEventSchema,
   providerFallbackEventSchema,
+  providerRetryEventSchema,
   usageRecordedEventSchema,
   budgetWarningEventSchema,
   budgetExceededEventSchema,

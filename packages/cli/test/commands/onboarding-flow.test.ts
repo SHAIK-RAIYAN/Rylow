@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { CredentialManager, ModelCatalog } from "@rylow/ai";
+import { CredentialManager, LocalDetector, ModelCatalog } from "@rylow/ai";
 import { createInputModalState, inputModalComponent, lineWidth } from "@rylow/tui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InteractiveApp } from "../../src/interactive/app.js";
@@ -41,17 +41,6 @@ const KEY_VARS = [
 const noOllama = (async () => {
   throw new Error("ECONNREFUSED");
 }) as unknown as typeof fetch;
-
-function ollamaUp(): typeof fetch {
-  return (async (url: string | URL) => {
-    if (String(url).includes("/api/tags")) {
-      return new Response(
-        JSON.stringify({ models: [{ name: "qwen2.5-coder:7b" }, { name: "llama3.2" }] }),
-      );
-    }
-    return new Response("{}", { status: 200 });
-  }) as unknown as typeof fetch;
-}
 
 describe("onboarding wizard (P13)", () => {
   let tmp: string;
@@ -103,66 +92,146 @@ describe("onboarding wizard (P13)", () => {
     return a;
   }
 
-  async function pickProvider(a: InteractiveApp, provider: string) {
-    await waitSelector(a, "Choose AI Provider");
-    choose(a, provider);
+  const noDetect = () => new LocalDetector({ fetchFn: noOllama });
+  const ok = (async () => new Response("{}", { status: 200 })) as unknown as typeof fetch;
+
+  function ollamaDetector() {
+    return new LocalDetector({
+      fetchFn: (async (url: string | URL, init?: RequestInit) => {
+        const u = String(url);
+        if (u.includes(":11434/api/tags")) {
+          return new Response(
+            JSON.stringify({
+              models: [
+                { name: "nomic-embed-text" },
+                { name: "llama3.2:1b" },
+                { name: "qwen3-coder:30b" },
+              ],
+            }),
+          );
+        }
+        if (u.includes(":11434/api/show")) {
+          const name = JSON.parse(String(init?.body)).model as string;
+          const caps = name.includes("embed")
+            ? ["embedding"]
+            : name === "llama3.2:1b"
+              ? ["completion"]
+              : ["completion", "tools"];
+          return new Response(JSON.stringify({ capabilities: caps }));
+        }
+        throw new Error("ECONNREFUSED");
+      }) as unknown as typeof fetch,
+    });
   }
 
-  /** Model screen: take the recommended (first) one. */
-  async function pickModel(a: InteractiveApp) {
-    await waitSelector(a, "Choose Model");
-    press(a, "enter");
-  }
-
-  it("opens on the provider list (no safety wall) with the big logo and detected keys", async () => {
+  it("opens on 'Get started' with the logo, the found options first, then the three ways in", async () => {
     vi.stubEnv("OPENAI_API_KEY", "sk-env-key-abcdefghijklmnop");
     const a = await app();
-    const p = runOnboardingWizard(a, credManager(), { fetchFn: noOllama });
-    await waitSelector(a, "Choose AI Provider");
+    const p = runOnboardingWizard(a, credManager(), { detector: ollamaDetector() });
+    await waitSelector(a, "Get started");
     const text = scrollback(a);
     expect(text).toContain("██");
-    expect(text).not.toContain("Rylow can read, edit, and run commands");
     expect(text).not.toContain("I understand");
     const items = a.getState().selector?.items ?? [];
-    expect(items.find((i) => i.id === "ollama")?.group).toBe("Local (no key)");
-    expect(items.find((i) => i.id === "ollama")?.description).toContain("Ollama not running");
-    expect(items.find((i) => i.id === "openai")?.group).toBe("Cloud");
-    expect(items.find((i) => i.id === "openai")?.badge).toContain("● key found");
+    // Found: the tool-capable local model first, the model without tools last of the local ones,
+    // never the embedding model; then the key that is already set.
+    expect(items.map((i) => String(i.id))).toEqual([
+      "local:ollama/qwen3-coder:30b",
+      "local:ollama/llama3.2:1b",
+      "key:openai",
+      "free",
+      "key",
+      "local",
+      "skip",
+    ]);
+    expect(items.find((i) => i.id === "local:ollama/llama3.2:1b")?.warn).toBe("no tools");
+    expect(items.find((i) => i.id === "key:openai")?.description).toContain("key in env");
+    expect(items.filter((i) => i.group === "Found")).toHaveLength(3);
     press(a, "escape");
     await p;
   });
 
-  it("takes three screens (provider, key, model), then saves and says it is ready", async () => {
+  it("with nothing found it offers exactly three ways in, plus skip", async () => {
+    const a = await app();
+    const p = runOnboardingWizard(a, credManager(), { detector: noDetect() });
+    await waitSelector(a, "Get started");
+    expect(offered(a)).toEqual(["free", "key", "local", "skip"]);
+    const labels = (a.getState().selector?.items ?? []).map((i) => i.label);
+    expect(labels).toEqual([
+      "Use a free model",
+      "Use my API key",
+      "Use a local model",
+      "Skip for now",
+    ]);
+    press(a, "escape");
+    await p;
+  });
+
+  it("a running local model is one Enter: saved, ready, no key asked", async () => {
+    await fs.writeFile(
+      path.join(home, "settings.json"),
+      JSON.stringify({ model: { effort: "high" } }),
+    );
+    const a = await app();
+    const p = runOnboardingWizard(a, credManager(), { detector: ollamaDetector() });
+    await waitSelector(a, "Get started");
+    press(a, "enter");
+    const res = await p;
+    expect(res).toMatchObject({ completed: true, model: "ollama/qwen3-coder:30b" });
+    const saved = await readUserSettings(home);
+    expect(saved.model).toMatchObject({ main: "ollama/qwen3-coder:30b" });
+    // A stale effort from an earlier model is dropped.
+    expect((saved.model as { effort?: string }).effort).toBeUndefined();
+    expect((saved.onboarding as { completed: boolean }).completed).toBe(true);
+    expect(scrollback(a)).toContain(
+      "✓ Ready. Using qwen3-coder:30b (Ollama (Local)). /model changes it.",
+    );
+    expect(a.getState().status.isFree).toBe(true);
+  });
+
+  it("a key already in the environment is one Enter and is never copied to disk", async () => {
+    vi.stubEnv("GEMINI_API_KEY", "AIzaEnvKeyEnvKeyEnvKey12345");
     const a = await app();
     const cm = credManager();
-    const ok = (async () => new Response("{}", { status: 200 })) as unknown as typeof fetch;
-    const p = runOnboardingWizard(a, cm, { fetchFn: ok });
+    const p = runOnboardingWizard(a, cm, { detector: noDetect() });
+    await waitSelector(a, "Get started");
+    expect(offered(a)[0]).toBe("key:google");
+    press(a, "enter");
+    const res = await p;
+    expect(res.model).toBe(new ModelCatalog().defaultFor("google"));
+    expect(scrollback(a)).toContain("GEMINI_API_KEY from your environment");
+    // The free-tier note is shown once, through the consent check.
+    expect(scrollback(a)).toContain("Free tier:");
+    const status = await cm.getStatus(["google"]);
+    expect(status[0]?.source).toBe("env");
+    await expect(fs.access(path.join(home, "credentials.json"))).rejects.toThrow();
+  });
+
+  it("free model path is three screens: Get started, Free models, the key; the model is chosen for you", async () => {
+    const a = await app();
+    const cm = credManager();
+    const p = runOnboardingWizard(a, cm, { fetchFn: ok, detector: noDetect() });
     const screens: string[] = [];
-    await waitSelector(a, "Choose AI Provider");
+    await waitSelector(a, "Get started");
+    screens.push("start");
+    choose(a, "free");
+    await waitSelector(a, "Free models");
     screens.push("provider");
+    expect(offered(a)).toEqual(["openrouter", "google", "groq"]);
     choose(a, "google");
-    await waitModal(a, "Google");
+    await waitModal(a, "API key for Google");
     screens.push("key");
     typeText(a, "AIzaSyTestKey1234567890");
     press(a, "enter");
-    await waitSelector(a, "Choose Model");
-    screens.push("model");
-    // Nothing is stored until the model is chosen.
-    expect((await cm.getStatus(["google"]))[0]?.hasCredential).toBe(false);
-    press(a, "enter");
     const res = await p;
-    expect(screens).toEqual(["provider", "key", "model"]);
-
+    expect(screens).toEqual(["start", "provider", "key"]);
     const want = new ModelCatalog().defaultFor("google");
-    expect(res.completed).toBe(true);
-    expect(res.model).toBe(want);
-    const saved = await readUserSettings(home);
-    expect((saved.model as { main: string }).main).toBe(want);
-    expect((saved.onboarding as { completed: boolean }).completed).toBe(true);
+    expect(res).toMatchObject({ completed: true, model: want, provider: "google" });
     expect((await cm.getStatus(["google"]))[0]?.hasCredential).toBe(true);
     const text = scrollback(a);
-    expect(text).toContain("✓ Key saved to");
-    expect(text).toContain("✓ Ready. Ask anything.");
+    expect(text).toContain("✓ Google key saved in");
+    expect(text).toContain("✓ Ready. Using");
+    expect(text).toContain("Free tier:");
     expect(a.getState().selector).toBeFalsy();
 
     const rt = await createRuntime({
@@ -172,65 +241,109 @@ describe("onboarding wizard (P13)", () => {
     });
     try {
       expect(rt.model).toBe(want);
-      expect(
-        shouldRunOnboarding(false, {
-          modelResolved: Boolean(rt.model),
-          skipped: rt.settings.onboarding?.skipped === true,
-        }),
-      ).toBe(false);
     } finally {
       await rt.dispose();
     }
   });
 
-  it("an existing key skips the key screen: two screens only", async () => {
-    vi.stubEnv("OPENAI_API_KEY", "sk-env-key-abcdefghijklmnop");
+  it("OpenRouter free path picks the biggest free tool-capable model from the live list", async () => {
     const a = await app();
-    const p = runOnboardingWizard(a, credManager(), { fetchFn: noOllama });
-    await pickProvider(a, "openai");
-    await waitSelector(a, "Choose Model");
-    expect(a.getState().inputModal).toBeFalsy();
+    const body = {
+      data: [
+        {
+          id: "small/model:free",
+          context_length: 8192,
+          pricing: { prompt: "0", completion: "0" },
+          supported_parameters: ["tools"],
+        },
+        {
+          id: "qwen/qwen3-coder:free",
+          context_length: 262144,
+          pricing: { prompt: "0", completion: "0" },
+          supported_parameters: ["tools"],
+        },
+        {
+          id: "big/no-tools:free",
+          context_length: 999999,
+          pricing: { prompt: "0", completion: "0" },
+          supported_parameters: [],
+        },
+      ],
+    };
+    const fetchFn = (async () => new Response(JSON.stringify(body))) as unknown as typeof fetch;
+    const p = runOnboardingWizard(a, credManager(), { fetchFn, detector: noDetect() });
+    await waitSelector(a, "Get started");
+    choose(a, "free");
+    await waitSelector(a, "Free models");
+    choose(a, "openrouter");
+    await waitModal(a, "API key for OpenRouter");
+    typeText(a, "sk-or-v1-testkey-abcdefghijklmnopqrstuv");
     press(a, "enter");
-    await p;
-    expect(scrollback(a)).toContain("✓ Ready. Ask anything.");
-  });
-
-  it("a 401 re-prompts with the provider's message and stores only the good key", async () => {
-    const a = await app();
-    const cm = credManager();
-    const fetchFn = (async (_u: unknown, init?: RequestInit) => {
-      const h = JSON.stringify(init?.headers ?? {});
-      return new Response("{}", { status: h.includes("BADKEYBADKEY12345") ? 401 : 200 });
-    }) as unknown as typeof fetch;
-    const p = runOnboardingWizard(a, cm, { fetchFn });
-    await pickProvider(a, "google");
-    await waitModal(a, "Google");
-    typeText(a, "AIzaBADKEYBADKEY12345");
-    press(a, "enter");
-    await until(() => Boolean(a.getState().inputModal?.title.includes("rejected")));
-    expect(scrollback(a)).toContain("key rejected by");
-    typeText(a, "AIzaGOODKEYGOODKEY12345");
-    press(a, "enter");
-    await pickModel(a);
-    await p;
-    const cred = await cm.resolve("google");
-    expect(cred?.value).toBe("AIzaGOODKEYGOODKEY12345");
-  });
-
-  it("no key entered: says so honestly instead of claiming it is ready", async () => {
-    const a = await app();
-    const cm = credManager();
-    const p = runOnboardingWizard(a, cm, { fetchFn: noOllama });
-    await pickProvider(a, "google");
-    await waitModal(a, "Google");
-    press(a, "escape");
-    await pickModel(a);
     const res = await p;
-    expect(res.completed).toBe(true);
-    const text = scrollback(a);
-    expect(text).toContain("no API key yet: run /login google");
-    expect(text).not.toContain("✓ Ready");
+    expect(res.model).toBe("openrouter/qwen/qwen3-coder:free");
+    expect((await readUserSettings(home)).model).toMatchObject({
+      main: "openrouter/qwen/qwen3-coder:free",
+    });
+    expect(a.getState().status.isFree).toBe(true);
+  });
+
+  it("'Use my API key' lists providers (not the free group) and needs only the key", async () => {
+    const a = await app();
+    const cm = credManager();
+    const p = runOnboardingWizard(a, cm, { fetchFn: ok, detector: noDetect() });
+    await waitSelector(a, "Get started");
+    choose(a, "key");
+    await waitSelector(a, "Choose a provider");
+    expect(offered(a)[0]).toBe("openai");
+    expect(offered(a)).not.toContain("openrouter");
+    press(a, "enter");
+    await waitModal(a, "API key for OpenAI");
+    typeText(a, "sk-test-key-abcdefghijklmnopqrstu");
+    press(a, "enter");
+    const res = await p;
+    expect(res.model).toBe(new ModelCatalog().defaultFor("openai"));
+    expect(scrollback(a)).not.toContain("Free tier:");
+    expect((await cm.resolve("openai"))?.value).toBe("sk-test-key-abcdefghijklmnopqrstu");
+  });
+
+  it("a rejected key is asked for at most three times; nothing is stored; it returns to the start", async () => {
+    const a = await app();
+    const cm = credManager();
+    const rejects = (async () => new Response("{}", { status: 401 })) as unknown as typeof fetch;
+    const p = runOnboardingWizard(a, cm, { fetchFn: rejects, detector: noDetect() });
+    await waitSelector(a, "Get started");
+    choose(a, "free");
+    await waitSelector(a, "Free models");
+    choose(a, "google");
+    for (let i = 1; i <= 3; i++) {
+      await waitModal(a, "API key for Google");
+      if (i > 1) expect(a.getState().inputModal?.title).toContain("rejected");
+      typeText(a, `AIzaBADKEYBADKEY1234${i}`);
+      press(a, "enter");
+    }
+    // Back on the first screen, not asking a fourth time.
+    await waitSelector(a, "Get started");
+    expect(scrollback(a)).toContain("rejected the key (401)");
+    expect(scrollback(a)).toContain("Gave up after 3 tries");
+    press(a, "escape");
+    await p;
     expect((await cm.getStatus(["google"]))[0]?.hasCredential).toBe(false);
+  });
+
+  it("Esc at the key prompt goes back to the start and keeps nothing", async () => {
+    const a = await app();
+    const cm = credManager();
+    const p = runOnboardingWizard(a, cm, { fetchFn: ok, detector: noDetect() });
+    await waitSelector(a, "Get started");
+    choose(a, "key");
+    await waitSelector(a, "Choose a provider");
+    press(a, "enter");
+    await waitModal(a, "API key for OpenAI");
+    press(a, "escape");
+    await waitSelector(a, "Get started");
+    press(a, "escape");
+    expect((await p).skipped).toBe(true);
+    expect((await cm.getStatus(["openai"]))[0]?.hasCredential).toBe(false);
   });
 
   it("the environment-variable tip uses PowerShell syntax on Windows, export elsewhere", () => {
@@ -239,91 +352,57 @@ describe("onboarding wizard (P13)", () => {
     expect(envVarHint("GEMINI_API_KEY", "darwin")).not.toContain("$env:");
   });
 
-  it("Esc at the key or model step keeps nothing: no key, no settings", async () => {
-    const a = await app();
-    const cm = credManager();
-    const ok = (async () => new Response("{}", { status: 200 })) as unknown as typeof fetch;
-    const p = runOnboardingWizard(a, cm, { fetchFn: ok });
-    await pickProvider(a, "google");
-    await waitModal(a, "Google");
-    typeText(a, "AIzaSyTestKey1234567890");
-    press(a, "enter");
-    await waitSelector(a, "Choose Model");
-    press(a, "escape");
-    expect((await p).skipped).toBe(true);
-    expect((await cm.getStatus(["google"]))[0]?.hasCredential).toBe(false);
-    await expect(fs.access(path.join(home, "settings.json"))).rejects.toThrow();
-  });
-
-  it("'I'll set this up later' is remembered; Esc is not", async () => {
-    const a = await app();
-    const p = runOnboardingWizard(a, credManager(), { fetchFn: noOllama });
-    await waitSelector(a, "Choose AI Provider");
-    choose(a, "skip");
-    const res = await p;
-    expect(res.skipped).toBe(true);
-    expect(scrollback(a)).toContain("Type /setup anytime");
-    const saved = await readUserSettings(home);
-    expect((saved.onboarding as { skipped: boolean }).skipped).toBe(true);
-    const rt = await createRuntime({
-      cwd: tmp,
-      fetchFn: noOllama,
-      managedSettingsPath: path.join(home, "none.json"),
-    });
-    try {
-      expect(rt.model).toBe("");
-      expect(
-        shouldRunOnboarding(false, {
-          modelResolved: false,
-          skipped: rt.settings.onboarding?.skipped === true,
-        }),
-      ).toBe(false);
-    } finally {
-      await rt.dispose();
+  it("Skip and Esc are both remembered, so the wizard does not return every launch", async () => {
+    for (const how of ["skip", "escape"] as const) {
+      await fs.rm(path.join(home, "settings.json"), { force: true });
+      const a = await app();
+      const p = runOnboardingWizard(a, credManager(), { detector: noDetect() });
+      await waitSelector(a, "Get started");
+      if (how === "skip") choose(a, "skip");
+      else press(a, "escape");
+      const res = await p;
+      expect(res.skipped).toBe(true);
+      expect(scrollback(a)).toContain("No model yet. /connect adds one.");
+      const saved = await readUserSettings(home);
+      expect((saved.onboarding as { skipped: boolean }).skipped).toBe(true);
+      const rt = await createRuntime({
+        cwd: tmp,
+        fetchFn: noOllama,
+        managedSettingsPath: path.join(home, "none.json"),
+      });
+      try {
+        expect(rt.model).toBe("");
+        expect(
+          shouldRunOnboarding(false, {
+            modelResolved: false,
+            skipped: rt.settings.onboarding?.skipped === true,
+          }),
+        ).toBe(false);
+      } finally {
+        await rt.dispose();
+      }
     }
-
-    // Esc at the provider step saves nothing: the wizard returns next time.
-    await fs.rm(path.join(home, "settings.json"));
-    const b = await app();
-    const p2 = runOnboardingWizard(b, credManager(), { fetchFn: noOllama });
-    await waitSelector(b, "Choose AI Provider");
-    press(b, "escape");
-    expect((await p2).skipped).toBe(true);
-    await expect(fs.access(path.join(home, "settings.json"))).rejects.toThrow();
-    expect(shouldRunOnboarding(false, { modelResolved: false })).toBe(true);
   });
 
-  it("Ollama running: lists installed models, saves one, and drops a stale effort", async () => {
-    await fs.writeFile(
-      path.join(home, "settings.json"),
-      JSON.stringify({ model: { effort: "high" } }),
-    );
+  it("'Use a local model' with Ollama up: lists chat models only, saves the pick", async () => {
     const a = await app();
-    const p = runOnboardingWizard(a, credManager(), { fetchFn: ollamaUp() });
-    await waitSelector(a, "Choose AI Provider");
-    const ollama = a.getState().selector?.items.find((i) => i.id === "ollama");
-    expect(ollama?.badge).toContain("running");
-    expect(ollama?.description).toContain("2 models installed");
-    choose(a, "ollama");
-    await waitSelector(a, "Choose Model");
-    expect(offered(a)).toEqual(["ollama/qwen2.5-coder:7b", "ollama/llama3.2"]);
+    const p = runOnboardingWizard(a, credManager(), { detector: ollamaDetector() });
+    await waitSelector(a, "Get started");
+    choose(a, "local");
+    await waitSelector(a, "Local models");
+    expect(offered(a)).toEqual(["ollama/qwen3-coder:30b", "ollama/llama3.2:1b"]);
     press(a, "enter");
-    const res = await p;
-    expect(res.model).toBe("ollama/qwen2.5-coder:7b");
-    const saved = await readUserSettings(home);
-    expect((saved.model as { main: string }).main).toBe("ollama/qwen2.5-coder:7b");
-    expect((saved.model as { effort?: string }).effort).toBeUndefined();
-    expect(scrollback(a)).toContain("✓ Ready. Ask anything.");
+    expect((await p).model).toBe("ollama/qwen3-coder:30b");
   });
 
-  it("Ollama not running: says so and returns to the provider list", async () => {
+  it("'Use a local model' with nothing running says how to start one and returns", async () => {
     const a = await app();
-    const p = runOnboardingWizard(a, credManager(), { fetchFn: noOllama });
-    await waitSelector(a, "Choose AI Provider");
-    choose(a, "ollama");
-    await until(() => scrollback(a).includes("Ollama is not running"));
-    await until(() => offered(a).includes("ollama"));
-    expect(a.getState().selector?.title).toContain("Choose AI Provider");
+    const p = runOnboardingWizard(a, credManager(), { detector: noDetect() });
+    await waitSelector(a, "Get started");
+    choose(a, "local");
+    await until(() => scrollback(a).includes("No local model server found"));
+    expect(scrollback(a)).toContain("Start Ollama (ollama serve) or LM Studio");
+    await waitSelector(a, "Get started");
     press(a, "escape");
     await p;
   });
@@ -340,7 +419,7 @@ describe("onboarding wizard (P13)", () => {
     });
     apps.push(a);
     const started = a.start();
-    await waitSelector(a, "Choose AI Provider");
+    await waitSelector(a, "Get started");
     ctrlC(a);
     await expect(started).resolves.toBe(130);
     expect(a.getState().selector).toBeFalsy();
@@ -358,9 +437,11 @@ describe("onboarding wizard (P13)", () => {
     });
     apps.push(a);
     const started = a.start();
-    await waitSelector(a, "Choose AI Provider");
+    await waitSelector(a, "Get started");
+    choose(a, "free");
+    await waitSelector(a, "Free models");
     choose(a, "google");
-    await waitModal(a, "Google");
+    await waitModal(a, "API key for Google");
     typeText(a, "AIzaSyTestKey1234567890");
     ctrlC(a);
     await expect(started).resolves.toBe(130);
@@ -399,7 +480,7 @@ describe("onboarding wizard (P13)", () => {
     });
     apps.push(a);
     void a.start();
-    await waitSelector(a, "Choose AI Provider");
+    await waitSelector(a, "Get started");
     const text = scrollback(a);
     expect(text).toContain("No model yet · type /setup to choose one");
     expect(text).not.toContain('Run "rylow"');

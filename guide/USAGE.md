@@ -64,7 +64,8 @@ Generated from the autocomplete registry (`npm run gen:guide`).
 | `/cost` |  | Show what this chat has cost |
 | `/compact` | `[focus]` | Shorten the chat to free up space |
 | `/init` |  | Create an AGENTS.md for this project |
-| `/login` | `[provider]` | Add or update an API key |
+| `/connect` | `[provider]` | Connect a provider: free, key or local |
+| `/login` | `[provider]` | Same as /connect |
 | `/logout` | `[provider]` | Remove a saved API key |
 | `/effort` | `[level]` | Set how hard the model thinks |
 | `/export` | `[file]` | Save this chat as a Markdown file |

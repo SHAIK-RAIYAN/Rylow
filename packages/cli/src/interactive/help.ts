@@ -122,7 +122,10 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
     ["Pick a model", "/model opens the selector; /model <provider>/<model-id> switches directly."],
     ["List models", "rylow model list (refresh with rylow model refresh)."],
     ["Effort", "/effort [minimal | low | medium | high | max]: lower is faster and cheaper."],
-    ["Keys", "/login [provider] and /logout [provider]."],
+    [
+      "Keys",
+      "/connect [provider] adds a key or picks a free or local model; /logout [provider] removes one.",
+    ],
     ["Local models", "Run Ollama at http://127.0.0.1:11434; no API key needed."],
   ]),
 
@@ -171,7 +174,7 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
     "Troubleshooting",
     "API keys, approvals, and terminal glitches",
     [
-      ["API key not working", "Run /login <provider>, or set the provider's API key variable."],
+      ["API key not working", "Run /connect <provider>, or set the provider's API key variable."],
       ["Unwanted file changes", "Run /undo to roll the folder back to the last snapshot."],
       ["Context nearly full", "Run /compact to summarize older turns."],
       ["Prompt looks displaced", "Use PowerShell 7+ or Windows Terminal with UTF-8 output."],
@@ -199,6 +202,7 @@ export function getHelpTopicItems(): SelectorItem<string>[] {
 const ALIASES: Record<string, string> = {
   "/todo": "/tasks",
   "/provider": "/platform",
+  "/login": "/connect",
   "/exit": "/quit",
 };
 
@@ -219,7 +223,7 @@ const COMMAND_GROUPS: ReadonlyArray<readonly [title: string, commands: readonly 
       "/cost",
       "/compact",
       "/init",
-      "/login",
+      "/connect",
     ],
   ],
   [

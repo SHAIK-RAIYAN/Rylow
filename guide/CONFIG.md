@@ -30,6 +30,7 @@ Generated from the settings schema (`npm run gen:guide`). Nested keys are writte
 | `model.summarize` | string |  |
 | `model.title` | string |  |
 | `model.effort` | "minimal" \| "low" \| "medium" \| "high" \| "xhigh" \| "max" |  |
+| `model.recent` | string[] |  |
 | `effort` | "minimal" \| "low" \| "medium" \| "high" \| "xhigh" \| "max" | `"high"` |
 | `onboarding.completed` | boolean |  |
 | `onboarding.completedAt` | string |  |

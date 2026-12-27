@@ -53,11 +53,17 @@ import {
 } from "@rylow/tui";
 import { shortSessionId } from "../commands/resume.js";
 import { createRuntime, NO_MODEL_TUI_MESSAGE, type Runtime } from "../runtime/bootstrap.js";
+import { QuotaTracker } from "../runtime/quota.js";
 import { commitBlock, commitComponent, commitFixedBlock } from "./blocks.js";
-import { copyWithOsc52 } from "./commands/shared.js";
+import { copyWithOsc52, isFreeModel } from "./commands/shared.js";
 import { confirmSkillViaSelector } from "./commands/skills.js";
 import { executeSlashCommand, isBlockedWhileRunning } from "./commands.js";
-import { formatActionableError, formatNotice, formatStopReason } from "./errors.js";
+import {
+  formatActionableError,
+  formatNotice,
+  formatStopReason,
+  isLocalServerDown,
+} from "./errors.js";
 import {
   appendHistory,
   type HistoryFile,
@@ -258,10 +264,19 @@ export class InteractiveApp {
         mode: initialMode,
         contextPercent: undefined,
         costUsd: undefined,
-        isFree: initialModel.startsWith("ollama/"),
+        isFree: initialModel ? isFreeModel(initialModel) : false,
         effort: this.runtime.effort,
         gitBranch,
       },
+      localDetector: this.runtime.localDetector,
+      quota: new QuotaTracker({
+        getModel: () => this.state.model,
+        fetchFn: (input, init) => (this.state.fetchFn ?? globalThis.fetch)(input, init),
+        onUpdate: (text) => {
+          this.state.status.quota = text;
+          this.scheduleRender();
+        },
+      }),
       contextWindowOf: (model) => this.runtime.modelInfoFor(model)?.contextWindow ?? undefined,
       costUsd: 0,
       totalTokens: 0,
@@ -536,7 +551,11 @@ export class InteractiveApp {
       this.state.selector = createSelectorState(
         title,
         items as SelectorItem<unknown>[],
+        options?.maxVisible,
       ) as SelectorState<unknown>;
+      if (options?.fuzzy) this.state.selector.fuzzy = true;
+      if (options?.footer) this.state.selector.footer = options.footer;
+      if (options?.hotkeys) this.state.selector.hotkeys = options.hotkeys;
       this.selectorHighlight = options?.onHighlight as
         | ((item: SelectorItem<unknown>) => void)
         | undefined;
@@ -1031,6 +1050,9 @@ export class InteractiveApp {
   }
 
   private showError(err: unknown): void {
+    if (isLocalServerDown(err, { model: this.state.model })) {
+      void this.state.localDetector?.noteRefused();
+    }
     commitFixedBlock(
       this.state,
       "error",
@@ -1137,6 +1159,7 @@ export class InteractiveApp {
         return;
       }
       const res = await executeSlashCommand(text, this.state, this.checkpointManager);
+      void this.state.quota?.refresh();
       if (PROMPT_AFFECTING_COMMANDS.has(name)) {
         await this.runtime.refreshSystemPrompt({ mode: this.state.mode, model: this.state.model });
       }
@@ -1339,6 +1362,7 @@ export class InteractiveApp {
       this.state.isRunning = false;
       this.state.interrupting = false;
       this.state.lifecycleStatus = undefined;
+      void this.state.quota?.refresh();
       this.stopTicker();
       this.scheduleRender();
       // A shell command may have switched branches: look again (git runs inside the
@@ -1610,6 +1634,11 @@ export class InteractiveApp {
   private exitLine(): string | null {
     if (!this.state || this.promptsSent === 0) return null;
     return `Resume this session: rylow resume ${shortSessionId(this.state.sessionId)}`;
+  }
+
+  /** True once the app is leaving (Ctrl+C, quit): flows that were waiting must not save anything. */
+  get exiting(): boolean {
+    return this.isExiting;
   }
 
   exit(code = 0): void {

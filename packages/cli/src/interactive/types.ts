@@ -15,6 +15,14 @@ import type {
 export interface SelectorOptions<T = string> {
   /** Called with the highlighted item as the person moves through the list (live previews). */
   onHighlight?: ((item: SelectorItem<T>) => void) | undefined;
+  /** Rank typed text by fuzzy match instead of plain substring. */
+  fuzzy?: boolean | undefined;
+  /** Replaces the key hints under the list. */
+  footer?: string | undefined;
+  /** Keys that pick the highlighted item and tag it (item.via): "tab", "ctrl+s". */
+  hotkeys?: string[] | undefined;
+  /** Rows shown at once (default 8). */
+  maxVisible?: number | undefined;
 }
 
 export interface CliStreamWriter {
@@ -157,7 +165,25 @@ export interface InteractiveState {
   composer: ComposerState;
   approvalPrompt: PendingApproval | null;
   status: StatusLineProps;
+  /** Local servers found in the background; /model and /connect re-probe it. */
+  localDetector?: import("@rylow/ai").LocalDetector | undefined;
+  /** Looks up what is left of a free or capped key; the app calls refresh() once per turn. */
+  quota?: { refresh(): Promise<void> } | undefined;
   lifecycleStatus?: string | undefined;
+  /**
+   * A request is waiting to be retried (set by the provider.retry event). The working row can show
+   * the label and count down from startedAt + delayMs; it is cleared with lifecycleStatus.
+   */
+  retry?:
+    | {
+        attempt: number;
+        maxAttempts: number;
+        delayMs: number;
+        reason: "rate_limited" | "overloaded" | "network" | "server";
+        label: string;
+        startedAt: number;
+      }
+    | undefined;
   costUsd: number;
   totalTokens: number;
   theme?: string | undefined;

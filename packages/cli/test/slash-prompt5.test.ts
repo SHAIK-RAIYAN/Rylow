@@ -176,12 +176,12 @@ describe("Prompt 5 — Slash Commands, Selectors, and Help", () => {
         await vi.waitFor(() => expect(app.getState().selector).toBeDefined());
         const selector = app.getState().selector;
         expect(selector).toBeDefined();
-        expect(selector?.title).toBe("Select Model");
+        expect(selector?.title).toBe("Model");
 
         // Verify current model is highlighted with ★ in badge
         const currentItem = selector?.items.find((i) => i.id === app.getState().status.model);
         if (currentItem) {
-          expect(currentItem.badge).toContain("★");
+          expect(currentItem.badge).toContain("current");
         }
 
         // Close with escape
@@ -210,7 +210,7 @@ describe("Prompt 5 — Slash Commands, Selectors, and Help", () => {
 
         const res = await executeSlashCommand("/model google/gemini-2.5-flash", app.getState());
         expect(res.handled).toBe(true);
-        expect(res.message).toContain("Active model switched to: google/gemini-2.5-flash");
+        expect(res.message).toContain("Using gemini-2.5-flash (saved as default)");
         expect(app.getState().status.model).toBe("google/gemini-2.5-flash");
       } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });
@@ -307,7 +307,7 @@ describe("Prompt 5 — Slash Commands, Selectors, and Help", () => {
         );
         expect(resUpdate.handled).toBe(true);
         // The same path as /model: validated, switched and saved.
-        expect(resUpdate.message).toContain("Active model switched to: google/gemini-2.5-pro");
+        expect(resUpdate.message).toContain("Using gemini-2.5-pro (saved as default)");
         const bad = await executeSlashCommand("/settings model nonsense", app.getState());
         expect(bad.message).toContain("Unknown model 'nonsense'");
         expect(app.getState().model).toBe("google/gemini-2.5-pro");

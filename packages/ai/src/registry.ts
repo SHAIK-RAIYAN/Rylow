@@ -1,5 +1,9 @@
 import { rylowUserAgent } from "@rylow/protocol";
-import { type CredentialManager, defaultCredentialManager } from "./auth/credentials.js";
+import {
+  type CredentialManager,
+  defaultCredentialManager,
+  PROVIDER_ENV_VARS,
+} from "./auth/credentials.js";
 import type { ProviderDef } from "./providers/index.js";
 import {
   anthropicProvider,
@@ -8,6 +12,7 @@ import {
   fireworksProvider,
   googleProvider,
   groqProvider,
+  janProvider,
   llamacppProvider,
   lmstudioProvider,
   mistralProvider,
@@ -60,6 +65,7 @@ export class ProviderRegistry {
     this.register(cerebrasProvider);
     this.register(llamacppProvider);
     this.register(vllmProvider);
+    this.register(janProvider);
     this.register(lmstudioProvider);
     this.register(openrouterProvider);
   }
@@ -193,3 +199,19 @@ export class ProviderRegistry {
 }
 
 export const defaultRegistry = new ProviderRegistry();
+
+/**
+ * The environment variable that holds a provider's key: the documented name
+ * (PROVIDER_ENV_VARS, e.g. DASHSCOPE_API_KEY for qwen), else the provider definition's own
+ * (custom providers), else "<ID>_API_KEY". Never undefined, so messages can always name it.
+ */
+export function providerEnvVar(
+  providerId: string,
+  registry: ProviderRegistry = defaultRegistry,
+): string {
+  return (
+    PROVIDER_ENV_VARS[providerId]?.[0] ??
+    registry.get(providerId)?.apiKeyEnv ??
+    `${providerId.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_API_KEY`
+  );
+}

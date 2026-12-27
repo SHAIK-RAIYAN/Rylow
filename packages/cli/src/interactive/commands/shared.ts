@@ -1,4 +1,4 @@
-import { defaultCredentialManager, defaultRegistry } from "@rylow/ai";
+import { defaultCredentialManager, defaultRegistry, isFreeRef, ModelCatalog } from "@rylow/ai";
 import type { CheckpointManager, SessionStore } from "@rylow/core";
 import type { ApprovalMode, RylowEvent } from "@rylow/protocol";
 import type { InteractiveState } from "../types.js";
@@ -88,9 +88,17 @@ export function shortSessionId(id: string): string {
   return id.replace(/^ses_/i, "").slice(-8).toLowerCase();
 }
 
-/** True when a model needs no payment: local Ollama models and ids marked free. */
+/** One catalog for the free check; built on first use (it reads the cache file once). */
+let freeCatalog: ModelCatalog | undefined;
+
+/**
+ * True when a model needs no payment: a local server, an OpenRouter ":free" model, a zero price,
+ * or a provider free tier (Gemini, Groq). Decided from provider and catalog data, never from
+ * the spelling of the id.
+ */
 export function isFreeModel(ref: string): boolean {
-  return ref.startsWith("ollama/") || ref.includes("free");
+  freeCatalog ??= new ModelCatalog({ registry: defaultRegistry, loadCache: true });
+  return isFreeRef(ref, { registry: defaultRegistry, catalog: freeCatalog });
 }
 
 /** ctx % = what the last request sent over the model window; undefined when either is unknown. */

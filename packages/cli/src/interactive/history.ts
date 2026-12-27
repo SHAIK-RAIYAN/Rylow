@@ -73,16 +73,17 @@ export function looksSecret(text: string): boolean {
 
 /**
  * What may be remembered of a submitted line, or undefined when nothing may.
- * `/login <provider> <key>` keeps only the provider: a key typed on the command
+ * `/login` or `/connect <provider> <key>` keeps only the provider: a key typed on the command
  * line must never reach the history file or the Up-arrow list, whatever its format.
  * Empty, oversized and secret-looking lines are dropped.
  */
 export function sanitizeHistoryText(text: string): string | undefined {
   if (!text.trim() || text.length > MAX_ENTRY_CHARS) return undefined;
   const [first = "", second] = text.trim().split(/\s+/);
-  if (first.toLowerCase() === "/login") {
+  const lowerFirst = first.toLowerCase();
+  if (lowerFirst === "/login" || lowerFirst === "/connect") {
     const provider = second && !second.startsWith("--") ? second : undefined;
-    return provider && !looksSecret(provider) ? `/login ${provider}` : "/login";
+    return provider && !looksSecret(provider) ? `${lowerFirst} ${provider}` : lowerFirst;
   }
   return looksSecret(text) ? undefined : text;
 }

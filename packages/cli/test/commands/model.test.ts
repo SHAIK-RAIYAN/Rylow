@@ -25,12 +25,14 @@ describe("/model (P13)", () => {
     const items = st.opened[0]?.items ?? [];
     const openai = items.find((i) => String(i.id).startsWith("openai/"));
     const anthropic = items.find((i) => String(i.id).startsWith("anthropic/"));
-    expect(openai?.badge).toContain("ready");
-    expect(anthropic?.badge ?? "").not.toContain("ready");
-    expect(items.some((i) => i.label === "Refresh models…")).toBe(true);
+    // Connected providers list under Ready; the others stay under Not connected.
+    expect(openai?.group).toBe("Ready");
+    expect(anthropic?.group).toBe("Not connected");
+    expect(items.some((i) => i.label === "Refresh models…")).toBe(false);
   });
 
   it("selecting a model persists model.main", async () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "sk-ant-test-abcdefghijklmnopqrstuv");
     const rt = await h.boot();
     const first = "anthropic/claude-sonnet-5-5";
     const st = h.stateFor(rt, [first]);
@@ -49,21 +51,21 @@ describe("/model (P13)", () => {
 });
 
 describe("/platform (P13)", () => {
-  it("a provider without a key opens /login; with a key opens a filtered /model", async () => {
+  it("a provider without a key asks for one; with a key opens a filtered /model", async () => {
     vi.stubEnv("OPENAI_API_KEY", "");
     vi.stubEnv("ANTHROPIC_API_KEY", "");
     const rt = await h.boot();
     const noKey = h.stateFor(rt, ["anthropic"], { openTextInput: async () => null });
     const login = await executeSlashCommand("/platform", noKey);
-    expect(login.message).toBe("Login cancelled.");
+    expect(login.message).toBe("Cancelled. Nothing was saved.");
     expect(noKey.opened).toHaveLength(1);
 
     vi.stubEnv("ANTHROPIC_API_KEY", "sk-ant-test-abcdefghijklmnopqrstuv");
-    const withKey = h.stateFor(rt, ["anthropic", "__none__"]);
+    // List -> "Use ANTHROPIC_API_KEY?" (one Enter) -> the model list for that provider.
+    const withKey = h.stateFor(rt, ["anthropic", "use", "__none__"], { fetchFn: fakeFetch(200) });
     await executeSlashCommand("/platform", withKey);
-    const modelItems = (withKey.opened[1]?.items ?? []).filter(
-      (i) => i.label !== "Refresh models…",
-    );
+    expect(withKey.opened[1]?.title).toBe("Use ANTHROPIC_API_KEY for Anthropic?");
+    const modelItems = withKey.opened[2]?.items ?? [];
     expect(modelItems.length).toBeGreaterThan(0);
     expect(modelItems.every((i) => String(i.id).startsWith("anthropic/"))).toBe(true);
   });
@@ -76,7 +78,7 @@ describe("/login validates the key (P13)", () => {
     const st = h.stateFor(rt, [], { fetchFn: fakeFetch(401) });
     const res = await executeSlashCommand("/login openai sk-bad-key-abcdefghijklmnopqrstu", st);
     expect(res.message).toContain("rejected");
-    expect(res.message).toContain("not saved");
+    expect(res.message).toContain("Not saved");
     const status = await defaultCredentialManager.getStatus(["openai"]);
     expect(status[0]?.hasCredential).toBe(false);
   });
@@ -86,7 +88,7 @@ describe("/login validates the key (P13)", () => {
     const rt = await h.boot();
     const st = h.stateFor(rt, [], { fetchFn: fakeFetch(200) });
     const res = await executeSlashCommand("/login openai sk-good-key-abcdefghijklmnopqrstu", st);
-    expect(res.message).toContain("Saved credential");
+    expect(res.message).toContain("OpenAI connected");
     expect((await defaultCredentialManager.getStatus(["openai"]))[0]?.hasCredential).toBe(true);
     expect(process.env.OPENAI_API_KEY).toBe("");
   });
@@ -96,12 +98,12 @@ describe("/login validates the key (P13)", () => {
     const rt = await h.boot();
     const st = h.stateFor(rt, [], { fetchFn: fakeFetch(503) });
     const res = await executeSlashCommand("/login openai sk-good-key-abcdefghijklmnopqrstu", st);
-    expect(res.message).toContain("Saved credential");
+    expect(res.message).toContain("OpenAI connected");
     const text = st.committedLines
       .flat()
       .map((s) => s.text)
       .join(" ");
-    expect(text).toContain("could not verify");
+    expect(text).toContain("Could not test the OpenAI key");
   });
 
   it("re-prompts after a 401 and saves the second key", async () => {
@@ -116,7 +118,7 @@ describe("/login validates the key (P13)", () => {
     }) as unknown as typeof fetch;
     const st = h.stateFor(rt, [], { fetchFn, openTextInput: async () => keys.shift() ?? null });
     const res = await executeSlashCommand("/login openai", st);
-    expect(res.message).toContain("Saved credential");
+    expect(res.message).toContain("OpenAI connected");
     expect(seen).toHaveLength(2);
   });
 });
