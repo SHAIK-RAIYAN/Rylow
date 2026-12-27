@@ -109,6 +109,9 @@ function coerce(
     case "enum":
       return { ok: true, value: raw };
     case "text":
+      // A list option (custom words): the option turns the typed text into the stored list.
+      if (option.parse && Array.isArray(raw)) return { ok: true, value: raw };
+      if (option.parse && typeof raw === "string") return { ok: true, value: option.parse(raw) };
       if (typeof raw !== "string") return bad("enter text.");
       return { ok: true, value: raw.trim() === "" ? undefined : raw.trim() };
     default:

@@ -54,6 +54,8 @@ Status: **Real** = implemented and tested, **Partial** = works with a stated gap
 | Provider layer v2 (UX3-B3) | Real, offline-tested | `packages/ai/src/error-taxonomy.ts`, `breaker.ts`, `untrusted.ts`, `codecs/*` | Error classes, mid-stream restart, fallback chain with circuit breaker, structured output, images, thinking modes, countTokens (Anthropic). Not run against real providers. Fallback is not wired into the CLI yet (KI-034). |
 | User docs | Real | `guide/*.md`, sync test | Tables generated from code. Prose reviewed by hand, not by a user. |
 | Bench: edit and swe-mini suites (B8) | Real, replay only | `packages/bench/src/swe`, `packages/bench/traces`, `bench-baselines/{edit,swe-mini}.json`, CI step "Bench gate (replay)" | 6 edit tasks and 8 mini SWE tasks run through the real loop and real tools with replayed golden traces (about 15 s, no network). Traces come from the scripted oracle; a real model was never run (KI-034). |
+
+| Voice input (@rylow/voice) | Partial | UX2-V01..V08: package tests (offline), real-model tests on benchmark clips, measured latency | Engine, capture ladder, vocabulary pipeline and Deepgram are built, and so is the UI: hold Space (key release reports or key-repeat timing), Ctrl+Space, gray partial text, setup with on-demand runtime and model download, /settings Voice, /voice, doctor and help (DEC-0140, UX2-V10, UX2-V11). ElevenLabs and Soniox are stubs (KI-034); nothing ran against a real person's speech, a real cloud or a real terminal's key reports (KI-035, KI-037, KI-039). |
 | Release (0.2.0-alpha.1) | Not done | n/a | P14-T08 needs owner approval: version bump, tag, push, publish. |
 
 ## Withdrawn claims

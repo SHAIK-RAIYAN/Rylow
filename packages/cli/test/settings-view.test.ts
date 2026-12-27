@@ -271,7 +271,7 @@ describe("update_settings tool", () => {
 });
 
 describe("settings registry", () => {
-  it("has the seven sections, and a voice placeholder", async () => {
+  it("has the seven sections, and a Voice section with its rows", async () => {
     const { service } = await setup();
     expect(SECTIONS.map((s) => s.label)).toEqual([
       "Model",
@@ -283,8 +283,20 @@ describe("settings registry", () => {
       "Advanced",
     ]);
     const voice = optionsOf("voice", service.env());
-    expect(voice.length).toBeGreaterThan(0);
-    expect(voice[0]?.disabled).toBeTruthy();
+    expect(voice.map((o) => o.label)).toEqual([
+      "Voice input",
+      "Hold to talk",
+      "Engine",
+      "Quality",
+      "Language",
+      "Microphone",
+      "My words",
+      "Fix spoken code",
+      "Deepgram key",
+      "Voice status",
+      "Voice models",
+    ]);
+    expect(voice.some((o) => o.disabled)).toBe(false);
   });
 
   it("a registered option shows up in its section and in search, and saves", async () => {
@@ -515,13 +527,15 @@ describe("settings view", () => {
     await vi.waitFor(() => expect(ran).toEqual(["/connect openai", "/logout openai"]));
   });
 
-  it("the voice row is disabled and says so", async () => {
+  it("the voice rows read the settings, and voice starts off", async () => {
     const { service } = await setup();
     const { view } = viewFor(service);
     view.jumpTo("voice input");
-    expect(text(view, 100, 30).join("\n")).toMatch(/Voice input\s+Off \(coming soon\)/);
-    view.handleInput(key("enter"));
-    expect(view.message?.text).toBe("Coming soon.");
+    const screen = text(view, 100, 30).join("\n");
+    expect(screen).toMatch(/Voice input\s+Off/);
+    expect(screen).toMatch(/Hold to talk\s+On/);
+    expect(screen).toMatch(/Engine\s+Local \(free\)/);
+    expect(screen).toMatch(/Quality\s+Standard/);
   });
 
   it("rules open a read-only list with the file to edit", async () => {
@@ -555,7 +569,8 @@ describe("settings view", () => {
     view.handleInput(key("enter"));
     await idle(view);
     expect(text(view, 100, 30).join("\n")).toContain("Reset which section?");
-    // Sections with something to reset: Model, Voice (when a test added one), Look...
+    // Sections with something to reset: Model, Voice, Look...
+    view.handleInput(key("down"));
     view.handleInput(key("down"));
     view.handleInput(key("enter"));
     await idle(view);
@@ -568,6 +583,7 @@ describe("settings view", () => {
     view.jumpTo("reset a section");
     view.handleInput(key("enter"));
     await idle(view);
+    view.handleInput(key("down"));
     view.handleInput(key("down"));
     view.handleInput(key("enter"));
     await idle(view);

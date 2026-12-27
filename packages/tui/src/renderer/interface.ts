@@ -71,6 +71,8 @@ export type InputEvent =
       meta: boolean;
       text?: string | undefined;
       kind: "press" | "repeat" | "release";
+      /** Decoded from a kitty `CSI u` report: the terminal reports key events for this key. */
+      kitty?: boolean | undefined;
     }
   | { type: "paste"; text: string }
   | { type: "mouse"; x: number; y: number; button: number; action: "down" | "up" | "wheel" }
@@ -133,6 +135,12 @@ export interface Renderer {
   /** Synchronously restores terminal modes (raw mode, cursor, protocols); idempotent. */
   restoreTerminalSync?(reason?: "exit" | "crash" | "suspend"): void;
   setTheme?(theme: string | Theme): void;
+  /**
+   * Asks the terminal to report every key with its press, repeat and release (kitty keyboard
+   * protocol flags 1|2|8|16) while `on`; off restores what was set before. Returns false when
+   * the terminal has no kitty keyboard support (the caller falls back to key-repeat timing).
+   */
+  setKeyReports?(on: boolean): boolean;
   /** Turns background painting (fullscreen) on or off at run time; repaints the screen. */
   setPaintBackground?(on: boolean): void;
   /**

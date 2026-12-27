@@ -6,6 +6,7 @@ import { createSandboxProvider, resolveSandbox } from "@rylow/sandbox";
 import type { TerminalCaps } from "@rylow/tui";
 import { identifyTerminal, probeTerminal } from "@rylow/tui";
 import type { ParsedArgs } from "../args.js";
+import { type VoiceDoctorInput, voiceDoctorLine } from "../interactive/voice/doctor.js";
 
 export interface DoctorIO {
   stdout?: { write: (str: string) => unknown } | undefined;
@@ -17,6 +18,8 @@ export interface DoctorIO {
   rylowHome?: string | undefined;
   /** Node version to check (default: the running one). */
   nodeVersion?: string | undefined;
+  /** Test seam for the voice line. */
+  voiceLoader?: VoiceDoctorInput["load"] | undefined;
 }
 
 /** Oldest Node.js that Rylow supports (package.json engines). */
@@ -141,11 +144,21 @@ export async function runDoctor(args: ParsedArgs, io: DoctorIO = {}): Promise<nu
       }
     | undefined;
   let model: string | undefined;
+  let voiceSettings: {
+    enabled: boolean;
+    engine: "local" | "deepgram";
+    profile: "light" | "standard" | "quality";
+  } = {
+    enabled: false,
+    engine: "local",
+    profile: "standard",
+  };
   try {
     const loaded = await loadSettings({ workspaceRoot, homeDir: rylowHome, env, trusted });
     settingsWarnings = loaded.warnings;
     sandboxSettings = loaded.settings.sandbox;
     model = loaded.settings.model.main;
+    voiceSettings = loaded.settings.voice;
   } catch (err) {
     settingsError = err instanceof Error ? err.message : String(err);
   }
@@ -308,6 +321,12 @@ export async function runDoctor(args: ParsedArgs, io: DoctorIO = {}): Promise<nu
       text: `not available here. Commands run directly and ask first. ${sandboxFix()}`,
     });
   }
+
+  const voice = await voiceDoctorLine({ ...voiceSettings, load: io.voiceLoader }).catch((e) => ({
+    level: "warn" as const,
+    text: `could not check. ${(e as Error).message}`,
+  }));
+  checks.push({ level: voice.level, label: "Voice", text: voice.text });
 
   stdout.write(formatDoctorReport(checks, caps.unicode === "ascii"));
   return exitCode;

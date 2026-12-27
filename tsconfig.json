@@ -11,6 +11,7 @@
     { "path": "packages/tui" },
     { "path": "packages/testkit" },
     { "path": "packages/bench" },
+    { "path": "packages/voice" },
     { "path": "packages/cli" }
   ]
 }

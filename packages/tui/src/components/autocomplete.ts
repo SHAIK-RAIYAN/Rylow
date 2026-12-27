@@ -56,6 +56,7 @@ export const DEFAULT_SLASH_COMMANDS: AutocompleteItem[] = [
   { command: "/skills", args: "[subcmd]", description: "List, load or block skills" },
   { command: "/mcp", args: "[subcmd]", description: "Manage connected tool servers" },
   { command: "/settings", args: "[search]", description: "Change settings" },
+  { command: "/voice", args: "[subcmd]", description: "Talk instead of typing" },
   { command: "/platform", description: "Choose a provider and its model" },
   { command: "/provider", description: "Same as /platform" },
   { command: "/setup", description: "Run the first-time setup again" },

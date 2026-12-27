@@ -40,6 +40,8 @@ const RESIZE_DEBOUNCE_MS = 30;
 /** Kitty keyboard protocol push (flag 1) and pop. */
 const KITTY_PUSH = "\x1b[>1u";
 const KITTY_POP = "\x1b[<u";
+/** Flags 1 (disambiguate) | 2 (event types) | 8 (every key) | 16 (associated text): hold-to-talk. */
+const KITTY_REPORT_PUSH = "\x1b[>27u";
 /** xterm modifyOtherKeys level 2 on and off (what makes Shift+Enter distinguishable in most terminals). */
 const MODIFY_OTHER_KEYS_ON = "\x1b[>4;2m";
 const MODIFY_OTHER_KEYS_OFF = "\x1b[>4;0m";
@@ -145,6 +147,10 @@ export class PiTuiRenderer implements Renderer {
   private checkSize?: (() => void) | undefined;
   private mouseOn = false;
   private kittyPushed = false;
+  /** A second kitty flag set (key press and release reports) is on the terminal's stack. */
+  private keyReportsOn = false;
+  /** The app wants key reports: pushed again when the terminal is re-entered (suspend, editor). */
+  private keyReportsWanted = false;
   private modifyOtherKeysOn = false;
   private wrapState?: WrapState | undefined;
   /** Block layouts per width, theme and block version. */
@@ -333,6 +339,10 @@ export class PiTuiRenderer implements Renderer {
     this.modifyOtherKeysOn = this.termCaps.isTTY && this.termCaps.multiplexer !== "screen";
     this.kittyPushed = this.caps.kittyKeyboard && this.termCaps.multiplexer !== "screen";
     if (this.kittyPushed) setupSeq += KITTY_PUSH;
+    if (this.kittyPushed && this.keyReportsWanted) {
+      setupSeq += KITTY_REPORT_PUSH;
+      this.keyReportsOn = true;
+    }
     if (this.modifyOtherKeysOn) setupSeq += MODIFY_OTHER_KEYS_ON;
     this.write(setupSeq);
     this.syncTerminalBackground();
@@ -516,6 +526,10 @@ export class PiTuiRenderer implements Renderer {
       if (!this.kittyPushed && this.termCaps.multiplexer !== "screen" && this.isStarted) {
         this.kittyPushed = true;
         this.write(KITTY_PUSH);
+        if (this.keyReportsWanted && !this.keyReportsOn) {
+          this.keyReportsOn = true;
+          this.write(KITTY_REPORT_PUSH);
+        }
       }
     }
     if (result.background && this.themeForBackground) {
@@ -1098,6 +1112,22 @@ export class PiTuiRenderer implements Renderer {
     return () => this.resizeListeners.delete(cb);
   }
 
+  setKeyReports(on: boolean): boolean {
+    this.keyReportsWanted = on;
+    if (!on) {
+      if (this.keyReportsOn && this.isStarted) this.write(KITTY_POP);
+      this.keyReportsOn = false;
+      return true;
+    }
+    if (this.keyReportsOn) return true;
+    if (!this.isStarted || !this.caps.kittyKeyboard || this.termCaps.multiplexer === "screen") {
+      return false;
+    }
+    this.keyReportsOn = true;
+    this.write(KITTY_REPORT_PUSH);
+    return true;
+  }
+
   onInput(cb: (ev: InputEvent) => void): () => void {
     this.inputListeners.add(cb);
     return () => this.inputListeners.delete(cb);
@@ -1165,7 +1195,9 @@ export class PiTuiRenderer implements Renderer {
 
     let seq = "";
     const keyboardRestore =
-      (this.kittyPushed ? KITTY_POP : "") + (this.modifyOtherKeysOn ? MODIFY_OTHER_KEYS_OFF : "");
+      (this.keyReportsOn ? KITTY_POP : "") +
+      (this.kittyPushed ? KITTY_POP : "") +
+      (this.modifyOtherKeysOn ? MODIFY_OTHER_KEYS_OFF : "");
     if (this.mode === "fullscreen") {
       seq += `${this.mouseOn ? MOUSE_OFF : ""}${this.focusOn ? FOCUS_OFF : ""}${keyboardRestore}\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[0m\x1b[?1049l${this.terminalBgSent ? "\x1b]111\x1b\\" : ""}`;
       // The alternate screen vanishes with its content: put the conversation
@@ -1177,6 +1209,7 @@ export class PiTuiRenderer implements Renderer {
       seq += `${this.focusOn ? FOCUS_OFF : ""}${keyboardRestore}\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[0m\r\n`;
       seq += this.finalLineRows(false);
     }
+    this.keyReportsOn = false;
     this.write(seq);
 
     const stdin = this.stdin as

@@ -253,6 +253,10 @@ export interface InteractiveState {
   restoredCheckpoints?: Set<string> | undefined;
   /** fetch used to check API keys (/login); tests inject a fake. Default global fetch. */
   fetchFn?: typeof fetch | undefined;
+  /** Voice input: what the screen shows (listening row, partial text, setup progress). Absent in plain output. */
+  voice?: import("./voice/controller.js").VoiceUiState | undefined;
+  /** Voice input: keys, setup and the engine. Set by the app. */
+  voiceController?: import("./voice/controller.js").VoiceController | undefined;
   /** The full-screen settings view while /settings is open (it replaces the chat). */
   settings?: import("./settings/view.js").SettingsView | null | undefined;
   /** Opens the settings view, on the first option matching `query` when given. Absent in plain output. */

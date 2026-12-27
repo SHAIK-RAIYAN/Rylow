@@ -17,6 +17,11 @@ const APPEND_ARRAY_KEYS = new Set([
 ]);
 
 const USER_OR_MANAGED_ONLY_KEYS = new Set([
+  // A repo must not turn on the microphone, pick the cloud engine (audio would leave the
+  // machine) or choose the input device.
+  "voice.enabled",
+  "voice.engine",
+  "voice.device",
   "permissions.allowYolo",
   "permissions.allowSecretRead",
   "shell.safeCommands",
