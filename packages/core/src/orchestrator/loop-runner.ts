@@ -5,41 +5,14 @@ import { subagentResultSchema, subagentSpecSchema } from "@rylow/protocol";
 import { z } from "zod";
 import { runAgent } from "../loop/agent-runner.js";
 import type { RunOutcome } from "../loop/types.js";
+import { PolicyEngine } from "../policy/engine.js";
 import type { PolicyRule, SandboxContext } from "../policy/types.js";
 import { SessionStore } from "../session/store.js";
 import { type RegisteredTool, ToolRegistry } from "../tools/registry.js";
+import { CHECK_TOOL, NETWORK_TOOLS, READER_TOOLS, WRITER_TOOLS } from "./agent-defs.js";
 import { isFileInScope } from "./scope-lock.js";
 import type { SubagentNode, SubagentRunnerFn } from "./types.js";
 import { validateSubagentResult } from "./verifier.js";
-
-/** Read-only tools a subagent may use (all R0). Anything not listed is never offered. */
-const READER_TOOLS = new Set([
-  "read_file",
-  "read_many",
-  "list_dir",
-  "glob",
-  "grep",
-  "repo_map",
-  "semantic_search",
-  "git_status",
-  "git_diff",
-  "git_log",
-  "recall",
-  "read_artifact",
-  "todo_write",
-  "skill_load",
-  "lsp_diagnostics",
-  "lsp_symbols",
-  "lsp_definition",
-  "lsp_references",
-  "lsp_workspace_symbols",
-]);
-
-/** Tools that need network; offered only when the spec's scope.network is true. */
-const NETWORK_TOOLS = new Set(["web_search", "web_fetch"]);
-
-/** Write tools a scoped writer may use (R1). Each is wrapped with a scope check. */
-const WRITER_TOOLS = new Set(["write_file", "edit_file", "apply_patch", "move_path"]);
 
 /** What a subagent writes back: the model reports these fields, the runner fills the rest. */
 export const subagentReportSchema = subagentResultSchema.pick({
@@ -82,9 +55,42 @@ export interface LoopSubagentRunnerDeps {
  * shell or deletes) and readers get plan. A subagent is never looser than auto-edit
  * and never looser than its parent.
  */
-export function subagentMode(parent: ApprovalMode, writer: boolean): ApprovalMode {
+export function subagentMode(parent: ApprovalMode, writer: boolean, checks = false): ApprovalMode {
   if (parent === "plan") return "plan";
-  return writer ? "auto-edit" : "plan";
+  // A checks-only agent has no write tools, so auto-edit lets its run_check (R1 here) through.
+  return writer || checks ? "auto-edit" : "plan";
+}
+
+/** One check a subagent ran in its own working folder. */
+export interface SubagentCheckRun {
+  kind: string;
+  status: string;
+  callId: string;
+}
+
+/**
+ * run_check for a subagent: the parent's policy already allows it to run unasked (the caller
+ * checked), so it is offered at R1, limited to read-only kinds, always in the subagent's
+ * own folder, and every run is recorded for the result.
+ */
+function subagentCheckTool(tool: RegisteredTool, log: SubagentCheckRun[]): RegisteredTool {
+  return {
+    contract: { ...tool.contract, risk: "R1", riskOf: undefined },
+    execute: async (input, ctx) => {
+      const args: Record<string, unknown> = { ...(input as Record<string, unknown>), fix: false };
+      if (args.kind === "format") {
+        return { ok: false, error: "format is not available to subagents", code: "DENIED" };
+      }
+      const res = await tool.execute(args, ctx);
+      const data = res.ok ? (res.data as { status?: string } | undefined) : undefined;
+      log.push({
+        kind: String(args.kind),
+        status: res.ok ? (data?.status ?? "error") : "error",
+        callId: ctx.callId,
+      });
+      return res;
+    },
+  };
 }
 
 function toPosix(p: string): string {
@@ -167,7 +173,11 @@ function scopedWriteTool(tool: RegisteredTool, patterns: string[]): RegisteredTo
  * the scoped write tools. Nobody gets delegate/agent_* (depth 1), batch (it would
  * reach the unfiltered registry), shell, run_check, deletes, MCP or any R2+ tool.
  */
-export function buildSubagentRegistry(base: ToolRegistry, spec: SubagentSpec): ToolRegistry {
+export function buildSubagentRegistry(
+  base: ToolRegistry,
+  spec: SubagentSpec,
+  checks?: { allowed: boolean; log: SubagentCheckRun[] },
+): ToolRegistry {
   const writer = spec.scope.write;
   const allowedByScope = spec.scope.tools ? new Set(spec.scope.tools) : undefined;
   const registry = new ToolRegistry();
@@ -180,6 +190,13 @@ export function buildSubagentRegistry(base: ToolRegistry, spec: SubagentSpec): T
       registry.register(tool);
     } else if (writer && WRITER_TOOLS.has(name)) {
       registry.register(scopedWriteTool(tool, spec.scope.files));
+    } else if (
+      name === CHECK_TOOL &&
+      checks?.allowed &&
+      // Writers get checks by default; anyone else must list run_check explicitly.
+      (allowedByScope ? true : writer)
+    ) {
+      registry.register(subagentCheckTool(tool, checks.log));
     }
   }
   return registry;
@@ -194,7 +211,11 @@ function resultSchemaText(): string {
 }
 
 /** The system prompt a subagent runs under. */
-export function subagentSystemPrompt(spec: SubagentSpec, cwd: string): string {
+export function subagentSystemPrompt(
+  spec: SubagentSpec,
+  cwd: string,
+  instructions?: string | undefined,
+): string {
   const writer = spec.scope.write;
   const files = spec.scope.files.length > 0 ? spec.scope.files.join(", ") : "(the whole workspace)";
   return [
@@ -214,6 +235,7 @@ export function subagentSystemPrompt(spec: SubagentSpec, cwd: string): string {
     "",
     "When finished, output ONLY a JSON object (no prose, no code fences) matching this JSON Schema:",
     resultSchemaText(),
+    ...(instructions ? ["", "Extra instructions for your role:", instructions] : []),
   ].join("\n");
 }
 
@@ -286,6 +308,27 @@ function emptyResult(
 
 /** Builds the SubagentResult for a finished child run. */
 function toResult(
+  node: SubagentNode,
+  outcome: RunOutcome,
+  usage: SubagentResult["usage"],
+  transcript: string,
+  checkRuns: SubagentCheckRun[] = [],
+): SubagentResult {
+  const result = toBaseResult(node, outcome, usage, transcript);
+  if (checkRuns.length > 0) {
+    // Checks the subagent ran in its own folder are facts the runner saw, not model claims.
+    result.checks = checkRuns.map((c) => ({
+      command: `run_check ${c.kind} (in the subagent's folder)`,
+      status: c.status === "passed" ? "pass" : c.status === "failed" ? "fail" : "error",
+      event: `check:${c.callId}`,
+    }));
+    const line = `Checks in its folder: ${checkRuns.map((c) => `${c.kind} ${c.status}`).join(", ")}.`;
+    result.summary = `${result.summary}\n\n${line}`.slice(0, 6000);
+  }
+  return result;
+}
+
+function toBaseResult(
   node: SubagentNode,
   outcome: RunOutcome,
   usage: SubagentResult["usage"],
@@ -370,7 +413,21 @@ export function createLoopSubagentRunner(deps: LoopSubagentRunnerDeps): Subagent
       );
     }
     const policy = deps.getParentPolicy();
-    const mode = subagentMode(policy.mode, writer);
+    // run_check is offered only where the parent's own policy lets it run without asking.
+    const checkDecision = new PolicyEngine().evaluate({
+      tool: CHECK_TOOL,
+      args: { kind: "test" },
+      risk: "R2",
+      mode: policy.mode,
+      workspace: { root: ctx.cwd, trusted: policy.trusted },
+      sandbox: policy.sandbox,
+      allowYolo: policy.allowYolo,
+      rules: policy.rules,
+    });
+    const checksAllowed = checkDecision.effect === "allow" && deps.baseRegistry.has(CHECK_TOOL);
+    const checkRuns: SubagentCheckRun[] = [];
+    const wantsChecks = checksAllowed && (spec.scope.tools?.includes(CHECK_TOOL) ?? writer);
+    const mode = subagentMode(policy.mode, writer, wantsChecks);
 
     const child = await SessionStore.create({
       projectRoot: ctx.cwd,
@@ -386,10 +443,13 @@ export function createLoopSubagentRunner(deps: LoopSubagentRunnerDeps): Subagent
       .replace(/\\/g, "/");
 
     try {
-      const registry = buildSubagentRegistry(deps.baseRegistry, spec);
-      const systemPrompt = (deps.buildSystemPrompt ?? ((s) => subagentSystemPrompt(s, ctx.cwd)))(
-        spec,
-      );
+      const registry = buildSubagentRegistry(deps.baseRegistry, spec, {
+        allowed: checksAllowed,
+        log: checkRuns,
+      });
+      const systemPrompt = deps.buildSystemPrompt
+        ? [deps.buildSystemPrompt(spec), node.instructions].filter(Boolean).join("\n\n")
+        : subagentSystemPrompt(spec, ctx.cwd, node.instructions);
       const outcome = await runAgent(
         {
           prompt: renderTask(spec),
@@ -438,7 +498,7 @@ export function createLoopSubagentRunner(deps: LoopSubagentRunnerDeps): Subagent
         costUsd: used.estimatedCostUsd,
         turns: outcome.turns,
       };
-      return toResult(node, outcome, usage, transcript);
+      return toResult(node, outcome, usage, transcript, checkRuns);
     } finally {
       node.currentTool = undefined;
       await child.close().catch(() => {});

@@ -54,6 +54,8 @@ export interface SubagentNode {
   diff?: string | undefined;
   currentTool?: string | undefined;
   merge?: SubagentMergeInfo | undefined;
+  /** Extra system-prompt text from the agent definition (.rylow/agents/*.md or a built-in). */
+  instructions?: string | undefined;
   /** Set when the run was stopped for going over its token or cost budget. */
   budgetExceeded?: string | undefined;
   /** The result was handed to the lead agent (delegate in wait mode, or agent_wait). */
@@ -115,6 +117,10 @@ export interface OrchestratorOptions {
         signal: AbortSignal;
       }) => Promise<{ ran: boolean; ok: boolean; summary: string }>)
     | undefined;
+  /** Agent definitions to resolve `agent: "<name>"` against (default: built-ins plus the folders below). */
+  agentRegistry?: import("./agent-defs.js").AgentRegistry | undefined;
+  /** Folders of `<name>.md` definitions, later ones win. Default: ~/.rylow/agents then <workspace>/.rylow/agents. */
+  agentDirs?: ReadonlyArray<{ dir: string; source: "user" | "project" }> | undefined;
   /** How long a cancelled or timed-out run may keep going before its worktree is removed (ms, default 2000). */
   abortGraceMs?: number | undefined;
   /** Receives non-fatal problems such as a failed session append. Defaults to process.emitWarning. */

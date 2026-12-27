@@ -1,4 +1,5 @@
 import * as fs from "node:fs/promises";
+import * as os from "node:os";
 import * as path from "node:path";
 import type {
   AgentCancelInput,
@@ -10,6 +11,7 @@ import type {
 } from "@rylow/protocol";
 import { createRylowError, ErrorCode, generateEventId, generateId } from "@rylow/protocol";
 import type { CheckpointManager } from "../session/checkpoints.js";
+import { type AgentDefinition, AgentRegistry, applyAgentDefinition } from "./agent-defs.js";
 import { isNodeReady, shouldSkipNode, validateSubagentDag } from "./dag.js";
 import { mergeSubagentWorktree, type SubagentMergeResult } from "./merge.js";
 import { doPatternsOverlap, ScopeLockTable } from "./scope-lock.js";
@@ -119,6 +121,9 @@ export class Orchestrator {
   private readonly waiters = new Set<() => void>();
   private readonly abortGraceMs: number;
   private prunePromise: Promise<number> | undefined;
+  private readonly agentRegistry: AgentRegistry;
+  private readonly agentDirs: ReadonlyArray<{ dir: string; source: "user" | "project" }>;
+  private agentsLoaded: Promise<void> | undefined;
   private spentTokens = 0;
   private spentCostUsd = 0;
 
@@ -136,6 +141,14 @@ export class Orchestrator {
     this.remainingSessionCostUsd = options.remainingSessionCostUsd ?? 50.0;
     this.workspaceRoot = options.workspaceRoot ?? process.cwd();
     this.abortGraceMs = options.abortGraceMs ?? 2000;
+    this.agentRegistry = options.agentRegistry ?? new AgentRegistry();
+    this.agentDirs = options.agentDirs ?? [
+      {
+        dir: path.join(process.env.RYLOW_HOME || path.join(os.homedir(), ".rylow"), "agents"),
+        source: "user",
+      },
+      { dir: path.join(this.workspaceRoot, ".rylow", "agents"), source: "project" },
+    ];
     this.worktreeManager = new WorktreeManager(this.workspaceRoot, this.settings.worktreeDir);
   }
 
@@ -181,6 +194,42 @@ export class Orchestrator {
         return 0;
       });
     return this.prunePromise;
+  }
+
+  /** The named agents delegate accepts (built-ins plus user and project definitions). */
+  async listAgentDefinitions(): Promise<AgentDefinition[]> {
+    await this.loadAgentDefinitions();
+    return this.agentRegistry.list();
+  }
+
+  private loadAgentDefinitions(): Promise<void> {
+    this.agentsLoaded ??= this.agentRegistry.load(this.agentDirs).then((errors) => {
+      for (const e of errors) this.onWarning(`Agent definition skipped: ${e}`);
+    });
+    return this.agentsLoaded;
+  }
+
+  /** Resolves `agent: "<name>"` on every spec; a spec without one just gets a default role. */
+  private async resolveAgents(
+    input: DelegateInput,
+  ): Promise<{ input: DelegateInput; defs: Array<AgentDefinition | undefined> }> {
+    if (input.agents.some((a) => a.agent)) await this.loadAgentDefinitions();
+    const defs: Array<AgentDefinition | undefined> = [];
+    const agents = input.agents.map((spec) => {
+      if (!spec.agent) {
+        defs.push(undefined);
+        return spec.role ? spec : { ...spec, role: "subagent" };
+      }
+      const def = this.agentRegistry.get(spec.agent);
+      if (!def) {
+        throw new Error(
+          `UNKNOWN_AGENT: no agent named '${spec.agent}'. Available: ${this.agentRegistry.names().join(", ")}.`,
+        );
+      }
+      defs.push(def);
+      return applyAgentDefinition(spec, def);
+    });
+    return { input: { ...input, agents }, defs };
   }
 
   private notifyChange(): void {
@@ -325,6 +374,9 @@ export class Orchestrator {
       );
     }
 
+    const resolved = await this.resolveAgents(input);
+    input = resolved.input;
+
     // 3. Task limit check
     if (input.agents.length > this.settings.maxPerTask) {
       throw new Error(
@@ -407,7 +459,7 @@ export class Orchestrator {
 
     // 6. Build SubagentNode instances
     const nodes: SubagentNode[] = [];
-    for (const spec of input.agents) {
+    for (const [index, spec] of input.agents.entries()) {
       const id = generateId("agt");
       const specId = spec.id ?? id;
 
@@ -429,6 +481,7 @@ export class Orchestrator {
         costUsedUsd: 0,
         turnsUsed: 0,
         abortController: new AbortController(),
+        instructions: resolved.defs[index]?.prompt,
       };
 
       nodes.push(node);
