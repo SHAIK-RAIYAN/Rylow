@@ -203,6 +203,12 @@ html.lenis body {
   overscroll-behavior: contain;
 }
 
+/* Content captured or drawn per theme: show the copy that matches the page. */
+[data-theme="dark"] .only-light,
+:root:not([data-theme="dark"]) .only-dark {
+  display: none;
+}
+
 /* ---------- utilities ---------- */
 
 @utility container-page {

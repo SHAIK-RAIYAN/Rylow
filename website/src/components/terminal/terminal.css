@@ -2,7 +2,7 @@
    block characters are drawn with CSS on their cell (lines meet across rows, block letters have
    no gaps); other non-ASCII glyphs are centred in a fixed cell so fallback fonts never shift. */
 .term-screen {
-  --term-line: 1.25em;
+  --term-line: round(calc(var(--term-size, 13px) * 1.25), 1px);
   --term-stroke: max(1px, 0.075em);
   font-family: var(--font-term, var(--font-geist-mono)), ui-monospace, monospace;
   font-size: var(--term-size, 13px);
@@ -150,4 +150,67 @@
   bottom: 45%;
   border-left-width: var(--term-stroke);
   border-bottom-width: var(--term-stroke);
+}
+
+/* ---- macOS window ---- */
+.mac-window {
+  --mw-ground: #f9fafc;
+  --mw-bar: #ececf0;
+  --mw-bar-line: rgb(0 0 0 / 0.1);
+  --mw-title: #6b7080;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--mw-ground);
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 0.12),
+    0 30px 70px -10px rgb(0 0 0 / 0.3),
+    0 10px 24px -8px rgb(0 0 0 / 0.18);
+}
+[data-theme="dark"] .mac-window {
+  --mw-ground: #0f1117;
+  --mw-bar: #1b1d26;
+  --mw-bar-line: rgb(0 0 0 / 0.6);
+  --mw-title: #9aa0b4;
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 0.1),
+    0 0 0 0.5px rgb(0 0 0 / 0.9),
+    0 30px 70px -10px rgb(0 0 0 / 0.65),
+    0 10px 24px -8px rgb(0 0 0 / 0.5);
+}
+.mac-titlebar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 13px;
+  background: var(--mw-bar);
+  box-shadow: inset 0 -1px 0 var(--mw-bar-line);
+}
+.mac-light {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 0.25);
+}
+.mac-title {
+  position: absolute;
+  inset-inline: 0;
+  text-align: center;
+  font: 500 12.5px/1 var(--font-sans);
+  letter-spacing: -0.01em;
+  color: var(--mw-title);
+  pointer-events: none;
+}
+
+/* A captured screen that fills its container: font size from the container width so all
+   columns fit (Geist Mono advance is 0.6em). Phones get a readable floor and crop the right. */
+.term-fit {
+  container-type: inline-size;
+  padding: 10px 12px 12px;
+}
+.term-fit .term-screen {
+  /* Whole-pixel cells: every column lands on an exact pixel, so vertical box lines align. */
+  --term-cell: max(5px, round(down, calc(100cqw / var(--term-cols, 92)), 1px));
+  --term-size: calc(var(--term-cell) / 0.6);
+  --term-line: round(calc(var(--term-size) * 1.25), 1px);
 }
