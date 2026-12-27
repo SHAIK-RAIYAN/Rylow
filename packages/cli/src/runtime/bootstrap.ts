@@ -202,7 +202,15 @@ export interface Runtime {
    * (settings.model.summarize, else `model`). Returns a one-line result.
    * Throws when the summarizer call fails; the history is then unchanged.
    */
-  compactNow(opts: { model?: string | undefined; focus?: string | undefined }): Promise<string>;
+  /**
+   * Compacts the history now (/compact). `signal` aborts the summarizer request
+   * (Ctrl+C); the history is then left unchanged and the call rejects.
+   */
+  compactNow(opts: {
+    model?: string | undefined;
+    focus?: string | undefined;
+    signal?: AbortSignal | undefined;
+  }): Promise<string>;
   /** The real system prompt (OS, shell, AGENTS.md, skills, memory, mode rules). */
   systemPrompt: string;
   /**
@@ -726,8 +734,23 @@ ${data?.rawTail ?? ""}`.trim(),
     workspaceRoot === canonicalWorkspaceRoot(os.homedir()) ||
     path.dirname(workspaceRoot) === workspaceRoot;
   let repoMapBuild: Promise<string | undefined> | undefined;
-  const repoMap = (): Promise<string | undefined> => {
-    if (isHomeOrRoot) return Promise.resolve(undefined);
+  const repoMap = async (hints?: {
+    workingSet: string[];
+    query: string;
+    maxTokens: number;
+  }): Promise<string | undefined> => {
+    if (isHomeOrRoot) return undefined;
+    if (repoMapBuild) {
+      // Indexed already: re-rank for this turn from the cache (no disk walk).
+      const first = await repoMapBuild;
+      if (!first || !hints) return first;
+      const r = repoMapIndex.rankFromCache({
+        maxTokens: hints.maxTokens,
+        workingSet: hints.workingSet,
+        query: hints.query,
+      });
+      return r.map || first;
+    }
     if (!repoMapBuild) {
       const ac = new AbortController();
       let timeoutResolve: ((value: undefined) => void) | undefined;
@@ -743,7 +766,9 @@ ${data?.rawTail ?? ""}`.trim(),
       repoMapBuild = Promise.race([
         repoMapIndex
           .buildRepoMap(workspaceRoot, {
-            maxTokens: 1500,
+            maxTokens: hints?.maxTokens ?? 1500,
+            workingSet: hints?.workingSet,
+            query: hints?.query,
             maxFiles: 2500,
             codeOnly: true,
             signal: ac.signal,
@@ -851,7 +876,7 @@ ${data?.rawTail ?? ""}`.trim(),
         ...(ctx.repoMapInPrompt ? { repoMap } : {}),
       };
     },
-    async compactNow({ model: ref, focus }) {
+    async compactNow({ model: ref, focus, signal }) {
       const deps = runtime.contextDeps();
       const info = runtime.modelInfoFor(ref || runtime.model);
       if (!info)
@@ -862,13 +887,14 @@ ${data?.rawTail ?? ""}`.trim(),
         });
       const summarizer =
         deps.summarizer ??
-        createModelSummarizer(modelClient, info, { sessionId: session.sessionId });
+        createModelSummarizer(modelClient, info, { sessionId: session.sessionId, signal });
       const res = await compactSession({
         session,
         summarizer,
         workspaceRoot,
         recentTurns: 2,
         focus,
+        signal,
         emit: (data) => appendCompactedEvent(session, data),
       });
       if (!res)
