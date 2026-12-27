@@ -42,7 +42,8 @@ describe("capability and decoder extras (P05-T15)", () => {
     expect(altUp[0]).toMatchObject({ key: "up", alt: true });
     expect(decodeInput("\x1b[I")).toEqual([]);
     expect(decodeInput("\x1b[O")).toEqual([]);
-    expect(decodeInput("\x00")).toEqual([]);
+    // NUL is Ctrl+Space (voice on/off), not nothing.
+    expect(decodeInput("\x00")).toMatchObject([{ key: "char", text: " ", ctrl: true }]);
     expect(decodeInput("a\x1b[Ib")).toHaveLength(2);
   });
 });

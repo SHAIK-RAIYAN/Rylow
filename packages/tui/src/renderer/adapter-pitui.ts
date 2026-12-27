@@ -149,6 +149,8 @@ export class PiTuiRenderer implements Renderer {
   private kittyPushed = false;
   /** A second kitty flag set (key press and release reports) is on the terminal's stack. */
   private keyReportsOn = false;
+  /** The app wants key reports: pushed again when the terminal is re-entered (suspend, editor). */
+  private keyReportsWanted = false;
   private modifyOtherKeysOn = false;
   private wrapState?: WrapState | undefined;
   /** Block layouts per width, theme and block version. */
@@ -337,6 +339,10 @@ export class PiTuiRenderer implements Renderer {
     this.modifyOtherKeysOn = this.termCaps.isTTY && this.termCaps.multiplexer !== "screen";
     this.kittyPushed = this.caps.kittyKeyboard && this.termCaps.multiplexer !== "screen";
     if (this.kittyPushed) setupSeq += KITTY_PUSH;
+    if (this.kittyPushed && this.keyReportsWanted) {
+      setupSeq += KITTY_REPORT_PUSH;
+      this.keyReportsOn = true;
+    }
     if (this.modifyOtherKeysOn) setupSeq += MODIFY_OTHER_KEYS_ON;
     this.write(setupSeq);
     this.syncTerminalBackground();
@@ -520,6 +526,10 @@ export class PiTuiRenderer implements Renderer {
       if (!this.kittyPushed && this.termCaps.multiplexer !== "screen" && this.isStarted) {
         this.kittyPushed = true;
         this.write(KITTY_PUSH);
+        if (this.keyReportsWanted && !this.keyReportsOn) {
+          this.keyReportsOn = true;
+          this.write(KITTY_REPORT_PUSH);
+        }
       }
     }
     if (result.background && this.themeForBackground) {
@@ -1103,6 +1113,7 @@ export class PiTuiRenderer implements Renderer {
   }
 
   setKeyReports(on: boolean): boolean {
+    this.keyReportsWanted = on;
     if (!on) {
       if (this.keyReportsOn && this.isStarted) this.write(KITTY_POP);
       this.keyReportsOn = false;
@@ -1198,6 +1209,7 @@ export class PiTuiRenderer implements Renderer {
       seq += `${this.focusOn ? FOCUS_OFF : ""}${keyboardRestore}\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[0m\r\n`;
       seq += this.finalLineRows(false);
     }
+    this.keyReportsOn = false;
     this.write(seq);
 
     const stdin = this.stdin as

@@ -92,6 +92,7 @@ Generated from the autocomplete registry (`npm run gen:guide`).
 | `/skills` | `[subcmd]` | List, load or block skills |
 | `/mcp` | `[subcmd]` | Manage connected tool servers |
 | `/settings` | `[search]` | Change settings |
+| `/voice` | `[setup | status | on | off]` | Talk instead of typing |
 | `/platform` |  | Choose a provider and its model |
 | `/provider` |  | Same as /platform |
 | `/setup` |  | Run the first-time setup again |

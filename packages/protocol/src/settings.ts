@@ -290,6 +290,36 @@ export const settingsSchema = z.object({
       showReasoning: "collapsed",
     }),
 
+  // Voice input (speech to text in the composer; English only, nothing is ever sent for you)
+  voice: z
+    .object({
+      // Off until /voice setup has installed the runtime and the models.
+      enabled: z.boolean().default(false),
+      // Hold Space for one second to talk. Ctrl+Space and /voice always work when voice is on.
+      holdToTalk: z.boolean().default(true),
+      // local runs on this machine and is free; deepgram sends audio to Deepgram with your own key.
+      engine: z.enum(["local", "deepgram"]).default("local"),
+      profile: z.enum(["light", "standard", "quality"]).default("standard"),
+      // Cloud only; the local engine is English.
+      language: z.enum(["en", "en-IN", "en-GB", "en-US"]).default("en"),
+      // Input device id from the voice device list; empty uses the system default.
+      device: z.string().max(200).default(""),
+      // Fix spoken code ("src slash config dot ts") and developer words after the engine.
+      correction: z.boolean().default(true),
+      // Extra words to listen for: names, products, project terms.
+      customTerms: z.array(z.string().trim().min(1).max(60)).max(200).default([]),
+    })
+    .default({
+      enabled: false,
+      holdToTalk: true,
+      engine: "local",
+      profile: "standard",
+      language: "en",
+      device: "",
+      correction: true,
+      customTerms: [],
+    }),
+
   // Privacy & Telemetry
   privacy: z
     .object({

@@ -50,6 +50,17 @@ export interface ViewDeps {
   openFile: (file: string) => Promise<string | undefined>;
   /** Where every provider's key comes from (never the key itself). */
   keyStatuses: () => Promise<Map<string, KeyState>>;
+  /** The voice rows that do more than change a value (Deepgram key, models). */
+  voice?:
+    | {
+        /** One line typed with the characters hidden; null when cancelled. */
+        readSecret: (title: string) => Promise<string | null>;
+        saveKey: (key: string) => Promise<void>;
+        removeKey: () => Promise<void>;
+        download: () => Promise<string>;
+        removeModels: () => Promise<string>;
+      }
+    | undefined;
   /** The view was closed (Esc on the section list). */
   onClose: () => void;
   /** Redraw. */
@@ -412,6 +423,52 @@ export class SettingsView {
         ).map((s) => ({ value: s.id, label: s.label })),
         index: 0,
         onPick: (item) => this.confirmReset(String(item.value) as SectionId),
+      };
+      this.focus = "choice";
+      return;
+    }
+    if (act === "voice:key" && this.deps.voice) {
+      const voice = this.deps.voice;
+      const state = this.keyStatus.get("voice-deepgram") ?? "not set";
+      const items: Choice[] = [
+        { value: "connect", label: state === "connected" ? "Replace key" : "Connect" },
+      ];
+      if (state === "connected") items.push({ value: "remove", label: "Remove saved key" });
+      this.choice = {
+        title: opt.label,
+        items,
+        index: 0,
+        onPick: async (item) => {
+          if (item.value === "remove") {
+            await voice.removeKey();
+            this.message = { text: "Deepgram key removed.", kind: "ok" };
+          } else {
+            const key = await voice.readSecret("Deepgram key (hidden)");
+            if (key?.trim()) {
+              await voice.saveKey(key.trim());
+              this.message = { text: "Deepgram key saved.", kind: "ok" };
+            }
+          }
+          await this.refreshKeys();
+        },
+      };
+      this.focus = "choice";
+      return;
+    }
+    if (act === "voice:models" && this.deps.voice) {
+      const voice = this.deps.voice;
+      this.choice = {
+        title: opt.label,
+        items: [
+          { value: "download", label: "Download now", hint: "Runtime and models, once" },
+          { value: "remove", label: "Remove downloaded models", hint: "Frees the disk space" },
+        ],
+        index: 0,
+        onPick: async (item) => {
+          const note =
+            item.value === "remove" ? await voice.removeModels() : await voice.download();
+          this.message = { text: oneLine(note), kind: "ok" };
+        },
       };
       this.focus = "choice";
       return;

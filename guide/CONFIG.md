@@ -97,6 +97,14 @@ Generated from the settings schema (`npm run gen:guide`). Nested keys are writte
 | `ui.mouse` | boolean | `true` |
 | `ui.screen` | "fullscreen" \| "inline" | `"fullscreen"` |
 | `ui.showReasoning` | "collapsed" \| "full" \| "hidden" | `"collapsed"` |
+| `voice.enabled` | boolean | `false` |
+| `voice.holdToTalk` | boolean | `true` |
+| `voice.engine` | "local" \| "deepgram" | `"local"` |
+| `voice.profile` | "light" \| "standard" \| "quality" | `"standard"` |
+| `voice.language` | "en" \| "en-IN" \| "en-GB" \| "en-US" | `"en"` |
+| `voice.device` | string | `""` |
+| `voice.correction` | boolean | `true` |
+| `voice.customTerms` | string[] | `[]` |
 | `privacy.acknowledged` | object | `{}` |
 | `mcp.enabled` | boolean | `true` |
 | `mcp.servers` | object | `{}` |
