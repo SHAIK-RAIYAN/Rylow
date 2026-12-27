@@ -134,13 +134,6 @@ describe("responses request building (P06-T06)", () => {
       }).reasoning?.effort,
     ).toBe("xhigh");
   });
-
-  it("sends context_management as a compaction array", () => {
-    const payload = buildOpenAIResponsesRequest(
-      req({ providerOptions: { compactThreshold: 200000 } }),
-    );
-    expect(payload.context_management).toEqual([{ type: "compaction", compact_threshold: 200000 }]);
-  });
 });
 
 describe("responses -> chat fallback (P06-T06)", () => {

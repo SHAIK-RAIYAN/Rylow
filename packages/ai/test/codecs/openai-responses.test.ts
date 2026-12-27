@@ -204,37 +204,6 @@ describe("openai-responses codec (M3-T01)", () => {
         ]);
       }
     });
-
-    it("replays compaction_item only for the same model", () => {
-      const messages = [
-        {
-          id: "evt_a1",
-          role: "assistant" as const,
-          content: [
-            {
-              type: "compaction_item" as const,
-              provider: "openai",
-              model: "gpt-4o",
-              opaque: "compact_payload_abc",
-            },
-            {
-              type: "compaction_item" as const,
-              provider: "openai",
-              model: "other-model",
-              opaque: "compact_payload_xyz",
-            },
-          ],
-        },
-      ];
-
-      const wire = encodeResponsesHistory(messages, currentModel);
-      // P06-T06: the wire item is the documented { type: "compaction", encrypted_content }.
-      const compactionItems = wire.filter((i) => i.type === "compaction");
-      expect(compactionItems).toHaveLength(1);
-      if (compactionItems[0]?.type === "compaction") {
-        expect(compactionItems[0].encrypted_content).toBe("compact_payload_abc");
-      }
-    });
   });
 
   describe("Request Building & Quirks", () => {

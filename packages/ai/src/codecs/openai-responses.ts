@@ -53,10 +53,6 @@ export type ResponsesInputItem =
       id?: string | undefined;
       encrypted_content?: string | undefined;
       summary: Array<{ type: "summary_text"; text: string }>;
-    }
-  | {
-      type: "compaction";
-      encrypted_content: string;
     };
 
 /**
@@ -124,9 +120,6 @@ export interface OpenAIResponsesRequestPayload {
           strict: boolean;
         };
       }
-    | undefined;
-  context_management?:
-    | Array<{ type: "compaction"; compact_threshold?: number | undefined }>
     | undefined;
 }
 
@@ -241,15 +234,6 @@ export function encodeResponsesHistory(
             name: block.name,
             arguments: argsStr,
           });
-        } else if ((block as { type: string }).type === "compaction_item") {
-          const cBlock = block as { model?: string; opaque?: string };
-          // Compaction item pass-through only for same model
-          if (cBlock.model && sameModelId(cBlock.model, currentModel.id) && cBlock.opaque) {
-            items.push({
-              type: "compaction",
-              encrypted_content: cBlock.opaque,
-            });
-          }
         }
       }
       continue;
@@ -380,23 +364,6 @@ export function decodeResponsesHistory(
           },
         ],
       });
-      continue;
-    }
-
-    if (item.type === "compaction") {
-      canonical.push({
-        id: generateEventId(),
-        role: "assistant",
-        content: [
-          {
-            type: "reasoning",
-            text: "[compaction]",
-            opaque: item.encrypted_content,
-            provider,
-            model,
-          },
-        ],
-      });
     }
   }
 
@@ -503,13 +470,6 @@ export function buildOpenAIResponsesRequest(
         strict: false,
       },
     };
-  }
-
-  // Provider compaction threshold (F4)
-  if (req.providerOptions?.compactThreshold !== undefined) {
-    payload.context_management = [
-      { type: "compaction", compact_threshold: req.providerOptions.compactThreshold as number },
-    ];
   }
 
   return payload;
@@ -752,17 +712,6 @@ export async function* parseOpenAIResponsesStream(
           });
           textItemsDone++;
         }
-      } else if (itemType === "compaction" || acc?.type === "compaction") {
-        const opaque = typeof item.encrypted_content === "string" ? item.encrypted_content : "";
-        yield {
-          type: "compaction",
-          block: {
-            type: "compaction_item",
-            provider,
-            model,
-            opaque,
-          },
-        };
       }
       continue;
     }

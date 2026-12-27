@@ -168,10 +168,6 @@ export type StreamEvent =
   | { type: "tool_call.start"; index: number; id: string; name: string }
   | { type: "tool_call.args.delta"; index: number; json: string }
   | { type: "tool_call.end"; index: number; args: unknown; argsRaw: string; valid: boolean }
-  | {
-      type: "compaction";
-      block: { type: "compaction_item"; provider: string; model: string; opaque: string };
-    }
   | { type: "usage"; usage: Usage }
   /**
    * The request failed mid-stream and is being run again: drop every event since
