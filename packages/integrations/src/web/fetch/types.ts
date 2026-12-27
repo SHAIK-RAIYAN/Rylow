@@ -6,7 +6,7 @@ export type WebFetchFormat = z.infer<typeof webFetchFormatSchema>;
 export const webFetchInputSchema = z.object({
   url: z.string().url("Must be a valid HTTP/HTTPS URL"),
   format: webFetchFormatSchema.optional().default("markdown"),
-  maxBytes: z.number().int().positive().optional().default(200000),
+  maxBytes: z.number().int().positive().optional(),
 });
 
 export type WebFetchInput = z.infer<typeof webFetchInputSchema>;

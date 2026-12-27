@@ -1,4 +1,4 @@
-import type { McpCallResult } from "./types.js";
+import type { McpCallResult, McpResourceContent } from "./types.js";
 
 type ContentItem = McpCallResult["content"][number];
 
@@ -60,6 +60,20 @@ export function parseMcpContent(items: unknown): McpCallResult["content"] {
   for (const item of items) {
     const parsed = parseMcpContentItem(item);
     if (parsed) out.push(parsed);
+  }
+  return out;
+}
+
+/** Turns resources/read contents into text; binary blobs are reported, not returned. */
+export function toResourceContents(contents: unknown[] | undefined): McpResourceContent[] {
+  const out: McpResourceContent[] = [];
+  for (const item of contents ?? []) {
+    if (typeof item !== "object" || item === null) continue;
+    const r = item as { uri?: unknown; mimeType?: unknown; text?: unknown; blob?: unknown };
+    const uri = typeof r.uri === "string" ? r.uri : "";
+    const mimeType = typeof r.mimeType === "string" ? r.mimeType : undefined;
+    if (typeof r.text === "string") out.push({ uri, mimeType, text: r.text });
+    else if (typeof r.blob === "string") out.push({ uri, mimeType, text: "", binary: true });
   }
   return out;
 }

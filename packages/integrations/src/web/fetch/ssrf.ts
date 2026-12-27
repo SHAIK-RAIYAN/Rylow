@@ -148,6 +148,17 @@ export interface SsrfCheckResult {
   reason?: string | undefined;
 }
 
+/** Lower case, one trailing dot removed, so "evil.com." matches "evil.com". URL parsing already applies punycode. */
+function normalizeHost(host: string): string {
+  const lower = host.trim().toLowerCase();
+  const bare = lower.endsWith(".") ? lower.slice(0, -1) : lower;
+  try {
+    return new URL(`http://${bare}`).hostname || bare;
+  } catch {
+    return bare;
+  }
+}
+
 /**
  * Validates a URL against SSRF and domain restrictions.
  */
@@ -168,12 +179,12 @@ export async function checkUrlSafety(
     };
   }
 
-  const hostname = targetUrl.hostname.toLowerCase();
+  const hostname = normalizeHost(targetUrl.hostname);
 
   // 2. Denied domains check
   if (options.deniedDomains && options.deniedDomains.length > 0) {
     for (const denied of options.deniedDomains) {
-      const d = denied.toLowerCase();
+      const d = normalizeHost(denied);
       if (hostname === d || hostname.endsWith(`.${d}`)) {
         return {
           safe: false,
@@ -187,7 +198,7 @@ export async function checkUrlSafety(
   if (options.allowedDomains && options.allowedDomains.length > 0) {
     let allowed = false;
     for (const allow of options.allowedDomains) {
-      const a = allow.toLowerCase();
+      const a = normalizeHost(allow);
       if (hostname === a || hostname.endsWith(`.${a}`)) {
         allowed = true;
         break;

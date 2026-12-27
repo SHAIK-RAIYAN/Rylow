@@ -58,11 +58,13 @@ export function registerLspTools(opts: LspToolsOptions): LspManager | undefined 
     tools.lsp_definition,
     tools.lsp_references,
     tools.lsp_symbols,
+    tools.lsp_workspace_symbols,
   ]) {
     registry.register(
       wrapIntegrationTool({
         contract: t.contract as never,
-        execute: (input: never) => t.execute(input as never) as Promise<unknown>,
+        execute: (input: never, signal?: AbortSignal) =>
+          t.execute(input as never, signal) as Promise<unknown>,
       }),
     );
   }
@@ -84,6 +86,7 @@ export function registerLspTools(opts: LspToolsOptions): LspManager | undefined 
             const report = await manager.formatDiagnosticsAfterEdit(files, undefined, {
               errorsOnly: true,
               maxTotal: MAX_EDIT_DIAGNOSTICS,
+              signal: ctx.signal,
             });
             if (report) return { ...res, data: { ...(res.data as object), diagnostics: report } };
           } catch {

@@ -10,6 +10,15 @@ export function pathToFileUri(filePath: string): string {
   return pathToFileURL(resolved).toString();
 }
 
+/**
+ * Key for per-file maps. Windows paths differ in drive-letter case and %3A escapes,
+ * and the file system ignores case, so the key is lower case there.
+ */
+export function pathKey(filePath: string): string {
+  const resolved = path.resolve(filePath);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
 export function fileUriToPath(uri: string): string {
   try {
     const url = new URL(uri);
@@ -35,20 +44,20 @@ export interface LspClientOptions {
   onShutdown?: (() => void) | undefined;
 }
 
+type Pending = {
+  resolve: (result: unknown) => void;
+  reject: (error: Error) => void;
+  timer: NodeJS.Timeout;
+  cleanup?: (() => void) | undefined;
+};
+
 export class LspClient {
   private readonly framer: LspFramer;
   private readonly workspaceRoot: string;
   private readonly name: string;
   private readonly requestTimeoutMs: number;
   private readonly onShutdown: (() => void) | undefined;
-  private readonly pendingRequests = new Map<
-    string | number,
-    {
-      resolve: (result: unknown) => void;
-      reject: (error: Error) => void;
-      timer: NodeJS.Timeout;
-    }
-  >();
+  private readonly pendingRequests = new Map<string | number, Pending>();
   private readonly diagnostics = new Map<string, LspDiagnostic[]>();
   private readonly diagnosticListeners = new Map<string, Array<(diags: LspDiagnostic[]) => void>>();
   private readonly documentVersions = new Map<string, number>();
@@ -56,6 +65,10 @@ export class LspClient {
   private nextId = 1;
   private isInitialized = false;
   private isShuttingDown = false;
+  private isDead = false;
+  private shutdownPromise: Promise<void> | undefined;
+  /** Set by the owner: called once when the server process goes away on its own. */
+  onDead?: (() => void) | undefined;
 
   constructor(input: Readable, output: Writable, options: LspClientOptions) {
     this.workspaceRoot = options.workspaceRoot;
@@ -63,18 +76,47 @@ export class LspClient {
     this.requestTimeoutMs = options.requestTimeoutMs ?? 10000;
     this.onShutdown = options.onShutdown;
 
-    this.framer = new LspFramer(input, output, (msg) => {
-      this.handleMessage(msg);
-    });
+    this.framer = new LspFramer(
+      input,
+      output,
+      (msg) => {
+        this.handleMessage(msg);
+      },
+      () => this.markDead(),
+    );
+  }
+
+  get dead(): boolean {
+    return this.isDead;
+  }
+
+  /** The server went away: fail every waiting request now instead of at its timeout. */
+  private markDead(): void {
+    if (this.isDead) return;
+    this.isDead = true;
+    for (const [, req] of this.pendingRequests) {
+      clearTimeout(req.timer);
+      req.cleanup?.();
+      req.reject(new Error(`language server ${this.name} exited`));
+    }
+    this.pendingRequests.clear();
+    if (!this.isShuttingDown) this.onDead?.();
   }
 
   private handleMessage(msg: LspMessage): void {
+    // Requests from the server: answer them, or it may wait for us forever.
+    if (msg.id !== undefined && msg.method !== undefined) {
+      this.answerServerRequest(msg);
+      return;
+    }
+
     // Handle responses
     if (msg.id !== undefined && ("result" in msg || "error" in msg)) {
       const pending = this.pendingRequests.get(msg.id);
       if (pending) {
         this.pendingRequests.delete(msg.id);
         clearTimeout(pending.timer);
+        pending.cleanup?.();
         if (msg.error) {
           pending.reject(new Error(`LSP error ${msg.error.code}: ${msg.error.message}`));
         } else {
@@ -88,7 +130,7 @@ export class LspClient {
     if (msg.method === "textDocument/publishDiagnostics") {
       const params = msg.params as { uri?: string; diagnostics?: LspDiagnostic[] };
       if (params?.uri) {
-        const normPath = fileUriToPath(params.uri);
+        const normPath = pathKey(fileUriToPath(params.uri));
         const list = params.diagnostics ?? [];
         this.diagnostics.set(normPath, list);
 
@@ -102,9 +144,49 @@ export class LspClient {
     }
   }
 
-  sendRequest<T = unknown>(method: string, params?: unknown): Promise<T> {
-    if (this.isShuttingDown) {
+  private answerServerRequest(msg: LspMessage): void {
+    const id = msg.id as string | number;
+    switch (msg.method) {
+      case "workspace/configuration": {
+        const items = (msg.params as { items?: unknown[] } | undefined)?.items ?? [];
+        this.framer.write({ jsonrpc: "2.0", id, result: items.map(() => null) });
+        return;
+      }
+      case "client/registerCapability":
+      case "client/unregisterCapability":
+      case "window/workDoneProgress/create":
+      case "window/showMessageRequest":
+      case "workspace/workspaceFolders":
+        this.framer.write({ jsonrpc: "2.0", id, result: null });
+        return;
+      default:
+        this.framer.write({
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32601, message: `Method not found: ${msg.method}` },
+        });
+    }
+  }
+
+  sendRequest<T = unknown>(
+    method: string,
+    params?: unknown,
+    options: {
+      signal?: AbortSignal | undefined;
+      force?: boolean | undefined;
+      timeoutMs?: number | undefined;
+    } = {},
+  ): Promise<T> {
+    if (this.isDead) {
+      return Promise.reject(new Error(`language server ${this.name} exited`));
+    }
+    if (this.isShuttingDown && !options.force) {
       return Promise.reject(new Error("LSP client is shutting down"));
+    }
+    const { signal } = options;
+    const timeoutMs = options.timeoutMs ?? this.requestTimeoutMs;
+    if (signal?.aborted) {
+      return Promise.reject(new Error("OPERATION_ABORTED: request cancelled"));
     }
 
     const id = this.nextId++;
@@ -117,14 +199,24 @@ export class LspClient {
 
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
+        this.pendingRequests.get(id)?.cleanup?.();
         this.pendingRequests.delete(id);
-        reject(new Error(`LSP request '${method}' timed out after ${this.requestTimeoutMs}ms`));
-      }, this.requestTimeoutMs);
+        reject(new Error(`LSP request '${method}' timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+
+      const onAbort = () => {
+        if (!this.pendingRequests.delete(id)) return;
+        clearTimeout(timer);
+        this.framer.write({ jsonrpc: "2.0", method: "$/cancelRequest", params: { id } });
+        reject(new Error("OPERATION_ABORTED: request cancelled"));
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
 
       this.pendingRequests.set(id, {
         resolve: (val) => resolve(val as T),
         reject,
         timer,
+        cleanup: () => signal?.removeEventListener("abort", onAbort),
       });
 
       this.framer.write(msg);
@@ -145,7 +237,7 @@ export class LspClient {
 
     const rootUri = pathToFileUri(this.workspaceRoot);
     await this.sendRequest("initialize", {
-      processId: null,
+      processId: process.pid,
       rootUri,
       capabilities: {
         textDocument: {
@@ -167,7 +259,7 @@ export class LspClient {
 
   didOpen(filePath: string, text: string, languageId = "plaintext"): void {
     const uri = pathToFileUri(filePath);
-    this.documentVersions.set(filePath, 1);
+    this.documentVersions.set(pathKey(filePath), 1);
     this.sendNotification("textDocument/didOpen", {
       textDocument: {
         uri,
@@ -182,22 +274,24 @@ export class LspClient {
    * Makes the language server's view of a file match the given text: didOpen the
    * first time, didChange afterwards (skipped when the text is unchanged).
    */
-  syncDocument(filePath: string, text: string, languageId = "plaintext"): void {
-    const key = path.resolve(filePath);
+  syncDocument(filePath: string, text: string, languageId = "plaintext"): boolean {
+    const key = pathKey(filePath);
+    const abs = path.resolve(filePath);
     const last = this.documentText.get(key);
-    if (last === undefined) {
-      this.documentText.set(key, text);
-      this.didOpen(key, text, languageId);
-    } else if (last !== text) {
-      this.documentText.set(key, text);
-      this.didChange(key, text);
-    }
+    if (last === text) return false;
+    this.documentText.set(key, text);
+    // Diagnostics from before this version are stale; fresh ones will be published.
+    this.diagnostics.delete(key);
+    if (last === undefined) this.didOpen(abs, text, languageId);
+    else this.didChange(abs, text);
+    return true;
   }
 
   didChange(filePath: string, text: string): void {
     const uri = pathToFileUri(filePath);
-    const version = (this.documentVersions.get(filePath) ?? 1) + 1;
-    this.documentVersions.set(filePath, version);
+    const key = pathKey(filePath);
+    const version = (this.documentVersions.get(key) ?? 1) + 1;
+    this.documentVersions.set(key, version);
 
     this.sendNotification("textDocument/didChange", {
       textDocument: {
@@ -221,29 +315,42 @@ export class LspClient {
 
   /** Forgets stored diagnostics for a file (they are stale after an edit). */
   clearDiagnostics(filePath: string): void {
-    this.diagnostics.delete(path.resolve(filePath));
+    this.diagnostics.delete(pathKey(filePath));
   }
 
   getDiagnostics(filePath: string): LspDiagnostic[] {
-    const norm = path.resolve(filePath);
-    return this.diagnostics.get(norm) ?? [];
+    return this.diagnostics.get(pathKey(filePath)) ?? [];
   }
 
-  async waitForDiagnostics(filePath: string, timeoutMs: number): Promise<LspDiagnostic[]> {
-    const norm = path.resolve(filePath);
+  async waitForDiagnostics(
+    filePath: string,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<LspDiagnostic[]> {
+    const norm = pathKey(filePath);
+    // A stored answer is current: syncDocument drops it whenever the text changes.
     const existing = this.diagnostics.get(norm);
-    if (existing && existing.length > 0) {
+    if (existing) {
       return existing;
     }
+    if (this.isDead || signal?.aborted) return [];
 
     return new Promise<LspDiagnostic[]>((resolve) => {
       let timer: NodeJS.Timeout | null = null;
 
       const listener = (diags: LspDiagnostic[]) => {
         if (timer) clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
         removeListener();
         resolve(diags);
       };
+
+      const onAbort = () => {
+        if (timer) clearTimeout(timer);
+        removeListener();
+        resolve([]);
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
 
       const removeListener = () => {
         const list = this.diagnosticListeners.get(norm);
@@ -254,6 +361,7 @@ export class LspClient {
       };
 
       timer = setTimeout(() => {
+        signal?.removeEventListener("abort", onAbort);
         removeListener();
         resolve(this.diagnostics.get(norm) ?? []);
       }, timeoutMs);
@@ -264,15 +372,22 @@ export class LspClient {
     });
   }
 
-  async documentSymbol(filePath: string): Promise<LspDocumentSymbol[]> {
+  async documentSymbol(filePath: string, signal?: AbortSignal): Promise<LspDocumentSymbol[]> {
     const uri = pathToFileUri(filePath);
-    const res = await this.sendRequest<LspDocumentSymbol[] | null>("textDocument/documentSymbol", {
-      textDocument: { uri },
-    });
+    const res = await this.sendRequest<LspDocumentSymbol[] | null>(
+      "textDocument/documentSymbol",
+      { textDocument: { uri } },
+      { signal },
+    );
     return res ?? [];
   }
 
-  async definition(filePath: string, line: number, character: number): Promise<LspLocation[]> {
+  async definition(
+    filePath: string,
+    line: number,
+    character: number,
+    signal?: AbortSignal,
+  ): Promise<LspLocation[]> {
     const uri = pathToFileUri(filePath);
     const res = await this.sendRequest<LspLocation | LspLocation[] | null>(
       "textDocument/definition",
@@ -280,45 +395,63 @@ export class LspClient {
         textDocument: { uri },
         position: { line: Math.max(0, line - 1), character: Math.max(0, character - 1) },
       },
+      { signal },
     );
 
     if (!res) return [];
     return Array.isArray(res) ? res : [res];
   }
 
-  async references(filePath: string, line: number, character: number): Promise<LspLocation[]> {
+  async references(
+    filePath: string,
+    line: number,
+    character: number,
+    signal?: AbortSignal,
+  ): Promise<LspLocation[]> {
     const uri = pathToFileUri(filePath);
-    const res = await this.sendRequest<LspLocation[] | null>("textDocument/references", {
-      textDocument: { uri },
-      position: { line: Math.max(0, line - 1), character: Math.max(0, character - 1) },
-      context: { includeDeclaration: true },
-    });
+    const res = await this.sendRequest<LspLocation[] | null>(
+      "textDocument/references",
+      {
+        textDocument: { uri },
+        position: { line: Math.max(0, line - 1), character: Math.max(0, character - 1) },
+        context: { includeDeclaration: true },
+      },
+      { signal },
+    );
     return res ?? [];
   }
 
-  async workspaceSymbol(query: string): Promise<LspWorkspaceSymbol[]> {
-    const res = await this.sendRequest<LspWorkspaceSymbol[] | null>("workspace/symbol", {
-      query,
-    });
+  async workspaceSymbol(query: string, signal?: AbortSignal): Promise<LspWorkspaceSymbol[]> {
+    const res = await this.sendRequest<LspWorkspaceSymbol[] | null>(
+      "workspace/symbol",
+      { query },
+      { signal },
+    );
     return res ?? [];
   }
 
-  async shutdown(): Promise<void> {
-    if (this.isShuttingDown) return;
-    this.isShuttingDown = true;
+  /** Asks the server to stop (shutdown, then exit), then drops the process. */
+  shutdown(): Promise<void> {
+    this.shutdownPromise ??= this.doShutdown();
+    return this.shutdownPromise;
+  }
 
+  private async doShutdown(): Promise<void> {
     try {
-      if (this.isInitialized) {
-        await this.sendRequest("shutdown", {});
-        this.sendNotification("exit", {});
+      if (this.isInitialized && !this.isDead) {
+        // These two messages go out before the client refuses new requests.
+        await this.sendRequest("shutdown", undefined, { force: true, timeoutMs: 2000 });
+        this.framer.write({ jsonrpc: "2.0", method: "exit" });
       }
     } catch {
       // Ignore shutdown errors
     } finally {
+      this.isShuttingDown = true;
       this.framer.close();
       this.onShutdown?.();
       for (const [, req] of this.pendingRequests) {
         clearTimeout(req.timer);
+        req.cleanup?.();
         req.reject(new Error("LSP client was shutdown"));
       }
       this.pendingRequests.clear();

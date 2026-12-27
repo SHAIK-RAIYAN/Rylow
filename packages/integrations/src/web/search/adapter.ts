@@ -1,6 +1,7 @@
 import process from "node:process";
 import { redactSecrets } from "@rylow/core";
 import type { ToolContract } from "@rylow/protocol";
+import { wrapUntrusted } from "../../untrusted.js";
 import { BraveSearchAdapter } from "./brave.js";
 import { DuckDuckGoSearchAdapter } from "./duckduckgo.js";
 import { ExaSearchAdapter } from "./exa.js";
@@ -42,14 +43,21 @@ export function resolveSearchAdapter(
   if (requestedProvider === "duckduckgo") {
     return new DuckDuckGoSearchAdapter(adapterOptions);
   }
+  // Explicit providers read their key from the injected env, not only process.env.
   if (requestedProvider === "brave") {
-    return new BraveSearchAdapter(adapterOptions);
+    return new BraveSearchAdapter({
+      ...adapterOptions,
+      apiKey: options.apiKey ?? env.BRAVE_API_KEY,
+    });
   }
   if (requestedProvider === "tavily") {
-    return new TavilySearchAdapter(adapterOptions);
+    return new TavilySearchAdapter({
+      ...adapterOptions,
+      apiKey: options.apiKey ?? env.TAVILY_API_KEY,
+    });
   }
   if (requestedProvider === "exa") {
-    return new ExaSearchAdapter(adapterOptions);
+    return new ExaSearchAdapter({ ...adapterOptions, apiKey: options.apiKey ?? env.EXA_API_KEY });
   }
   if (requestedProvider === "searxng") {
     return new SearxngSearchAdapter({
@@ -100,7 +108,7 @@ export function wrapSearchOutput(provider: string, output: WebSearchOutput): str
   }));
 
   const jsonStr = JSON.stringify({ provider, results: cleanResults }, null, 2);
-  return `<untrusted source="web_search:${provider}">\n${jsonStr}\n</untrusted>`;
+  return wrapUntrusted(`web_search:${provider}`, jsonStr);
 }
 
 export interface WebSearchToolOutput {

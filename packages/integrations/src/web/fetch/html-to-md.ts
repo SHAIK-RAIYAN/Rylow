@@ -5,106 +5,194 @@
  * Normative reference: docs/blueprint/integrations/GITHUB_VERCEL_WEB.md §4
  */
 
-function decodeHtmlEntities(text: string): string {
-  return text
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&apos;/g, "'")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&#(\d+);/g, (_, code) => {
-      const num = Number.parseInt(code, 10);
-      return Number.isNaN(num) ? "" : String.fromCharCode(num);
-    })
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, code) => {
-      const num = Number.parseInt(code, 16);
-      return Number.isNaN(num) ? "" : String.fromCharCode(num);
-    });
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+};
+
+/** Decodes entities in one pass, so "&amp;lt;" becomes "&lt;" and not "<". */
+export function decodeHtmlEntities(text: string): string {
+  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, body: string) => {
+    if (body[0] === "#") {
+      const code =
+        body[1] === "x" || body[1] === "X"
+          ? Number.parseInt(body.slice(2), 16)
+          : Number.parseInt(body.slice(1), 10);
+      if (
+        !Number.isFinite(code) ||
+        code < 0 ||
+        code > 0x10ffff ||
+        (code >= 0xd800 && code <= 0xdfff)
+      ) {
+        return "�";
+      }
+      return String.fromCodePoint(code);
+    }
+    return NAMED_ENTITIES[body.toLowerCase()] ?? whole;
+  });
 }
 
-export function htmlToMarkdown(html: string): string {
-  if (!html) return "";
+/**
+ * Removes whole elements (tag, content, end tag) with plain string search, so the cost stays
+ * linear even when end tags are missing. An unclosed element is dropped to the end of the input.
+ */
+function removeElements(html: string, names: string[]): string {
+  let out = html;
+  for (const name of names) {
+    const lower = out.toLowerCase();
+    const open = new RegExp(`<${name}(?=[\\s/>])`, "g");
+    const closeTag = `</${name}`;
+    let result = "";
+    let pos = 0;
+    for (;;) {
+      open.lastIndex = pos;
+      const m = open.exec(lower);
+      if (!m) {
+        result += out.slice(pos);
+        break;
+      }
+      result += out.slice(pos, m.index);
+      const end = lower.indexOf(closeTag, m.index);
+      if (end === -1) break;
+      const gt = lower.indexOf(">", end);
+      pos = gt === -1 ? out.length : gt + 1;
+    }
+    out = result;
+  }
+  return out;
+}
 
-  // 1. Strip comments
-  let text = html.replace(/<!--[\s\S]*?-->/g, "");
-
-  // 2. Strip scripts, styles, noscript, svg, iframes, templates, and navigation boilerplate
-  text = text.replace(
-    /<(script|style|noscript|svg|iframe|template|nav|header|footer|aside)\b[^>]*>[\s\S]*?<\/\1>/gi,
-    "",
+/** header and footer inside article or main carry content (titles, bylines); keep those. */
+function protectArticleHeaders(html: string): string {
+  return html.replace(/<(article|main)\b[^>]*>[\s\S]{0,200000}?<\/\1>/gi, (block) =>
+    block.replace(/<(\/?)(header|footer)\b/gi, "<$1div"),
   );
+}
 
-  // 3. Extract code blocks with potential language: <pre><code class="language-xyz">...</code></pre>
+function resolveHref(href: string, base: string | undefined): string | undefined {
+  const trimmed = decodeHtmlEntities(href.trim());
+  if (/^\s*(javascript|vbscript|data):/i.test(trimmed)) return undefined;
+  if (!base) return trimmed;
+  try {
+    return new URL(trimmed, base).toString();
+  } catch {
+    return trimmed;
+  }
+}
+
+export interface HtmlToMarkdownOptions {
+  /** Page address, used to resolve relative links. */
+  baseUrl?: string | undefined;
+  /** Plain text: no Markdown marks, link targets dropped. */
+  plain?: boolean | undefined;
+}
+
+// Lazy bodies are bounded so a missing end tag cannot make the scan quadratic.
+const INLINE = "{0,5000}?";
+const BLOCK = "{0,50000}?";
+
+export function htmlToMarkdown(html: string, options: HtmlToMarkdownOptions = {}): string {
+  if (!html) return "";
+  const plain = options.plain === true;
+  html = html.split(String.fromCharCode(0)).join("");
+  const kept: string[] = [];
+  const keep = (s: string): string => {
+    kept.push(s);
+    return `${kept.length - 1}`;
+  };
+
+  // 1. Strip comments (an unclosed one hides the rest, as browsers do)
+  let text = removeElements(html.replace(/<!--[\s\S]*?-->/g, "").replace(/<!--[\s\S]*$/, ""), [
+    "script",
+    "style",
+    "noscript",
+    "svg",
+    "iframe",
+    "template",
+    "nav",
+    "aside",
+  ]);
+  text = removeElements(protectArticleHeaders(text), ["header", "footer"]);
+
+  // 2. Code blocks go to placeholders so later steps cannot touch their markup or entities.
   text = text.replace(
-    /<pre\b[^>]*><code(?:\s+class=["'](?:language-)?([a-zA-Z0-9_-]+)["'])?[^>]*>([\s\S]*?)<\/code><\/pre>/gi,
-    (_, lang, codeContent) => {
-      const decoded = decodeHtmlEntities(codeContent).trim();
-      const language = lang ? lang.trim() : "";
-      return `\n\n\`\`\`${language}\n${decoded}\n\`\`\`\n\n`;
+    new RegExp(
+      `<pre\\b[^>]*>\\s*(?:<code(?:\\s+class=["'](?:language-)?([a-zA-Z0-9_-]+)["'])?[^>]*>)?([\\s\\S]${BLOCK})(?:<\\/code>\\s*)?<\\/pre>`,
+      "gi",
+    ),
+    (_, lang: string | undefined, body: string) => {
+      const code = decodeHtmlEntities(body.replace(/<[^>]+>/g, "")).trim();
+      return keep(`\n\n\`\`\`${plain ? "" : (lang ?? "")}\n${code}\n\`\`\`\n\n`);
+    },
+  );
+  text = text.replace(new RegExp(`<code\\b[^>]*>([\\s\\S]${INLINE})<\\/code>`, "gi"), (_, body) => {
+    const code = decodeHtmlEntities(String(body).replace(/<[^>]+>/g, ""));
+    return keep(plain ? code : `\`${code}\``);
+  });
+
+  // 3. Headings
+  for (let level = 1; level <= 6; level++) {
+    const mark = plain ? "" : `${"#".repeat(level)} `;
+    text = text.replace(
+      new RegExp(`<h${level}\\b[^>]*>([\\s\\S]${INLINE})<\\/h${level}>`, "gi"),
+      (_, c) => `\n\n${mark}${String(c).trim()}\n\n`,
+    );
+  }
+
+  // 4. Bold, italics, links
+  if (!plain) {
+    text = text.replace(
+      new RegExp(`<(strong|b)\\b[^>]*>([\\s\\S]${INLINE})<\\/\\1>`, "gi"),
+      "**$2**",
+    );
+    text = text.replace(new RegExp(`<(em|i)\\b[^>]*>([\\s\\S]${INLINE})<\\/\\1>`, "gi"), "*$2*");
+  }
+  text = text.replace(
+    new RegExp(`<a\\b[^>]*?href=["']([^"']+)["'][^>]*>([\\s\\S]${INLINE})<\\/a>`, "gi"),
+    (_, href: string, label: string) => {
+      const cleanLabel = label.replace(/<[^>]+>/g, "").trim();
+      const target = resolveHref(href, options.baseUrl);
+      if (!target) return cleanLabel;
+      if (plain) return cleanLabel;
+      if (!cleanLabel) return target;
+      return `[${cleanLabel}](${target})`;
     },
   );
 
-  // Plain <pre>...</pre>
-  text = text.replace(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi, (_, codeContent) => {
-    const decoded = decodeHtmlEntities(codeContent).trim();
-    return `\n\n\`\`\`\n${decoded}\n\`\`\`\n\n`;
-  });
+  // 5. Blockquotes
+  text = text.replace(
+    new RegExp(`<blockquote\\b[^>]*>([\\s\\S]${BLOCK})<\\/blockquote>`, "gi"),
+    (_, content: string) => {
+      const inner = content.replace(/<[^>]+>/g, "").trim();
+      const quoted = inner
+        .split("\n")
+        .map((l) => `> ${l.trim()}`)
+        .join("\n");
+      return `\n\n${quoted}\n\n`;
+    },
+  );
 
-  // Inline <code>...</code>
-  text = text.replace(/<code\b[^>]*>([\s\S]*?)<\/code>/gi, (_, codeContent) => {
-    const decoded = decodeHtmlEntities(codeContent);
-    return `\`${decoded}\``;
-  });
-
-  // Headings h1..h6
-  text = text.replace(/<h1\b[^>]*>([\s\S]*?)<\/h1>/gi, (_, c) => `\n\n# ${c.trim()}\n\n`);
-  text = text.replace(/<h2\b[^>]*>([\s\S]*?)<\/h2>/gi, (_, c) => `\n\n## ${c.trim()}\n\n`);
-  text = text.replace(/<h3\b[^>]*>([\s\S]*?)<\/h3>/gi, (_, c) => `\n\n### ${c.trim()}\n\n`);
-  text = text.replace(/<h4\b[^>]*>([\s\S]*?)<\/h4>/gi, (_, c) => `\n\n#### ${c.trim()}\n\n`);
-  text = text.replace(/<h5\b[^>]*>([\s\S]*?)<\/h5>/gi, (_, c) => `\n\n##### ${c.trim()}\n\n`);
-  text = text.replace(/<h6\b[^>]*>([\s\S]*?)<\/h6>/gi, (_, c) => `\n\n###### ${c.trim()}\n\n`);
-
-  // Bold & Italics
-  text = text.replace(/<(strong|b)\b[^>]*>([\s\S]*?)<\/\1>/gi, "**$2**");
-  text = text.replace(/<(em|i)\b[^>]*>([\s\S]*?)<\/\1>/gi, "*$2*");
-
-  // Links: <a href="...">text</a>
-  text = text.replace(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (_, href, label) => {
-    const cleanLabel = label.replace(/<[^>]+>/g, "").trim();
-    if (!cleanLabel) return href;
-    return `[${cleanLabel}](${href})`;
-  });
-
-  // Blockquotes
-  text = text.replace(/<blockquote\b[^>]*>([\s\S]*?)<\/blockquote>/gi, (_, content) => {
-    const lines = content.trim().split("\n");
-    const quoted = lines.map((l: string) => `> ${l.trim()}`).join("\n");
-    return `\n\n${quoted}\n\n`;
-  });
-
-  // Lists: <li>...</li>
-  text = text.replace(/<li\b[^>]*>([\s\S]*?)<\/li>/gi, (_, item) => {
-    const cleanItem = item.trim();
-    return `\n- ${cleanItem}`;
-  });
-
-  // Paragraphs & breaks
-  text = text.replace(/<p\b[^>]*>([\s\S]*?)<\/p>/gi, "\n\n$1\n\n");
+  // 6. Lists, paragraphs, breaks. Open tags alone mark the break, so a missing end tag is harmless.
+  text = text.replace(/<li\b[^>]*>/gi, "\n- ").replace(/<\/li\s*>/gi, "");
+  text = text.replace(/<\/?(p|div|tr|table|ul|ol|section|article|main)\b[^>]*>/gi, "\n\n");
   text = text.replace(/<br\s*\/?>/gi, "\n");
   text = text.replace(/<hr\s*\/?>/gi, "\n\n---\n\n");
 
-  // Strip all other remaining HTML tags
+  // 7. Strip all other remaining HTML tags, then decode entities once
   text = text.replace(/<[^>]+>/g, "");
-
-  // Decode entities
   text = decodeHtmlEntities(text);
+
+  // 8. Put the code back
+  text = text.replace(/(\d+)/g, (_, i) => kept[Number(i)] ?? "");
 
   // Normalize whitespace: collapse multiple blank lines into at most two
   const lines = text.split("\n").map((line) => line.trimEnd());
-  let normalized = lines.join("\n");
-  normalized = normalized.replace(/\n{3,}/g, "\n\n");
-
-  return normalized.trim();
+  return lines
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }

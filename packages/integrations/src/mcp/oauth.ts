@@ -294,7 +294,9 @@ export async function performOAuthFlow(options: PerformOAuthFlowOptions): Promis
     if (qError) {
       callbackError = qErrorDesc ?? qError;
       res.writeHead(400, { "Content-Type": "text/html" });
-      res.end(`<html><body><h1>Authorization Failed</h1><p>${callbackError}</p></body></html>`);
+      res.end(
+        `<html><body><h1>Authorization Failed</h1><p>${escapeHtml(callbackError)}</p></body></html>`,
+      );
       rejectCallback(new Error(`OAuth callback error: ${callbackError}`));
       return;
     }
@@ -525,4 +527,9 @@ export async function logoutMcpOAuth(options: {
   }
 
   await options.storage.deleteTokens(options.issuer, options.canonicalResource);
+}
+
+/** The error text comes from the query string, so it must never reach the page as markup. */
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }

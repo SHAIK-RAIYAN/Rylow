@@ -40,7 +40,7 @@ Status: **Real** = implemented and tested, **Partial** = works with a stated gap
 | Tools (23 always-registered built-ins) | Real | P07 tests | `grep` uses `rg` from PATH or a JS engine; no bundled ripgrep (KI-007). `repo_map` is regex-based, not AST (DEC-0097). |
 | Path jail, classifier, redaction, SSRF | Real | P08 tests | `web_fetch` pins connections with `node:http(s)` (DEC-0100). |
 | OS sandbox | Partial | P08-T07 unit tests | Windows has no OS sandbox: approval-gated. macOS/Linux tests are skipped on Windows (KI-009). `sandbox.network: "allowlist"` runs open (KI-008). |
-| MCP (stdio, HTTP, OAuth) | Unverified | P09 with a scripted stdio server | No real MCP server run (KI-012). Preset npm package names were not checked against the registry. |
+| MCP (stdio, HTTP, OAuth) | Unverified | P09 with a scripted stdio server | UX3-B7: reconnect after a dead child or HTTP 404, per-call timeouts, persisted tool pins with a visible notice, safe untrusted wrapper (tested with scripted stdio and HTTP servers). No real MCP server run (KI-012). Preset npm package names were not checked against the registry. |
 | LSP, semantic search | Unverified | Scripted transports, fake embeddings | No real language server run (KI-012). |
 | web_search / web_fetch | Partial | Fixtures | Live DuckDuckGo parser never run (KI-010). |
 | GitHub / Vercel tools | Partial | Fakes | Vercel CLI backend cannot start `.cmd` shims on Windows (KI-011). Real backends not run. |

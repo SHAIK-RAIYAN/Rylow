@@ -1,60 +1,107 @@
-import * as fs from "node:fs/promises";
-import * as os from "node:os";
-import * as path from "node:path";
-import type { ModelClient, StreamEvent } from "@rylow/ai";
-import { WorkspaceTrustStore } from "@rylow/core";
-import { canonicalWorkspaceRoot } from "@rylow/sandbox";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createAcpTurnRunner } from "../src/commands/acp.js";
+import type { AcpTurnContext } from "@rylow/integrations";
+import { describe, expect, it, vi } from "vitest";
+import { createAcpTurnRunner } from "../src/commands/acp-runner.js";
 
-const client: ModelClient = {
-  async *stream(): AsyncIterable<StreamEvent> {
-    yield { type: "start", model: "m" };
-    yield { type: "text.delta", text: "Hello from the agent" };
-    yield {
-      type: "end",
-      stopReason: "end_turn",
-      message: { role: "assistant", content: [{ type: "text", text: "Hello from the agent" }] },
-    };
-  },
-};
+function fakeRuntime() {
+  const dispose = vi.fn(async () => {});
+  const runtime = {
+    workspaceRoot: "/w",
+    model: "m",
+    mode: "ask",
+    session: {},
+    toolRegistry: {},
+    modelClient: {},
+    modelInfo: undefined,
+    effort: undefined,
+    systemPrompt: "sys",
+    settings: { budget: { maxTurns: 5, maxCostUsd: null }, permissions: { allowYolo: false } },
+    trusted: true,
+    sandboxContext: undefined,
+    checkpoints: undefined,
+    orchestrator: undefined,
+    contextDeps: () => ({}),
+    setAgentSource: () => {},
+    dispose,
+  };
+  return { runtime, dispose };
+}
 
-describe("acp turn runner", () => {
-  let home: string;
-  let ws: string;
-  beforeEach(async () => {
-    home = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-acp-home-"));
-    ws = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-acp-ws-"));
-    vi.stubEnv("RYLOW_HOME", home);
-    await new WorkspaceTrustStore({ trustFilePath: path.join(home, "trust.json") }).trust(
-      canonicalWorkspaceRoot(ws),
-    );
-  });
-  afterEach(async () => {
-    vi.unstubAllEnvs();
-    await fs.rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-    await fs.rm(ws, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-  });
+function ctxOf(over: Partial<AcpTurnContext> = {}) {
+  const updates: Array<Record<string, unknown>> = [];
+  const ctx: AcpTurnContext = {
+    sessionId: "s1",
+    cwd: "/w",
+    mode: "ask",
+    signal: new AbortController().signal,
+    emitUpdate: (u) => updates.push(u as Record<string, unknown>),
+    requestPermission: async () => ({ outcome: "approved", grantScope: "once" }),
+    ...over,
+  };
+  return { ctx, updates };
+}
 
-  it("runs the real agent loop instead of echoing the prompt", async () => {
-    const { runner, dispose } = createAcpTurnRunner(
-      { env: { RYLOW_HOME: home } },
-      { model: "mock/echo", modelClient: client },
-    );
-    const updates: string[] = [];
-    const result = await runner("say hello please", {
-      sessionId: "s1",
-      cwd: ws,
-      mode: "auto-edit",
-      signal: new AbortController().signal,
-      emitUpdate: (u) => {
-        if (u.delta) updates.push(u.delta.text);
-      },
-      requestPermission: async () => ({ outcome: "rejected" }),
+describe("B7: ACP turn runner uses the real agent loop", () => {
+  it("forwards events, asks the editor for approval, and reuses one runtime per session", async () => {
+    const { runtime, dispose } = fakeRuntime();
+    const createRuntime = vi.fn(async () => runtime);
+    const decisions: string[] = [];
+    const runAgent = vi.fn(async (input: Record<string, unknown>) => {
+      const onEvent = input.onEvent as (e: unknown) => void;
+      const approve = input.onApprovalRequest as (p: unknown) => Promise<{ decision: string }>;
+      onEvent({ type: "assistant.delta", data: { textDelta: "hello" } });
+      onEvent({
+        type: "tool.started",
+        data: { callId: "c1", name: "write_file", args: { path: "a" } },
+      });
+      decisions.push(
+        (await approve({ callId: "c1", name: "write_file", args: {}, risk: "R2" })).decision,
+      );
+      onEvent({
+        type: "tool.completed",
+        data: { callId: "c1", name: "write_file", content: "ok", ok: true },
+      });
+      return { status: "done", exitCode: 0, turns: 1, events: [] };
     });
-    await dispose();
-    expect(result.stopReason).toBe("end_turn");
-    expect(updates.join("")).toContain("Hello from the agent");
-    expect(updates.join("")).not.toContain("Processed:");
+    const runner = createAcpTurnRunner({ createRuntime, runAgent } as never);
+    const { ctx, updates } = ctxOf();
+
+    const res = await runner.run("do it", ctx);
+    expect(res.stopReason).toBe("end_turn");
+    expect(updates.map((u) => u.updateType)).toEqual([
+      "agent_message_delta",
+      "tool_call_started",
+      "tool_call_completed",
+    ]);
+    expect(decisions).toEqual(["approve_once"]);
+
+    await runner.run("again", ctx);
+    expect(createRuntime).toHaveBeenCalledTimes(1);
+    expect(runAgent).toHaveBeenCalledTimes(2);
+    expect(runAgent.mock.calls[0]?.[0]).toMatchObject({ prompt: "do it", signal: ctx.signal });
+
+    await runner.dispose();
+    expect(dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it("denies when the editor rejects or does not answer, and maps cancel", async () => {
+    const { runtime } = fakeRuntime();
+    const answers: string[] = [];
+    const runAgent = vi.fn(async (input: Record<string, unknown>) => {
+      const approve = input.onApprovalRequest as (p: unknown) => Promise<{ decision: string }>;
+      answers.push((await approve({ callId: "c", name: "shell", args: {}, risk: "R3" })).decision);
+      return { status: "cancelled", exitCode: 130, turns: 1, events: [] };
+    });
+    const runner = createAcpTurnRunner({ createRuntime: async () => runtime, runAgent } as never);
+
+    const rejecting = ctxOf({ requestPermission: async () => ({ outcome: "rejected" }) });
+    expect((await runner.run("x", rejecting.ctx)).stopReason).toBe("cancelled");
+    const failing = ctxOf({
+      requestPermission: async () => {
+        throw new Error("gone");
+      },
+    });
+    await runner.run("x", failing.ctx);
+    expect(answers).toEqual(["deny", "deny"]);
+    await runner.dispose();
   });
 });
