@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import { type ApprovalMode, isRylowError, RYLOW_VERSION } from "@rylow/protocol";
 import { type ParsedArgs, parseArgs } from "./args.js";
 import { runAuthCommand } from "./commands/auth.js";
@@ -410,12 +411,24 @@ ${piped}`
 // Auto-run if executed as CLI entry point
 const arg1 = process.argv[1];
 // The entry file of this package, not any script that happens to end in cli.js.
+const ENTRY_PATTERNS = [
+  /(^|[\\/])@rylow-ai[\\/]cli[\\/]dist[\\/]cli\.mjs$/,
+  /(^|[\\/])packages[\\/]cli[\\/](dist|src)[\\/]cli\.(m?js|ts)$/,
+  /(^|[\\/])dist[\\/]cli\.mjs$/,
+  // npm, npx and bunx start the package through node_modules/.bin/rylow (a symlink on POSIX).
+  /(^|[\\/])\.?bin[\\/]rylow(\.cmd|\.js)?$/,
+];
+/** True for a path that starts this CLI (the entry file or a package-manager bin link). */
+export const isCliEntryPath = (p: string): boolean => ENTRY_PATTERNS.some((re) => re.test(p));
+const realEntry = (p: string) => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p; // not on disk (eval, tests): only the name check applies
+  }
+};
 const isMain =
-  typeof arg1 === "string" &&
-  (/(^|[\\/])@rylow-ai[\\/]cli[\\/]dist[\\/]cli\.mjs$/.test(arg1) ||
-    /(^|[\\/])packages[\\/]cli[\\/](dist|src)[\\/]cli\.(m?js|ts)$/.test(arg1) ||
-    /(^|[\\/])dist[\\/]cli\.mjs$/.test(arg1) ||
-    /(^|[\\/])bin[\\/]rylow(\.cmd|\.js)?$/.test(arg1));
+  typeof arg1 === "string" && (isCliEntryPath(arg1) || isCliEntryPath(realEntry(arg1)));
 
 /** runCli that never rejects: an escaped error becomes a concise message and exit code 1. */
 export async function runCliSafely(
