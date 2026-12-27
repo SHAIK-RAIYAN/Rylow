@@ -21,6 +21,7 @@ import type {
   ToolSpec,
   Usage,
 } from "../types.js";
+import { wrapUntrustedToolResult } from "../untrusted.js";
 
 // ============================================================================
 // Google GenAI Wire Interfaces
@@ -285,7 +286,7 @@ export function encodeGeminiHistory(
         if (b.type === "tool_result") {
           const fnName = toolNameById.get(b.toolCallId) ?? "tool_result";
           const rawContent = typeof b.content === "string" ? b.content : JSON.stringify(b.content);
-          const wrapped = `<untrusted source="tool_result" id="${b.toolCallId}">\n${rawContent}\n</untrusted>`;
+          const wrapped = wrapUntrustedToolResult(b.toolCallId, rawContent);
 
           const isErr = !(b as { ok?: boolean }).ok || Boolean((b as { error?: string }).error);
           parts.push({

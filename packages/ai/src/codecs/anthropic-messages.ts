@@ -21,6 +21,7 @@ import type {
   ToolChoice,
   Usage,
 } from "../types.js";
+import { wrapUntrustedToolResult } from "../untrusted.js";
 import { parseToolArgs } from "./openai-chat.js";
 
 export interface AnthropicCacheControl {
@@ -231,7 +232,7 @@ export function encodeAnthropicHistory(
           }
 
           const callId = b.toolCallId || "";
-          const wrapped = `<untrusted source="tool_result" id="${callId}">\n${text}\n</untrusted>`;
+          const wrapped = wrapUntrustedToolResult(callId, text);
 
           blocks.push({
             type: "tool_result",

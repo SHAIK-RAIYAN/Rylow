@@ -165,7 +165,7 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
             if (!fallbackRes.ok) {
               const fallbackBody = await fallbackRes.text();
               throw withRetryAfter(
-                parseOpenAIChatError(fallbackRes.status, fallbackBody),
+                parseOpenAIChatError(fallbackRes.status, fallbackBody, def.id),
                 fallbackRes.headers,
                 fallbackBody,
               );
@@ -213,7 +213,11 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
         // Ollama answers a missing model with 404 {"error":"model ... not found"}:
         // that is a real error. Any other 404 means the server has no /api/chat.
         if (!(res.status === 404 && !/model/i.test(bodyText))) {
-          throw withRetryAfter(parseOpenAIChatError(res.status, bodyText), res.headers, bodyText);
+          throw withRetryAfter(
+            parseOpenAIChatError(res.status, bodyText, def.id),
+            res.headers,
+            bodyText,
+          );
         }
         onFallback?.("ollama-native", "openai-chat", "/api/chat returned 404; using /v1");
       }
@@ -227,7 +231,11 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
 
         if (!res.ok) {
           const bodyText = await res.text();
-          throw withRetryAfter(parseOpenAIChatError(res.status, bodyText), res.headers, bodyText);
+          throw withRetryAfter(
+            parseOpenAIChatError(res.status, bodyText, def.id),
+            res.headers,
+            bodyText,
+          );
         }
 
         if (!res.body) {

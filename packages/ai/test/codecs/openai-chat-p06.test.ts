@@ -131,7 +131,7 @@ describe("openai-chat errors and repair (P06-T08)", () => {
           "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.",
         ),
       ).code,
-    ).toBe("PROVIDER_REQUEST");
+    ).toBe("PROVIDER_REQUEST/param");
   });
 
   it("repairs an unsupported max_tokens by resending max_completion_tokens", async () => {

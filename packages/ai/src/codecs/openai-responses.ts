@@ -22,6 +22,7 @@ import type {
   ToolChoice,
   Usage,
 } from "../types.js";
+import { unwrapUntrustedToolResult, wrapUntrustedToolResult } from "../untrusted.js";
 import { parseToolArgs } from "./openai-chat.js";
 
 export type ResponsesInputItem =
@@ -228,7 +229,7 @@ export function encodeResponsesHistory(
           }
 
           const callId = block.toolCallId || "";
-          const wrappedText = `<untrusted source="tool_result" id="${callId}">\n${resultText}\n</untrusted>`;
+          const wrappedText = wrapUntrustedToolResult(callId, resultText);
           items.push({
             type: "function_call_output",
             call_id: callId,
@@ -291,8 +292,7 @@ export function decodeResponsesHistory(
 
     if (item.type === "function_call_output") {
       const raw = item.output;
-      const match = raw.match(/<untrusted[^>]*>\n?([\s\S]*?)\n?<\/untrusted>/);
-      const text = match?.[1] ? match[1] : raw;
+      const text = unwrapUntrustedToolResult(raw);
 
       canonical.push({
         id: generateEventId(),
@@ -399,7 +399,8 @@ export function buildOpenAIResponsesRequest(
       name: t.name,
       description: t.description,
       parameters: t.inputSchema,
-      ...(t.strict !== undefined ? { strict: t.strict } : {}),
+      // Responses treats a missing `strict` as true, which rejects optional parameters.
+      strict: t.strict ?? false,
     }));
 
     if (req.toolChoice) {
@@ -471,6 +472,11 @@ export async function* parseOpenAIResponsesStream(
 
   const outputItems = new Map<number, ItemAccumulator>();
   const emittedBlocks: ContentBlock[] = [];
+  // Text of each message item, in arrival order of its output_item.done, so the final
+  // message keeps the order reasoning -> text -> calls the API produced.
+  const textByIndex = new Map<number, string>();
+  let textItemsDone = 0;
+  let sawRefusal = false;
   // function_call items that reached response.output_item.done.
   const doneCalls = new Set<number>();
   // tool_call.end events for args that only parsed after repair (or items
@@ -512,6 +518,21 @@ export async function* parseOpenAIResponsesStream(
       const delta = typeof parsed.delta === "string" ? parsed.delta : "";
       if (delta) {
         accumulatedText += delta;
+        const oi = typeof parsed.output_index === "number" ? parsed.output_index : 0;
+        textByIndex.set(oi, (textByIndex.get(oi) ?? "") + delta);
+        yield { type: "text.delta", text: delta };
+      }
+      continue;
+    }
+
+    // 1b. A refusal is shown as text and ends the turn with stopReason "refusal".
+    if (eventType === "response.refusal.delta") {
+      const delta = typeof parsed.delta === "string" ? parsed.delta : "";
+      if (delta) {
+        sawRefusal = true;
+        accumulatedText += delta;
+        const oi = typeof parsed.output_index === "number" ? parsed.output_index : 0;
+        textByIndex.set(oi, (textByIndex.get(oi) ?? "") + delta);
         yield { type: "text.delta", text: delta };
       }
       continue;
@@ -642,6 +663,21 @@ export async function* parseOpenAIResponsesStream(
           type: "reasoning.done",
           block: reasoningBlock,
         };
+      } else if (itemType === "message") {
+        let text = textByIndex.get(outputIndex) ?? "";
+        if (!text && Array.isArray(item.content)) {
+          for (const part of item.content as Array<Record<string, unknown>>) {
+            if (part.type === "output_text" && typeof part.text === "string") text += part.text;
+            else if (part.type === "refusal" && typeof part.refusal === "string") {
+              sawRefusal = true;
+              text += part.refusal;
+            }
+          }
+        }
+        if (text) {
+          emittedBlocks.push({ type: "text", text });
+          textItemsDone++;
+        }
       } else if (itemType === "compaction" || acc?.type === "compaction") {
         const opaque = typeof item.encrypted_content === "string" ? item.encrypted_content : "";
         yield {
@@ -689,7 +725,11 @@ export async function* parseOpenAIResponsesStream(
 
         const status = typeof resp.status === "string" ? resp.status : "completed";
         if (status === "completed") {
-          stopReason = emittedBlocks.some((b) => b.type === "tool_call") ? "tool_use" : "end_turn";
+          stopReason = emittedBlocks.some((b) => b.type === "tool_call")
+            ? "tool_use"
+            : sawRefusal
+              ? "refusal"
+              : "end_turn";
         } else if (status === "incomplete" || eventType === "response.incomplete") {
           const details = resp.incomplete_details as Record<string, unknown> | undefined;
           const reason = typeof details?.reason === "string" ? details.reason : undefined;
@@ -712,7 +752,12 @@ export async function* parseOpenAIResponsesStream(
           : typeof parsed.message === "string"
             ? parsed.message
             : "Responses API stream failed";
-      const code = typeof errObj.code === "string" ? errObj.code : undefined;
+      const code =
+        typeof errObj.code === "string"
+          ? errObj.code
+          : typeof parsed.code === "string"
+            ? parsed.code
+            : undefined;
 
       throw classifyProviderError(
         { status: streamErrorStatus(code), message, code },
@@ -751,12 +796,15 @@ export async function* parseOpenAIResponsesStream(
 
   // Construct final canonical assistant message
   const finalBlocks: ContentBlock[] = [];
-  if (accumulatedText) {
+  // Without message items (streams that skip output_item.done) fall back to the
+  // accumulated deltas, placed first.
+  if (accumulatedText && textItemsDone === 0) {
     finalBlocks.push({ type: "text", text: accumulatedText });
   }
   for (const b of emittedBlocks) {
     const alreadyPresent = finalBlocks.some((existing) => {
       if (existing.type !== b.type) return false;
+      if (existing.type === "text") return false;
       if (existing.type === "tool_call" && b.type === "tool_call") {
         return existing.id === b.id;
       }
