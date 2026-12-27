@@ -24,6 +24,8 @@ export interface SubagentMergeOptions {
   runChecks?: boolean | undefined;
   checkRunner?: ((cwd: string) => Promise<{ ok: boolean; summary: string }>) | undefined;
   keepWorktree?: boolean | undefined;
+  /** Try a git rebase of the writer's changes onto the current tree when the patch does not apply (default true). */
+  rebaseOnConflict?: boolean | undefined;
 }
 
 export interface SubagentMergeResult {
@@ -48,6 +50,8 @@ export interface SubagentMergeResult {
   checkSummary?: string | undefined;
   verification?: VerificationReport | undefined;
   error?: string | undefined;
+  /** The patch only applied after the writer's changes were rebased onto the current tree. */
+  rebased?: boolean | undefined;
   /** Set when the safety checkpoint before the merge could not be made. */
   checkpointWarning?: string | undefined;
 }
@@ -187,78 +191,106 @@ async function mergeInner(options: SubagentMergeOptions): Promise<SubagentMergeR
     }
   }
 
-  // 4. Attempt 3-way patch application via `git apply --3way`
-  const tempPatchFile = path.join(
-    os.tmpdir(),
-    `rylow-merge-${subagentId.replace(/[^a-zA-Z0-9_-]/g, "_")}-${Date.now()}.patch`,
-  );
-  await fs.writeFile(tempPatchFile, diff, "utf8");
-
-  let applySuccess = false;
-  let applyErrorText = "";
-  // True when the dry run refused the patch, so the main tree was never touched.
-  let dryRunRefused = false;
-
-  try {
-    const gitOptions = { cwd: workspaceRoot, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } };
-    // Dry run first: a patch that does not apply must never touch the user's tree.
-    // Plain apply first (it works on files with unstaged edits and never stages anything);
-    // --3way only as the fallback, because it needs the working files to match the index.
-    let applyFlags: string[] = [];
-    let alreadyApplied = false;
+  // 4. Apply the patch: plain apply, then --3way, then (when the writer's worktree is still
+  // there) a git rebase of the writer's changes onto the current working tree and a retry.
+  const gitOptions = { cwd: workspaceRoot, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } };
+  const applyPatch = async (
+    patch: string,
+  ): Promise<{ success: boolean; dryRunRefused: boolean; errorText: string }> => {
+    const tempPatchFile = path.join(
+      os.tmpdir(),
+      `rylow-merge-${subagentId.replace(/[^a-zA-Z0-9_-]/g, "_")}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.patch`,
+    );
+    await fs.writeFile(tempPatchFile, patch, "utf8");
+    // True when the dry run refused the patch, so the main tree was never touched.
+    let dryRunRefused = false;
     try {
-      await execFileAsync(
-        "git",
-        ["apply", "--check", "--whitespace=nowarn", tempPatchFile],
-        gitOptions,
-      );
-    } catch {
-      // A patch that reverses cleanly is already in the tree (merged earlier): nothing to do.
-      alreadyApplied = await execFileAsync(
-        "git",
-        ["apply", "--check", "--reverse", "--whitespace=nowarn", tempPatchFile],
-        gitOptions,
-      ).then(
-        () => true,
-        () => false,
-      );
-      applyFlags = ["--3way"];
+      // Dry run first: a patch that does not apply must never touch the user's tree.
+      // Plain apply first (it works on files with unstaged edits and never stages anything);
+      // --3way only as the fallback, because it needs the working files to match the index.
+      let applyFlags: string[] = [];
+      let alreadyApplied = false;
       try {
-        if (alreadyApplied) throw new Error("already applied");
         await execFileAsync(
           "git",
-          ["apply", "--3way", "--check", "--whitespace=nowarn", tempPatchFile],
+          ["apply", "--check", "--whitespace=nowarn", tempPatchFile],
           gitOptions,
         );
-      } catch (checkErr: unknown) {
-        if (!alreadyApplied) {
-          dryRunRefused = true;
-          throw checkErr;
+      } catch {
+        // A patch that reverses cleanly is already in the tree (merged earlier): nothing to do.
+        alreadyApplied = await execFileAsync(
+          "git",
+          ["apply", "--check", "--reverse", "--whitespace=nowarn", tempPatchFile],
+          gitOptions,
+        ).then(
+          () => true,
+          () => false,
+        );
+        applyFlags = ["--3way"];
+        try {
+          if (alreadyApplied) throw new Error("already applied");
+          await execFileAsync(
+            "git",
+            ["apply", "--3way", "--check", "--whitespace=nowarn", tempPatchFile],
+            gitOptions,
+          );
+        } catch (checkErr: unknown) {
+          if (!alreadyApplied) {
+            dryRunRefused = true;
+            throw checkErr;
+          }
         }
       }
+      const { stdout, stderr } = alreadyApplied
+        ? { stdout: "", stderr: "" }
+        : await execFileAsync(
+            "git",
+            ["apply", ...applyFlags, "--whitespace=nowarn", tempPatchFile],
+            gitOptions,
+          );
+      // Even if git apply exit code is 0, check if git output reports conflicts
+      const outputCombined = `${stdout || ""}\n${stderr || ""}`;
+      if (outputCombined.includes("with conflicts")) {
+        return { success: false, dryRunRefused, errorText: outputCombined };
+      }
+      return { success: true, dryRunRefused, errorText: "" };
+    } catch (err: unknown) {
+      const e = err as { stdout?: string; stderr?: string; message?: string };
+      return {
+        success: false,
+        dryRunRefused,
+        errorText: `${e.stderr || ""}\n${e.stdout || ""}\n${e.message || String(err)}`,
+      };
+    } finally {
+      await fs.rm(tempPatchFile, { force: true }).catch(() => {});
     }
-    const { stdout, stderr } = alreadyApplied
-      ? { stdout: "", stderr: "" }
-      : await execFileAsync(
-          "git",
-          ["apply", ...applyFlags, "--whitespace=nowarn", tempPatchFile],
-          gitOptions,
-        );
-    // Even if git apply exit code is 0, check if git output reports conflicts
-    const outputCombined = `${stdout || ""}\n${stderr || ""}`;
-    if (outputCombined.includes("with conflicts")) {
-      applySuccess = false;
-      applyErrorText = outputCombined;
-    } else {
-      applySuccess = true;
+  };
+
+  let outcome = await applyPatch(diff);
+  let rebased = false;
+  if (
+    !outcome.success &&
+    outcome.dryRunRefused &&
+    options.worktreePath &&
+    options.worktreeManager &&
+    options.rebaseOnConflict !== false
+  ) {
+    const rb = await options.worktreeManager
+      .rebaseOntoCurrent(options.worktreePath)
+      .catch(() => undefined);
+    if (rb?.ok && rb.diff.trim().length > 0) {
+      const retried = await applyPatch(rb.diff);
+      if (retried.success) {
+        outcome = retried;
+        diff = rb.diff;
+        filesChanged = rb.files;
+        rebased = true;
+      }
     }
-  } catch (err: unknown) {
-    applySuccess = false;
-    const errorWithOutput = err as { stdout?: string; stderr?: string; message?: string };
-    applyErrorText = `${errorWithOutput.stderr || ""}\n${errorWithOutput.stdout || ""}\n${errorWithOutput.message || String(err)}`;
-  } finally {
-    await fs.rm(tempPatchFile, { force: true }).catch(() => {});
   }
+  const applySuccess = outcome.success;
+  const applyErrorText = outcome.errorText;
+  const dryRunRefused = outcome.dryRunRefused;
 
   // 5. Handle Conflict & Clean Abort
   if (!applySuccess) {
@@ -344,6 +376,7 @@ async function mergeInner(options: SubagentMergeOptions): Promise<SubagentMergeR
     checkSummary,
     verification,
     checkpointWarning,
+    rebased,
     error: checksPassed
       ? undefined
       : `Verification checks failed in main tree after merge: ${checkSummary ?? "checks failed"}`,

@@ -86,6 +86,7 @@ export const DEFAULT_ORCHESTRATOR_SETTINGS: OrchestratorSettings = {
   defaultMaxTurns: 40,
   allowWritersWithoutWorktree: false,
   autoMerge: true,
+  rerunOnConflict: true,
   keepWorktrees: false,
 };
 
@@ -775,22 +776,7 @@ export class Orchestrator {
         }
       }
 
-      const effectiveCwd = node.worktreePath ?? this.workspaceRoot;
-      const execContext: SubagentExecutionContext = {
-        cwd: effectiveCwd,
-        depth: this.currentDepth + 1,
-        parentSessionId: this.sessionId,
-        signal: node.abortController.signal,
-        defaultMaxTurns: this.settings.defaultMaxTurns,
-        onProgress: (message, percent) => {
-          this.emitEvent("agent.progress", {
-            agentId: node.id,
-            message,
-            percent,
-          });
-        },
-        onUsage: (tokens, costUsd) => this.chargeUsage(node, tokens, costUsd),
-      };
+      const execContext = this.execContextFor(node);
 
       let result: SubagentResult;
       if (node.tokensReserved > this.remainingSessionTokens) {
@@ -814,32 +800,7 @@ export class Orchestrator {
         result.summary = `Stopped: ${node.budgetExceeded}. ${result.summary}`.slice(0, 6000);
       }
 
-      if (node.worktreePath) {
-        const diffRes = await this.worktreeManager.getWorktreeDiff(node.worktreePath, node.baseSha);
-        node.diff = diffRes.diff;
-        const changedFiles = diffRes.files.map((f) => f.path);
-
-        // Verify that all changed files are within declared scope
-        const allowedPatterns = node.spec.scope?.files ?? [];
-        const violations = changedFiles.filter(
-          (f) => !this.scopeLocks.isFileInScope(allowedPatterns, f),
-        );
-
-        if (violations.length > 0) {
-          result.status = "failed";
-          result.summary = `POLICY_DENIED: Subagent '${node.spec.role}' modified files outside declared scope: ${violations.join(", ")}`;
-        } else {
-          result.filesChanged = changedFiles;
-          if (diffRes.diff) {
-            await this.writePatchFile(node.id, diffRes.diff);
-            result.artifacts.push({
-              kind: "patch",
-              ref: `patches/${node.id}.patch`,
-              bytes: Buffer.byteLength(diffRes.diff, "utf8"),
-            });
-          }
-        }
-      }
+      await this.collectWorktreeResult(node, result);
 
       // The run is over: its timeout must not cut the merge and the post-merge checks short.
       clearTimeout(timeoutTimer);
@@ -948,6 +909,120 @@ export class Orchestrator {
     }
   }
 
+  private execContextFor(node: SubagentNode): SubagentExecutionContext {
+    return {
+      cwd: node.worktreePath ?? this.workspaceRoot,
+      depth: this.currentDepth + 1,
+      parentSessionId: this.sessionId,
+      signal: node.abortController.signal,
+      defaultMaxTurns: this.settings.defaultMaxTurns,
+      onProgress: (message, percent) => {
+        this.emitEvent("agent.progress", { agentId: node.id, message, percent });
+      },
+      onUsage: (tokens, costUsd) => this.chargeUsage(node, tokens, costUsd),
+    };
+  }
+
+  /** Reads what the writer changed in its worktree and checks it against the declared scope. */
+  private async collectWorktreeResult(node: SubagentNode, result: SubagentResult): Promise<void> {
+    if (!node.worktreePath) return;
+    const diffRes = await this.worktreeManager.getWorktreeDiff(node.worktreePath, node.baseSha);
+    node.diff = diffRes.diff;
+    const changedFiles = diffRes.files.map((f) => f.path);
+
+    // Verify that all changed files are within declared scope
+    const allowedPatterns = node.spec.scope?.files ?? [];
+    const violations = changedFiles.filter(
+      (f) => !this.scopeLocks.isFileInScope(allowedPatterns, f),
+    );
+
+    if (violations.length > 0) {
+      result.status = "failed";
+      result.summary = `POLICY_DENIED: Subagent '${node.spec.role}' modified files outside declared scope: ${violations.join(", ")}`;
+    } else {
+      result.filesChanged = changedFiles;
+      if (diffRes.diff) {
+        await this.writePatchFile(node.id, diffRes.diff);
+        result.artifacts = result.artifacts.filter((a) => a.kind !== "patch");
+        result.artifacts.push({
+          kind: "patch",
+          ref: `patches/${node.id}.patch`,
+          bytes: Buffer.byteLength(diffRes.diff, "utf8"),
+        });
+      }
+    }
+  }
+
+  /**
+   * Last step of the merge ladder: the writer's changes conflict with the workspace even after
+   * a rebase, so run the same writer once more on a fresh copy of the current code, told which
+   * files conflicted. Returns true when the second attempt produced a change to merge.
+   */
+  private async rerunWriter(
+    node: SubagentNode,
+    result: SubagentResult,
+    conflictFiles: string[],
+  ): Promise<boolean> {
+    const run = this.runnerFn;
+    if (!run || node.rerun || node.abortController.signal.aborted) return false;
+    node.rerun = true;
+    try {
+      this.scopeLocks.acquire(node.id, node.spec.scope?.files ?? []);
+    } catch {
+      return false;
+    }
+    const firstSpec = node.spec;
+    try {
+      const wt = await this.worktreeManager.createWorktree({
+        agentId: node.id,
+        sessionId: this.sessionId,
+        scope: node.spec.scope,
+        worktreeDir: this.settings.worktreeDir,
+      });
+      node.worktreePath = wt.path;
+      node.baseSha = wt.baseSha;
+      const files = conflictFiles.length > 0 ? conflictFiles.join(", ") : "the files you changed";
+      node.spec = {
+        ...firstSpec,
+        task: `${firstSpec.task}\n\nYour first attempt could not be merged: ${files} changed in the workspace meanwhile. The workspace you see now includes those changes. Do the task again on top of the current code.`.slice(
+          0,
+          4000,
+        ),
+      };
+      const first = { usage: result.usage, summary: result.summary };
+      const second = await raceAbort(
+        run(node, this.execContextFor(node)),
+        node.abortController.signal,
+      );
+      if (node.budgetExceeded || second.status !== "completed") {
+        result.risks.push(
+          `The re-run after the merge conflict ended with status '${second.status}'.`,
+        );
+        return false;
+      }
+      await this.collectWorktreeResult(node, second);
+      if (second.status !== "completed" || !node.diff?.trim()) return false;
+      Object.assign(result, second, {
+        usage: {
+          inputTokens: first.usage.inputTokens + second.usage.inputTokens,
+          outputTokens: first.usage.outputTokens + second.usage.outputTokens,
+          costUsd: (first.usage.costUsd ?? 0) + (second.usage.costUsd ?? 0),
+          turns: first.usage.turns + second.usage.turns,
+        },
+        risks: [...result.risks, ...second.risks],
+      });
+      return true;
+    } catch (err) {
+      result.risks.push(
+        `The re-run after the merge conflict failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return false;
+    } finally {
+      node.spec = firstSpec;
+      this.scopeLocks.release(node.id);
+    }
+  }
+
   /** Waits for an aborted run to stop, but never longer than abortGraceMs. */
   private async settleRun(run: Promise<unknown>): Promise<void> {
     let timer: NodeJS.Timeout | undefined;
@@ -1022,6 +1097,18 @@ export class Orchestrator {
     }
 
     if (!merged.success && merged.conflict) {
+      if (
+        this.settings.rerunOnConflict !== false &&
+        (await this.rerunWriter(node, result, merged.conflictDetails?.conflictedFiles ?? []))
+      ) {
+        await this.mergeOne(node, result);
+        if (node.merge?.status === "merged") {
+          result.risks.push(
+            "The first attempt conflicted with newer changes, so it was re-run once.",
+          );
+        }
+        return;
+      }
       const detail = merged.error ?? "Merge conflict";
       node.merge = { status: "conflict", filesChanged: [], detail, patchRef };
       result.status = "failed";

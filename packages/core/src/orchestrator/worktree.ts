@@ -316,6 +316,53 @@ export class WorktreeManager {
   }
 
   /**
+   * Rebases the writer's changes (committed first) onto a fresh snapshot of the current
+   * workspace, so changes made to the main tree since the writer started become its base.
+   * On a conflict the rebase is aborted and the worktree is left as it was.
+   */
+  async rebaseOntoCurrent(
+    worktreePath: string,
+  ): Promise<
+    | { ok: true; diff: string; files: string[]; newBase: string }
+    | { ok: false; conflict: boolean; error: string }
+  > {
+    const marker = await this.readMarker(worktreePath);
+    const oldBase = marker?.baseSha;
+    if (!oldBase) return { ok: false, conflict: false, error: "no base commit recorded" };
+    const env = {
+      GIT_AUTHOR_NAME: "Rylow",
+      GIT_AUTHOR_EMAIL: "rylow@localhost",
+      GIT_COMMITTER_NAME: "Rylow",
+      GIT_COMMITTER_EMAIL: "rylow@localhost",
+    };
+    const newBase = await this.snapshotWorkingTree();
+    await runGit(["add", "-A", "--", ".", `:(exclude)${WORKTREE_MARKER}`], worktreePath);
+    await runGit(
+      ["commit", "--allow-empty", "--no-verify", "--no-gpg-sign", "-m", "rylow: subagent work"],
+      worktreePath,
+      env,
+    );
+    try {
+      await runGit(["rebase", "--onto", newBase, oldBase], worktreePath, env);
+    } catch (err) {
+      await runGit(["rebase", "--abort"], worktreePath, env).catch(() => {});
+      return { ok: false, conflict: true, error: err instanceof Error ? err.message : String(err) };
+    }
+    const pathspec = ["--", ".", `:(exclude)${WORKTREE_MARKER}`];
+    const flags = ["-c", "core.quotepath=false", "diff", "--no-renames", newBase, "HEAD"];
+    const [{ stdout: diff }, { stdout: names }] = await Promise.all([
+      runGit([...flags, "--binary", ...pathspec], worktreePath),
+      runGit([...flags, "--name-only", ...pathspec], worktreePath),
+    ]);
+    return {
+      ok: true,
+      diff,
+      files: names.split(/\r?\n/).filter((f) => f.trim().length > 0),
+      newBase,
+    };
+  }
+
+  /**
    * Removes a worktree and deletes its temporary branch.
    */
   async removeWorktree(worktreePath: string, agentId?: string): Promise<void> {

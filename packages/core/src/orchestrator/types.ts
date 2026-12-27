@@ -17,6 +17,8 @@ export interface OrchestratorSettings {
   allowWritersWithoutWorktree: boolean;
   /** Merge a writer's worktree into the workspace as soon as it completes (default true). */
   autoMerge: boolean;
+  /** After a merge conflict that a rebase cannot fix, run the writer once more on the current code (default true). */
+  rerunOnConflict?: boolean | undefined;
   worktreeDir?: string | undefined;
   keepWorktrees?: boolean | undefined;
 }
@@ -56,6 +58,8 @@ export interface SubagentNode {
   merge?: SubagentMergeInfo | undefined;
   /** Extra system-prompt text from the agent definition (.rylow/agents/*.md or a built-in). */
   instructions?: string | undefined;
+  /** The writer was already re-run once after a merge conflict. */
+  rerun?: boolean | undefined;
   /** Set when the run was stopped for going over its token or cost budget. */
   budgetExceeded?: string | undefined;
   /** The result was handed to the lead agent (delegate in wait mode, or agent_wait). */
