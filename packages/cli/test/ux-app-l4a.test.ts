@@ -520,12 +520,12 @@ describe("InteractiveApp (L4a)", () => {
     expect(lines[0]?.[0]?.style).toBe("status.segment.ctx.warn");
   });
 
-  it("with no model the in-app message says /setup, never 'run rylow'", async () => {
+  it("with no model the in-app message says /connect, never 'run rylow'", async () => {
     const { app: a } = make([], { model: undefined });
     await a.init();
     await a.runTurn("hello");
     const out = committed(a);
-    expect(out).toContain("/setup");
+    expect(out).toContain("/connect");
     expect(out).not.toMatch(/Run "rylow"/);
   });
 
