@@ -370,6 +370,36 @@ export function wireCredentialRedaction(): void {
 }
 
 export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime> {
+  // Everything this call opens, so a failure part-way closes it instead of leaking
+  // the session lock, the SQLite handle and MCP/LSP child processes.
+  const opened: OpenedResources = {};
+  try {
+    return await createRuntimeInner(opts, opened);
+  } catch (err) {
+    try {
+      opened.index?.close();
+    } catch {
+      // already closed
+    }
+    await opened.built?.dispose().catch(() => undefined);
+    if (opened.session) {
+      opened.session.setOnAppended(undefined);
+      await opened.session.close().catch(() => undefined);
+    }
+    throw err;
+  }
+}
+
+interface OpenedResources {
+  session?: SessionStore | undefined;
+  index?: SqliteSessionIndex | undefined;
+  built?: { dispose: () => Promise<void> } | undefined;
+}
+
+async function createRuntimeInner(
+  opts: CreateRuntimeOptions,
+  opened: OpenedResources,
+): Promise<Runtime> {
   const perf = opts.perf;
   const stopRuntimeTotal = perf?.startTimer("runtime_total");
   wireCredentialRedaction();
@@ -548,6 +578,8 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
     failClosed: sandbox.failClosed,
   };
   let session = openedSession;
+  // A session the caller injected stays theirs to close.
+  if (openedSession !== opts.session) opened.session = openedSession;
   const checkpoints =
     opts.checkpoints ??
     new CheckpointManager({
@@ -578,6 +610,7 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
     if (SqliteSessionIndex.isAvailable()) {
       await fsp.mkdir(rylowHome, { recursive: true });
       sessionIndex = new SqliteSessionIndex(path.join(rylowHome, "index.db"));
+      opened.index = sessionIndex;
       new SessionIndexer(sessionIndex, session, (msg) => settingsWarnings.push(msg)).attach();
       indexerWarn = (msg) => settingsWarnings.push(msg);
     } else {
@@ -622,6 +655,7 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
         onWarning: (msg) => settingsWarnings.push(msg),
       });
   stopToolReg?.();
+  opened.built = built;
   const toolRegistry = opts.toolRegistry ?? (built as NonNullable<typeof built>).registry;
 
   // Subagents: a real orchestrator whose runner is a runAgent loop on the same model
