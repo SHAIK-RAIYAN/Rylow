@@ -1,9 +1,10 @@
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { RYLOW_VERSION } from "@rylow/protocol";
-import { parseMcpContent, toResourceContents } from "./content.js";
+import { parseMcpContent, toResourceContents, toToolDefs } from "./content.js";
 import { buildMcpStdioEnv } from "./env.js";
 import {
+  connectWithTimeout,
   isConnectionClosedError,
   ReconnectBackoff,
   runRecoverable,
@@ -28,6 +29,8 @@ export interface StdioMcpConnectionOptions {
   backoffBaseMs?: number | undefined;
   now?: (() => number) | undefined;
 }
+
+const STDERR_CHUNK_MAX = 4096;
 
 export class StdioMcpConnection implements McpConnection {
   readonly name: string;
@@ -94,10 +97,9 @@ export class StdioMcpConnection implements McpConnection {
       });
 
       transport.stderr?.on("data", (chunk: Buffer) => {
-        this._stderrBuffer.push(chunk.toString("utf8"));
-        if (this._stderrBuffer.length > 500) {
-          this._stderrBuffer.shift();
-        }
+        // Keep only the tail: 500 chunks, and at most ~2 MB of text overall.
+        this._stderrBuffer.push(chunk.toString("utf8").slice(-STDERR_CHUNK_MAX));
+        if (this._stderrBuffer.length > 500) this._stderrBuffer.shift();
       });
 
       const client = new Client(
@@ -121,23 +123,11 @@ export class StdioMcpConnection implements McpConnection {
       };
 
       const timeoutMs = this.config.timeoutMs ?? 20000;
-      const connectPromise = client.connect(transport);
-      let timeoutTimer: NodeJS.Timeout | undefined;
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        timeoutTimer = setTimeout(
-          () =>
-            reject(
-              new Error(`MCP stdio server '${this.name}' failed to connect within ${timeoutMs}ms`),
-            ),
-          timeoutMs,
-        );
-      });
-
-      try {
-        await Promise.race([connectPromise, timeoutPromise]);
-      } finally {
-        if (timeoutTimer) clearTimeout(timeoutTimer);
-      }
+      await connectWithTimeout(
+        client.connect(transport),
+        timeoutMs,
+        `MCP stdio server '${this.name}' failed to connect within ${timeoutMs}ms`,
+      );
 
       const version = client.getNegotiatedProtocolVersion();
       this._revision = version === "2026-07-28" ? version : "2025-11-25";
@@ -178,14 +168,7 @@ export class StdioMcpConnection implements McpConnection {
       // The SDK follows nextCursor itself, so every page is returned.
       op: (o) => this._live().listTools(undefined, { signal: o.signal, timeout: o.timeout }),
     });
-    return (res.tools ?? []).map((t) => ({
-      name: t.name,
-      description: t.description,
-      inputSchema: (t.inputSchema as Record<string, unknown>) ?? {
-        type: "object",
-      },
-      annotations: t.annotations as McpToolDef["annotations"],
-    }));
+    return toToolDefs(res.tools ?? []);
   }
 
   async listResources(signal?: AbortSignal): Promise<McpResourceInfo[]> {

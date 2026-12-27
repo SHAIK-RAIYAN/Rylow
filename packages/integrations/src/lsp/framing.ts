@@ -9,6 +9,10 @@ export interface LspMessage {
   error?: { code: number; message: string; data?: unknown } | undefined;
 }
 
+/** A message or header larger than this is a broken or hostile server, not a real reply. */
+const MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
+const MAX_HEADER_BYTES = 8 * 1024;
+
 export type LspMessageHandler = (message: LspMessage) => void;
 
 /**
@@ -26,6 +30,7 @@ export class LspFramer {
   // Bytes needed before parsing is worth trying (0 = still looking for the header end).
   private needed = 0;
   private closed = false;
+  private readonly onClose: (() => void) | undefined;
 
   constructor(
     input: Readable,
@@ -36,6 +41,7 @@ export class LspFramer {
     this.input = input;
     this.output = output;
     this.handler = handler;
+    this.onClose = onClose;
 
     this.input.on("data", (chunk: Buffer) => {
       this.handleChunk(chunk);
@@ -54,6 +60,7 @@ export class LspFramer {
   }
 
   private handleChunk(chunk: Buffer): void {
+    if (this.closed) return;
     this.chunks.push(chunk);
     this.buffered += chunk.length;
     if (this.buffered < this.needed) return;
@@ -65,6 +72,10 @@ export class LspFramer {
       // Find the end of headers (\r\n\r\n)
       const headerEndIndex = buffer.indexOf("\r\n\r\n");
       if (headerEndIndex === -1) {
+        if (buffer.length > MAX_HEADER_BYTES) {
+          this.abort();
+          return;
+        }
         this.needed = 0;
         break; // Wait for more data
       }
@@ -77,7 +88,12 @@ export class LspFramer {
         continue;
       }
 
-      const totalMessageLength = headerEndIndex + 4 + Number.parseInt(match[1], 10);
+      const bodyLength = Number.parseInt(match[1], 10);
+      if (bodyLength > MAX_MESSAGE_BYTES) {
+        this.abort();
+        return;
+      }
+      const totalMessageLength = headerEndIndex + 4 + bodyLength;
       if (buffer.length < totalMessageLength) {
         this.needed = totalMessageLength; // Incomplete body; collect chunks until it is whole
         break;
@@ -99,6 +115,15 @@ export class LspFramer {
       this.chunks.push(buffer);
     }
     this.buffered = buffer.length;
+  }
+
+  /** Unusable stream: drop what is buffered and report it as closed. */
+  private abort(): void {
+    this.chunks = [];
+    this.buffered = 0;
+    this.needed = 0;
+    this.closed = true;
+    this.onClose?.();
   }
 
   write(message: LspMessage): void {

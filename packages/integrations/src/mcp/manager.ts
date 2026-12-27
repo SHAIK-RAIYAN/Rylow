@@ -277,6 +277,8 @@ export class McpManager {
       ms,
       `Listing tools on MCP server ${name}`,
     );
+    // The server was removed while the list was in flight: do not bring its tools back.
+    if (this._connections.get(name) !== conn) return [];
     this._errors.delete(name);
 
     const pins = await this._loadPins();

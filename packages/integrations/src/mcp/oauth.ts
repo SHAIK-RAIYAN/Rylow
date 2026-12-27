@@ -331,41 +331,51 @@ export async function performOAuthFlow(options: PerformOAuthFlowOptions): Promis
     resolveCallback();
   });
 
-  await new Promise<void>((resolve) => loopback.listen(0, "127.0.0.1", () => resolve()));
-  const port = (loopback.address() as { port: number }).port;
-  const redirectUri = `http://127.0.0.1:${port}/callback`;
-
-  // 3. Build authorization URL
-  const authUrl = new URL(options.asMetadata.authorizationEndpoint);
-  authUrl.searchParams.set("response_type", "code");
-  authUrl.searchParams.set("client_id", clientId);
-  authUrl.searchParams.set("redirect_uri", redirectUri);
-  authUrl.searchParams.set("code_challenge", codeChallenge);
-  authUrl.searchParams.set("code_challenge_method", "S256");
-  authUrl.searchParams.set("state", state);
-  authUrl.searchParams.set("resource", options.canonicalResource); // RFC 8707 parameter
-  if (options.scope) {
-    authUrl.searchParams.set("scope", options.scope);
-  }
-
-  if (options.onAuthorizeUrl) {
-    options.onAuthorizeUrl(authUrl.toString());
-  }
-
-  // 4. Wait for loopback callback or timeout
-  let timeoutTimer: NodeJS.Timeout | undefined;
-  const timeoutPromise = new Promise<never>((_, reject) => {
-    timeoutTimer = setTimeout(
-      () => reject(new Error(`OAuth authorization timed out after ${timeoutMs}ms`)),
-      timeoutMs,
-    );
+  await new Promise<void>((resolve, reject) => {
+    loopback.once("error", reject);
+    loopback.listen(0, "127.0.0.1", () => {
+      loopback.off("error", reject);
+      resolve();
+    });
   });
 
+  // Everything after listen() is inside try/finally so the port is always released.
+  let timeoutTimer: NodeJS.Timeout | undefined;
+  let redirectUri = "";
   try {
+    const port = (loopback.address() as { port: number }).port;
+    redirectUri = `http://127.0.0.1:${port}/callback`;
+
+    // 3. Build authorization URL
+    const authUrl = new URL(options.asMetadata.authorizationEndpoint);
+    authUrl.searchParams.set("response_type", "code");
+    authUrl.searchParams.set("client_id", clientId);
+    authUrl.searchParams.set("redirect_uri", redirectUri);
+    authUrl.searchParams.set("code_challenge", codeChallenge);
+    authUrl.searchParams.set("code_challenge_method", "S256");
+    authUrl.searchParams.set("state", state);
+    authUrl.searchParams.set("resource", options.canonicalResource); // RFC 8707 parameter
+    if (options.scope) {
+      authUrl.searchParams.set("scope", options.scope);
+    }
+
+    if (options.onAuthorizeUrl) {
+      options.onAuthorizeUrl(authUrl.toString());
+    }
+
+    // 4. Wait for loopback callback or timeout
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timeoutTimer = setTimeout(
+        () => reject(new Error(`OAuth authorization timed out after ${timeoutMs}ms`)),
+        timeoutMs,
+      );
+    });
     await Promise.race([callbackPromise, timeoutPromise]);
   } finally {
     if (timeoutTimer) clearTimeout(timeoutTimer);
     loopback.close();
+    // Browsers keep the callback connection alive; drop it so the port is freed now.
+    loopback.closeAllConnections();
   }
 
   if (!callbackCode) {

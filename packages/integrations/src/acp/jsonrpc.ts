@@ -8,6 +8,9 @@ import {
   type JsonRpcResponse,
 } from "./types.js";
 
+/** One line larger than this is not a real message; the buffer is dropped instead of growing. */
+const MAX_LINE_CHARS = 32 * 1024 * 1024;
+
 export type RequestHandler = (params: unknown) => Promise<unknown> | unknown;
 export type NotificationHandler = (params: unknown) => Promise<void> | void;
 
@@ -22,6 +25,7 @@ export class JsonRpcConnection {
       resolve: (result: unknown) => void;
       reject: (error: Error) => void;
       timer: NodeJS.Timeout;
+      cleanup?: (() => void) | undefined;
     }
   >();
   private nextRequestId = 1;
@@ -65,6 +69,11 @@ export class JsonRpcConnection {
 
       newlineIndex = this.buffer.indexOf("\n");
     }
+
+    if (this.buffer.length > MAX_LINE_CHARS) {
+      this.buffer = "";
+      this.sendError(null, JSON_RPC_ERRORS.PARSE_ERROR, "Parse error: message too large");
+    }
   }
 
   private processLine(line: string): void {
@@ -88,6 +97,7 @@ export class JsonRpcConnection {
       if (pending) {
         this.pendingRequests.delete(resp.id as string | number);
         clearTimeout(pending.timer);
+        pending.cleanup?.();
         if (resp.error) {
           pending.reject(new Error(`JSON-RPC Error ${resp.error.code}: ${resp.error.message}`));
         } else {
@@ -159,9 +169,18 @@ export class JsonRpcConnection {
     this.writeLine(JSON.stringify(msg));
   }
 
-  sendRequest<T = unknown>(method: string, params?: unknown, timeoutMs = 30000): Promise<T> {
+  /** An aborting signal ends the wait at once (timer freed, a late reply is ignored). */
+  sendRequest<T = unknown>(
+    method: string,
+    params?: unknown,
+    timeoutMs = 30000,
+    signal?: AbortSignal,
+  ): Promise<T> {
     if (this.closed) {
       return Promise.reject(new Error("CONNECTION_CLOSED: JsonRpcConnection is closed"));
+    }
+    if (signal?.aborted) {
+      return Promise.reject(new Error("OPERATION_ABORTED: request cancelled"));
     }
 
     const id = this.nextRequestId++;
@@ -175,13 +194,22 @@ export class JsonRpcConnection {
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pendingRequests.delete(id);
+        signal?.removeEventListener("abort", onAbort);
         reject(new Error(`REQUEST_TIMEOUT: Method '${method}' timed out after ${timeoutMs}ms`));
       }, timeoutMs);
+
+      const onAbort = () => {
+        if (!this.pendingRequests.delete(id)) return;
+        clearTimeout(timer);
+        reject(new Error("OPERATION_ABORTED: request cancelled"));
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
 
       this.pendingRequests.set(id, {
         resolve: (val: unknown) => resolve(val as T),
         reject,
         timer,
+        cleanup: () => signal?.removeEventListener("abort", onAbort),
       });
       this.writeLine(JSON.stringify(msg));
     });
@@ -198,6 +226,7 @@ export class JsonRpcConnection {
     this.closed = true;
     for (const [, req] of this.pendingRequests) {
       clearTimeout(req.timer);
+      req.cleanup?.();
       req.reject(new Error("CONNECTION_CLOSED: JsonRpcConnection closed"));
     }
     this.pendingRequests.clear();

@@ -1,4 +1,4 @@
-import type { McpCallResult, McpResourceContent } from "./types.js";
+import type { McpCallResult, McpResourceContent, McpToolDef } from "./types.js";
 
 type ContentItem = McpCallResult["content"][number];
 
@@ -76,4 +76,21 @@ export function toResourceContents(contents: unknown[] | undefined): McpResource
     else if (typeof r.blob === "string") out.push({ uri, mimeType, text: "", binary: true });
   }
   return out;
+}
+
+/** Maps an SDK tools/list result to the tool shape the manager and bridge use. */
+export function toToolDefs(
+  tools: Array<{
+    name: string;
+    description?: string | undefined;
+    inputSchema?: unknown;
+    annotations?: unknown;
+  }>,
+): McpToolDef[] {
+  return tools.map((t) => ({
+    name: t.name,
+    description: t.description,
+    inputSchema: (t.inputSchema as Record<string, unknown>) ?? { type: "object" },
+    annotations: t.annotations as McpToolDef["annotations"],
+  }));
 }
