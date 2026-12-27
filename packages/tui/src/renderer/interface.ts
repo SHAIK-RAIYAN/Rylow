@@ -141,6 +141,8 @@ export interface Renderer {
    * always true where focus events are not available.
    */
   isFocused?(): boolean;
+  /** True while stdout is backed up and frames are being held (the animation clock waits). */
+  isBackpressured?(): boolean;
   /**
    * Asks for attention while the terminal is unfocused: OSC 9 where the
    * terminal supports it, otherwise the bell. Does nothing while focused.

@@ -135,7 +135,8 @@ export function flashStyle(
 /** Levels of a fade-in at `elapsedMs` of `durationMs`: 1..8 (never empty), 8 = done. */
 export function fadeLevel(elapsedMs: number, durationMs: number): number {
   if (elapsedMs >= durationMs) return 8;
-  return Math.max(1, Math.round(easeOutCubic(elapsedMs / durationMs) * 8));
+  // Starts a quarter of the way in (about 58 percent), so the first frame is already readable.
+  return Math.max(1, Math.round(easeOutCubic(0.25 + 0.75 * (elapsedMs / durationMs)) * 8));
 }
 
 /** Every span drawn `level`/8 of the way from the background to its own colour. */

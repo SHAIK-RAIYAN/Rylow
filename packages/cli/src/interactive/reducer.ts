@@ -112,6 +112,7 @@ function commitToolOutput(
   entry.block = block;
   entry.region = renderBlockLines(block, renderCtx);
   state.committedLines.push(...entry.region);
+  state.onBlockCommitted?.(block, { fade: true });
   const list = state.toolOutputs ?? [];
   list.push(entry);
   state.toolOutputs = list.slice(-OUTPUT_REGIONS_KEPT);
@@ -153,6 +154,18 @@ export function toggleToolOutput(
     r.region = region;
   }
   return true;
+}
+
+/** Commits a finished tool card; it eases in and its glyph flashes (see MotionDriver.transitionIn). */
+function commitToolCard(state: InteractiveState, card: ActiveToolCard, renderCtx: RenderCtx): void {
+  const block = commitComponent(
+    state,
+    "tool",
+    toolCardComponent,
+    toToolCardProps(card, nowOf(state)),
+    renderCtx,
+  );
+  state.onBlockCommitted?.(block, { fade: true, flash: card.status !== "cancelled" });
 }
 
 function nowOf(state: InteractiveState): number {
@@ -267,6 +280,10 @@ export function lifecycleLine(
     label = state.lifecycleStatus.replace(/[.…\s]+$/, "");
   } else {
     label = "Thinking";
+  }
+  // The model went quiet (no events for a while): say so, the row eases to the warning color.
+  if (!state.lifecycleStatus && cards.length === 0 && (renderCtx.fx?.stall ?? 0) > 0) {
+    label = "Still working";
   }
   return row({ label, elapsedMs });
 }
@@ -534,13 +551,7 @@ export function reduceEvent(
         card.summaryIsError = result.summaryIsError;
         // The result's own diff wins; otherwise keep the preview computed before the call.
         card.diff = result.diff ?? card.diff;
-        commitComponent(
-          state,
-          "tool",
-          toolCardComponent,
-          toToolCardProps(card, nowOf(state)),
-          renderCtx,
-        );
+        commitToolCard(state, card, renderCtx);
         commitToolOutput(state, card, renderCtx);
         state.activeToolCards.delete(event.data.callId);
       }
@@ -554,13 +565,7 @@ export function reduceEvent(
         card.error = event.data.error;
         card.durationMs = card.startTime !== undefined ? nowOf(state) - card.startTime : undefined;
         card.diff = undefined;
-        commitComponent(
-          state,
-          "tool",
-          toolCardComponent,
-          toToolCardProps(card, nowOf(state)),
-          renderCtx,
-        );
+        commitToolCard(state, card, renderCtx);
         commitToolOutput(state, card, renderCtx);
         state.activeToolCards.delete(event.data.callId);
       }
@@ -573,13 +578,7 @@ export function reduceEvent(
         card.status = "cancelled";
         card.durationMs = card.startTime !== undefined ? nowOf(state) - card.startTime : undefined;
         card.diff = undefined;
-        commitComponent(
-          state,
-          "tool",
-          toolCardComponent,
-          toToolCardProps(card, nowOf(state)),
-          renderCtx,
-        );
+        commitToolCard(state, card, renderCtx);
         commitToolOutput(state, card, renderCtx);
         state.activeToolCards.delete(event.data.callId);
       }

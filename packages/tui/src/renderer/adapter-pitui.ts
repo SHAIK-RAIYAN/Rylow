@@ -222,6 +222,10 @@ export class PiTuiRenderer implements Renderer {
     return this.focused;
   }
 
+  isBackpressured(): boolean {
+    return this.backpressured;
+  }
+
   notify(text: string): void {
     if (!this.isStarted || this.focused) return;
     const now = Date.now();
@@ -548,6 +552,39 @@ export class PiTuiRenderer implements Renderer {
       this.lastCursorCol = col;
       this.cursorVisible = visible;
       if (seq) this.write(this.wrapSync(seq));
+      return;
+    }
+
+    // Same number of rows, nothing new for scrollback: redraw only the rows that changed
+    // (a spinner tick writes one row, not the whole live region).
+    if (
+      !this.resizedSinceRender &&
+      newCommittedLines.length === 0 &&
+      newLiveLines.length > 0 &&
+      newLiveLines.length === this.lastLiveLines.length &&
+      this.lastCursorRow >= 0
+    ) {
+      let seq = "";
+      let at = this.lastCursorRow;
+      for (let i = 0; i < newLiveLines.length; i++) {
+        const next = newLiveLines[i] as string;
+        if (next === this.lastLiveLines[i]) continue;
+        const delta = i - at;
+        if (delta > 0) seq += `[${delta}B`;
+        if (delta < 0) seq += `[${-delta}A`;
+        seq += `
+[2K[?7l${next}[?7h`;
+        at = i;
+      }
+      const toCursor = cursorRow - at;
+      if (toCursor > 0) seq += `[${toCursor}B`;
+      if (toCursor < 0) seq += `[${-toCursor}A`;
+      seq += cursor ? `[${cursor.col + 1}G[?25h` : "[?25l";
+      this.lastLiveLines = newLiveLines;
+      this.lastCursorRow = cursorRow;
+      this.lastCursorCol = cursor ? cursor.col : -1;
+      this.cursorVisible = cursor !== null;
+      this.write(this.wrapSync(seq));
       return;
     }
 

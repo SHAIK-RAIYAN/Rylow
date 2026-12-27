@@ -14,7 +14,7 @@ export interface Animation {
    * Advance the animation to `now`. Return false when nothing visible changed
    * (no render is requested for that tick); anything else means "redraw".
    */
-  tick(now: number): boolean | undefined | void;
+  tick(now: number): boolean | undefined;
   /** Delay until the next tick, when it is not a fixed interval (a timer aligned to whole seconds). */
   nextDelay?(now: number): number;
   /**
