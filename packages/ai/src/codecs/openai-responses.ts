@@ -24,7 +24,7 @@ import type {
   Usage,
 } from "../types.js";
 import { unwrapUntrustedToolResult, wrapUntrustedToolResult } from "../untrusted.js";
-import { parseToolArgs } from "./openai-chat.js";
+import { chatErrorMessage, parseToolArgs } from "./openai-chat.js";
 
 export type ResponsesInputPart =
   | { type: "input_text"; text: string }
@@ -871,30 +871,24 @@ export async function* parseOpenAIResponsesStream(
 export function parseOpenAIResponsesError(
   res: { status: number; statusText: string; headers?: Headers },
   bodyText: string,
+  provider?: string | undefined,
 ): RylowError {
   let message = bodyText;
   let codeStr: string | undefined;
 
   try {
-    const parsed = JSON.parse(bodyText) as Record<string, unknown>;
-    const errorObj = parsed.error as Record<string, unknown> | undefined;
-    if (errorObj) {
-      if (typeof errorObj.message === "string") {
-        message = errorObj.message;
-      }
-      if (typeof errorObj.code === "string") {
-        codeStr = errorObj.code;
-      }
-    }
+    // Same error shapes as Chat Completions ({error:{message,code}}, {error:"..."}, {detail}).
+    const found = chatErrorMessage(JSON.parse(bodyText));
+    if (found.message) message = found.message;
+    codeStr = found.code;
   } catch {
     message = bodyText || res.statusText || `HTTP ${res.status}`;
   }
 
-  return classifyProviderError({
-    status: res.status,
-    message,
-    code: codeStr,
-  });
+  return classifyProviderError(
+    { status: res.status, message, code: codeStr },
+    provider ? { provider } : undefined,
+  );
 }
 
 /** Reasoning summary text from a wire item: an array of summary_text parts (or a legacy string). */

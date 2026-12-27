@@ -183,7 +183,11 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
             return;
           }
 
-          throw withRetryAfter(parseOpenAIResponsesError(res, bodyText), res.headers, bodyText);
+          throw withRetryAfter(
+            parseOpenAIResponsesError(res, bodyText, def.id),
+            res.headers,
+            bodyText,
+          );
         }
 
         if (!res.body) {
@@ -266,7 +270,7 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
 
         if (!res.ok) {
           const bodyText = await res.text();
-          throw withRetryAfter(parseAnthropicError(res, bodyText), res.headers, bodyText);
+          throw withRetryAfter(parseAnthropicError(res, bodyText, def.id), res.headers, bodyText);
         }
 
         if (!res.body) {
@@ -330,7 +334,7 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
       });
       if (!res.ok) {
         const bodyText = await res.text();
-        throw withRetryAfter(parseAnthropicError(res, bodyText), res.headers, bodyText);
+        throw withRetryAfter(parseAnthropicError(res, bodyText, def.id), res.headers, bodyText);
       }
       const json = (await res.json()) as { input_tokens?: unknown };
       if (typeof json.input_tokens !== "number") {
