@@ -196,7 +196,9 @@ describe("the composer stays visible while a turn runs (P12-T07)", () => {
   it("shows the dimmed composer with the queue hint and a cursor, instead of nothing", () => {
     const frame = buildFrame(stateWith(true), rctx);
     const text = frame.live.map((l) => l.map((s) => s.text).join("")).join("\n");
-    expect(text).toContain("Enter to queue · Esc to interrupt");
+    expect(text).toContain("Enter to queue");
+    // The working row owns the interrupt hint; the composer does not repeat it.
+    expect(text).not.toContain("Esc to interrupt");
     expect(frame.cursor).not.toBeNull();
     const idle = buildFrame(stateWith(false), rctx);
     expect(idle.live.map((l) => l.map((s) => s.text).join("")).join("\n")).toContain(

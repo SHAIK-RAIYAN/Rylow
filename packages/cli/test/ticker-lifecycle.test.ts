@@ -132,10 +132,10 @@ describe("animation ticker (P12-T05)", () => {
     a.getState().now = () => clock.t;
     void a.runTurn("hello").catch(() => undefined);
     const frameText = () => text(buildFrame(a.getState(), ctx()).live);
-    expect(frameText()).toMatch(/⠋ Thinking… {2}0s {2}· esc to interrupt/);
+    expect(frameText()).toMatch(/✻ Thinking… 0s · esc to interrupt/);
     vi.advanceTimersByTime(160);
     clock.t += 12_000;
-    expect(frameText()).toMatch(/⠹ Thinking… {2}12s {2}· esc to interrupt/);
+    expect(frameText()).toMatch(/✶ Thinking… 12s · esc to interrupt/);
   });
 
   it("plain mode starts no ticker and the spinner never moves", async () => {
@@ -146,7 +146,7 @@ describe("animation ticker (P12-T05)", () => {
     expect(ctx().reducedMotion).toBe(true);
     vi.advanceTimersByTime(1000);
     expect(a.getState().tick ?? 0).toBe(0);
-    expect(text(buildFrame(a.getState(), ctx()).live)).toContain("• Thinking…");
+    expect(text(buildFrame(a.getState(), ctx()).live)).toContain("✻ Thinking…");
   });
 
   it("ui.reducedMotion keeps a still spinner and ticks once a second for the timers", async () => {
@@ -157,7 +157,7 @@ describe("animation ticker (P12-T05)", () => {
     vi.advanceTimersByTime(3000);
     expect(a.getState().tick).toBeGreaterThanOrEqual(3);
     const first = text(buildFrame(a.getState(), ctx()).live);
-    expect(first).toContain("• Thinking…");
+    expect(first).toContain("✻ Thinking…");
     expect(first).not.toMatch(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/);
   });
 
@@ -237,30 +237,31 @@ describe("lifecycle line (P12-T05)", () => {
   it("says Thinking, Reasoning, Running N tools, and Interrupting", () => {
     const clock = { t: 0 };
     const s = makeState(clock);
-    expect(line(s, 12_000)).toBe("  ⠹ Thinking…  12s  · esc to interrupt");
+    expect(line(s, 12_000)).toBe("  ✶ Thinking… 12s · esc to interrupt");
 
     reduceEvent(s, ev("reasoning.delta", { reasoningDelta: "hmm" }), rctx);
-    expect(line(s, 12_000)).toContain("Reasoning…");
+    expect(line(s, 12_000)).toContain("Thinking…");
 
     reduceEvent(s, ev("tool.proposed", { callId: "a", name: "shell", args: {}, risk: "R2" }), rctx);
     reduceEvent(s, ev("tool.proposed", { callId: "b", name: "grep", args: {}, risk: "R0" }), rctx);
-    expect(line(s, 65_000)).toBe("  ⠹ Running 2 tools…  1m 05s  · esc to interrupt");
+    expect(line(s, 65_000)).toBe("  ✶ Running 2 tools… 1m 05s · esc to interrupt");
     s.activeToolCards.delete("b");
-    expect(line(s, 1_000)).toContain("Running 1 tool…");
+    // One tool: named by what it does (this one has no command to show).
+    expect(line(s, 1_000)).toContain("Running…");
 
     // Interrupting stays visible even while tool cards are open and text streams.
     s.interrupting = true;
     s.currentAssistantStreaming = "partial text";
-    expect(line(s, 1_000)).toBe("  ⠹ Interrupting…  1s");
+    expect(line(s, 1_000)).toBe("  ✶ Interrupting… 1s");
   });
 
-  it("is quiet when idle, while text streams, and while an approval card asks", () => {
+  it("is quiet when idle, says Working while text streams, and Waiting for approval while a card asks", () => {
     const s = makeState({ t: 0 });
     s.isRunning = false;
     expect(line(s, 1000)).toBeUndefined();
     s.isRunning = true;
     s.currentAssistantStreaming = "streaming";
-    expect(line(s, 1000)).toBeUndefined();
+    expect(line(s, 1000)).toContain("Working…");
     s.currentAssistantStreaming = "";
     s.approvalPrompt = {
       callId: "c",
@@ -269,7 +270,7 @@ describe("lifecycle line (P12-T05)", () => {
       risk: "R2",
       resolve: () => undefined,
     };
-    expect(line(s, 1000)).toBeUndefined();
+    expect(line(s, 1000)).toContain("⏸ Waiting for approval");
   });
 
   it("sits above the status line and shows no '[streaming...]' tag", () => {
