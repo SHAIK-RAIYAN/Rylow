@@ -65,6 +65,8 @@ export interface RendererOptions {
   theme?: string | Theme | undefined;
   screenReader?: boolean | undefined;
   reducedMotion?: boolean | undefined;
+  /** Fullscreen only: capture mouse events (wheel scrolling). Default true. */
+  mouse?: boolean | undefined;
 }
 
 export interface Renderer {
@@ -79,5 +81,7 @@ export interface Renderer {
   stop(reason?: "exit" | "crash" | "suspend"): Promise<void>;
   /** Synchronously restores terminal modes (raw mode, cursor, protocols); idempotent. */
   restoreTerminalSync?(): void;
+  /** Most lines the chat can scroll up, as of the last render. */
+  getMaxScroll?(): number;
   setTheme?(theme: string | Theme): void;
 }

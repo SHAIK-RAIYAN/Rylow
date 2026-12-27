@@ -49,6 +49,8 @@ export class PiTuiRenderer implements Renderer {
   private resizeTimer?: ReturnType<typeof setTimeout> | undefined;
   private committedRenderedCount = 0;
   private isStarted = false;
+  private mouseCapture = true;
+  private lastMaxScroll = 0;
   private resizeListeners = new Set<(size: { cols: number; rows: number }) => void>();
   private inputListeners = new Set<(ev: InputEvent) => void>();
   private resizeHandler?: (() => void) | undefined;
@@ -65,6 +67,7 @@ export class PiTuiRenderer implements Renderer {
     };
     this.stdout = options.stdout ?? process.stdout;
     this.stdin = options.stdin;
+    this.mouseCapture = options.mouse !== false;
     this.resolver = new ThemeResolver({
       theme: options.theme,
       colorDepth: this.caps.colorDepth,
@@ -106,10 +109,8 @@ export class PiTuiRenderer implements Renderer {
     this.committedRenderedCount = 0;
 
     // Terminal mode setups
-    let setupSeq =
-      this.mode === "fullscreen"
-        ? "\x1b[?1049h\x1b[H\x1b[2J\x1b[?25l\x1b[?1000h\x1b[?1006h"
-        : "\x1b[?25l";
+    let setupSeq = this.mode === "fullscreen" ? "\x1b[?1049h\x1b[H\x1b[2J\x1b[?25l" : "\x1b[?25l";
+    if (this.mode === "fullscreen" && this.mouseCapture) setupSeq += "\x1b[?1000h\x1b[?1006h";
     if (this.caps.bracketedPaste) {
       setupSeq += "\x1b[?2004h"; // Enable bracketed paste
     }
@@ -308,6 +309,7 @@ export class PiTuiRenderer implements Renderer {
     }
 
     const maxScroll = Math.max(0, chatPhysical.length - chatBudget);
+    this.lastMaxScroll = maxScroll;
     const scroll = Math.max(0, Math.min(frame.scrollOffset ?? 0, maxScroll));
     const end = chatPhysical.length - scroll;
     const start = Math.max(0, end - chatBudget);
@@ -527,6 +529,10 @@ export class PiTuiRenderer implements Renderer {
    * bracketed paste and autowrap reset, cursor visible, attributes reset, raw
    * mode off and stdin paused. Idempotent: only the first call writes.
    */
+  getMaxScroll(): number {
+    return this.lastMaxScroll;
+  }
+
   restoreTerminalSync(): void {
     if (!this.isStarted) return;
     this.isStarted = false;

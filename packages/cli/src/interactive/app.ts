@@ -52,6 +52,7 @@ import {
   themeNeedsBackground,
   toolCardComponent,
 } from "@rylow/tui";
+import { shortSessionId } from "../commands/resume.js";
 import { createRuntime, NO_MODEL_TUI_MESSAGE, type Runtime } from "../runtime/bootstrap.js";
 import { confirmSkillViaSelector } from "./commands/skills.js";
 import { executeSlashCommand, isBlockedWhileRunning } from "./commands.js";
@@ -208,8 +209,7 @@ export class InteractiveApp {
       screenReader,
       reducedMotion: ui.reducedMotion,
       // ui.mouse: false turns mouse capture off (so the terminal's own selection works).
-      // Passed through for renderers that expose the option.
-      ...({ mouse: (ui as { mouse?: boolean }).mouse !== false } as object),
+      mouse: ui.mouse !== false,
     });
     this.animate = rendererKind === "pi-tui" && !screenReader;
 
@@ -831,7 +831,9 @@ export class InteractiveApp {
     for (const line of this.state.committedLines) {
       rows += Math.max(1, Math.ceil(lineWidth(line) / cols));
     }
-    return Math.max(0, rows - 1);
+    // Leave the chat area (terminal height minus a rough live region) on screen.
+    const termRows = this.renderer.size?.rows ?? 24;
+    return Math.max(0, rows - Math.max(1, termRows - 6));
   }
 
   /** Scrolls the chat by `delta` lines (positive is up), never past the oldest line or below the latest. */
@@ -1511,7 +1513,7 @@ export class InteractiveApp {
       }
     }
     if (this.promptsSent > 0) {
-      out.push("", `Resume this session: rylow resume ${this.state.sessionId}`);
+      out.push("", `Resume this session: rylow resume ${shortSessionId(this.state.sessionId)}`);
     }
     if (out.length > 0) stdout.write(`${out.join("\n")}\n`);
   }
