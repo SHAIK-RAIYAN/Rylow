@@ -945,6 +945,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
           maxRetries: 5,
           retryBaseMs: 500,
           retryCapMs: 30000,
+          ...(deps.fallbackModels?.length ? { fallback: deps.fallbackModels } : {}),
         };
 
         const stopStream = perf?.startTimer("provider_stream");

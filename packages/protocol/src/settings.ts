@@ -236,9 +236,14 @@ export const settingsSchema = z.object({
   // Routing
   routing: z
     .object({
+      // Legacy: nothing reads it (the automatic router was removed, DEC-0123).
       mode: z.enum(["off", "suggest", "auto"]).default("suggest"),
+      // Models to try, in order, when the main model keeps failing (rate limit, overload,
+      // quota, model removed, refusal) or its context window is too small. Full refs such
+      // as "openrouter/meta-llama/llama-4-maverick:free". Empty: never switch models.
+      fallback: z.array(z.string()).default([]),
     })
-    .default({ mode: "suggest" }),
+    .default({ mode: "suggest", fallback: [] }),
 
   // Terminal UI
   ui: z

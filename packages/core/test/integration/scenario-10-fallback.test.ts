@@ -120,6 +120,63 @@ describe("Integration Scenario 10: Provider Fallback on 429 Storm & 400 Repair (
     expect(session.getState().model.main).toBe("mock/fallback");
   });
 
+  it("switches on a quota error using deps.fallbackModels and the fallback's own model info (settings path)", async () => {
+    const emittedEvents: RylowEvent[] = [];
+    const seen: string[] = [];
+    const clients: Record<string, ModelClient> = {
+      "mock/primary": {
+        // biome-ignore lint/correctness/useYield: mock generator error
+        async *stream(): AsyncIterable<StreamEvent> {
+          throw { status: 402, message: "Insufficient Balance" };
+        },
+      },
+      "mock/fallback": {
+        async *stream(req: NormalizedRequest): AsyncIterable<StreamEvent> {
+          seen.push(`${req.model.id}:${req.model.contextWindow}`);
+          yield { type: "start", model: "mock/fallback" };
+          yield {
+            type: "end",
+            stopReason: "end_turn",
+            message: { id: "m", role: "assistant", content: [{ type: "text", text: "ok" }] },
+          };
+        },
+      },
+    };
+    const session = await SessionStore.create({
+      projectRoot: workspaceRoot,
+      sessionsDir: sessionsBaseDir,
+      model: "mock/primary",
+      mode: "ask",
+    });
+    const outcome = await runAgent(
+      {
+        prompt: "hi",
+        projectRoot: workspaceRoot,
+        session,
+        model: "mock/primary",
+        onEvent: (evt) => emittedEvents.push(evt),
+      },
+      {
+        modelClient: clients["mock/primary"] as ModelClient,
+        getModelClient: (id) => clients[id] as ModelClient,
+        toolRegistry: new ToolRegistry(),
+        fallbackModels: ["mock/fallback"],
+        resolveModel: (ref) => ({
+          id: ref,
+          name: ref,
+          provider: "mock",
+          family: "openai-chat",
+          contextWindow: 777_000,
+          maxOutput: 4096,
+          caps: { tools: true, parallelTools: true, reasoning: false },
+        }),
+      },
+    );
+    expect(outcome.status).toBe("done");
+    expect(seen).toEqual(["mock/fallback:777000"]);
+    expect(emittedEvents.some((e) => e.type === "provider.fallback")).toBe(true);
+  });
+
   it("blocks fallback when provider is disallowed by routing.allowedProviders, halting with error", async () => {
     const emittedEvents: RylowEvent[] = [];
     let disallowedAttempted = false;

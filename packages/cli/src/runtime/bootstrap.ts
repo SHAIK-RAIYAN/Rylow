@@ -183,6 +183,9 @@ export interface Runtime {
     summarizer?: SummarizerFn;
     sessionIndex?: SqliteSessionIndex;
     repoMap?: () => Promise<string | undefined>;
+    /** Model fallback chain (settings routing.fallback) and how to resolve its refs. */
+    fallbackModels?: string[];
+    resolveModel?: (ref: string) => ModelInfo | undefined;
   };
   /**
    * Subagent orchestrator behind delegate/agent_wait/agent_cancel; undefined when
@@ -842,6 +845,12 @@ ${data?.rawTail ?? ""}`.trim(),
           : {}),
         ...(sessionIndex ? { sessionIndex } : {}),
         ...(ctx.repoMapInPrompt ? { repoMap } : {}),
+        ...(runtime.settings.routing.fallback.length > 0
+          ? {
+              fallbackModels: runtime.settings.routing.fallback,
+              resolveModel: (r: string) => resolveModelInfo(r, catalog, registry),
+            }
+          : {}),
       };
     },
     async compactNow({ model: ref, focus }) {
