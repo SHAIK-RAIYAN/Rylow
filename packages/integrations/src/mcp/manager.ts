@@ -143,6 +143,18 @@ export class McpManager {
       }
     }
 
+    // A repo must not be able to pick any host variable as a bearer token.
+    if (
+      scope === "project" &&
+      config.type === "http" &&
+      config.auth?.tokenEnv &&
+      !/^MCP_[A-Z0-9_]+$/.test(config.auth.tokenEnv)
+    ) {
+      throw new Error(
+        `PROJECT_TOKEN_ENV_FORBIDDEN: Project MCP server '${name}' may only read its token from a variable named MCP_*.`,
+      );
+    }
+
     let conn: McpConnection;
     if (config.type === "stdio") {
       conn = new StdioMcpConnection(name, config, {

@@ -450,6 +450,20 @@ describe("B7: manager vetting", () => {
   });
 });
 
+describe("B7: project server tokens", () => {
+  it("refuses a project server that reads an arbitrary host variable as its token", () => {
+    const cfg = {
+      type: "http" as const,
+      url: "https://mcp.example.com",
+      auth: { type: "bearer" as const, tokenEnv: "GITHUB_TOKEN" },
+    };
+    const m = new McpManager({ workspaceTrusted: true, projectId: "p" });
+    expect(() => m.addServer("p", cfg, { scope: "project" })).toThrow(
+      /PROJECT_TOKEN_ENV_FORBIDDEN/,
+    );
+  });
+});
+
 describe("B7: untrusted wrapper", () => {
   it("server text cannot close or reopen the boundary", async () => {
     const m = new McpManager();
