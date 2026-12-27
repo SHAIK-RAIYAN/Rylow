@@ -235,7 +235,9 @@
       "default": {
         "windowsShell": "pwsh",
         "maxOutputBytes": 30000,
-        "envAllowlist": []
+        "envAllowlist": [],
+        "safeCommands": [],
+        "dangerousCommands": []
       },
       "type": "object",
       "properties": {
@@ -261,12 +263,28 @@
           "items": {
             "type": "string"
           }
+        },
+        "safeCommands": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dangerousCommands": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [
         "windowsShell",
         "maxOutputBytes",
-        "envAllowlist"
+        "envAllowlist",
+        "safeCommands",
+        "dangerousCommands"
       ],
       "additionalProperties": false
     },
@@ -613,7 +631,8 @@
       "default": {
         "theme": "auto",
         "maxFps": 30,
-        "paintBackground": false,
+        "paintBackground": "auto",
+        "banner": "big",
         "terminalBackground": "off",
         "hyperlinks": "auto",
         "screenReader": "auto",
@@ -638,8 +657,21 @@
           "maximum": 60
         },
         "paintBackground": {
-          "default": false,
-          "type": "boolean"
+          "default": "auto",
+          "type": "string",
+          "enum": [
+            "auto",
+            "on",
+            "off"
+          ]
+        },
+        "banner": {
+          "default": "big",
+          "type": "string",
+          "enum": [
+            "big",
+            "compact"
+          ]
         },
         "terminalBackground": {
           "default": "off",
@@ -806,6 +838,7 @@
         "theme",
         "maxFps",
         "paintBackground",
+        "banner",
         "terminalBackground",
         "hyperlinks",
         "screenReader",
@@ -1275,8 +1308,18 @@
           "exclusiveMinimum": 0,
           "maximum": 9007199254740991
         },
+        "firstChunkTimeoutMs": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
         "idleTimeoutMs": {
           "default": 120000,
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "requestTimeoutMs": {
           "type": "integer",
           "exclusiveMinimum": 0,
           "maximum": 9007199254740991

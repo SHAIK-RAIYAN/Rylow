@@ -190,3 +190,19 @@ describe("background jobs (G3)", () => {
     jobs.killAll();
   });
 });
+
+describe("shell.safeCommands / dangerousCommands reach the classifier (SANDBOX-CLS-21)", () => {
+  it("a command marked dangerous is R3 and one marked safe is R0", async () => {
+    const { setShellClassifierOptions } = await import("../src/shell/shell.js");
+    try {
+      const before = shellContract.riskOf?.(base("frobnicate --all"));
+      expect(before).not.toBe("R3");
+      setShellClassifierOptions({ dangerousCommands: ["frobnicate"] });
+      expect(shellContract.riskOf?.(base("frobnicate --all"))).toBe("R3");
+      setShellClassifierOptions({ safeCommands: ["frobnicate"] });
+      expect(shellContract.riskOf?.(base("frobnicate --all"))).toBe("R0");
+    } finally {
+      setShellClassifierOptions({});
+    }
+  });
+});

@@ -133,8 +133,18 @@ export const settingsSchema = z.object({
       windowsShell: z.enum(["pwsh", "powershell", "cmd", "gitbash"]).default("pwsh"),
       maxOutputBytes: z.number().int().positive().default(30000),
       envAllowlist: z.array(z.string()).default([]),
+      // Command names (basenames, e.g. "make") the shell risk classifier treats as read-only.
+      safeCommands: z.array(z.string()).default([]),
+      // Command names (basenames, e.g. "terraform") the classifier always ranks as dangerous.
+      dangerousCommands: z.array(z.string()).default([]),
     })
-    .default({ windowsShell: "pwsh", maxOutputBytes: 30000, envAllowlist: [] }),
+    .default({
+      windowsShell: "pwsh",
+      maxOutputBytes: 30000,
+      envAllowlist: [],
+      safeCommands: [],
+      dangerousCommands: [],
+    }),
 
   // Tools
   tools: z

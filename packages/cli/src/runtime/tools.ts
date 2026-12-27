@@ -452,6 +452,10 @@ export async function createToolRegistry(rt: ToolRegistryRuntime): Promise<Built
   const registry = createDefaultToolRegistry({
     allowSecretRead: rt.settings.permissions.allowSecretRead,
     additionalDirectories: rt.settings.permissions.additionalDirectories,
+    shellCommands: {
+      safeCommands: rt.settings.shell.safeCommands,
+      dangerousCommands: rt.settings.shell.dangerousCommands,
+    },
     sandbox: rt.sandbox,
     confirmSkill: rt.confirmSkill,
     askUser: rt.askUser,

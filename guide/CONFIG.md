@@ -47,6 +47,8 @@ Generated from the settings schema (`npm run gen:guide`). Nested keys are writte
 | `shell.windowsShell` | "pwsh" \| "powershell" \| "cmd" \| "gitbash" | `"pwsh"` |
 | `shell.maxOutputBytes` | integer | `30000` |
 | `shell.envAllowlist` | string[] | `[]` |
+| `shell.safeCommands` | string[] | `[]` |
+| `shell.dangerousCommands` | string[] | `[]` |
 | `tools.maxOutputTokens` | integer | `8000` |
 | `tools.maxOutputBytes` | integer | `30000` |
 | `context.maxTokens` | integer \| null | `200000` |
