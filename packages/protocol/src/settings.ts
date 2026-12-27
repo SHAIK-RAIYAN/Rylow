@@ -193,8 +193,10 @@ export const settingsSchema = z.object({
     .object({
       // Answer a bare "hi" or "thanks" locally, without calling the model.
       greetingFastPath: z.boolean().default(true),
+      // Small models get fewer tools, a short prompt and one tool call per turn. auto picks by model size.
+      profile: z.enum(["auto", "small", "full"]).default("auto"),
     })
-    .default({ greetingFastPath: true }),
+    .default({ greetingFastPath: true, profile: "auto" }),
 
   // Memory
   memory: z

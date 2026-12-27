@@ -54,6 +54,8 @@ import {
 } from "../tools/executor.js";
 import { canFastPathReply, classifyPromptIntent } from "./conversational.js";
 import { DoomLoopGuard, readCheckOutcome } from "./guards.js";
+import { compactSystemPrompt, resolveProfile } from "./profile.js";
+import { describeTextTools, parseTextToolCalls, textifyMessages } from "./text-tools.js";
 import { resolveToolName } from "./tool-names.js";
 import type { RunInput, RunnerDeps, RunOutcome } from "./types.js";
 
@@ -402,7 +404,18 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
   }
 
   // ---- Context management (P10-T03) ----
-  const systemText = input.systemPrompt ?? DEFAULT_SYSTEM_PROMPT;
+  const profile = resolveProfile(modelInfo, input.profile);
+  const baseSystem = input.systemPrompt ?? DEFAULT_SYSTEM_PROMPT;
+  /** Tools the model is shown: everything, or the small-model subset. */
+  const visibleSpecs = () => {
+    const all = deps.toolRegistry.toToolSpecs();
+    const allow = profile.toolAllowlist;
+    return allow ? all.filter((t) => allow.has(t.name)) : all;
+  };
+  const systemText =
+    (profile.compactPrompt ? compactSystemPrompt(baseSystem) : baseSystem) +
+    (profile.textTools ? `\n${describeTextTools(visibleSpecs())}\n` : "");
+  if (perf?.enabled) perf.setMeta("profile", profile.size);
   const ctxSettings = deps.contextSettings;
   const effective = effectiveWindow(modelInfo, maxOutputTokens, ctxSettings);
   const t1Share = ctxSettings?.compactAt ?? DEFAULT_T1_SHARE;
@@ -463,8 +476,8 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
   const runToolBatch = async (
     rawCalls: Array<{ id: string; name: string; args: unknown }>,
     verification: boolean,
-    /** Calls whose arguments the provider could not parse: callId -> short reason. */
-    invalidArgs: ReadonlyMap<string, string> = new Map(),
+    /** Calls that must not run (bad JSON, extra parallel call): callId -> result sent to the model. */
+    rejected: ReadonlyMap<string, { code: string; error: string }> = new Map(),
   ): Promise<{
     results: ExecutedToolResult[];
     stoppedForDenials: boolean;
@@ -508,16 +521,16 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
     });
 
     for (const call of calls) {
-      const badArgs = invalidArgs.get(call.id);
-      if (badArgs !== undefined) {
+      const refusal = rejected.get(call.id);
+      if (refusal !== undefined) {
         order.push(call.id);
-        mistakes += 1;
+        if (refusal.code === "TOOL_ARGS_INVALID") mistakes += 1;
         await settle(call.id, () =>
           emitEvent("tool.failed", {
             callId: call.id,
             name: call.name,
-            error: `The arguments were not valid JSON: ${badArgs}; resend the call with valid JSON.`,
-            code: "TOOL_ARGS_INVALID",
+            error: refusal.error,
+            code: refusal.code,
           }),
         );
         continue;
@@ -979,7 +992,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
       const state = session.getState();
       const currentModel = state.model.main || "default";
 
-      const toolSpecs = deps.toolRegistry.toToolSpecs();
+      const toolSpecs = profile.textTools ? [] : visibleSpecs();
       const toolsJson = JSON.stringify(toolSpecs);
       const forced = forceCompaction;
       forceCompaction = false;
@@ -1073,7 +1086,10 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
           { text: systemText, cacheHint: true },
           ...(prepared.ledgerText ? [{ text: prepared.ledgerText, cacheHint: true }] : []),
         ],
-        messages: historyConversion.messages,
+        messages: profile.textTools
+          ? textifyMessages(historyConversion.messages)
+          : historyConversion.messages,
+        ...(profile.temperature !== undefined ? { temperature: profile.temperature } : {}),
         tools: toolSpecs,
         toolChoice: toolSpecs.length > 0 ? "auto" : "none",
         stop: input.stop,
@@ -1089,7 +1105,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
 
       let assistantContent: ContentBlock[] = [];
       const toolIndexToId = new Map<number, string>();
-      const invalidArgsThisTurn = new Map<string, string>();
+      const invalidArgsThisTurn = new Map<string, { code: string; error: string }>();
       let stopReason: string | undefined;
       let sawEnd = false;
 
@@ -1235,8 +1251,12 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
             toolIndexToId.set(streamEvt.index, streamEvt.id);
           } else if (streamEvt.type === "tool_call.end") {
             const id = toolIndexToId.get(streamEvt.index);
-            if (id && !streamEvt.valid)
-              invalidArgsThisTurn.set(id, describeBadJson(streamEvt.argsRaw));
+            if (id && !streamEvt.valid) {
+              invalidArgsThisTurn.set(id, {
+                code: "TOOL_ARGS_INVALID",
+                error: `The arguments were not valid JSON: ${describeBadJson(streamEvt.argsRaw)}; resend the call with valid JSON.`,
+              });
+            }
           } else if (streamEvt.type === "end") {
             assistantContent = streamEvt.message.content;
             stopReason = streamEvt.stopReason;
@@ -1307,6 +1327,35 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
       // Aborted while streaming without an error: drop the partial answer.
       if (input.signal?.aborted && !sawEnd) return await cancelRun();
 
+      // Models without native tool calling write their calls as text.
+      if (profile.textTools) {
+        const said = assistantContent
+          .filter((b): b is Extract<ContentBlock, { type: "text" }> => b.type === "text")
+          .map((b) => b.text)
+          .join("");
+        const parsed = parseTextToolCalls(said, (n) => deps.toolRegistry.has(n), `tc${turn}`);
+        if (parsed.calls.length > 0) {
+          assistantContent = [
+            ...(parsed.text ? [{ type: "text" as const, text: parsed.text }] : []),
+            ...parsed.calls.map((c) => ({
+              type: "tool_call" as const,
+              id: c.id,
+              name: c.name,
+              args: c.args,
+            })),
+          ];
+          for (const c of parsed.calls) {
+            if (c.invalid) {
+              invalidArgsThisTurn.set(c.id, {
+                code: "TOOL_ARGS_INVALID",
+                error: `The arguments were not valid JSON: ${c.invalid}; resend the call with valid JSON.`,
+              });
+            }
+          }
+          stopReason = "tool_use";
+        }
+      }
+
       // Persist final assistant message
       const assistantEvt: RylowEvent = {
         v: 1,
@@ -1326,6 +1375,15 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
         (b): b is ToolCallBlock => b.type === "tool_call",
       );
       for (const call of toolCallBlocks) openCalls.set(call.id, call.name);
+      if (profile.oneToolPerTurn) {
+        for (const extra of toolCallBlocks.slice(1)) {
+          invalidArgsThisTurn.set(extra.id, {
+            code: "TOOL_NOT_RUN",
+            error:
+              "NOT_EXECUTED: call one tool per turn. Call this one again after the first result.",
+          });
+        }
+      }
       const responseText = assistantContent
         .filter((b): b is Extract<ContentBlock, { type: "text" }> => b.type === "text")
         .map((b) => b.text)

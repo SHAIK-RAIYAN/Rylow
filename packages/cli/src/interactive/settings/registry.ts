@@ -597,6 +597,21 @@ const BUILT: SettingOption[] = [
     keywords: "greeting hello fast",
   },
   {
+    id: "loop.profile",
+    section: "context",
+    label: "Small model mode",
+    hint: "Small models get fewer tools, a short prompt and one tool call per turn.",
+    kind: "enum",
+    key: "loop.profile",
+    choices: [
+      { value: "auto", label: "auto", hint: "Decide by model size" },
+      { value: "small", label: "small", hint: "Always use the small-model setup" },
+      { value: "full", label: "full", hint: "Never reduce tools or the prompt" },
+    ],
+    ai: true,
+    keywords: "small local model tools prompt",
+  },
+  {
     id: "checks.maxFixAttempts",
     section: "context",
     label: "Fix attempts",

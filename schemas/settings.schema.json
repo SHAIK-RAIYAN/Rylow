@@ -462,17 +462,28 @@
     },
     "loop": {
       "default": {
-        "greetingFastPath": true
+        "greetingFastPath": true,
+        "profile": "auto"
       },
       "type": "object",
       "properties": {
         "greetingFastPath": {
           "default": true,
           "type": "boolean"
+        },
+        "profile": {
+          "default": "auto",
+          "type": "string",
+          "enum": [
+            "auto",
+            "small",
+            "full"
+          ]
         }
       },
       "required": [
-        "greetingFastPath"
+        "greetingFastPath",
+        "profile"
       ],
       "additionalProperties": false
     },

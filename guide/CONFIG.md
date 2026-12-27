@@ -63,6 +63,7 @@ Generated from the settings schema (`npm run gen:guide`). Nested keys are writte
 | `checks.verifyKinds` | "test" \| "lint" \| "typecheck" \| "build" \| "format"[] | `["typecheck","test"]` |
 | `checks.maxFixAttempts` | integer | `3` |
 | `loop.greetingFastPath` | boolean | `true` |
+| `loop.profile` | "auto" \| "small" \| "full" | `"auto"` |
 | `memory.autoAccept` | boolean | `false` |
 | `agents.enabled` | boolean | `true` |
 | `agents.maxConcurrent` | integer | `3` |

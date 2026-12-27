@@ -214,6 +214,7 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
         },
         perf,
         greetingFastPath: runtime.settings.loop.greetingFastPath,
+        profile: runtime.settings.loop.profile,
         toolConcurrency: runtime.settings.tools.maxConcurrency,
         toolOutputMaxBytes: runtime.settings.tools.maxOutputBytes,
         onEvent,
