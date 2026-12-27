@@ -1,7 +1,7 @@
 import type { Dirent } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { GitIgnore, isSecretPath } from "@rylow/sandbox";
+import { GitIgnore, isSecretPath, parseGitignore } from "@rylow/sandbox";
 import picomatch from "picomatch";
 
 export interface ExtractedSymbol {
@@ -163,6 +163,7 @@ export function extractSymbolsRegex(
   const symbols: ExtractedSymbol[] = [];
   const imports: string[] = [];
   const lines = content.split(/\r?\n/);
+  let goImportBlock = false;
 
   for (let idx = 0; idx < lines.length; idx++) {
     const line = lines[idx];
@@ -178,11 +179,12 @@ export function extractSymbolsRegex(
 
       // Functions: (export)? (async)? function name(...)
       const fnMatch = line.match(
-        /^\s*(?:export\s+)?(?:async\s+)?function\s+([A-Za-z0-9_$]+)\s*\(([^)]*)\)/,
+        /^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*([A-Za-z0-9_$]+)\s*(?:<[^()]*>)?\s*\(([^)]*)(\))?/,
       );
       if (fnMatch?.[1]) {
         const fnName = fnMatch[1];
-        const fnArgs = fnMatch[2]?.trim() ?? "";
+        // A parameter list that continues on the next lines (Prettier output) is shown cut.
+        const fnArgs = `${fnMatch[2]?.trim() ?? ""}${fnMatch[3] ? "" : "…"}`;
         symbols.push({
           name: fnName,
           kind: "function",
@@ -243,7 +245,7 @@ export function extractSymbolsRegex(
       }
 
       // def
-      const defMatch = line.match(/^\s*def\s+([A-Za-z0-9_]+)\s*\(([^)]*)\)/);
+      const defMatch = line.match(/^\s*(?:async\s+)?def\s+([A-Za-z0-9_]+)\s*\(([^)]*)\)?/);
       if (defMatch?.[1]) {
         const defName = defMatch[1];
         const defArgs = defMatch[2]?.trim() ?? "";
@@ -268,14 +270,29 @@ export function extractSymbolsRegex(
         });
       }
     } else if (lang === "go") {
-      // Imports
-      const goImport = line.match(/^\s*import\s+"([^"]+)"/);
+      // Imports: single (import "x", import alias "x") and grouped (import ( ... ))
+      if (goImportBlock) {
+        if (/^\s*\)/.test(line)) {
+          goImportBlock = false;
+        } else {
+          const grouped = line.match(/^\s*(?:[A-Za-z0-9_.]+\s+)?"([^"]+)"/);
+          if (grouped?.[1]) imports.push(grouped[1]);
+        }
+        continue;
+      }
+      if (/^\s*import\s*\(\s*$/.test(line)) {
+        goImportBlock = true;
+        continue;
+      }
+      const goImport = line.match(/^\s*import\s+(?:[A-Za-z0-9_.]+\s+)?"([^"]+)"/);
       if (goImport?.[1]) {
         imports.push(goImport[1]);
       }
 
-      // func
-      const funcMatch = line.match(/^\s*func\s+(?:\([^)]+\)\s+)?([A-Za-z0-9_]+)\s*\(([^)]*)\)/);
+      // func (generic type parameters allowed after the name)
+      const funcMatch = line.match(
+        /^\s*func\s+(?:\([^)]+\)\s+)?([A-Za-z0-9_]+)\s*(?:\[[^\]]*\])?\s*\(([^)]*)\)/,
+      );
       if (funcMatch?.[1]) {
         const funcName = funcMatch[1];
         const funcArgs = funcMatch[2]?.trim() ?? "";
@@ -308,10 +325,12 @@ export function extractSymbolsRegex(
       }
 
       // fn
-      const fnMatch = line.match(/^\s*(?:pub\s+)?(?:async\s+)?fn\s+([A-Za-z0-9_]+)\s*\(([^)]*)\)/);
+      const fnMatch = line.match(
+        /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:const|async|unsafe|extern(?:\s+"[^"]*")?)\s+)*fn\s+([A-Za-z0-9_]+)\s*(?:<[^()]*>)?\s*\(([^)]*)(\))?/,
+      );
       if (fnMatch?.[1]) {
         const fnName = fnMatch[1];
-        const fnArgs = fnMatch[2]?.trim() ?? "";
+        const fnArgs = `${fnMatch[2]?.trim() ?? ""}${fnMatch[3] ? "" : "…"}`;
         symbols.push({
           name: fnName,
           kind: "function",
@@ -322,7 +341,9 @@ export function extractSymbolsRegex(
       }
 
       // struct / enum / trait
-      const structMatch = line.match(/^\s*(?:pub\s+)?(struct|enum|trait)\s+([A-Za-z0-9_]+)/);
+      const structMatch = line.match(
+        /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?(struct|enum|trait)\s+([A-Za-z0-9_]+)/,
+      );
       if (structMatch?.[1] && structMatch[2]) {
         const kindStr = structMatch[1];
         const nameStr = structMatch[2];
@@ -342,7 +363,7 @@ export function extractSymbolsRegex(
 
       // class / interface / enum
       const classMatch = line.match(
-        /^\s*(?:public|protected|private)?\s*(?:abstract|final|static)?\s*(class|interface|enum)\s+([A-Za-z0-9_$]+)/,
+        /^\s*(?:(?:public|protected|private|abstract|final|static|sealed|non-sealed|strictfp)\s+)*(class|interface|enum|record|@interface)\s+([A-Za-z0-9_$]+)/,
       );
       if (classMatch?.[1] && classMatch[2]) {
         const k = classMatch[1];
@@ -358,7 +379,7 @@ export function extractSymbolsRegex(
 
       // methods: public static void doSomething(...)
       const methodMatch = line.match(
-        /^\s*(?:public|protected|private)\s+(?:static\s+)?(?:final\s+)?(?:synchronized\s+)?(?:<[^>]+>\s+)?([A-Za-z0-9_$<>[\]]+)\s+([A-Za-z0-9_$]+)\s*\(([^)]*)\)/,
+        /^\s*(?:(?:public|protected|private|static|final|abstract|synchronized|default|native)\s+)+(?:<[^()]+>\s+)?([A-Za-z0-9_$.[\]]+(?:<[^()]*>)?(?:\[\])*)\s+([A-Za-z0-9_$]+)\s*\(([^)]*)\)/,
       );
       if (methodMatch?.[2]) {
         const methodName = methodMatch[2];
@@ -394,10 +415,14 @@ export function extractSymbolsRegex(
         continue;
       }
 
-      // function: ReturnType name(args)
-      const fnMatch = line.match(
-        /^\s*(?:(?:inline|static|virtual|explicit|constexpr|extern)\s+)*(?:[A-Za-z0-9_:<>&*]+\s+)+([A-Za-z0-9_]+)\s*\(([^)]*)\)\s*(?:const)?\s*(?:\{|;)?$/,
-      );
+      // function: ReturnType name(args); statements (return foo(x);) are not definitions
+      const isStatement =
+        /^\s*(?:return|else|delete|throw|case|goto|new|using|typedef|co_return)\b/.test(line);
+      const fnMatch = isStatement
+        ? null
+        : line.match(
+            /^\s*(?:(?:inline|static|virtual|explicit|constexpr|extern)\s+)*(?:[A-Za-z0-9_:<>&*]+\s+)+[*&\s]*([A-Za-z0-9_]+)\s*\(([^)]*)\)\s*(?:const)?\s*(?:\{|;)?$/,
+          );
       if (fnMatch?.[1]) {
         const fnName = fnMatch[1];
         const ignored = new Set(["if", "for", "while", "switch", "return"]);
@@ -420,7 +445,7 @@ export function extractSymbolsRegex(
 
       // class / interface / struct / enum
       const classMatch = line.match(
-        /^\s*(?:public|protected|private|internal)?\s*(?:abstract|sealed|static)?\s*(class|interface|struct|enum)\s+([A-Za-z0-9_]+)/,
+        /^\s*(?:(?:public|protected|private|internal|abstract|sealed|static|partial|readonly|ref|unsafe|new|file)\s+)*(class|interface|struct|enum|record)\s+([A-Za-z0-9_]+)/,
       );
       if (classMatch?.[1] && classMatch[2]) {
         const k = classMatch[1];
@@ -436,7 +461,7 @@ export function extractSymbolsRegex(
 
       // methods
       const methodMatch = line.match(
-        /^\s*(?:public|protected|private|internal)\s+(?:static\s+)?(?:async\s+)?(?:virtual\s+)?(?:override\s+)?([A-Za-z0-9_?<>[\]]+)\s+([A-Za-z0-9_]+)\s*\(([^)]*)\)/,
+        /^\s*(?:(?:public|protected|private|internal|static|async|virtual|override|abstract|sealed|extern|unsafe|new|partial)\s+)+([A-Za-z0-9_?.[\]]+(?:<[^()]*>)?(?:\[\])*\??)\s+([A-Za-z0-9_]+)\s*(?:<[^()]*>)?\s*\(([^)]*)\)/,
       );
       if (methodMatch?.[2]) {
         const methodName = methodMatch[2];
@@ -462,6 +487,15 @@ export function extractSymbolsRegex(
  * File reference and dependency graph for personalized PageRank ranking.
  * Normative reference: docs/blueprint/agent/CONTEXT_ENGINEERING.md §6.4
  */
+/** Python "from ..pkg.mod import x": leading dots climb parents, the rest are folders. */
+function resolvePythonRelative(dir: string, spec: string): string {
+  const dots = spec.length - spec.replace(/^\.+/, "").length;
+  const rest = spec.slice(dots).split(".").filter(Boolean).join("/");
+  let base = dir;
+  for (let i = 1; i < dots; i++) base = path.dirname(base);
+  return path.normalize(path.join(base, rest));
+}
+
 export class FileGraph {
   private readonly nodes = new Map<string, FileNode>();
   private readonly edges = new Map<string, Set<string>>(); // src -> destinations
@@ -515,12 +549,12 @@ export class FileGraph {
       }
     }
 
-    const uniqueSymbols: Array<[string, string]> = [];
+    const uniqueSymbolFile = new Map<string, string>();
     const uniqueTargetFullBaseToPaths = new Map<string, Set<string>>();
     for (const [symName, definingFiles] of symbolToFiles) {
       if (definingFiles.length === 1 && definingFiles[0]) {
         const targetPath = definingFiles[0];
-        uniqueSymbols.push([symName, targetPath]);
+        uniqueSymbolFile.set(symName, targetPath);
         const fullBase = path.basename(targetPath);
         let targets = uniqueTargetFullBaseToPaths.get(fullBase);
         if (!targets) {
@@ -539,6 +573,7 @@ export class FileGraph {
       ".jsx",
       "/index.ts",
       "/index.js",
+      "/__init__.py",
       ".py",
       ".go",
       ".rs",
@@ -556,7 +591,11 @@ export class FileGraph {
       // 1. Resolve direct imports
       for (const rawImport of node.imports) {
         if (rawImport.startsWith(".")) {
-          const candidateBase = path.normalize(path.join(dir, rawImport)).replace(/\\/g, "/");
+          const candidateBase = (
+            node.lang === "python"
+              ? resolvePythonRelative(dir, rawImport)
+              : path.normalize(path.join(dir, rawImport))
+          ).replace(/\\/g, "/");
           for (const ext of extensions) {
             const candidate = candidateBase + ext;
             if (this.nodes.has(candidate)) {
@@ -585,11 +624,14 @@ export class FileGraph {
         }
       }
 
-      // 2. Resolve unique symbol references matching import text
-      const joinedImports = node.imports.join("\0");
-      for (const [symName, targetPath] of uniqueSymbols) {
-        if (targetPath !== filePath && joinedImports.includes(symName)) {
-          this.addEdge(filePath, targetPath);
+      // 2. Resolve unique symbol references: identifiers in import text, exact match
+      const seenIdents = new Set<string>();
+      for (const spec of node.imports) {
+        for (const ident of spec.split(/[^A-Za-z0-9_$]+/)) {
+          if (ident.length < 2 || seenIdents.has(ident)) continue;
+          seenIdents.add(ident);
+          const targetPath = uniqueSymbolFile.get(ident);
+          if (targetPath && targetPath !== filePath) this.addEdge(filePath, targetPath);
         }
       }
     }
@@ -736,21 +778,27 @@ export async function walkWorkspaceFiles(
     picomatch(pattern, { dot: true }),
   );
 
-  // .gitignore applies per directory (nested files, negation); .rylowignore is a root-level extra.
-  const ignorePatterns: string[] = [];
+  // Paths and ignore rules are relative to the real workspace root even when a subfolder is walked.
+  const root = options?.root ?? workspaceRoot;
+  // .gitignore applies per directory (nested files, negation); .rylowignore is a root-level extra
+  // with the same syntax (negation, anchoring, directory-only patterns).
+  let rylowRules: ReturnType<typeof parseGitignore> = [];
   try {
-    const rylowignoreContent = await fs.readFile(path.join(workspaceRoot, ".rylowignore"), "utf-8");
-    for (const rawLine of rylowignoreContent.split(/\r?\n/)) {
-      const line = rawLine.trim();
-      if (line && !line.startsWith("#")) {
-        ignorePatterns.push(line);
-      }
-    }
+    const rylowignoreContent = await fs.readFile(path.join(root, ".rylowignore"), "utf-8");
+    rylowRules = parseGitignore(rylowignoreContent.replace(/^\uFEFF/, ""), root);
   } catch {
     // No .rylowignore
   }
-
-  const ignoreMatchers = ignorePatterns.map((pat) => picomatch(pat, { dot: true }));
+  const rylowIgnores = (absPath: string, isDir: boolean): boolean => {
+    let ignored = false;
+    for (const rule of rylowRules) {
+      if (rule.dirOnly && !isDir) continue;
+      const rel = path.relative(rule.base, absPath).replace(/\\/g, "/");
+      if (rel === "" || rel.startsWith("..")) continue;
+      if (rule.match(rel)) ignored = !rule.negate;
+    }
+    return ignored;
+  };
 
   async function walk(currentDir: string, gitignore: GitIgnore): Promise<void> {
     if (options?.signal?.aborted || result.length >= maxFiles) return;
@@ -771,7 +819,7 @@ export async function walkWorkspaceFiles(
       if (dirent.isSymbolicLink()) continue;
 
       const fullPath = path.join(currentDir, entry);
-      const relPath = path.relative(workspaceRoot, fullPath).replace(/\\/g, "/");
+      const relPath = path.relative(root, fullPath).replace(/\\/g, "/");
 
       // Check hard secret exclusions
       if (isSecretPath(fullPath)) continue;
@@ -782,7 +830,7 @@ export async function walkWorkspaceFiles(
       // Check ignore matchers
       const isIgnored =
         gitignore.ignores(fullPath, isDir) ||
-        ignoreMatchers.some((m) => m(relPath) || m(entry)) ||
+        rylowIgnores(fullPath, isDir) ||
         customExcludeMatchers.some((m) => m(relPath) || m(entry));
       if (isIgnored) continue;
 
@@ -916,7 +964,7 @@ export class RepoMapIndex {
       await Promise.all(
         batch.map(async (relPath) => {
           if (options?.signal?.aborted) return;
-          const fullPath = path.join(targetDir, relPath);
+          const fullPath = path.join(workspaceRoot, relPath);
           let stat = statCache.get(relPath);
           if (!stat) {
             try {
@@ -950,6 +998,12 @@ export class RepoMapIndex {
             });
             if (options?.signal?.aborted) return;
             if (isMinifiedContent(content)) {
+              // Cached as an empty node so it is not re-read on every build.
+              this.fileCache.set(relPath, {
+                mtimeMs: stat.mtimeMs,
+                size: stat.size,
+                node: { path: relPath, lang, symbols: [], imports: [] },
+              });
               return;
             }
             const { symbols, imports } = extractSymbolsRegex(content, lang);
@@ -979,8 +1033,12 @@ export class RepoMapIndex {
       };
     }
 
-    // Prune deleted files
+    // Prune deleted files. A subfolder build only knows its own prefix: entries elsewhere stay.
+    const prefix = options?.path
+      ? `${path.relative(workspaceRoot, targetDir).replace(/\\/g, "/")}/`
+      : "";
     for (const cachedPath of this.fileCache.keys()) {
+      if (prefix && !cachedPath.startsWith(prefix)) continue;
       if (!currentFileSet.has(cachedPath)) {
         this.fileCache.delete(cachedPath);
       }
