@@ -260,9 +260,10 @@ export function createDefaultToolRegistry(opts: DefaultToolRegistryOptions = {})
 
   // Two parallel skill_load calls would open two prompts at once and hang: ask one at a time.
   let skillPromptQueue: Promise<unknown> = Promise.resolve();
-  const askOneAtATime: SkillConfirm | undefined = opts.confirmSkill
+  const confirmSkill = opts.confirmSkill;
+  const askOneAtATime: SkillConfirm | undefined = confirmSkill
     ? (skill) => {
-        const run = skillPromptQueue.then(() => (opts.confirmSkill as SkillConfirm)(skill));
+        const run = skillPromptQueue.then(() => confirmSkill(skill));
         skillPromptQueue = run.catch(() => undefined);
         return run;
       }
@@ -556,12 +557,8 @@ export async function createToolRegistry(rt: ToolRegistryRuntime): Promise<Built
       await mcp.start();
     }
   }
-  disposers.push(() =>
-    mcpReady.then(
-      () => mcp.dispose(),
-      () => mcp.dispose(),
-    ),
-  );
+  // mcpReady never rejects (deferred startup failures are turned into warnings above).
+  disposers.push(() => mcpReady.then(() => mcp.dispose()));
 
   return {
     registry,
