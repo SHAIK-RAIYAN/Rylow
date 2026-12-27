@@ -1,11 +1,19 @@
+import { redactSecrets } from "@rylow/core";
 import { type ErrorCode, isRylowError } from "@rylow/protocol";
 import type { Line } from "@rylow/tui";
 
 export interface ActionableErrorInfo {
+  /** Short category name (used by /debug and tests; not drawn on screen). */
   title: string;
+  /** The real message, redacted and on one line. */
+  message: string;
+  /** What happened, in plain words. */
   what: string;
   why: string;
+  /** Next steps, best first; only the first is shown on screen. */
   next: string[];
+  /** The provider's or classifier's own hint, when it gave one. */
+  hint?: string | undefined;
 }
 
 export interface ErrorContext {
@@ -14,268 +22,316 @@ export interface ErrorContext {
   workspaceRoot?: string | undefined;
   tool?: string | undefined;
   mode?: string | undefined;
+  /** Draw glyphs with ASCII characters (`x`, `L`, `!`). */
+  ascii?: boolean | undefined;
+}
+
+const PROVIDER_ENV: Record<string, string> = {
+  google: "GEMINI_API_KEY",
+  anthropic: "ANTHROPIC_API_KEY",
+  openai: "OPENAI_API_KEY",
+  deepseek: "DEEPSEEK_API_KEY",
+  xai: "XAI_API_KEY",
+  mistral: "MISTRAL_API_KEY",
+};
+
+type Category =
+  | "auth"
+  | "rate"
+  | "network"
+  | "model"
+  | "context"
+  | "policy"
+  | "sandbox"
+  | "budget"
+  | "tool"
+  | "generic";
+
+/** Maximum characters of the real message shown (the renderer clips to the width anyway). */
+const MESSAGE_CHARS = 300;
+
+function oneLine(text: string, max = MESSAGE_CHARS): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+}
+
+/** The message a person should read, redacted, on one line. */
+function messageOf(err: unknown): string {
+  let raw: string;
+  if (isRylowError(err)) raw = err.userMessage || err.message;
+  else if (err instanceof Error) raw = err.message;
+  else if (typeof err === "object" && err && "userMessage" in err)
+    raw = String((err as { userMessage: unknown }).userMessage);
+  else raw = String(err ?? "");
+  return oneLine(redactSecrets(raw));
+}
+
+function hintOf(err: unknown): string | undefined {
+  if (typeof err === "object" && err && "hint" in err) {
+    const hint = (err as { hint?: unknown }).hint;
+    if (typeof hint === "string" && hint.trim()) return oneLine(redactSecrets(hint));
+  }
+  return undefined;
+}
+
+/** Category from structured data (error code, then class); undefined when it says nothing. */
+function categoryFromStructure(err: unknown): Category | undefined {
+  if (typeof err !== "object" || !err) return undefined;
+  const code = String((err as { code?: unknown }).code ?? "");
+  const cls = String((err as { class?: unknown }).class ?? "");
+  if (/^PROVIDER_AUTH/.test(code) || cls === "auth") return "auth";
+  if (code === ("PROVIDER_RATE_LIMIT" as ErrorCode) || /^PROVIDER_QUOTA/.test(code)) return "rate";
+  if (/^BUDGET_/.test(code) || cls === "budget") return "budget";
+  if (/^PROVIDER_(NETWORK|TIMEOUT|RETRYABLE|STREAM_IDLE|STREAM_TRUNCATED)/.test(code)) {
+    return "network";
+  }
+  if (code === "PROVIDER_MODEL_NOT_FOUND") return "model";
+  if (/^CONTEXT_/.test(code) || cls === "context") return "context";
+  if (cls === "policy") return "policy";
+  if (cls === "sandbox") return "sandbox";
+  if (cls === "tool") return "tool";
+  return undefined;
+}
+
+/** Last resort: anchored patterns on the message (status codes as whole numbers). */
+function categoryFromMessage(msg: string): Category | undefined {
+  const m = msg.toLowerCase();
+  if (/\b(401|403)\b|unauthori[sz]ed|invalid api key|api key (is )?not configured/.test(m)) {
+    return "auth";
+  }
+  if (
+    /\b(429|402)\b|rate limit|quota exceeded|too many requests|insufficient (credits|quota)/.test(m)
+  ) {
+    return "rate";
+  }
+  if (
+    /\b(etimedout|econnreset|econnrefused|enotfound|eai_again)\b|fetch failed|network error|timed out|\b(502|503|504)\b/.test(
+      m,
+    )
+  ) {
+    return "network";
+  }
+  if (/\bmodel\b.*\b(not found|does not exist|unsupported)\b|\b404\b.*\bmodel\b/.test(m)) {
+    return "model";
+  }
+  if (/context (length|window)|maximum context|too many tokens/.test(m)) return "context";
+  if (/\bpolicy_denied\b|denied by user|approval rejected/.test(m)) return "policy";
+  if (/path jail|outside (the )?workspace/.test(m)) return "sandbox";
+  return undefined;
 }
 
 /**
- * Normalizes an unknown error into a structured, user-actionable explanation.
- * Strictly adheres to Prompt 6 requirements:
- * 1. What happened
- * 2. Why it may have happened
- * 3. What the user can do next
+ * Normalizes an unknown error into the real (redacted) message plus the one
+ * next step that helps. Classification reads the structured error code and
+ * class first; message patterns are only a fallback.
  */
 export function classifyInteractiveError(
   err: unknown,
   ctx: ErrorContext = {},
 ): ActionableErrorInfo {
-  const model = ctx.model ?? "selected model";
+  const model = ctx.model ?? "the selected model";
   const provider =
-    ctx.provider ?? (ctx.model?.includes("/") ? ctx.model.split("/")[0] : "provider");
-  const rawMsg =
-    err instanceof Error
-      ? err.message
-      : typeof err === "object" && err && "userMessage" in err
-        ? String((err as { userMessage: unknown }).userMessage)
-        : String(err ?? "Unknown error");
-  const lowerMsg = rawMsg.toLowerCase();
+    ctx.provider ?? (ctx.model?.includes("/") ? ctx.model.split("/")[0] : undefined) ?? "provider";
+  const message = messageOf(err);
+  const hint = hintOf(err);
+  const category: Category =
+    categoryFromStructure(err) ?? categoryFromMessage(message) ?? (ctx.tool ? "tool" : "generic");
+  const base = { message, hint };
 
-  // 1. Missing or invalid credentials / Authentication (401, 403)
-  if (
-    lowerMsg.includes("401") ||
-    lowerMsg.includes("403") ||
-    lowerMsg.includes("unauthorized") ||
-    lowerMsg.includes("invalid api key") ||
-    lowerMsg.includes("api key not configured") ||
-    lowerMsg.includes("credential") ||
-    lowerMsg.includes("authentication failed") ||
-    (isRylowError(err) && (err.class === "auth" || err.code === ("PROVIDER_AUTH" as ErrorCode)))
-  ) {
-    const envVar =
-      provider === "google"
-        ? "GEMINI_API_KEY"
-        : provider === "anthropic"
-          ? "ANTHROPIC_API_KEY"
-          : provider === "openai"
-            ? "OPENAI_API_KEY"
-            : provider === "deepseek"
-              ? "DEEPSEEK_API_KEY"
-              : provider === "xai"
-                ? "XAI_API_KEY"
-                : provider === "mistral"
-                  ? "MISTRAL_API_KEY"
-                  : `${provider?.toUpperCase()}_API_KEY`;
-
-    return {
-      title: "Authentication / API Key Error",
-      what: `Provider '${provider}' rejected credentials or no valid API key was found.`,
-      why: `The API key for '${provider}' is missing, expired, revoked, or has insufficient account permissions.`,
-      next: [
-        `Run '/login ${provider}' to securely enter your API key`,
-        `Or set environment variable '${envVar}' before starting Rylow`,
-        `Or run '/model' to switch to a free model or local provider like Ollama`,
-      ],
-    };
+  switch (category) {
+    case "auth": {
+      const envVar = PROVIDER_ENV[provider] ?? `${provider.toUpperCase()}_API_KEY`;
+      return {
+        ...base,
+        title: "Authentication error",
+        what: `Provider '${provider}' rejected the credentials or no valid API key was found.`,
+        why: `The API key for '${provider}' is missing, expired or revoked.`,
+        next: [
+          `Run /login ${provider} to enter a key`,
+          `Or set ${envVar} before starting Rylow`,
+          "Or run /model to switch to another provider",
+        ],
+      };
+    }
+    case "rate":
+      return {
+        ...base,
+        title: "Rate limit or quota",
+        what: `Provider '${provider}' throttled the request or the account quota is used up.`,
+        why: "Too many requests in a short time, or the account has no credit left.",
+        next: [
+          "Wait a minute and retry, or check your usage on the provider's console",
+          "Or run /model to switch model",
+        ],
+      };
+    case "network":
+      return {
+        ...base,
+        title: "Connection problem",
+        what: `Could not reach '${provider}'.`,
+        why: "The connection dropped, a proxy blocked it, or the service is down.",
+        next: [
+          `Check your connection, then retry (rylow provider test ${provider} checks the endpoint)`,
+          "Or run /model to switch model",
+        ],
+      };
+    case "model":
+      return {
+        ...base,
+        title: "Model not found",
+        what: `Model '${model}' is not available on '${provider}'.`,
+        why: "The id may be misspelled, retired, or not open to your account.",
+        next: ["Run /model to pick an available model"],
+      };
+    case "context":
+      return {
+        ...base,
+        title: "Context full",
+        what: `The conversation no longer fits in the context window of ${model}.`,
+        why: "File reads and tool output filled the window.",
+        next: ["Run /compact to summarize older turns, or /new to start clean"],
+      };
+    case "policy":
+      return {
+        ...base,
+        title: "Action denied",
+        what: `'${ctx.tool ?? "The action"}' was not allowed to run.`,
+        why: `Approval mode '${ctx.mode ?? "ask"}' needs your approval for this action.`,
+        next: [
+          "Approve it when asked, or press Shift+Tab to change the approval mode",
+          "Or rephrase the request",
+        ],
+      };
+    case "sandbox":
+      return {
+        ...base,
+        title: "Outside the workspace",
+        what: "An action tried to reach files outside the workspace.",
+        why: `Rylow only edits inside '${ctx.workspaceRoot ?? "the workspace"}'.`,
+        next: ["Use paths inside this folder, or start Rylow from the folder you need"],
+      };
+    case "budget":
+      return {
+        ...base,
+        title: "Budget reached",
+        what: "The run stopped at its budget limit.",
+        why: "The cost or turn limit in your settings was reached.",
+        next: ["Raise budget.maxCostUsd or budget.maxTurns in /settings, then continue"],
+      };
+    case "tool":
+      return {
+        ...base,
+        title: `Tool failed${ctx.tool ? `: ${ctx.tool}` : ""}`,
+        what: `Tool '${ctx.tool ?? "tool"}' failed.`,
+        why: message,
+        next: ["Check the path or command in the message, or /undo to revert earlier edits"],
+      };
+    default:
+      return {
+        ...base,
+        title: "Error",
+        what: message || "The run stopped on an error.",
+        why: "Rylow hit a condition it could not handle.",
+        next: ["Retry, or run /debug for details (RYLOW_DEBUG=1 for a log)"],
+      };
   }
+}
 
-  // 2. Rate limits & Quota exhaustion (429, 402)
-  if (
-    lowerMsg.includes("429") ||
-    lowerMsg.includes("rate limit") ||
-    lowerMsg.includes("quota exceeded") ||
-    lowerMsg.includes("too many requests") ||
-    lowerMsg.includes("402") ||
-    lowerMsg.includes("insufficient credits") ||
-    lowerMsg.includes("balance") ||
-    (isRylowError(err) &&
-      (err.class === "budget" ||
-        err.code === ("PROVIDER_RATE_LIMIT" as ErrorCode) ||
-        err.code === ("PROVIDER_QUOTA" as ErrorCode)))
-  ) {
-    return {
-      title: "Rate Limit or Quota Exceeded",
-      what: `Request to provider '${provider}' was throttled (HTTP 429) or account quota was reached.`,
-      why: `You have temporarily exceeded the requests-per-minute (RPM) limit or your provider account has exhausted its token/credit balance.`,
-      next: [
-        "Wait 30–60 seconds for provider rate-limit windows to reset",
-        "Check your usage and billing tier on your provider console",
-        "Run '/model' to switch to an alternative configured model or provider",
-      ],
-    };
-  }
-
-  // 3. Network failures & Timeouts
-  if (
-    lowerMsg.includes("timeout") ||
-    lowerMsg.includes("etimedout") ||
-    lowerMsg.includes("econnreset") ||
-    lowerMsg.includes("econnrefused") ||
-    lowerMsg.includes("enotfound") ||
-    lowerMsg.includes("fetch failed") ||
-    lowerMsg.includes("network") ||
-    lowerMsg.includes("503") ||
-    lowerMsg.includes("504") ||
-    (isRylowError(err) &&
-      (err.code === ("PROVIDER_NETWORK" as ErrorCode) ||
-        err.code === ("PROVIDER_TIMEOUT" as ErrorCode)))
-  ) {
-    return {
-      title: "Network Connection or Timeout Error",
-      what: `Failed to communicate with provider endpoint '${provider}'.`,
-      why: `Internet connection was interrupted, a proxy/firewall blocked traffic, or the provider service is temporarily unreachable.`,
-      next: [
-        "Verify your local internet connectivity and firewall/proxy rules",
-        "Retry your request in a few moments",
-        "Run '/provider' to check endpoint status or switch models with '/model'",
-      ],
-    };
-  }
-
-  // 4. Unsupported or Not Found model (404)
-  if (
-    lowerMsg.includes("404") ||
-    lowerMsg.includes("model not found") ||
-    lowerMsg.includes("does not exist") ||
-    lowerMsg.includes("unsupported model") ||
-    (isRylowError(err) && err.code === ("PROVIDER_MODEL_NOT_FOUND" as ErrorCode))
-  ) {
-    return {
-      title: "Model Not Found or Unsupported",
-      what: `Model '${model}' was not found or is unavailable on provider '${provider}'.`,
-      why: `The model identifier may be misspelled, deprecated, or restricted on your account tier.`,
-      next: [
-        "Run '/model' to select a tested, active model from the interactive catalog",
-        "Verify your account access privileges for this model family",
-      ],
-    };
-  }
-
-  // 5. Context window exceeded
-  if (
-    lowerMsg.includes("context length") ||
-    lowerMsg.includes("context window") ||
-    lowerMsg.includes("maximum context") ||
-    lowerMsg.includes("too many tokens") ||
-    (isRylowError(err) && err.code === ("PROVIDER_CONTEXT_LENGTH" as ErrorCode))
-  ) {
-    return {
-      title: "Context Window Limit Reached",
-      what: `Conversation history and tool outputs exceeded model '${model}' capacity.`,
-      why: `The cumulative token count from file reads and agent turns reached the provider's token limit.`,
-      next: [
-        "Run '/compact' to compress conversation history with a structured summary",
-        "Run '/new' to begin a clean session while keeping project files intact",
-      ],
-    };
-  }
-
-  // 6. Security policy or permission denial
-  if (
-    lowerMsg.includes("policy_denied") ||
-    lowerMsg.includes("denied by user") ||
-    lowerMsg.includes("approval rejected") ||
-    lowerMsg.includes("permission denied") ||
-    (isRylowError(err) && err.class === "policy")
-  ) {
-    return {
-      title: "Action Denied by Security Policy",
-      what: `Operation '${ctx.tool ?? "action"}' was denied execution.`,
-      why: `Approval mode '${ctx.mode ?? "ask"}' required user approval or workspace security rules blocked this risk level.`,
-      next: [
-        "Review the proposed command and approve it if safe",
-        "Run '/mode auto' if you wish to auto-approve safe workspace modifications",
-      ],
-    };
-  }
-
-  // 7. Sandbox or path jail restriction
-  if (
-    lowerMsg.includes("path jail") ||
-    lowerMsg.includes("sandbox") ||
-    lowerMsg.includes("outside workspace") ||
-    (isRylowError(err) && err.class === "sandbox")
-  ) {
-    return {
-      title: "Workspace Sandbox Boundary Violation",
-      what: `An operation attempted to read or modify files outside the workspace root.`,
-      why: `Rylow's path jail strictly protects files outside '${ctx.workspaceRoot ?? "the workspace"}' from modification.`,
-      next: [
-        "Ensure all file paths in your prompt are inside the active repository",
-        "Run '/settings' to inspect current workspace configuration",
-      ],
-    };
-  }
-
-  // 8. Tool execution failure
-  if (ctx.tool || lowerMsg.includes("tool failed") || lowerMsg.includes("tool execution error")) {
-    return {
-      title: `Tool Execution Failure: ${ctx.tool ?? "tool"}`,
-      what: `Tool '${ctx.tool ?? "tool"}' encountered an execution error.`,
-      why:
-        rawMsg || "The tool command exited with a non-zero code or failed to find the target file.",
-      next: [
-        "Check file paths and syntax in the workspace",
-        "Run '/undo' if you wish to revert changes made prior to the failure",
-      ],
-    };
-  }
-
-  // 9. Generic / Unexpected internal error
-  return {
-    title: "Unexpected Error",
-    what: rawMsg || "An unexpected error interrupted agent execution.",
-    why: "The internal runtime encountered an unhandled condition or aborted operation.",
-    next: [
-      "Retry your instruction or rephrase your prompt",
-      "Run '/resume' to restore session state if interrupted",
-      "Run with RYLOW_DEBUG=1 to inspect detailed diagnostic logs",
-    ],
-  };
+/** Glyphs for the status vocabulary, with ASCII fallbacks. */
+export function statusGlyphs(ascii: boolean): {
+  fail: string;
+  warn: string;
+  result: string;
+  ok: string;
+} {
+  return ascii
+    ? { fail: "x", warn: "!", result: "L", ok: "+" }
+    : { fail: "✗", warn: "⚠", result: "⎿", ok: "✓" };
 }
 
 /**
- * Renders an actionable error as structured terminal lines with a clean bordered box.
+ * Error as two lines: `✗ <real message>` and `  ⎿ <next step>`. The message is
+ * the real one (redacted); the canned text is only a fallback when it is empty.
  */
 export function formatActionableError(err: unknown, ctx: ErrorContext = {}): Line[] {
-  const info = classifyInteractiveError(err, ctx);
-  const lines: Line[] = [];
+  return formatClassified(classifyInteractiveError(err, ctx), ctx);
+}
 
-  // Top border with title
-  lines.push([
-    { text: "╭─ [", style: "border" },
-    { text: info.title, style: "error" },
-    { text: "] ─────────────────────────────────────────────────────────", style: "border" },
-  ]);
-
-  // What happened
-  lines.push([
-    { text: "│ ", style: "border" },
-    { text: "What happened: ", style: "md.bold" },
-    { text: info.what, style: "text" },
-  ]);
-
-  // Why it happened
-  lines.push([
-    { text: "│ ", style: "border" },
-    { text: "Why it happened: ", style: "text.subtle" },
-    { text: info.why, style: "text.muted" },
-  ]);
-
-  // What to do next
-  lines.push([
-    { text: "│ ", style: "border" },
-    { text: "What to do next:", style: "md.bold" },
-  ]);
-
-  for (const step of info.next) {
+/** Same as formatActionableError for an error already classified. */
+export function formatClassified(info: ActionableErrorInfo, ctx: ErrorContext = {}): Line[] {
+  const g = statusGlyphs(Boolean(ctx.ascii));
+  const shown = info.message || info.what;
+  const step = info.hint && !info.next.includes(info.hint) ? info.hint : info.next[0];
+  const lines: Line[] = [
+    [
+      { text: `${g.fail} `, style: "error" },
+      { text: shown, style: "text" },
+    ],
+  ];
+  if (step) {
     lines.push([
-      { text: "│   • ", style: "accent" },
-      { text: step, style: "text" },
+      { text: `  ${g.result} `, style: "text.subtle" },
+      { text: step, style: "text.muted" },
     ]);
   }
-
-  // Bottom border
-  lines.push([
-    { text: "╰──────────────────────────────────────────────────────────", style: "border" },
-  ]);
-
   return lines;
+}
+
+/** A warning or info notice: one line, never a box. */
+export function formatNotice(
+  text: string,
+  kind: "warning" | "info" = "warning",
+  ascii = false,
+): Line[] {
+  const g = statusGlyphs(ascii);
+  const flat = oneLine(redactSecrets(text));
+  return kind === "warning"
+    ? [
+        [
+          { text: `${g.warn} `, style: "status.segment.ctx.warn" },
+          { text: flat, style: "status.segment.ctx.warn" },
+        ],
+      ]
+    : [[{ text: `  ${flat}`, style: "text.subtle" }]];
+}
+
+/** Why a run stopped (budget, repeated denials, loop guard, failed checks): one line plus a next step. */
+export function formatStopReason(
+  status: "budget_exceeded" | "policy_denied" | "blocked_loop" | "blocked_checks" | "needs_input",
+  finalAnswer: string | undefined,
+  ctx: ErrorContext = {},
+): Line[] {
+  const g = statusGlyphs(Boolean(ctx.ascii));
+  const answer = oneLine(redactSecrets(finalAnswer ?? ""));
+  const [text, next] = (
+    {
+      budget_exceeded: [
+        answer || "Stopped: the budget limit was reached.",
+        "Raise budget.maxCostUsd in /settings, then say continue",
+      ],
+      policy_denied: [
+        (answer || "Stopped after repeated denials.").replace(/^POLICY_DENIED:\s*/, ""),
+        "Press Shift+Tab to change the approval mode, or rephrase the request",
+      ],
+      blocked_loop: [
+        "Stopped: Rylow was repeating the same actions without progress.",
+        "Say what to try differently, or /undo to roll back",
+      ],
+      blocked_checks: [
+        answer || "Stopped: the project checks still fail.",
+        "Run the failing check yourself, /undo to roll back, or raise checks.maxFixAttempts",
+      ],
+      needs_input: [answer || "Paused: waiting for you.", 'Say "continue" to keep going'],
+    } satisfies Record<string, [string, string]>
+  )[status];
+  return [
+    [
+      { text: `${g.warn} `, style: "status.segment.ctx.warn" },
+      { text, style: "status.segment.ctx.warn" },
+    ],
+    [
+      { text: `  ${g.result} `, style: "text.subtle" },
+      { text: next, style: "text.muted" },
+    ],
+  ];
 }
