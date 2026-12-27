@@ -159,10 +159,15 @@ describe("editing keys (P12-T07)", () => {
 });
 
 describe("pasted text (P12-T07)", () => {
-  it("tabs become 4 spaces", () => {
+  it("tabs stay tabs in the buffer and the submitted text, and are drawn as 4 columns", () => {
     const s = createComposerState();
     send(s, { type: "paste", text: "a\tb\n\tc" });
-    expect(s.buffer).toBe("a    b\n    c");
+    expect(s.buffer).toBe("a\tb\n\tc");
+    const rows = composerComponent.render(s, ctx(40));
+    expect(linesToString(rows)).toContain("a    b");
+    // What is measured is what is drawn: every row keeps the box width.
+    for (const l of rows) expect(lineWidth(l)).toBe(39);
+    expect(send(s, key("enter"))).toBe("a\tb\n\tc");
   });
 
   it("a paste of more than 10 lines collapses to a chip and expands on submit", () => {
@@ -263,10 +268,8 @@ describe("placeholder and running state (P12-T07)", () => {
   it("the empty composer shows the planned placeholder in prompt.placeholder", () => {
     const lines = composerComponent.render(createComposerState(), ctx(80));
     const row = lines[1] ?? [];
-    expect(linesToString([row])).toContain(
-      "› Ask rylow…  (/ for commands, Shift+Enter for newline)",
-    );
-    expect(row.find((s) => s.text.startsWith("Ask rylow"))?.style).toBe("prompt.placeholder");
+    expect(linesToString([row])).toContain("> Ask anything, or / for commands");
+    expect(row.find((s) => s.text.startsWith("Ask anything"))?.style).toBe("prompt.placeholder");
     for (const l of lines) expect(lineWidth(l)).toBe(79);
   });
 

@@ -2,9 +2,13 @@ import type { InputEvent, Line } from "../renderer/interface.js";
 import type { Component, RenderCtx } from "./types.js";
 import {
   composerBoxWidthFor,
+  getGraphemes,
   getNextGraphemeOffset,
   getPreviousGraphemeOffset,
+  lineWidth,
   stringWidth,
+  TAB_WIDTH,
+  truncateLine,
 } from "./utils.js";
 
 export interface ComposerState {
@@ -28,7 +32,10 @@ export interface ComposerState {
 /** Pastes of more than this many lines collapse to a `[Pasted N lines]` chip. */
 export const PASTE_COLLAPSE_LINES = 10;
 
-const PASTE_CHIP_RE = /\[Pasted \d+ lines?(?: #\d+)?\]/g;
+/** A paste longer than this many characters collapses too, even on one line. */
+export const PASTE_COLLAPSE_CHARS = 2000;
+
+const PASTE_CHIP_RE = /\[Pasted \d+ (?:lines?|chars)(?: #\d+)?\]/g;
 
 /**
  * The text a submit sends: every paste chip still in the buffer is replaced by
@@ -44,7 +51,11 @@ export function expandPastes(state: Pick<ComposerState, "buffer" | "pastes">): s
 function collapsePaste(state: ComposerState, text: string): string {
   const lines = text.split("\n").length;
   const pastes = state.pastes ?? {};
-  const base = `[Pasted ${lines} ${lines === 1 ? "line" : "lines"}`;
+  // One very long line has no line count worth showing: say how long it is.
+  const base =
+    lines === 1
+      ? `[Pasted ${text.length} chars`
+      : `[Pasted ${lines} ${lines === 1 ? "line" : "lines"}`;
   let chip = `${base}]`;
   for (let n = 2; chip in pastes && state.buffer.includes(chip); n++) chip = `${base} #${n}]`;
   state.pastes = { ...pastes, [chip]: text };
@@ -60,7 +71,7 @@ export interface VisualLine {
 }
 
 export function createComposerState(
-  placeholder = "Ask rylow…  (/ for commands, Shift+Enter for newline)",
+  placeholder = "Ask anything, or / for commands",
 ): ComposerState {
   return {
     buffer: "",
@@ -68,16 +79,50 @@ export function createComposerState(
     history: [],
     historyIndex: -1,
     placeholder,
-    promptSymbol: "› ",
+    promptSymbol: "> ",
     maxVisibleLines: 6,
     scrollOffset: 0,
   };
 }
 
+interface LayoutKey {
+  buffer: string;
+  innerWidth: number;
+  firstPrefixWidth: number;
+  contPrefixWidth: number;
+}
+
+/** The last layout: one keystroke asks for the same layout several times (render, cursor, scroll). */
+let lastLayout: { key: LayoutKey; lines: VisualLine[] } | undefined;
+
 /**
- * Splits logical lines into visual lines wrapped at maxWidth.
+ * Splits logical lines into visual lines wrapped at maxWidth. Each logical
+ * line is cut into graphemes once and walked once, so a long line costs
+ * O(length), not O(length squared). The result is shared between calls with
+ * the same arguments: treat it as read-only.
  */
 export function splitIntoVisualLines(
+  buffer: string,
+  innerWidth: number,
+  firstPrefixWidth: number,
+  contPrefixWidth: number,
+): VisualLine[] {
+  const hit = lastLayout;
+  if (
+    hit &&
+    hit.key.buffer === buffer &&
+    hit.key.innerWidth === innerWidth &&
+    hit.key.firstPrefixWidth === firstPrefixWidth &&
+    hit.key.contPrefixWidth === contPrefixWidth
+  ) {
+    return hit.lines;
+  }
+  const lines = layoutLines(buffer, innerWidth, firstPrefixWidth, contPrefixWidth);
+  lastLayout = { key: { buffer, innerWidth, firstPrefixWidth, contPrefixWidth }, lines };
+  return lines;
+}
+
+function layoutLines(
   buffer: string,
   innerWidth: number,
   firstPrefixWidth: number,
@@ -104,53 +149,56 @@ export function splitIntoVisualLines(
       continue;
     }
 
-    let lineOffset = 0;
+    // Segment the line once: ends[i] is the UTF-16 offset after grapheme i.
+    const graphemes = getGraphemes(rawLine);
+    const widths = graphemes.map((g) => stringWidth(g));
+    const ends: number[] = [];
+    let acc = 0;
+    for (const g of graphemes) {
+      acc += g.length;
+      ends.push(acc);
+    }
+
+    let gi = 0; // first grapheme of the current visual line
     let visualInLogical = 0;
 
-    while (lineOffset < rawLine.length) {
+    while (gi < graphemes.length) {
       const isFirstVisual = isFirstLogical && visualInLogical === 0;
       const maxAllowed = Math.max(
         5,
         innerWidth - (isFirstVisual ? firstPrefixWidth : contPrefixWidth),
       );
 
-      let curEnd = lineOffset;
+      let cur = gi; // exclusive end grapheme
       let curWidth = 0;
-      let lastBreak = -1;
+      let lastBreak = -1; // grapheme index after the last break opportunity
 
-      while (curEnd < rawLine.length) {
-        const nextEnd = getNextGraphemeOffset(rawLine, curEnd);
-        const grapheme = rawLine.slice(curEnd, nextEnd);
-        const gWidth = stringWidth(grapheme);
-
-        if (curWidth + gWidth > maxAllowed && curEnd > lineOffset) {
-          break;
-        }
-
+      while (cur < graphemes.length) {
+        const gWidth = widths[cur] ?? 0;
+        if (curWidth + gWidth > maxAllowed && cur > gi) break;
         curWidth += gWidth;
-        curEnd = nextEnd;
-
-        if (grapheme === " " || grapheme === "\t" || grapheme === "-" || grapheme === "/") {
-          lastBreak = curEnd;
-        }
+        cur++;
+        const g = graphemes[cur - 1];
+        if (g === " " || g === "\t" || g === "-" || g === "/") lastBreak = cur;
       }
 
       // If we broke mid-word and had a clean word break, wrap at word
-      let sliceEnd = curEnd;
-      if (curEnd < rawLine.length && lastBreak > lineOffset && curWidth > maxAllowed / 2) {
+      let sliceEnd = cur;
+      if (cur < graphemes.length && lastBreak > gi && curWidth > maxAllowed / 2) {
         sliceEnd = lastBreak;
       }
 
-      const visualText = rawLine.slice(lineOffset, sliceEnd);
+      const startChar = gi === 0 ? 0 : (ends[gi - 1] ?? 0);
+      const endChar = ends[sliceEnd - 1] ?? rawLine.length;
       visualLines.push({
-        text: visualText,
-        startOffset: logicalStart + lineOffset,
-        endOffset: logicalStart + sliceEnd,
+        text: rawLine.slice(startChar, endChar),
+        startOffset: logicalStart + startChar,
+        endOffset: logicalStart + endChar,
         isFirstVisualInLogical: visualInLogical === 0,
         logicalLineIndex: lIdx,
       });
 
-      lineOffset = sliceEnd;
+      gi = sliceEnd;
       visualInLogical++;
     }
 
@@ -367,7 +415,9 @@ function chipStartingAt(buffer: string, offset: number): string | undefined {
 }
 
 /** Splits text into spans, giving paste chips their own style. */
-function textSpans(text: string, style: string): Line {
+function textSpans(source: string, style: string): Line {
+  // A tab is drawn as the TAB_WIDTH spaces it is measured as.
+  const text = source.includes("\t") ? source.replace(/\t/g, " ".repeat(TAB_WIDTH)) : source;
   const out: Line = [];
   let last = 0;
   for (const m of text.matchAll(PASTE_CHIP_RE)) {
@@ -378,6 +428,17 @@ function textSpans(text: string, style: string): Line {
   }
   if (last < text.length || out.length === 0) out.push({ text: text.slice(last), style });
   return out;
+}
+
+/** The prompt symbol and a hint, clipped (with "…") to `room` columns. */
+function fitPrompt(symbol: string, hint: string, room: number): Line {
+  return truncateLine(
+    [
+      { text: symbol, style: "prompt.symbol" },
+      { text: hint, style: "prompt.placeholder" },
+    ],
+    room,
+  );
 }
 
 export const composerComponent: Component<ComposerState> = {
@@ -407,12 +468,7 @@ export const composerComponent: Component<ComposerState> = {
     // getComposerCursorPosition, so there is exactly one cursor.
     if (ctx?.density === "compact") {
       if (!state.buffer) {
-        return [
-          [
-            { text: symbol, style: "prompt.symbol" },
-            { text: hint, style: "prompt.placeholder" },
-          ],
-        ];
+        return [fitPrompt(symbol, hint, Math.max(1, width - 1))];
       }
 
       const visualLines = splitIntoVisualLines(
@@ -468,12 +524,12 @@ export const composerComponent: Component<ComposerState> = {
     ];
 
     if (!state.buffer) {
-      const promptContentWidth = prefixWidth + stringWidth(hint);
-      const padding = " ".repeat(Math.max(0, innerWidth - promptContentWidth));
+      // The symbol and the hint are cut to the box: the right border never moves.
+      const prompt = fitPrompt(symbol, hint, innerWidth);
+      const padding = " ".repeat(Math.max(0, innerWidth - lineWidth(prompt)));
       result.push([
         { text: `${borderV} `, style: borderStyle },
-        { text: symbol, style: "prompt.symbol" },
-        { text: hint, style: "prompt.placeholder" },
+        ...prompt,
         { text: padding },
         { text: ` ${borderV}`, style: borderStyle },
       ]);
@@ -553,11 +609,13 @@ function handleKeyEvent(ev: InputEvent, state: ComposerState, ctx?: RenderCtx): 
   const contPrefixWidth = 2;
 
   if (ev.type === "paste") {
-    // Tabs become 4 spaces (a tab would move the cursor by an unknown amount).
-    const normalized = ev.text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/\t/g, "    ");
-    // A big paste is shown as a chip; the real text goes out on submit.
+    // Tabs stay tabs: the text sent to the model is what was pasted. They are
+    // measured and drawn as TAB_WIDTH columns (see graphemeWidth).
+    const normalized = ev.text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+    // A big paste (many lines, or very long) is shown as a chip; the real text goes out on submit.
     const inserted =
-      normalized.split("\n").length > PASTE_COLLAPSE_LINES
+      normalized.split("\n").length > PASTE_COLLAPSE_LINES ||
+      normalized.length > PASTE_COLLAPSE_CHARS
         ? collapsePaste(state, normalized)
         : normalized;
     state.buffer =

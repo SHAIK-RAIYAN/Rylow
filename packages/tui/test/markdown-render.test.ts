@@ -148,8 +148,9 @@ describe("markdown rendering (P12-T02)", () => {
     const lines = renderMarkdown("```ts\nconst a = 1;\n```", ctx(40));
     expect(lines).toHaveLength(2);
     expect(lines[0]?.[0]).toEqual({ text: "│ ", style: "md.codeBlock.bg+border.default" });
-    const labelSpan = lines[0]?.[lines[0].length - 1];
-    expect(labelSpan).toEqual({ text: "ts", style: "md.codeBlock.bg+text.subtle" });
+    // The language label sits right after the gutter (top-left), not at the far right.
+    expect(lines[0]?.[1]).toEqual({ text: "ts", style: "text.subtle+md.codeBlock.bg" });
+    expect(linesToString([lines[0] ?? []]).startsWith("│ ts")).toBe(true);
     expect(lines[1]?.every((s) => s.style?.includes("md.codeBlock.bg"))).toBe(true);
     // Code lines are cut with an ellipsis, never wrapped.
     const wide = renderMarkdown(`\`\`\`\n${"y".repeat(100)}\n\`\`\``, ctx(40));

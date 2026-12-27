@@ -7,6 +7,8 @@ export interface DiffViewProps {
   diff: string;
   /** Show at most this many rows, then "… K more lines" (default 12). */
   maxLines?: number | undefined;
+  /** When rows are hidden the last row reads "… +N lines <hint>", e.g. "(ctrl+o to expand)". */
+  hint?: string | undefined;
   /** Skip this many rows first (scrolling in the approval card). */
   offset?: number | undefined;
   /** Prefix for every row (indent and gutter bar). */
@@ -44,7 +46,10 @@ export function parseDiff(diff: string): DiffRow[] {
   let oldNo: number | undefined;
   let newNo: number | undefined;
   let inHunk = false;
-  for (const raw of diff.split("\n")) {
+  const source = diff.split("\n");
+  // A diff ends with a newline: that is not a blank context row.
+  while (source.length > 0 && source[source.length - 1]?.replace(/\r$/, "") === "") source.pop();
+  for (const raw of source) {
     const line = raw.replace(/\r$/, "");
     if (line === "" && !inHunk) continue;
     const hunk = HUNK_RE.exec(line);
@@ -64,6 +69,11 @@ export function parseDiff(diff: string): DiffRow[] {
     if (line.startsWith("diff ") || line.startsWith("index ") || line.startsWith("*** ")) {
       inHunk = false;
       rows.push({ kind: line.startsWith("*** ") ? "hunk" : "meta", text: line });
+      continue;
+    }
+    // "\ No newline at end of file" annotates the line above; it is not a line.
+    if (line.startsWith("\\")) {
+      rows.push({ kind: "note", text: line });
       continue;
     }
     if (line.startsWith("…")) {
@@ -206,7 +216,12 @@ export const diffViewComponent: Component<DiffViewProps> = {
     if (hidden > 0) {
       out.push([
         ...indent,
-        { text: `… ${hidden} more ${hidden === 1 ? "line" : "lines"}`, style: "text.subtle" },
+        {
+          text: props.hint
+            ? `… +${hidden} ${hidden === 1 ? "line" : "lines"} ${props.hint}`
+            : `… ${hidden} more ${hidden === 1 ? "line" : "lines"}`,
+          style: "text.subtle",
+        },
       ]);
     }
     return out;

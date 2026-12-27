@@ -124,12 +124,14 @@ describe("exit gate 1: a full turn with tools, a diff and a code block", () => {
     const text = screen.join("\n");
 
     expect(text).toContain("● rylow");
-    expect(text).toContain("› fix the failing boundary check");
-    expect(text).toMatch(/✓ read_file {2}a\.ts {2}· 5 lines +\d+\.\ds/);
-    expect(text).toMatch(/✓ edit_file {2}a\.ts {2}· \+1 −1 +\d+\.\ds/);
+    expect(text).toContain("> fix the failing boundary check");
+    expect(text).toMatch(/● Read a\.ts/);
+    expect(text).toContain("⎿ 5 lines");
+    expect(text).toMatch(/● Edit a\.ts/);
+    expect(text).toContain("⎿ +1 −1");
     expect(text).toContain("-  if (exp < now) return false;");
     expect(text).toContain("+  if (exp <= now) return false;");
-    expect(text).toMatch(/│ +ts\b/);
+    expect(text).toMatch(/│ ts\b/);
     expect(text).toContain("│ if (exp <= now) return false;");
     expect(text).toContain("The comparison is now inclusive.");
     expect(text).not.toContain("**");
@@ -217,7 +219,7 @@ describe("exit gate 5: NO_COLOR (mono)", () => {
     expect(raw()).not.toContain("38;");
     expect(raw()).not.toContain("48;");
     const text = vt.content().join("\n");
-    expect(text).toContain("✓ edit_file");
+    expect(text).toContain("● Edit a.ts");
     expect(text).toContain("+  if (exp <= now) return false;");
     await app.dispose();
   });
@@ -233,8 +235,8 @@ describe("exit gate 6: --ascii", () => {
     for (const row of screen) expect(row, row).toMatch(/^[\x20-\x7e]*$/);
     const text = screen.join("\n");
     expect(text).toContain("> fix it");
-    expect(text).toContain("ok read_file");
-    expect(text).toContain("ok edit_file");
+    expect(text).toContain("* Read a.ts");
+    expect(text).toContain("* Edit a.ts");
     expect(screen.some((r) => r.startsWith("+-") && r.endsWith("-+"))).toBe(true);
     await app.dispose();
   });

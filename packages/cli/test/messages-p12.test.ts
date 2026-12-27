@@ -125,13 +125,13 @@ describe("blank lines between turns (P12-T06)", () => {
     );
     const out = rows(s);
     expect(out.map((r) => r.replace(/ +\d+\.\ds$/, ""))).toEqual([
-      "› fix it",
+      "> fix it",
       "",
-      "  Looking now.",
+      "● Looking now.",
       "",
-      "  ✓ read_file  a.ts",
+      "● Read a.ts",
       "",
-      "  All done.",
+      "● All done.",
       "",
     ]);
   });
@@ -150,9 +150,9 @@ describe("blank lines between turns (P12-T06)", () => {
     );
     const out = rows(s);
     expect(out).toEqual([
-      "› go",
+      "> go",
       "",
-      "  First paragraph.",
+      "● First paragraph.",
       "",
       "  Second paragraph.",
       "",

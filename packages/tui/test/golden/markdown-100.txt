@@ -32,7 +32,7 @@ Plain link: https://example.com and same.
 
 ────────────────────────────────────────────────────────────
 
-│                                                                                                ts
+│ ts                                                                                               
 │ const total: number = items.reduce((a, b) => a + b.qty, 0); // sum of all the quantities in the …
 
 │ no language                                                                                      

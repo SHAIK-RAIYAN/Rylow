@@ -11,16 +11,22 @@ export interface HeaderProps {
 }
 
 /**
- * Shortens `cwd` for display: the home directory becomes "~" and Windows
- * backslashes stay as they are.
+ * Shortens `cwd` for display: the home directory becomes "~". Windows paths
+ * (a drive letter or backslashes) compare without regard to case or to the
+ * kind of separator, so `c:/users/me/app` still shortens against `C:\Users\me`;
+ * the rest of the path stays as it was written.
  */
 export function shortenHome(cwd: string, home: string | undefined): string {
   if (!home) return cwd;
-  const norm = (p: string) => p.replace(/[\\/]+$/, "");
+  const windows = /^[A-Za-z]:/.test(home) || /^[A-Za-z]:/.test(cwd) || home.includes("\\");
+  const trim = (p: string) => p.replace(/[\\/]+$/, "");
+  const norm = (p: string) => (windows ? trim(p).replace(/\\/g, "/").toLowerCase() : trim(p));
   const h = norm(home);
-  if (cwd === h) return "~";
-  const sep = cwd.charAt(h.length);
-  if (cwd.startsWith(h) && (sep === "/" || sep === "\\")) return `~${cwd.slice(h.length)}`;
+  if (!h) return cwd;
+  const c = norm(cwd);
+  if (c === h) return "~";
+  // A drive-relative prefix of the same length: only case and separators can differ.
+  if (c.startsWith(`${h}/`)) return `~${cwd.slice(trim(home).length)}`;
   return cwd;
 }
 

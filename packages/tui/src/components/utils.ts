@@ -3,6 +3,9 @@ import type { Line } from "../renderer/interface.js";
 // biome-ignore lint/suspicious/noControlCharactersInRegex: standard ANSI escape sequence regex
 const ANSI_REGEX = /\x1b\[[0-9;:?]*[a-zA-Z~]/g;
 
+/** Columns a tab character occupies, both when measured and when drawn. */
+export const TAB_WIDTH = 4;
+
 const COMBINING = /^\p{M}$/u;
 const EMOJI_PRESENTATION = /^\p{Emoji_Presentation}$/u;
 
@@ -22,6 +25,10 @@ export function getGraphemes(str: string): string[] {
 export function graphemeWidth(grapheme: string): number {
   if (!grapheme) return 0;
   const cp = grapheme.codePointAt(0) ?? 0;
+
+  // A tab is drawn as TAB_WIDTH spaces (see sanitizeSpanText), so it is
+  // measured as TAB_WIDTH columns: what is measured is what is rendered.
+  if (cp === 0x09) return TAB_WIDTH;
 
   // Zero width: combining marks, zero-width spaces/joiners, variation
   // selectors and controls on their own.
@@ -170,7 +177,7 @@ export function sanitizeSpanText(text: string): string {
   if (!text) return text;
   return text
     .replace(/\r\n?/g, "\n")
-    .replace(/\t/g, "    ")
+    .replace(/\t/g, " ".repeat(TAB_WIDTH))
     .replace(CONTROL_REGEX, (m) => (SGR_ONLY_REGEX.test(m) ? m : ""));
 }
 

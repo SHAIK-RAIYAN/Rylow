@@ -109,14 +109,13 @@ describe("/agents Slash Command & Monitor UI (M4-T03)", () => {
 
       const res = await executeSlashCommand("/agents", app.getState());
       expect(res.handled).toBe(true);
-      expect(res.message).toContain("Subagents Monitor (1 active, 1 finished):");
-      expect(res.message).toContain("agt_explore_1 [explore] anthropic/claude-3-7-sonnet");
-      expect(res.message).toContain("Status:   running (tool: read_file)");
-      expect(res.message).toContain("turns: 3, tokens: 3.5k ($0.03), elapsed:");
-      expect(res.message).toContain("agt_review_2 [review] openai/gpt-4o");
-      expect(res.message).toContain("Status:   succeeded (files: 1)");
-      expect(res.message).toContain("turns: 4, tokens: 5.0k ($0.05), elapsed:");
-      expect(res.message).toContain("Keybindings / Actions:");
+      // One line per agent: number, glyph, what it does, status word, time, cost.
+      expect(res.message).toContain("Subagents Monitor (1 running, 1 done):");
+      expect(res.message).toMatch(
+        /1\. \[~\] .*running · \d+s · \$0\.03 · read_file {2}\(agt_explore_1\)/,
+      );
+      expect(res.message).toMatch(/2\. \[v\] Review changes {2}done · \d+s · \$0\.05/);
+      expect(res.message).not.toContain("Keybindings");
 
       expect(app.getState().status.subagents).toBe(1);
     } finally {
@@ -172,10 +171,8 @@ describe("/agents Slash Command & Monitor UI (M4-T03)", () => {
 
       const res = await executeSlashCommand("/agents list", app.getState());
       expect(res.handled).toBe(true);
-      expect(res.message).toContain("agt_bg_1");
-      expect(res.message).toContain("[test]");
-      expect(res.message).toContain("anthropic/claude-3-7-sonnet");
-      expect(res.message).toContain("Task:     Run sanity tests");
+      expect(res.message).toContain("Run sanity tests");
+      expect(res.message).toMatch(/1\. \[.\] Run sanity tests/);
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true });
     }
@@ -234,8 +231,8 @@ describe("/agents Slash Command & Monitor UI (M4-T03)", () => {
 
       // Check monitor now reports cancelled
       const listRes = await executeSlashCommand("/agents", app.getState());
-      expect(listRes.message).toContain("agt_to_cancel");
-      expect(listRes.message).toContain("Status:   cancelled");
+      expect(listRes.message).toContain("Long running exploration");
+      expect(listRes.message).toContain("cancelled");
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true });
     }

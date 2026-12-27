@@ -7,6 +7,7 @@ import {
   graphemeWidth,
   lineWidth,
   stringWidth,
+  TAB_WIDTH,
   truncateLine,
   withBg,
 } from "./utils.js";
@@ -118,6 +119,18 @@ function decodeEntities(text: string): string {
     : text;
 }
 
+const BR_TAG_RE = /^<br\s*\/?>$/i;
+const HTML_TAG_RE = /<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>|<!--[\s\S]*?-->/g;
+
+/**
+ * Inline HTML becomes plain text: a lone tag (<b>, </kbd>, <span class="x">)
+ * is dropped and its inner text, which arrives as its own token, is kept. A
+ * "<" that does not start a tag stays as typed.
+ */
+function inlineHtmlText(html: string): string {
+  return decodeEntities(html.replace(HTML_TAG_RE, ""));
+}
+
 /** Style of an inline run nested in `base`: later tokens win where they overlap. */
 function mix(base: string | undefined, token: string): string {
   return base ? `${base}+${token}` : token;
@@ -150,6 +163,17 @@ function inlineRuns(tokens: Token[] | undefined, base: string | undefined): Styl
       case "br":
         out.push({ text: "\n" });
         break;
+      case "checkbox":
+        // The list renderer draws "[x] " itself; a loose item keeps the token
+        // inside its paragraph, where it would print a second box.
+        break;
+      case "html":
+      case "tag": {
+        const html = (tok as Tokens.HTML | Tokens.Tag).text ?? "";
+        if (BR_TAG_RE.test(html.trim())) out.push({ text: "\n" });
+        else add(inlineHtmlText(html), base);
+        break;
+      }
       case "link": {
         const link = tok as Tokens.Link;
         const inner = inlineRuns(link.tokens, mix(base, "md.link"));
@@ -375,12 +399,9 @@ function renderCode(tok: Tokens.Code, bc: BlockCtx): Line[] {
   const inner = Math.max(1, width - stringWidth(CODE_GUTTER));
   const out: Line[] = [];
   if (label) {
-    const pad = Math.max(0, inner - stringWidth(label));
-    out.push([
-      gutter,
-      { text: " ".repeat(pad), style: "md.codeBlock.bg" },
-      { text: label, style: "md.codeBlock.bg+text.subtle" },
-    ]);
+    // The language sits at the top-left, next to the gutter, not at the far right.
+    const shown = truncateLine([{ text: label, style: "text.subtle" }], inner);
+    out.push([gutter, ...withBg(shown, "md.codeBlock.bg", inner)]);
   }
   for (const line of body) {
     const clipped = truncateLine(line, inner);
@@ -443,7 +464,14 @@ function renderToken(tok: Token, bc: BlockCtx): Line[] {
     case "hr":
       return [[{ text: "─".repeat(Math.min(bc.width, 60)), style: "md.hr" }]];
     case "html": {
-      const text = decodeEntities((tok as Tokens.HTML).text.replace(/\n+$/, ""));
+      const text = decodeEntities(
+        (tok as Tokens.HTML).text
+          .replace(/<br\s*\/?>/gi, "\n")
+          .replace(HTML_TAG_RE, "")
+          .replace(/\n{3,}/g, "\n\n")
+          .replace(/^\n+|\n+$/g, ""),
+      );
+      if (!text.trim()) return [];
       return text
         .split("\n")
         .flatMap((l) => wrapRuns([{ text: l, ...(bc.base ? { style: bc.base } : {}) }], bc.width));
@@ -479,20 +507,52 @@ function renderBlocks(tokens: Token[], bc: BlockCtx, tight: boolean): Line[] {
 const blockCache = new Map<string, Line[]>();
 const BLOCK_CACHE_MAX = 300;
 
+const LEX_OPTS = { gfm: true, breaks: false } as const;
+
+/**
+ * The source of the last render up to (not including) its final block, with
+ * that part's tokens. While an answer streams, the next render starts with the
+ * same text, so only the tail is lexed again: lexing a whole stream would be
+ * O(n^2) over its deltas.
+ */
+let lexMemo: { stable: string; tokens: Token[] } | undefined;
+
+/** Lexes `src`, reusing the memoised tokens of an unchanged stable prefix. */
+function lexIncremental(src: string): Token[] {
+  const memo = lexMemo;
+  let tokens: Token[];
+  if (memo && src.startsWith(memo.stable)) {
+    tokens = [...memo.tokens, ...marked.lexer(src.slice(memo.stable.length), LEX_OPTS)];
+  } else {
+    tokens = marked.lexer(src, LEX_OPTS);
+  }
+  // The final non-space block can still grow or change; everything before it is final.
+  let last = tokens.length - 1;
+  while (last >= 0 && tokens[last]?.type === "space") last--;
+  const head = tokens.slice(0, Math.max(0, last));
+  const stable = head.map((t) => t.raw).join("");
+  // A reference definition changes how later links lex, and the raw text must
+  // add up to the source; without either guarantee, lex everything next time.
+  const sound = !head.some((t) => t.type === "def") && src.startsWith(stable);
+  lexMemo = sound && stable ? { stable, tokens: head } : undefined;
+  return tokens;
+}
+
 /**
  * Renders Markdown into styled Lines (token style names, theme independent),
  * word-wrapped to `ctx.width - 1`. Finished top-level blocks are cached by
- * their source text and width, so only a changing tail is re-rendered while
- * an answer streams in.
+ * their source text and width, and the lexer only re-reads the unfinished
+ * tail, so a streaming answer costs work proportional to its tail.
  */
 export function renderMarkdown(content: string, ctx?: RenderCtx): Line[] {
   if (!content) return [];
   const width = Math.max(10, (ctx?.width ?? DEFAULT_WIDTH) - 1);
   let tokens: Token[];
   try {
-    tokens = marked.lexer(content.replace(/\r\n?/g, "\n"), { gfm: true, breaks: false });
+    tokens = lexIncremental(content.replace(/\r\n?/g, "\n"));
   } catch {
     // The lexer does not throw on any input we know of; fall back to plain text.
+    lexMemo = undefined;
     return content.split("\n").map((l) => (l ? [{ text: l }] : []));
   }
   const out: Line[] = [];
@@ -511,4 +571,63 @@ export function renderMarkdown(content: string, ctx?: RenderCtx): Line[] {
     out.push(...lines);
   }
   return out;
+}
+
+/**
+ * Word wrap for text whose spacing matters (a typed message, a reasoning
+ * trace): tabs become spaces, leading indentation and runs of spaces inside a
+ * row are kept, and a continuation row keeps the indentation of its line.
+ * Only the spaces at a wrap point are dropped. A word longer than the row is
+ * broken between graphemes. Takes one logical line (no \n); an empty line
+ * gives one empty row.
+ */
+export function wrapPreserved(text: string, width: number, style?: string): Line[] {
+  const max = Math.max(1, width);
+  const src = text.replace(/\r/g, "").replace(/\t/g, " ".repeat(TAB_WIDTH));
+  const mk = (t: string): Line => (t ? [style ? { text: t, style } : { text: t }] : []);
+  if (!src.trim()) return [[]];
+  const lead = /^ */.exec(src)?.[0].length ?? 0;
+  // A deep indent must not eat the whole row.
+  const indent = Math.min(lead, Math.floor(max / 2));
+  const pad = " ".repeat(indent);
+  const rows: string[] = [];
+  let cur = pad;
+  let curW = indent;
+  const flush = () => {
+    rows.push(cur);
+    cur = pad;
+    curW = indent;
+  };
+  let pending = "";
+  for (const part of src.slice(lead).split(/( +)/)) {
+    if (!part) continue;
+    if (part.startsWith(" ")) {
+      pending = part;
+      continue;
+    }
+    const w = stringWidth(part);
+    if (curW > indent && curW + pending.length + w <= max) {
+      cur += pending + part;
+      curW += pending.length + w;
+    } else if (curW === indent && indent + w <= max) {
+      cur += part;
+      curW += w;
+    } else {
+      if (curW > indent) flush();
+      if (indent + w <= max) {
+        cur += part;
+        curW += w;
+      } else {
+        for (const g of getGraphemes(part)) {
+          const gw = graphemeWidth(g);
+          if (curW + gw > max && curW > indent) flush();
+          cur += g;
+          curW += gw;
+        }
+      }
+    }
+    pending = "";
+  }
+  rows.push(cur);
+  return rows.map(mk);
 }

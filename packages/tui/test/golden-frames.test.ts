@@ -3,6 +3,7 @@ import {
   type Frame,
   formatAgentsMonitorText,
   getTheme,
+  lineWidth,
   PiTuiRenderer,
   PlainRenderer,
   type TerminalCaps,
@@ -265,64 +266,80 @@ describe("TUI Themes & Golden Frames (M1-T16)", () => {
       const lines = agentsMonitorComponent.render({ agents: [] }, renderCtx);
       expect(lines.length).toBe(3);
       const rendered = lines.map((l) => resolver.formatLine(l)).join("\n");
-      expect(rendered).toContain("Subagents Monitor");
-      expect(rendered).toContain("No active or completed subagents in this session.");
+      expect(rendered).toContain("Agents");
+      expect(rendered).toContain("No subagents yet.");
     });
 
-    it("renders running and completed subagents with metrics, tools, and actions", () => {
-      const sampleAgents = [
-        {
-          id: "agt_01JC8XYZ",
-          role: "explore",
-          model: "anthropic/claude-3-7-sonnet",
-          status: "running" as const,
-          turns: 3,
-          tokensUsed: 4200,
-          costUsedUsd: 0.04,
-          budget: { maxTokens: 20000, maxCostUsd: 0.2 },
-          elapsedMs: 8500,
-          currentTool: "read_file",
-          task: "Analyze authentication flow in packages/core",
-        },
-        {
-          id: "agt_01JD9ABC",
-          role: "implement",
-          model: "openai/gpt-4o",
-          status: "succeeded" as const,
-          turns: 5,
-          tokensUsed: 8400,
-          costUsedUsd: 0.08,
-          elapsedMs: 14200,
-          filesChanged: 2,
-          task: "Implement subagent monitor UI",
-        },
-      ];
+    const sampleAgents = [
+      {
+        id: "agt_01JC8XYZ",
+        role: "explore",
+        model: "anthropic/claude-3-7-sonnet",
+        status: "running" as const,
+        turns: 3,
+        tokensUsed: 4200,
+        costUsedUsd: 0.04,
+        budget: { maxTokens: 20000, maxCostUsd: 0.2 },
+        elapsedMs: 8500,
+        currentTool: "read_file",
+        task: "Analyze authentication flow in packages/core",
+      },
+      {
+        id: "agt_01JD9ABC",
+        role: "implement",
+        model: "openai/gpt-4o",
+        status: "succeeded" as const,
+        turns: 5,
+        tokensUsed: 8400,
+        costUsedUsd: 0.08,
+        elapsedMs: 14200,
+        filesChanged: 2,
+        task: "Implement subagent monitor UI",
+      },
+    ];
 
+    it("renders one numbered row per agent with plain words, no ids and no fake keys", () => {
       const lines = agentsMonitorComponent.render({ agents: sampleAgents }, renderCtx);
-      const rendered = lines.map((l) => resolver.formatLine(l)).join("\n");
-
-      // Header with counts
-      expect(rendered).toContain("Subagents Monitor (1 active, 1 finished)");
-
-      // Agent 1 details
-      expect(rendered).toContain("agt_01JC8XYZ");
-      expect(rendered).toContain("[explore]");
-      expect(rendered).toContain("running");
-      expect(rendered).toContain("read_file");
-      expect(rendered).toContain("4.2k tok");
-      expect(rendered).toContain("$0.04");
-      expect(rendered).toContain("8.5s");
-
-      // Agent 2 details
-      expect(rendered).toContain("agt_01JD9ABC");
-      expect(rendered).toContain("[implement]");
-      expect(rendered).toContain("succeeded");
-      expect(rendered).toContain("files: 2");
-
-      // Actions hint
-      expect(rendered).toContain(
-        "Actions: Enter: transcript · c: cancel <id> · d: diff · a: approve merge",
+      const plain = lines.map((l) => l.map((s) => s.text).join(""));
+      expect(plain).toHaveLength(4);
+      expect(plain[0]).toContain("Agents (1 running, 1 done)");
+      expect(plain[1]).toMatch(
+        /^│ 1\. ◐ Analyze authentication flow in packages\/core +running · 8s · \$0\.04 │$/,
       );
+      expect(plain[2]).toMatch(/^│ 2\. ✓ Implement subagent monitor UI +done · 14s · \$0\.08 │$/);
+      const all = plain.join("\n");
+      expect(all).not.toContain("agt_");
+      expect(all).not.toContain("Actions:");
+      expect(all).not.toContain("approve merge");
+      // Every row closes with the right border and fits the box.
+      for (const l of lines) expect(lineWidth(l)).toBe(79);
+    });
+
+    it("keeps every row inside the box at 40 columns, even with a very long task", () => {
+      const long = [{ ...(sampleAgents[0] as (typeof sampleAgents)[0]), task: "x".repeat(300) }];
+      const lines = agentsMonitorComponent.render({ agents: long }, { ...renderCtx, width: 40 });
+      for (const l of lines) expect(lineWidth(l)).toBe(39);
+      const row = lines[1]?.map((s) => s.text).join("") ?? "";
+      expect(row.endsWith(" │")).toBe(true);
+      expect(row).toContain("running");
+    });
+
+    it("shows an error under its agent in one line", () => {
+      const lines = agentsMonitorComponent.render(
+        {
+          agents: [
+            {
+              ...(sampleAgents[1] as (typeof sampleAgents)[0]),
+              status: "failed" as const,
+              error: "Timed out\nwaiting for the model",
+            },
+          ],
+        },
+        renderCtx,
+      );
+      const plain = lines.map((l) => l.map((s) => s.text).join(""));
+      expect(plain[1]).toContain("failed");
+      expect(plain[2]).toContain("⎿ Timed out waiting for the model");
     });
 
     it("renders in ASCII mode with box and symbol replacements", () => {
@@ -350,9 +367,10 @@ describe("TUI Themes & Golden Frames (M1-T16)", () => {
       );
 
       const plain = lines.map((l) => l.map((s) => s.text).join("")).join("\n");
-      expect(plain).toContain("+- Subagents Monitor (0 active, 1 finished)");
-      expect(plain).toContain("[v] agt_ascii1 [review]");
-      expect(plain).toContain("-+");
+      expect(plain).toContain("+- Agents (0 running, 1 done)");
+      expect(plain).toContain("| 1. [v] review");
+      expect(plain).toMatch(/\+-+\+$/);
+      expect(plain).not.toMatch(/[╭╮╰╯│─✓◐]/);
     });
 
     it("formats clean text output via formatAgentsMonitorText", () => {
@@ -373,12 +391,12 @@ describe("TUI Themes & Golden Frames (M1-T16)", () => {
         ],
       });
 
-      expect(formatted).toContain("Subagents Monitor (1 active, 0 finished):");
-      expect(formatted).toContain("[~] agt_01 [security] anthropic/claude-3-7-sonnet");
-      expect(formatted).toContain("Status:   running (tool: grep)");
-      expect(formatted).toContain("Metrics:  turns: 1, tokens: 800 ($0.01), elapsed: 2.1s");
-      expect(formatted).toContain("Task:     Audit secret leakage in fixtures");
-      expect(formatted).toContain("Keybindings / Actions:");
+      expect(formatted).toContain("Subagents Monitor (1 running):");
+      expect(formatted).toContain(
+        "1. [~] Audit secret leakage in fixtures  running · 2s · $0.01 · grep  (agt_01)",
+      );
+      expect(formatted).toContain("Stop one with /agents cancel <id>.");
+      expect(formatted).not.toContain("Keybindings");
     });
   });
 });

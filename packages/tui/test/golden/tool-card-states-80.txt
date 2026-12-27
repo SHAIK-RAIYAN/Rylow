@@ -1,12 +1,16 @@
-  ✓ read_file  src/auth/login.test.ts  · 84 lines                          0.1s
-  ✓ grep  "validateToken"  · 3 matches in 2 files                          0.2s
-  ✓ shell  Run the tests  · exit 1                                         4.2s
-  ⠸ run_check  test                                                        4.2s
-   │ PASS src/auth/login.test.ts
-   │ Tests: 12 passed
-  ? shell  npm install zod@4  · awaiting approval R2
-  ○ web_fetch  example.com
-  ✗ edit_file  a.ts  · EDIT_NO_MATCH: …ttern not found
-   │ Closest candidate:
-   │ 40	foo
-  ⊘ shell  sleep 99  · cancelled                                           1.5s
+● Read src/auth/login.test.ts
+  ⎿ 84 lines
+● Search "validateToken"
+  ⎿ 3 matches in 2 files
+● Bash npm test                                                            4.2s
+  ⎿ exit 1
+● Check test                                                               4.2s
+  ⎿ PASS src/auth/login.test.ts
+     Tests: 12 passed
+⏸ Bash npm install zod@4 · waiting for approval
+○ Fetch example.com
+✗ Edit a.ts
+  ⎿ pattern not found
+     … +2 lines (ctrl+o to expand)
+● Bash sleep 99
+  ⎿ cancelled
