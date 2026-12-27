@@ -288,3 +288,68 @@ describe("frame cost and output discipline (UX2-F05)", () => {
     await r.stop();
   });
 });
+
+describe("open block (UX2-F01)", () => {
+  it("fullscreen draws the streaming block right after the history, not pinned to the bottom", async () => {
+    const vt = createVirtualTerm(40, 12);
+    const r = new PiTuiRenderer(ttyCaps(), { stdout: vt.out, cols: 40, rows: 12 });
+    await r.start({ mode: "fullscreen" });
+    r.render({
+      committed: [text("history row")],
+      open: [text("streaming row 1"), text("streaming row 2")],
+      live: [text("> ")],
+    });
+    await vt.flush();
+    const rows = vt.viewport();
+    expect(rows[0]).toBe("history row");
+    expect(rows[1]).toBe("streaming row 1");
+    expect(rows[2]).toBe("streaming row 2");
+    await r.stop();
+  });
+
+  it("keeps the view still while the open block grows and is then committed", async () => {
+    const vt = createVirtualTerm(40, 10);
+    const r = new PiTuiRenderer(ttyCaps(), { stdout: vt.out, cols: 40, rows: 10 });
+    await r.start({ mode: "fullscreen" });
+    const committed: Line[] = Array.from({ length: 12 }, (_, i) => text(`row-${i}`));
+    const openRows = (n: number) => Array.from({ length: n }, (_, i) => text(`open-${i}`));
+    r.render({ committed, open: openRows(4), live: [text("> ")] });
+    r.render({ committed, open: openRows(4), live: [text("> ")], scrollOffset: 9 });
+    await vt.flush();
+    const before = vt.viewport().slice(0, 8);
+    // The open block grows, then is committed as history and a new one starts: nothing moves.
+    r.render({
+      committed,
+      open: openRows(9),
+      live: [text("> ")],
+      scrollOffset: r.getScrollOffset(),
+    });
+    committed.push(...openRows(9));
+    r.render({
+      committed,
+      open: openRows(2),
+      live: [text("> ")],
+      scrollOffset: r.getScrollOffset(),
+    });
+    await vt.flush();
+    expect(vt.viewport().slice(0, 8)).toEqual(before);
+    await r.stop();
+  });
+
+  it("inline output shows the open block at the top of the live region", async () => {
+    const vt = createVirtualTerm(40, 12);
+    const r = new PiTuiRenderer(ttyCaps(), { stdout: vt.out, cols: 40, rows: 12 });
+    await r.start({ mode: "inline" });
+    r.render({
+      committed: [],
+      open: [text("streaming")],
+      live: [text("> typed")],
+      cursor: { row: 0, col: 7 },
+    });
+    await vt.flush();
+    const rows = vt.content();
+    expect(rows).toEqual(["streaming", "> typed"]);
+    expect(vt.cursor().y).toBe(1);
+    await r.stop();
+  });
+});

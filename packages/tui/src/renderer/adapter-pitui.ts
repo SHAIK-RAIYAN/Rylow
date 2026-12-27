@@ -12,14 +12,18 @@ import { ESCAPE_TIMEOUT_MS, InputDecoder, REMOTE_ESCAPE_TIMEOUT_MS } from "./inp
 // biome-ignore lint/suspicious/noControlCharactersInRegex: matching ANSI SGR escapes
 const SGR_RE = /\x1b\[[0-9;:]*m/g;
 
-import type {
-  Frame,
-  InputEvent,
-  Line,
-  Renderer,
-  RendererCaps,
-  RendererOptions,
+import {
+  type Frame,
+  type InputEvent,
+  type Line,
+  openIntoLive,
+  type Renderer,
+  type RendererCaps,
+  type RendererOptions,
 } from "./interface.js";
+
+/** Scroll anchor key of the open (streaming) block. */
+const OPEN_BLOCK = Object.freeze({ open: true });
 
 /** Resize events closer together than this produce one redraw. */
 const RESIZE_DEBOUNCE_MS = 30;
@@ -344,13 +348,16 @@ export class PiTuiRenderer implements Renderer {
     }
   }
 
-  render(frame: Frame): void {
+  render(input: Frame): void {
     if (!this.isStarted) return;
+    let frame = input;
     this.lastFrame = frame;
     // One full repaint per resize burst: frames wait for the debounce timer.
     // A slow terminal (stdout.write returned false) gets one frame, the latest,
     // when it drains.
-    if (this.resizeTimer !== undefined || this.backpressured) {
+    // Fullscreen still works out its layout and scroll position (cheap, cached), so
+    // getScrollOffset stays current; it only holds back the terminal write.
+    if (this.mode !== "fullscreen" && this.holdFrames()) {
       this.dirtyWhileBlocked = true;
       return;
     }
@@ -359,6 +366,7 @@ export class PiTuiRenderer implements Renderer {
       this.renderFullscreen(frame);
       return;
     }
+    frame = openIntoLive(frame);
 
     const { lines: liveLines, cursor } = this.prepareLive(frame);
     const newLiveLines = liveLines.map((line) => this.formatRow(line));
@@ -428,6 +436,11 @@ export class PiTuiRenderer implements Renderer {
     this.write(this.wrapSync(buffer));
   }
 
+  /** True while a resize burst or a backed-up stdout means the next frame must wait. */
+  private holdFrames(): boolean {
+    return this.resizeTimer !== undefined || this.backpressured;
+  }
+
   /**
    * Fullscreen alternate-screen renderer: renders a scrollable chat viewport in
    * the upper region and pins the composer/status/spinner at the bottom.
@@ -445,8 +458,11 @@ export class PiTuiRenderer implements Renderer {
     // Blocks are laid out per width and cached; only new history is laid out again.
     this.lastCommitted = frame.committed;
     const st = this.layoutHistory(frame.committed, maxWidth);
-    const chatPhysical = st.rows;
-    const total = chatPhysical.length;
+    // The open (streaming) block follows the history; it is laid out on every frame.
+    const histRows = st.rows;
+    const openRows: Line[] = [];
+    for (const line of frame.open ?? []) openRows.push(...this.layoutLine(line, maxWidth));
+    const total = histRows.length + openRows.length;
     const widthChanged = this.lastLayoutWidth !== undefined && this.lastLayoutWidth !== maxWidth;
     this.lastLayoutWidth = maxWidth;
 
@@ -459,21 +475,33 @@ export class PiTuiRenderer implements Renderer {
     let scrollWanted = requested;
     const anchor = this.scrollAnchor;
     if (requested > 0 && requested === this.lastScroll && anchor) {
-      const seg = st.segByKey.get(anchor.key);
-      if (seg) {
-        const top = seg.start + Math.min(anchor.row, Math.max(0, seg.count - 1));
-        scrollWanted = total - (top + chatBudget);
+      if (anchor.key === OPEN_BLOCK) {
+        // Inside the streaming block: rows above it do not change when it is committed, so
+        // its position is a plain row number.
+        scrollWanted = total - (anchor.row + chatBudget);
+      } else {
+        const seg = st.segByKey.get(anchor.key);
+        if (seg) {
+          const top = seg.start + Math.min(anchor.row, Math.max(0, seg.count - 1));
+          scrollWanted = total - (top + chatBudget);
+        }
       }
     }
     const scroll = Math.max(0, Math.min(scrollWanted, maxScroll));
     this.lastScroll = scroll;
     const end = total - scroll;
     const start = Math.max(0, end - chatBudget);
-    const visibleChat = chatPhysical.slice(start, end);
+    const hist = histRows.length;
+    const visibleChat = start < hist ? histRows.slice(start, Math.min(end, hist)) : [];
+    if (end > hist) visibleChat.push(...openRows.slice(Math.max(0, start - hist), end - hist));
 
     if (scroll > 0) {
-      const seg = segAtRow(st.segs, start);
-      this.scrollAnchor = seg ? { key: seg.key, row: start - seg.start } : undefined;
+      if (start >= hist) {
+        this.scrollAnchor = { key: OPEN_BLOCK, row: start };
+      } else {
+        const seg = segAtRow(st.segs, start);
+        this.scrollAnchor = seg ? { key: seg.key, row: start - seg.start } : undefined;
+      }
       if (this.pauseTotal === undefined || widthChanged || total < this.pauseTotal) {
         this.pauseTotal = total;
       }
@@ -493,6 +521,11 @@ export class PiTuiRenderer implements Renderer {
         maxWidth,
         ascii ? "..." : "…",
       );
+    }
+
+    if (this.holdFrames()) {
+      this.dirtyWhileBlocked = true;
+      return;
     }
 
     const screenLines: string[] = new Array<string>(rows).fill("");

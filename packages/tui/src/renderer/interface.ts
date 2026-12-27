@@ -12,6 +12,13 @@ export interface Frame {
   /** The "live" region at the bottom: streaming message, tool cards, composer, statusline */
   live: Line[];
   cursor?: { row: number; col: number } | null | undefined;
+  /**
+   * The open block: the message that is still streaming. Fullscreen draws it right after the
+   * committed history (part of the scrolling chat, laid out again on every frame, so only
+   * this block is re-wrapped per delta). Inline and plain output show it at the top of the
+   * live region.
+   */
+  open?: Line[] | undefined;
   /** Visual lines scrolled up from the bottom of the chat viewport in fullscreen mode. */
   scrollOffset?: number | undefined;
 }
@@ -102,4 +109,19 @@ export interface Renderer {
   setFinalLine?(text: string | null): void;
   /** Called once when stdin ends (EOF, closed pipe) after pending input was flushed. */
   onEof?(cb: () => void): () => void;
+}
+
+/**
+ * The frame with its open block moved to the top of the live region (inline and plain
+ * output, which have no scrolling chat area). The cursor row follows.
+ */
+export function openIntoLive(frame: Frame): Frame {
+  const open = frame.open;
+  if (!open || open.length === 0) return frame;
+  return {
+    ...frame,
+    open: undefined,
+    live: [...open, ...frame.live],
+    cursor: frame.cursor ? { ...frame.cursor, row: frame.cursor.row + open.length } : frame.cursor,
+  };
 }
