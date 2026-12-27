@@ -40,6 +40,7 @@ Status: **Real** = implemented and tested, **Partial** = works with a stated gap
 | web_search / web_fetch | Partial | Fixtures | Live DuckDuckGo parser never run (KI-010). |
 | GitHub / Vercel tools | Partial | Fakes | Vercel CLI backend cannot start `.cmd` shims on Windows (KI-011). Real backends not run. |
 | Context: compaction, recall, budgeter | Unverified | P10 with scripted models | No 30+ turn run with a real model (KI-013). |
+| Context v2: cache-stable layout, persisted masks, memory and instruction hardening | Real (scripted models) | UX3-B2 tests: request-context, context-v2, memory-hardening, instructions-v2, repo-map-v2 | Cache hit rates are not measured against a real provider (KI-034). |
 | Subagents, `/review` | Unverified | P11 with scripted models | No real-model run (KI-016). Design limits in KI-017 to KI-019, KI-021. |
 | Slash commands (30) and onboarding | Real (fake models) | P13 tests | Listed in `guide/USAGE.md`, generated from the autocomplete registry. |
 | User docs | Real | `guide/*.md`, sync test | Tables generated from code. Prose reviewed by hand, not by a user. |
