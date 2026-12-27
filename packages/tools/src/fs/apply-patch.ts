@@ -92,6 +92,10 @@ interface ParsedHunk {
   /** 1-based old start line from the @@ header, when given. */
   oldStart?: number | undefined;
   oldCount?: number | undefined;
+  /** Text after a bare "@@": a line (function or class header) that precedes the change. */
+  context?: string | undefined;
+  /** "*** End of File": the change sits at the end of the file. */
+  atEof?: boolean | undefined;
 }
 
 interface ParsedFilePatch {
@@ -120,7 +124,8 @@ function parseHunkHeader(line: string): { hunk: ParsedHunk; newCount?: number } 
     const oldCount = hint[2] === undefined ? undefined : Number(hint[2]);
     return { hunk: { ops: [], oldStart: Number(hint[1]), oldCount } };
   }
-  return { hunk: { ops: [] } };
+  const context = line.slice(2).trim();
+  return { hunk: { ops: [], ...(context ? { context } : {}) } };
 }
 
 /** Converts one hunk body line into an op. Returns undefined for "\ No newline" markers. */
@@ -211,7 +216,12 @@ function parseEnvelopePatch(lines: string[]): ParsedFilePatch[] {
 
   for (const line of lines) {
     const trimmed = line.trim();
-    if (trimmed.startsWith("*** Begin Patch") || trimmed === "*** End of File") continue;
+    if (trimmed === "*** End of File") {
+      const last = (current as ParsedFilePatch | null)?.hunks.at(-1);
+      if (last) last.atEof = true;
+      continue;
+    }
+    if (trimmed.startsWith("*** Begin Patch")) continue;
     if (trimmed.startsWith("*** End Patch")) break;
     if (trimmed.startsWith("*** Add File:")) {
       start(trimmed.slice("*** Add File:".length).trim(), "add");
@@ -418,7 +428,27 @@ function applyHunks(
     }
 
     let start = matches[0] ?? 0;
-    if (matches.length > 1) {
+    if (matches.length > 1 && hunk.atEof) {
+      // An end-of-file hunk belongs to the last place it matches, ideally flush with the end.
+      const flush = matches.filter((m) => m + oldBlock.length >= lines.length - 1);
+      start = flush.at(-1) ?? matches[matches.length - 1] ?? start;
+    } else if (matches.length > 1 && hunk.context) {
+      // "@@ def handler():" names a line before the change: take the first match after it.
+      const ctx = hunk.context.trim();
+      const ctxAt = lines.findIndex((l) => l.trim() === ctx || l.trim().startsWith(ctx));
+      const after = ctxAt >= 0 ? matches.filter((m) => m > ctxAt) : [];
+      if (after.length > 0) start = after[0] ?? start;
+      else if (hint === undefined) {
+        return fail(
+          "PATCH_AMBIGUOUS",
+          `PATCH_AMBIGUOUS: hunk ${hIdx + 1} for '${relPath}' matches several places and the context line "${clip(ctx)}" was not found before any of them`,
+        );
+      } else {
+        start = matches.reduce((best, m) =>
+          Math.abs(m - hint) < Math.abs(best - hint) ? m : best,
+        );
+      }
+    } else if (matches.length > 1) {
       if (hint === undefined) {
         const at = matches
           .slice(0, 5)
@@ -614,6 +644,12 @@ export async function executeApplyPatch(
     }
     const readErr = verifyRead(source, "NOT_READ");
     if (readErr) return readErr;
+    if (patch.op === "update" && patch.hunks.length === 0) {
+      return fail(
+        "INVALID_PATCH",
+        `INVALID_PATCH: the update for '${source.relPath}' has no hunks. Add changed lines or remove the update.`,
+      );
+    }
 
     const applied = applyHunks(source.content.split("\n"), patch.hunks, source.relPath);
     if (!applied.ok) return applied;
