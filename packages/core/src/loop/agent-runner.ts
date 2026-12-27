@@ -1867,7 +1867,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
     status: "needs_input",
     exitCode: 3,
     finalAnswer: notice,
-    turns: turn > maxTurns ? maxTurns : turn,
+    turns: Math.min(turn, maxTurns),
     events: collectedEvents,
   };
 }
