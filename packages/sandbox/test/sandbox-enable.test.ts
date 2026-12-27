@@ -48,8 +48,9 @@ describe("Seatbelt profile (P08-T07)", () => {
     expect(q).toContain(String.raw`(deny file-read* (subpath "a\\b"))`);
 
     // Backslash + quote combinations, spaces, newlines, and NUL bytes cannot inject expressions.
-    const combo = '/tmp/my workspace\\"\n(allow file-write* (subpath "/"))';
-    const nulInject = '/tmp/ok\0" (allow network*)';
+    // The roots do not exist anywhere (macOS would resolve /tmp to /private/tmp).
+    const combo = '/rylow-nonexistent/my workspace\\"\n(allow file-write* (subpath "/"))';
+    const nulInject = '/rylow-nonexistent/ok\0" (allow network*)';
     const baseLines = generateSeatbeltProfile(
       policy({ writeRoots: ["/work"], denyWrite: ["/dw"] }),
     ).split("\n").length;
@@ -63,9 +64,9 @@ describe("Seatbelt profile (P08-T07)", () => {
     expect(r.split("\n")).toHaveLength(baseLines);
     expect(r).toContain('(allow file-read* (subpath "/my read root"))');
     expect(r).toContain(
-      String.raw`(allow file-write* (subpath "/tmp/my workspace\\\"\n(allow file-write* (subpath \"/\"))"))`,
+      String.raw`(allow file-write* (subpath "/rylow-nonexistent/my workspace\\\"\n(allow file-write* (subpath \"/\"))"))`,
     );
-    expect(r).toContain(String.raw`(deny file-write* (subpath "/tmp/ok\" (allow network*)"))`);
+    expect(r).toContain(String.raw`(deny file-write* (subpath "/rylow-nonexistent/ok\" (allow network*)"))`);
     expect(r).not.toContain("\0");
   });
 

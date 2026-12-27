@@ -57,7 +57,8 @@ describe("onboarding wizard (P13)", () => {
   afterEach(async () => {
     for (const a of apps.splice(0)) a.exit(0);
     vi.unstubAllEnvs();
-    await fs.rm(tmp, { recursive: true, force: true });
+    // A session may still be flushing after exit (macOS): retry on ENOTEMPTY.
+    await fs.rm(tmp, { recursive: true, force: true, maxRetries: 8, retryDelay: 50 });
   });
 
   function credManager() {

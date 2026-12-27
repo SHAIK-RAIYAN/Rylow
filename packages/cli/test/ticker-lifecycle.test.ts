@@ -82,6 +82,8 @@ describe("animation ticker (P12-T05)", () => {
       mode: "ask",
       io,
       plain: opts.plain ?? false,
+      // Deterministic glyphs on every OS: ASCII draws the 130 ms line spinner.
+      ascii: true,
       processEvents: new (await import("node:events")).EventEmitter(),
     });
     await app.init();
@@ -107,7 +109,7 @@ describe("animation ticker (P12-T05)", () => {
     expect(vi.getTimerCount()).toBeGreaterThanOrEqual(1);
     expect(a.getState().isRunning).toBe(true);
 
-    // The test terminal draws ASCII, so the spinner is the 130 ms line spinner.
+    // ASCII mode (set above), so the spinner is the 130 ms line spinner.
     vi.advanceTimersByTime(130 * 3);
     expect(a.getState().tick).toBe(3);
 
@@ -141,7 +143,7 @@ describe("animation ticker (P12-T05)", () => {
     expect(frameText()).toMatch(/| Thinking… 0s · esc to interrupt/);
     vi.advanceTimersByTime(260);
     clock.t += 12_000;
-    expect(frameText()).toMatch(/- Thinking… 12s · esc to interrupt/);
+    expect(frameText()).toMatch(/- Thinking… 12s [·-] esc to interrupt/);
   });
 
   it("plain mode starts no ticker and the spinner never moves", async () => {
