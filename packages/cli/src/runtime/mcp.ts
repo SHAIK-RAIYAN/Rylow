@@ -1,4 +1,5 @@
 import * as path from "node:path";
+import { defaultCredentialManager } from "@rylow/ai";
 import type { RegisteredTool, ToolRegistry } from "@rylow/core";
 import {
   computeServerConfigHash,
@@ -6,9 +7,11 @@ import {
   McpManager,
   type McpServerConfig,
   type McpToolEntry,
+  openBrowser,
   parseMcpToolName,
 } from "@rylow/integrations";
 import type { Settings } from "@rylow/protocol";
+import { CredentialMcpOAuthStorage } from "./mcp-oauth-storage.js";
 import { rylowHomeDir, updateUserSettings } from "./settings-io.js";
 
 export type McpScope = "user" | "project" | "managed";
@@ -146,6 +149,15 @@ export class McpController {
         path.join(this.opts.rylowHome ?? rylowHomeDir(), "mcp-tool-pins.json"),
       ),
       onNotice: (msg) => this.opts.onWarning(msg),
+      oauthStorage: new CredentialMcpOAuthStorage(defaultCredentialManager),
+      onAuthorizeUrl: (server, url) => {
+        const opened = openBrowser(url);
+        this.opts.onWarning(
+          opened
+            ? `Sign in to ${server} in your browser. If nothing opened, go to ${url}`
+            : `Sign in to ${server}: open ${url}`,
+        );
+      },
       onToolsChanged: (server, tools) => this.syncServer(manager, server, tools),
     });
     this.manager = manager;
@@ -195,26 +207,58 @@ export class McpController {
     }
 
     // Start in parallel; one slow or broken server never blocks the others.
-    await Promise.all(
-      started.map(async (name) => {
-        const status = statuses.find((s) => s.name === name) as McpServerStatus;
-        const conn = manager.getServer(name);
+    // Servers that need a browser sign-in cannot be waited for; they connect when the user finishes.
+    const isOauth = (name: string) =>
+      (mcp.servers[name] as { auth?: { type?: string } } | undefined)?.auth?.type === "oauth";
+    for (const name of started.filter(isOauth)) {
+      const status = statuses.find((s) => s.name === name) as McpServerStatus;
+      status.error = "waiting for sign-in";
+      void (async () => {
         try {
-          if (!conn) throw new Error("not registered");
-          await withTimeout(conn.start(), timeoutMs, `MCP server ${name} startup`);
+          await withTimeout(
+            manager.getServer(name)?.start() ?? Promise.reject(new Error("not registered")),
+            5 * 60_000,
+            `MCP server ${name} sign-in`,
+          );
+          if (this.manager !== manager) return;
           status.state = "connected";
           status.error = undefined;
+          await manager.refreshServer(name);
         } catch (e) {
-          const msg = e instanceof Error ? e.message : String(e);
           status.state = "failed";
-          status.error = msg;
-          this.opts.onWarning(`MCP server ${name} failed to start: ${msg}`);
-          await manager.removeServer(name);
+          status.error = e instanceof Error ? e.message : String(e);
+          this.opts.onWarning(`MCP server ${name} failed to start: ${status.error}`);
         }
-      }),
+      })();
+    }
+
+    await Promise.all(
+      started
+        .filter((n) => !isOauth(n))
+        .map(async (name) => {
+          const status = statuses.find((s) => s.name === name) as McpServerStatus;
+          const conn = manager.getServer(name);
+          try {
+            if (!conn) throw new Error("not registered");
+            await withTimeout(conn.start(), timeoutMs, `MCP server ${name} startup`);
+            status.state = "connected";
+            status.error = undefined;
+          } catch (e) {
+            const msg = e instanceof Error ? e.message : String(e);
+            status.state = "failed";
+            status.error = msg;
+            this.opts.onWarning(`MCP server ${name} failed to start: ${msg}`);
+            await manager.removeServer(name);
+          }
+        }),
     );
 
-    const listed = await manager.listAllTools().catch(() => []);
+    const listed = await manager
+      .listAllTools(
+        undefined,
+        started.filter((n) => !isOauth(n)),
+      )
+      .catch(() => []);
     const counts = new Map<string, number>();
     const lazy = listed.length > mcp.lazyThreshold;
     this.lazy = lazy;
@@ -304,7 +348,10 @@ export class McpController {
     if (!manager) return "No tool servers are running.";
     const names = await manager.approveToolChanges(server);
     if (names.length === 0) return "No changed tools to approve.";
-    const all = await manager.listAllTools();
+    const all = await manager.listAllTools(
+      undefined,
+      this.statuses.filter((s) => s.state === "connected").map((s) => s.name),
+    );
     for (const s of new Set(all.map((e) => e.server))) {
       this.syncServer(
         manager,

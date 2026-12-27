@@ -182,7 +182,7 @@ export class McpManager {
     }
 
     conn.onToolsChanged = () => {
-      void this._refreshServer(name);
+      void this.refreshServer(name);
     };
     this._connections.set(name, conn);
     this._configs.set(name, config);
@@ -243,10 +243,9 @@ export class McpManager {
    * Servers are listed in parallel, so one slow or broken server never blocks the rest.
    * A failure is kept per server (see listServers) and sent to onNotice.
    */
-  async listAllTools(signal?: AbortSignal): Promise<McpToolEntry[]> {
-    const lists = await Promise.all(
-      [...this._connections.keys()].map((name) => this._discoverServer(name, signal)),
-    );
+  async listAllTools(signal?: AbortSignal, only?: string[]): Promise<McpToolEntry[]> {
+    const names = [...this._connections.keys()].filter((n) => !only || only.includes(n));
+    const lists = await Promise.all(names.map((name) => this._discoverServer(name, signal)));
     return lists.flat();
   }
 
@@ -335,7 +334,7 @@ export class McpManager {
   }
 
   /** A server announced a new tool list: list again (with the rug pull check) and tell the owner. */
-  private async _refreshServer(name: string): Promise<void> {
+  async refreshServer(name: string): Promise<void> {
     if (!this._connections.has(name)) return;
     const tools = await this._discoverServer(name);
     this._options.onToolsChanged?.(name, tools);

@@ -118,7 +118,8 @@ export class HttpMcpConnection implements McpConnection {
     return this._lastError;
   }
 
-  private async _getAuthHeaders(): Promise<Record<string, string>> {
+  /** force: the server refused the token (HTTP 401), so refresh or sign in again. */
+  private async _getAuthHeaders(force = false): Promise<Record<string, string>> {
     if (this.config.auth?.type === "bearer" && this.config.auth.tokenEnv) {
       const token = process.env[this.config.auth.tokenEnv];
       if (token) {
@@ -147,7 +148,7 @@ export class HttpMcpConnection implements McpConnection {
       if (existing) {
         const isExpired =
           existing.expiresAt && new Date(existing.expiresAt).getTime() <= Date.now() + 30000;
-        if (isExpired && existing.refreshToken) {
+        if ((isExpired || force) && existing.refreshToken) {
           try {
             const refreshed = await refreshOAuthTokens({
               asMetadata: this._asMetadata,
@@ -161,7 +162,7 @@ export class HttpMcpConnection implements McpConnection {
           } catch {
             // Refresh failed, proceed to re-auth
           }
-        } else if (!isExpired) {
+        } else if (!isExpired && !force) {
           return { Authorization: `Bearer ${existing.accessToken}` };
         }
       }
@@ -249,6 +250,11 @@ export class HttpMcpConnection implements McpConnection {
       const authedFetch: typeof fetch = async (input, init) => {
         const headers = new Headers(init?.headers);
         for (const [k, v] of Object.entries(await this._getAuthHeaders())) headers.set(k, v);
+        const res = await fetch(input, { ...init, headers });
+        if (res.status !== 401 || this.config.auth?.type !== "oauth") return res;
+        // The token was refused: refresh it (or sign in again) and try once more.
+        await res.body?.cancel().catch(() => {});
+        for (const [k, v] of Object.entries(await this._getAuthHeaders(true))) headers.set(k, v);
         return fetch(input, { ...init, headers });
       };
       const transport = new StreamableHTTPClientTransport(targetUrl, { fetch: authedFetch });
@@ -309,12 +315,18 @@ export class HttpMcpConnection implements McpConnection {
       ...(await this._getAuthHeaders()),
     };
     if (this._sessionId) headers["Mcp-Session-Id"] = this._sessionId;
-    const res = await fetch(this.config.url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(body),
-      signal: signal ?? null,
-    });
+    const send = (h: Record<string, string>) =>
+      fetch(this.config.url, {
+        method: "POST",
+        headers: h,
+        body: JSON.stringify(body),
+        signal: signal ?? null,
+      });
+    let res = await send(headers);
+    if (res.status === 401 && this.config.auth?.type === "oauth") {
+      await res.body?.cancel().catch(() => {});
+      res = await send({ ...headers, ...(await this._getAuthHeaders(true)) });
+    }
     const sid = res.headers.get("mcp-session-id");
     if (sid) this._sessionId = sid;
     return res;

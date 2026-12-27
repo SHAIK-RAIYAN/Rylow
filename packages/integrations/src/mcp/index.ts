@@ -4,6 +4,7 @@ export * from "./http.js";
 export * from "./lazy.js";
 export * from "./manager.js";
 export * from "./oauth.js";
+export * from "./open-browser.js";
 export * from "./pins.js";
 export * from "./presets.js";
 export * from "./resilience.js";
