@@ -38,7 +38,7 @@ export interface ResolvedModels {
 }
 
 export function sherpaInstallHint(): string {
-  return "Install the speech runtime with: npm install -g sherpa-onnx-node (needs Node 22 or newer).";
+  return "Reinstall Rylow with optional dependencies enabled (do not use --omit=optional); the speech runtime is sherpa-onnx-node.";
 }
 
 /** Whether sherpa-onnx-node can be resolved from here. Does not load the native code. */
