@@ -241,11 +241,22 @@ export class SettingsService {
   }
 
   async commit(changes: PlannedChange[], scope: SettingsScope): Promise<ApplyResult> {
-    for (const c of changes) {
+    const before = changes.map((c) => getPath(this.host.settings, c.key));
+    for (const [i, c] of changes.entries()) {
       setPath(this.host.settings, c.key, c.value);
       try {
         await c.option.live?.(this.host, c.value);
       } catch (err) {
+        // Nothing is saved, so the running app goes back to what the files say.
+        for (let j = i; j >= 0; j--) {
+          const done = changes[j] as PlannedChange;
+          setPath(this.host.settings, done.key, before[j]);
+          try {
+            await done.option.live?.(this.host, before[j]);
+          } catch {
+            // The hook that just failed (or its twin) may fail again; the value is restored anyway.
+          }
+        }
         return {
           ok: false,
           message: `${c.option.label}: ${(err as Error).message}`,

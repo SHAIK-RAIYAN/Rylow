@@ -371,18 +371,26 @@ export class SettingsView {
       current: items.some((c) => c.value === raw) ? raw : undefined,
       onMove: opt.preview
         ? (item) => {
-            void Promise.resolve(opt.live?.(this.deps.service.host, item.value)).then(() =>
-              this.deps.invalidate(),
-            );
+            void this.preview(opt, item.value);
           }
         : undefined,
       onCancel:
         opt.preview && original
-          ? () => void Promise.resolve(opt.live?.(this.deps.service.host, original.value))
+          ? () => void this.preview(opt, original.value)
           : undefined,
       onPick: (item) => this.save(opt, item.value),
     };
     this.focus = "choice";
+    this.deps.invalidate();
+  }
+
+  /** Shows an option's value while the choice list moves over it; a hook that fails changes nothing. */
+  private async preview(opt: SettingOption, value: unknown): Promise<void> {
+    try {
+      await opt.live?.(this.deps.service.host, value);
+    } catch {
+      // A preview is only a look: the value is applied (and its error shown) when picked.
+    }
     this.deps.invalidate();
   }
 
