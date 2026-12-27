@@ -693,7 +693,7 @@ export async function handleMiscCommand(
       const events = state.session.getEvents();
       const date = new Date(state.now?.() ?? Date.now()).toISOString().slice(0, 10);
       const force = args.includes("--force");
-      const fileArg = args.find((a) => !a.startsWith("--"));
+      const fileArg = args.filter((a) => !a.startsWith("--")).join(" ") || undefined;
       const rel =
         fileArg ?? path.join(".rylow", "exports", `${date}-${shortSessionId(state.sessionId)}.md`);
       // The export goes inside the workspace, never to a path outside it.
@@ -726,7 +726,8 @@ export async function handleMiscCommand(
     case "/copy": {
       const text = lastAssistantText(state.session.getEvents());
       if (!text) return { handled: true, message: "Nothing to copy yet." };
-      if (state.copyToClipboard?.(text)) {
+      // Terminals silently drop large OSC 52 payloads, so big answers go to a file.
+      if (text.length <= 60_000 && state.copyToClipboard?.(text)) {
         return { handled: true, message: "✓ Copied the last answer." };
       }
       // No clipboard access (no TTY or a terminal without OSC 52): leave it in a file.
@@ -741,7 +742,7 @@ export async function handleMiscCommand(
       }
       return {
         handled: true,
-        message: `This terminal cannot copy for you. Saved the last answer to ${file}`,
+        message: `Not copied (too long or no clipboard here). Saved the last answer to ${file}`,
       };
     }
 

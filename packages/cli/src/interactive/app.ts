@@ -50,7 +50,7 @@ import {
   themeNeedsBackground,
 } from "@rylow/tui";
 import { createRuntime, NO_MODEL_MESSAGE, type Runtime } from "../runtime/bootstrap.js";
-import { osc52Sequence, osc52Supported } from "./commands/shared.js";
+import { copyWithOsc52 } from "./commands/shared.js";
 import { confirmSkillViaSelector } from "./commands/skills.js";
 import { executeSlashCommand, isBlockedWhileRunning } from "./commands.js";
 import { formatActionableError } from "./errors.js";
@@ -282,9 +282,13 @@ export class InteractiveApp {
         await this.runtime.refreshSystemPrompt({ mode: this.state.mode, model: this.state.model });
       },
       copyToClipboard: (text) => {
-        if (!osc52Supported(env, isTTY)) return false;
-        (stdout as { write: (s: string) => unknown }).write(osc52Sequence(text));
-        return true;
+        return copyWithOsc52({
+          text,
+          plain: Boolean(this.options.plain),
+          env,
+          isTTY,
+          write: (s) => (stdout as { write: (s: string) => unknown }).write(s),
+        });
       },
       sessionIndex: this.runtime.sessionIndex,
     };

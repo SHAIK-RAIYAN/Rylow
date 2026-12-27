@@ -56,6 +56,7 @@ Generated from the autocomplete registry (`npm run gen:guide`).
 | `/mode` | `[mode]` | Choose when Rylow asks before acting |
 | `/theme` | `[name]` | Change colors: auto, dark, light, safe |
 | `/new` |  | Start a new chat (same as /clear) |
+| `/clear` |  | Same as /new |
 | `/resume` | `[id]` | Continue an earlier chat |
 | `/undo` | `[list]` | Restore files changed by Rylow |
 | `/diff` |  | Show your uncommitted changes |
@@ -66,7 +67,6 @@ Generated from the autocomplete registry (`npm run gen:guide`).
 | `/login` | `[provider]` | Add or update an API key |
 | `/logout` | `[provider]` | Remove a saved API key |
 | `/effort` | `[level]` | Set how hard the model thinks |
-| `/clear` |  | Same as /new |
 | `/export` | `[file]` | Save this chat as a Markdown file |
 | `/copy` |  | Copy the last answer |
 | `/context` |  | Show how full the context is |

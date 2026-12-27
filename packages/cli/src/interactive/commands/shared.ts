@@ -170,3 +170,17 @@ export function osc52Supported(env: NodeJS.ProcessEnv, isTTY: boolean): boolean 
 export function osc52Sequence(text: string): string {
   return `\x1b]52;c;${Buffer.from(text, "utf8").toString("base64")}\x07`;
 }
+
+/** Copies via OSC 52 when allowed; false (nothing written) in --plain mode or on an unsupported terminal. */
+export function copyWithOsc52(opts: {
+  text: string;
+  plain: boolean;
+  env: NodeJS.ProcessEnv;
+  isTTY: boolean;
+  write: (s: string) => unknown;
+}): boolean {
+  // Raw escape bytes would corrupt linear (--plain) output.
+  if (opts.plain || !osc52Supported(opts.env, opts.isTTY)) return false;
+  opts.write(osc52Sequence(opts.text));
+  return true;
+}

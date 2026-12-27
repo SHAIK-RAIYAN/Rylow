@@ -70,9 +70,8 @@ export function matchSessionRef(
   const matches = rows.filter((r) => {
     const id = r.id.toLowerCase();
     return (
-      id.startsWith(wanted) ||
-      id.startsWith(`ses_${wanted}`) ||
-      id.endsWith(wanted) ||
+      (wanted.length >= 4 &&
+        (id.startsWith(wanted) || id.startsWith(`ses_${wanted}`) || id.endsWith(wanted))) ||
       shortSessionId(id) === wanted
     );
   });

@@ -24,7 +24,7 @@ const SECTION_NAMES: Record<string, string> = {
 };
 
 /** The hits of the last /recall per app, so "--around 2" can name a result by its number. */
-const lastRecall = new WeakMap<object, { event: string }[]>();
+const lastRecall = new WeakMap<object, { sessionId: string; hits: { event: string }[] }>();
 
 const MEMORY_KINDS: readonly MemoryFactKind[] = [
   "architecture",
@@ -108,7 +108,8 @@ export async function handleContextCommand(
         .filter((_, idx) => aroundAt === -1 || (idx !== aroundAt && idx !== aroundAt + 1))
         .join(" ")
         .trim();
-      const previous = lastRecall.get(state);
+      const prevEntry = lastRecall.get(state);
+      const previous = prevEntry?.sessionId === state.sessionId ? prevEntry.hits : undefined;
       if (!cleanQuery && !aroundArg) {
         return { handled: true, message: "Usage: /recall <words to look for>" };
       }
@@ -139,7 +140,8 @@ export async function handleContextCommand(
         around: aroundId,
         sessionId: session.sessionId,
       });
-      lastRecall.set(state, searchRes.hits);
+      // Keep the numbered list from the real search; --around must not replace it.
+      if (!aroundId) lastRecall.set(state, { sessionId: state.sessionId, hits: searchRes.hits });
 
       if (searchRes.hits.length === 0) {
         const failed = searchRes.note?.startsWith("FTS search failed");
@@ -319,7 +321,9 @@ export async function handleContextCommand(
           const trimmedLine = line.trim();
           if (trimmedLine.startsWith("#")) {
             // Bullets under a "Never" or "Avoid" heading are prohibitions: keep that meaning.
-            negative = /\b(never|avoid|don.?t|do not|forbidden|prohibited)\b/i.test(trimmedLine);
+            negative = /^#+\s*(never|avoid|don.?t|do not|forbidden|prohibited)\b/i.test(
+              trimmedLine,
+            );
             continue;
           }
           if (!/^[-*] /.test(trimmedLine) || trimmedLine.length <= 5) continue;

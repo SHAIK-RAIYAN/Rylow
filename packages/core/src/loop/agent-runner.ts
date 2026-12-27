@@ -993,7 +993,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
                 costUsd: streamEvt.usage.costUsd,
                 costSource: streamEvt.usage.costSource,
                 model: requestedModel || modelInfo.id,
-                role: "main",
+                role: input.role ?? "main",
               },
             };
             await emit(usageEvt);

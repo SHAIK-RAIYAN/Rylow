@@ -10,6 +10,7 @@ import { describe, expect, it, vi } from "vitest";
 import { renderTranscriptMarkdown } from "../../src/interactive/commands/misc.js";
 import { matchSessionRef, sessionLabel } from "../../src/interactive/commands/session.js";
 import {
+  copyWithOsc52,
   formatCount,
   lastAssistantText,
   osc52Sequence,
@@ -48,12 +49,13 @@ async function ev(session: SessionStore, type: string, data: Record<string, unkn
 
 describe("slash registry (UX spec)", () => {
   it("lists the most used commands first, with short plain descriptions", () => {
-    expect(DEFAULT_SLASH_COMMANDS.slice(0, 13).map((c) => c.command)).toEqual([
+    expect(DEFAULT_SLASH_COMMANDS.slice(0, 14).map((c) => c.command)).toEqual([
       "/help",
       "/model",
       "/mode",
       "/theme",
       "/new",
+      "/clear",
       "/resume",
       "/undo",
       "/diff",
@@ -680,6 +682,88 @@ describe("/status, /context, /tasks, /recall", () => {
     expect(around.message).toContain("Around result 1:");
     const missing = await executeSlashCommand("/recall --around 9", st);
     expect(missing.message).toContain("There is no result 9");
+  });
+});
+
+describe("review follow-ups (L4b)", () => {
+  it("/copy writes no escape bytes in --plain mode", () => {
+    const out: string[] = [];
+    const base = {
+      text: "hi",
+      env: { TERM: "xterm-256color" },
+      isTTY: true,
+      write: (s: string) => out.push(s),
+    };
+    expect(copyWithOsc52({ ...base, plain: true })).toBe(false);
+    expect(out).toEqual([]);
+    expect(copyWithOsc52({ ...base, plain: false })).toBe(true);
+    expect(out[0]).toContain("]52;c;");
+  });
+
+  it("/copy leaves a very long answer in a file instead of claiming a clipboard copy", async () => {
+    const rt = await h.boot();
+    await ev(rt.session, "assistant.message", {
+      content: [{ type: "text", text: "x".repeat(70_000) }],
+    });
+    const copy = vi.fn(() => true);
+    const res = await executeSlashCommand("/copy", h.stateFor(rt, [], { copyToClipboard: copy }));
+    expect(copy).not.toHaveBeenCalled();
+    expect(res.message).not.toContain("✓ Copied");
+    fs.rmSync(res.message?.split("to ").pop() ?? "", { force: true });
+  });
+
+  it("/export keeps a file name with spaces in one piece", async () => {
+    const rt = await h.boot();
+    const res = await executeSlashCommand("/export my notes.md", h.stateFor(rt));
+    expect(res.message).toContain("✓ Saved this chat to my notes.md");
+  });
+
+  it("session refs shorter than 4 characters never prefix or suffix match", () => {
+    const rows = [{ id: "ses_ABCD1111", updatedAt: 0, firstPrompt: "", turns: 0, model: "" }];
+    expect(matchSessionRef(rows, "a")).toEqual({
+      error: expect.stringContaining("No earlier chat"),
+    });
+    expect(matchSessionRef(rows, "111")).toEqual({
+      error: expect.stringContaining("No earlier chat"),
+    });
+    expect(matchSessionRef(rows, "1111")).toEqual({ id: "ses_ABCD1111" });
+  });
+
+  it("/clear sits right after /new in the command list", () => {
+    const names = DEFAULT_SLASH_COMMANDS.map((c) => c.command);
+    expect(names.indexOf("/clear")).toBe(names.indexOf("/new") + 1);
+  });
+
+  it("/recall --around keeps the numbered list and drops it after a chat switch", async () => {
+    const rt = await h.boot();
+    expect(rt.sessionIndex, "SQLite index required").toBeTruthy();
+    const st = h.stateFor(rt, [], { sessionIndex: rt.sessionIndex });
+    await ev(rt.session, "turn.started", { turnId: "t1" });
+    await ev(rt.session, "user.message", { text: "zebra one" });
+    await ev(rt.session, "user.message", { text: "zebra two" });
+    await executeSlashCommand("/recall zebra", st);
+    const a1 = await executeSlashCommand("/recall --around 1", st);
+    const a2 = await executeSlashCommand("/recall --around 2", st);
+    expect(a1.message).toContain("Around result 1:");
+    expect(a2.message).toContain("Around result 2:");
+    // A different session id means the old list no longer applies.
+    const stale = await executeSlashCommand("/recall --around 1", {
+      ...st,
+      sessionId: "ses_other",
+    });
+    expect(stale.message).toContain("There is no result 1");
+  });
+
+  it("/memory import only inverts bullets under headings that start with a prohibition word", async () => {
+    const rt = await h.boot();
+    await fsp.writeFile(
+      path.join(h.ws(), "AGENTS.md"),
+      "## Always run lint, never skip\n- Run lint first.\n",
+    );
+    await executeSlashCommand("/memory import", h.stateFor(rt));
+    const texts = (await ProjectMemoryManager.loadFacts(h.ws())).map((f) => f.text);
+    expect(texts).toContain("Run lint first.");
+    expect(texts).not.toContain("Never: Run lint first.");
   });
 });
 
