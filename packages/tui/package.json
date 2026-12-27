@@ -7,7 +7,7 @@
   "types": "./src/index.ts",
   "dependencies": {
     "@rylow/protocol": "*",
-    "diff": "8.0.2",
+    "diff": "8.0.4",
     "highlight.js": "11.11.1",
     "marked": "17.0.6"
   },
