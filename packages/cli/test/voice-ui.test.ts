@@ -1,5 +1,5 @@
 import type { RenderCtx } from "@rylow/tui";
-import { rylowDarkTheme } from "@rylow/tui";
+import { createWave, rylowDarkTheme, waveFeed } from "@rylow/tui";
 import { describe, expect, it } from "vitest";
 import { parseArgs } from "../src/args.js";
 import { runDoctor } from "../src/commands/doctor.js";
@@ -298,5 +298,26 @@ describe("rylow doctor: Voice line", () => {
     });
     expect(code).toBe(0);
     expect(output).toMatch(/Voice\s+not set up/);
+  });
+});
+
+describe("voice wave row (UX2-V13)", () => {
+  it("replaces the meter: wave rows, then the Listening hint row", () => {
+    const wave = createWave(0);
+    for (let t = 33; t <= 600; t += 33) waveFeed(wave, 0.5, t);
+    const rows = text(voiceRows(listening({ levels: [], wave }), ctx(80), false)).split("\n");
+    expect(rows).toHaveLength(3);
+    expect(rows.slice(0, 2).join("")).toMatch(/[⠀-⣿]/);
+    expect(rows[2]).toBe("  ● Listening · release to stop · Esc cancels");
+  });
+
+  it("collapsing after stop: the wave alone, then nothing", () => {
+    const wave = createWave(0);
+    expect(
+      voiceRows({ phase: "idle", mode: "hold", levels: [], partial: "", wave }, ctx(80), false),
+    ).toHaveLength(2);
+    expect(
+      voiceRows({ phase: "idle", mode: "hold", levels: [], partial: "" }, ctx(80), false),
+    ).toEqual([]);
   });
 });

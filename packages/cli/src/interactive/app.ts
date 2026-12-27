@@ -529,8 +529,11 @@ export class InteractiveApp {
       },
       plain,
       animated: () => this.animate && this.motion.getProfile().mode === "full",
+      waveMode: () => (plain || !this.animate ? "off" : this.motion.getProfile().mode),
+      clockNow: () => this.motion.clock.now(),
+      waveCtx: () => this.renderCtx,
       startTicker: (id, ms, tick) =>
-        this.motion.clock.start({ id, intervalMs: ms, tick: () => tick() }),
+        this.motion.clock.start({ id, intervalMs: ms, tick: (now) => tick(now) }),
       stopTicker: (id) => this.motion.clock.stop(id),
       confirm: plain
         ? undefined

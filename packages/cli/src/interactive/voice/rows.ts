@@ -1,4 +1,4 @@
-import { type Line, type RenderCtx, stringWidth, truncateLine } from "@rylow/tui";
+import { type Line, type RenderCtx, renderVoiceWave, stringWidth, truncateLine } from "@rylow/tui";
 import type { VoiceUiState } from "./controller.js";
 
 const BARS_UNICODE = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
@@ -24,6 +24,12 @@ export function meterText(levels: readonly number[], cells: number, ascii: boole
  */
 export function voiceRows(voice: VoiceUiState | undefined, ctx: RenderCtx, plain: boolean): Line[] {
   if (!voice || plain) return [];
+  const rows = voiceTextRows(voice, ctx);
+  // The waveform sits right above the text row (and stays alone for its short collapse).
+  return voice.wave ? [...renderVoiceWave(voice.wave, ctx), ...rows] : rows;
+}
+
+function voiceTextRows(voice: VoiceUiState, ctx: RenderCtx): Line[] {
   const ascii = ctx.caps.unicode === "ascii";
   const room = Math.max(10, ctx.width - 2);
   const dot = ascii ? "*" : "●";
@@ -49,7 +55,7 @@ export function voiceRows(voice: VoiceUiState | undefined, ctx: RenderCtx, plain
         { text: `  ${dot} `, style: "status.segment.ctx.crit" },
         { text: "Listening", style: "text" },
       ];
-      if (voice.levels.length > 0) {
+      if (voice.levels.length > 0 && !voice.wave) {
         row.push(
           { text: "  " },
           { text: meterText(voice.levels, meterWidth(ctx.width), ascii), style: "accent" },
@@ -57,7 +63,7 @@ export function voiceRows(voice: VoiceUiState | undefined, ctx: RenderCtx, plain
       }
       if (ctx.width >= 44) {
         const hint = voice.mode === "hold" ? "release to stop" : "Ctrl+Space to stop";
-        row.push({ text: `  ${hint}`, style: "text.subtle" });
+        row.push({ text: voice.wave ? `${sep}${hint}` : `  ${hint}`, style: "text.subtle" });
       }
       if (ctx.width >= 66) row.push({ text: `${sep}Esc cancels`, style: "text.subtle" });
       return [fit(row)];

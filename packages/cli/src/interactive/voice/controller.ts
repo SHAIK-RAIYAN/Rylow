@@ -1,5 +1,18 @@
 import fs from "node:fs/promises";
-import type { ComposerState, InputEvent } from "@rylow/tui";
+import {
+  type ComposerState,
+  createWave,
+  type InputEvent,
+  type Line,
+  type RenderCtx,
+  renderVoiceWave,
+  type WaveState,
+  waveAdvance,
+  waveClose,
+  waveDone,
+  waveFeed,
+  waveFinalize,
+} from "@rylow/tui";
 import { loadVoice, type VoiceLoadResult, type VoiceModule } from "../../runtime/voice-loader.js";
 import { type HoldEffect, HoldSpace, type HoldTimers } from "./hold-space.js";
 import { describeVoiceError, formatMb, formatSpeed, type VoiceErrorLike } from "./messages.js";
@@ -35,6 +48,8 @@ export interface VoiceUiState {
   /** Setup progress: one line, plus Esc hint. */
   progress?: { text: string; cancellable: boolean } | undefined;
   error?: { title: string; hint: string } | undefined;
+  /** The waveform above the composer (listening, finalizing and its short collapse). */
+  wave?: WaveState | undefined;
 }
 
 export interface VoiceHost {
@@ -52,7 +67,14 @@ export interface VoiceHost {
   plain: boolean;
   /** The meter moves only with full motion. */
   animated(): boolean;
-  startTicker(id: string, ms: number, tick: () => boolean): void;
+  /** `now` is the animation clock's monotonic time (absent in simple hosts). */
+  startTicker(id: string, ms: number, tick: (now?: number) => boolean): void;
+  /** Waveform mode: absent means the old level meter. "off" shows only the text row. */
+  waveMode?: (() => "full" | "reduced" | "off") | undefined;
+  /** The render context the wave is drawn with (width, rows, caps); enables the byte governor. */
+  waveCtx?: (() => RenderCtx) | undefined;
+  /** The animation clock's time (ms); default `performance.now()`. */
+  clockNow?: (() => number) | undefined;
   stopTicker(id: string): void;
   /** Asks once; absent in plain output. */
   confirm?: ((title: string, yes: string, no: string) => Promise<boolean>) | undefined;
@@ -79,6 +101,19 @@ export const METER_CELLS = 8;
 /** The undo window for a corrected transcript. */
 export const UNDO_MS = 5000;
 const METER_MS = 50;
+/** The waveform redraws at most this often: 30 fps, 10 Hz when reduced. */
+const WAVE_MS = 33;
+/**
+ * Bandwidth governor: a wave frame is drawn only while the bytes it would write (changed rows) fit
+ * this budget, so a loud 30 fps arch cannot flood a slow link. Smooth while cheap, thinner while
+ * the whole arch is moving. Collapse and finalize frames always draw.
+ */
+const WAVE_BYTES_PER_SEC = 5600;
+const WAVE_REDUCED_BYTES_PER_SEC = 1200;
+const WAVE_BURST_SEC = 0.3;
+const WAVE_REDUCED_MS = 100;
+/** How fast the held peak of the raw level fades between wave frames. */
+const WAVE_PEAK_DECAY_MS = 120;
 /** Rough size of the native runtime (sherpa-onnx plus the recorder), for the question. */
 const RUNTIME_MB = 33;
 
@@ -447,7 +482,8 @@ export class VoiceController {
     const session = this.session;
     if (!session) return;
     this.ui.phase = "transcribing";
-    this.stopMeter();
+    if (this.ui.wave) waveFinalize(this.ui.wave, this.clockNow());
+    else this.stopMeter();
     this.host.render();
     try {
       const text = await session.stop();
@@ -517,7 +553,13 @@ export class VoiceController {
     this.ui.partial = "";
     this.ui.progress = undefined;
     this.ui.levels = [];
-    this.stopMeter();
+    const wave = this.ui.wave;
+    if (wave && !this.disposed && wave.mode === "full") {
+      // The wave collapses over ~120 ms; its ticker stops itself when it is gone.
+      waveClose(wave, this.clockNow());
+    } else {
+      this.stopMeter();
+    }
     this.setGhost("");
     this.hold.setBusy(false);
   }
@@ -591,8 +633,56 @@ export class VoiceController {
   // ------------------------------------------------------------------------------------------
   // Meter
 
+  private clockNow(): number {
+    return this.host.clockNow ? this.host.clockNow() : performance.now();
+  }
+
+  private beginWave(mode: "full" | "reduced"): void {
+    const wave = createWave(this.clockNow(), mode);
+    this.ui.wave = wave;
+    this.ui.levels = [];
+    this.level = 0;
+    let last = wave.t;
+    const rate = mode === "full" ? WAVE_BYTES_PER_SEC : WAVE_REDUCED_BYTES_PER_SEC;
+    let bucket = rate * WAVE_BURST_SEC;
+    let drawn: Line[] = [];
+    this.host.startTicker("voice", mode === "full" ? WAVE_MS : WAVE_REDUCED_MS, (at) => {
+      if (this.ui.wave !== wave) return false;
+      const now = at ?? this.clockNow();
+      const dt = Math.max(0, now - last);
+      last = now;
+      const before = wave.level;
+      if (wave.stage === "live") {
+        waveFeed(wave, this.level, now);
+        this.level *= Math.exp(-dt / WAVE_PEAK_DECAY_MS);
+      } else waveAdvance(wave, now);
+      if (waveDone(wave)) {
+        this.ui.wave = undefined;
+        this.host.stopTicker("voice");
+        return true;
+      }
+      if (wave.mode === "reduced" && !(wave.stage === "live" && wave.level !== before))
+        return false;
+      const ctx = this.host.waveCtx?.();
+      if (!ctx) return true;
+      bucket = Math.min(rate * WAVE_BURST_SEC, bucket + (rate * dt) / 1000);
+      const next = renderVoiceWave(wave, ctx);
+      const cost = bytesChanged(drawn, next);
+      if (cost === 0) return false;
+      if (wave.stage === "live" && bucket <= 0) return false;
+      bucket -= cost;
+      drawn = next;
+      return true;
+    });
+  }
+
   private beginMeter(): void {
-    if (this.host.plain || !this.host.animated()) {
+    const mode = this.host.plain ? "off" : this.host.waveMode?.();
+    if (mode === "full" || mode === "reduced") {
+      this.beginWave(mode);
+      return;
+    }
+    if (this.host.plain || mode === "off" || !this.host.animated()) {
       this.ui.levels = [];
       return;
     }
@@ -608,6 +698,7 @@ export class VoiceController {
   }
 
   private stopMeter(): void {
+    this.ui.wave = undefined;
     this.host.stopTicker("voice");
     this.level = 0;
   }
@@ -892,6 +983,22 @@ export class VoiceController {
     if (this.reports) this.host.setKeyReports(false);
     this.reports = false;
   }
+}
+
+/** Bytes a repaint would write: every row of `next` that differs from `prev`. */
+function bytesChanged(prev: Line[], next: Line[]): number {
+  let bytes = 0;
+  for (let i = 0; i < Math.max(prev.length, next.length); i++) {
+    const a = prev[i];
+    const b = next[i];
+    const same =
+      a !== undefined &&
+      b !== undefined &&
+      a.length === b.length &&
+      a.every((s, k) => s.text === b[k]?.text && s.style === b[k]?.style);
+    if (!same) bytes += 40 + (b ? b.reduce((n, s) => n + Buffer.byteLength(s.text), 0) : 0);
+  }
+  return bytes;
 }
 
 function isPlainSpace(ev: KeyEvent): boolean {
