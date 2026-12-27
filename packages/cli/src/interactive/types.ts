@@ -102,8 +102,10 @@ export interface PendingApproval {
   summary?: string[] | undefined;
   /** Why, in the model's words (update_settings reason). */
   explanation?: string | undefined;
-  /** First visible diff row; scrolled with the arrow keys. */
+  /** First visible diff row; scrolled with PgUp/PgDn. */
   diffOffset?: number | undefined;
+  /** The highlighted option (Up/Down move it); kept between key presses. */
+  selected?: number | undefined;
   resolve: (resp: {
     decision: "approve_once" | "approve_session" | "approve_always" | "deny" | "edit";
     reason?: string | undefined;

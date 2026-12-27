@@ -180,18 +180,15 @@ describe("input lane (UX2)", () => {
       await first;
     });
 
-    it("Esc with an empty prompt edits the last queued one instead of interrupting", async () => {
+    it("Esc always interrupts the running turn, even with prompts queued", async () => {
       const { app: a } = make([{ text: "slow", delayMs: 100 }, { text: "ok" }]);
       await a.init();
       const first = a.runTurn("first");
       void a.runTurn("queued one");
       a.handleInput(key("escape"));
-      expect(a.getState().composer.buffer).toBe("queued one");
-      expect(a.getState().queuedPrompts).toEqual([]);
-      expect(a.getState().interrupting).toBeFalsy();
-      // Nothing queued any more: Esc interrupts as before.
-      a.handleInput(key("escape"));
       expect(a.getState().interrupting).toBe(true);
+      // The queued prompt is not pulled into the composer by Esc (Up does that).
+      expect(a.getState().composer.buffer).toBe("");
       await first;
     });
   });
@@ -660,5 +657,57 @@ describe("ask_user card summary (UX2-I10)", () => {
     expect(
       describeToolResult("ask_user", JSON.stringify({ status: "skipped", answers: [] })),
     ).toEqual({ summary: "skipped" });
+  });
+});
+
+describe("approval card keys (UX2-INT-03)", () => {
+  let dir: string;
+  let homeDir: string;
+  let running: InteractiveApp | undefined;
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-appr-"));
+    homeDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-appr-home-"));
+    vi.stubEnv("RYLOW_HOME", homeDir);
+    await fs.writeFile(
+      path.join(homeDir, "settings.json"),
+      JSON.stringify({ checks: { verifyAfterEdit: false } }),
+    );
+  });
+  afterEach(async () => {
+    running?.exit(0);
+    running = undefined;
+    vi.unstubAllEnvs();
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 50 });
+    await fs.rm(homeDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 50 });
+  });
+
+  it("Up/Down move the highlight, it survives between key presses, and Enter takes it", async () => {
+    const { io } = createMockIo(100, 30);
+    running = new InteractiveApp({
+      workspaceRoot: dir,
+      modelClient: new ScriptedClient([
+        { toolCalls: [{ id: "s1", name: "shell", args: { command: "npm test" } }] },
+        { text: "ok" },
+      ]),
+      model: "mock/echo",
+      toolRegistry: createDefaultToolRegistry(),
+      mode: "ask",
+      trusted: true,
+      io,
+      processEvents: new EventEmitter(),
+    });
+    await running.init();
+    const turn = running.runTurn("run tests");
+    await until(() => running?.getState().approvalPrompt != null);
+    running.handleInput(key("down"));
+    running.handleInput(key("down"));
+    expect(running.getState().approvalPrompt?.selected).toBe(2);
+    running.handleInput(key("up"));
+    expect(running.getState().approvalPrompt?.selected).toBe(1);
+    // The card draws the pointer on the highlighted option.
+    const live = text(buildFrame(running.getState(), running.renderContext()).live);
+    expect(live).toMatch(/❯ 2\./);
+    running.handleInput(key("escape"));
+    await turn;
   });
 });

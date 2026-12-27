@@ -755,6 +755,7 @@ export function buildFrame(state: InteractiveState, renderCtx: RenderCtx): Frame
           summary: state.approvalPrompt.summary,
           explanation: state.approvalPrompt.explanation,
           diffOffset: state.approvalPrompt.diffOffset,
+          selected: state.approvalPrompt.selected,
           // Shown as ~/proj: the full home path is noise in a small box.
           cwd: shortenHome(state.workspaceRoot, os.homedir()),
         },

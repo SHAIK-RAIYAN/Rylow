@@ -692,11 +692,7 @@ export class InteractiveApp {
         return;
       }
       const popupOpen = (this.state.autocomplete?.items.length ?? 0) > 0;
-      // With prompts waiting in the queue and nothing typed, Esc takes the last one back to edit.
-      if (!popupOpen && !this.state.composer.search && this.takeLastQueued()) {
-        this.scheduleRender();
-        return;
-      }
+      // Esc always stops a running turn (queued prompts are edited with Up instead).
       if (!popupOpen && !this.state.composer.search && this.state.isRunning) {
         this.interrupt();
         this.scheduleRender();
@@ -736,11 +732,11 @@ export class InteractiveApp {
     // 1. Approval mode
     if (this.state.approvalPrompt) {
       const prompt = this.state.approvalPrompt;
-      // Up/Down scroll a long diff preview.
+      // PgUp/PgDn scroll a long diff preview; Up/Down move between the options.
       if (prompt.diff && ev.type === "key" && ev.kind !== "release") {
         const total = diffRowCount(prompt.diff);
-        const step = ev.key === "pagedown" ? APPROVAL_DIFF_ROWS : ev.key === "down" ? 1 : 0;
-        const back = ev.key === "pageup" ? APPROVAL_DIFF_ROWS : ev.key === "up" ? 1 : 0;
+        const step = ev.key === "pagedown" ? APPROVAL_DIFF_ROWS : 0;
+        const back = ev.key === "pageup" ? APPROVAL_DIFF_ROWS : 0;
         if (step || back) {
           const max = Math.max(0, total - APPROVAL_DIFF_ROWS);
           prompt.diffOffset = Math.min(max, Math.max(0, (prompt.diffOffset ?? 0) + step - back));
@@ -748,14 +744,28 @@ export class InteractiveApp {
           return;
         }
       }
-      const decisionChoice = approvalCardComponent.handleInput?.(ev, {
+      // The card moves props.selected on Up/Down; keep it on the prompt so the
+      // highlight survives to the next key press and the next frame.
+      const cardProps = {
         tool: prompt.name,
         args: prompt.args,
         risk: prompt.risk,
-      }) as "once" | "session" | "always" | "deny" | "edit" | null | undefined;
+        selected: prompt.selected,
+      };
+      const decisionChoice = approvalCardComponent.handleInput?.(ev, cardProps) as
+        | "once"
+        | "session"
+        | "always"
+        | "deny"
+        | "edit"
+        | null
+        | undefined;
 
       if (decisionChoice) {
         void this.resolveApproval(decisionChoice).catch((err) => this.showError(err));
+      } else if (cardProps.selected !== prompt.selected) {
+        prompt.selected = cardProps.selected;
+        this.scheduleRender();
       }
       return;
     }
