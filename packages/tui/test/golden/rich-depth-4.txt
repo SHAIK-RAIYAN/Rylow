@@ -1,0 +1,9 @@
+<ESC>[37;40m <ESC>[0m<ESC>[37;40mts<ESC>[0m<ESC>[40m                                              <ESC>[0m
+<ESC>[37;40m <ESC>[0m<ESC>[35;40mconst<ESC>[0m<ESC>[40m a = <ESC>[0m<ESC>[33;40m1<ESC>[0m<ESC>[40m; <ESC>[0m<ESC>[3;37;40m// x<ESC>[0m<ESC>[40m                               <ESC>[0m
+
+A <ESC>[36;40mcode<ESC>[0m and <ESC>[4;36ml<ESC>[0m<ESC>[37m (https://a.dev)<ESC>[0m
+<ESC>[95m 1  1 <ESC>[0m<ESC>[37m  <ESC>[0m<ESC>[37mimport a from 'a';<ESC>[0m
+<ESC>[95m 2    <ESC>[0m<ESC>[31m- <ESC>[0m<ESC>[31mconst total = items.reduce((a, b) => a +…<ESC>[0m
+<ESC>[95m    2 <ESC>[0m<ESC>[32m+ <ESC>[0m<ESC>[32mconst total = items.reduce((a, b) => a +…<ESC>[0m
+<ESC>[95m 3  3 <ESC>[0m<ESC>[37m  <ESC>[0m<ESC>[37mexport {};<ESC>[0m
+<ESC>[37m… 3 more lines<ESC>[0m

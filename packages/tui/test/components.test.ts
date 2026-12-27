@@ -72,9 +72,9 @@ describe("TUI Core Components (M1-T17)", () => {
       expect(text).toContain("bold");
       expect(text).toContain("code");
       expect(text).toContain("• item 1");
-      // Code blocks have a gutter bar and a language label (P12-T02), not a box.
-      expect(text).toContain("│ const answer = 42;");
-      expect(text.split("\n").some((l) => /^ *│ ts *$/.test(l))).toBe(true);
+      // Code blocks sit on a panel with a language label, not in a box.
+      expect(text).toContain(" const answer = 42;");
+      expect(text.split("\n").some((l) => /^ +ts +$/.test(l))).toBe(true);
     });
   });
 
@@ -210,10 +210,10 @@ describe("TUI Core Components (M1-T17)", () => {
       const lines = diffViewComponent.render({ diff: diffSample }, makeCtx(80));
       const text = linesToString(lines);
       expect(text).not.toContain("╭");
-      expect(text).toContain("@@ -1,3 +1,4 @@");
-      expect(text).toContain("+const b = 3;");
-      expect(text).toContain("-const b = 2;");
-      expect(text).toContain("+const c = 4;");
+      expect(text).not.toContain("@@");
+      expect(text).toContain("+ const b = 3;");
+      expect(text).toContain("- const b = 2;");
+      expect(text).toContain("+ const c = 4;");
     });
 
     it("clips every row to the width at narrow widths (P12-T04)", () => {

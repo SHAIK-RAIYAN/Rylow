@@ -247,9 +247,9 @@ describe("result summaries and diffs (P12-T03, P12-T04)", () => {
     const out = text(state.committedLines).split("\n");
     expect(out[0]).toContain("● Edit x.ts");
     expect(out[1]).toContain("⎿ +1 −1");
-    expect(out[2]).toContain("@@ -1,2 +1,2 @@");
-    expect(out.some((l) => l.includes("-a"))).toBe(true);
-    expect(out.some((l) => l.includes("+b"))).toBe(true);
+    expect(out[2]).toContain("- a");
+    expect(out.some((l) => l.includes("- a"))).toBe(true);
+    expect(out.some((l) => l.includes("+ b"))).toBe(true);
   });
 });
 
@@ -351,14 +351,14 @@ describe("approval preview and live diffs in the app (P12-T04)", () => {
       const frame = text(buildFrame(app.getState(), { ...ctx, width: 80 }).live);
       expect(frame).toContain("Edit file?");
       expect(frame).toContain("a.ts");
-      expect(frame).toContain("-const x = 1;");
+      expect(frame).toContain("- const x = 1;");
       app.handleInput(key("y"));
       await turn;
       expect(await fs.readFile(path.join(dir, "a.ts"), "utf8")).toContain("const x = 2;");
       const committed = text(app.getState().committedLines);
       expect(committed).toContain("● Edit a.ts");
       expect(committed).toContain("⎿ +1 −1");
-      expect(committed).toContain("+const x = 2;");
+      expect(committed).toContain("+ const x = 2;");
     } finally {
       await app.dispose();
       await fs.rm(dir, { recursive: true, force: true });
@@ -393,8 +393,8 @@ describe("approval preview and live diffs in the app (P12-T04)", () => {
       await app.runTurn("write it");
       const committed = text(app.getState().committedLines);
       expect(committed).toContain("● Write w.txt");
-      expect(committed).toContain("-old one");
-      expect(committed).toContain("+new one");
+      expect(committed).toContain("- old one");
+      expect(committed).toContain("+ new one");
     } finally {
       await app.dispose();
       await fs.rm(dir, { recursive: true, force: true });

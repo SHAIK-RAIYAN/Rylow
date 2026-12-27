@@ -226,7 +226,8 @@ describe("diff view (P12-T04)", () => {
   it("does not render the file header lines", () => {
     const rows = parseDiff(EDIT_DIFF).filter((r) => r.kind !== "meta");
     expect(rows[0]?.kind).toBe("hunk");
-    expect(diffRowCount(EDIT_DIFF)).toBe(7);
+    // The first hunk header is not drawn, so it is not counted either.
+    expect(diffRowCount(EDIT_DIFF)).toBe(6);
     expect(linesToString(diffViewComponent.render({ diff: EDIT_DIFF }, ctx()))).not.toContain(
       "+++",
     );
@@ -236,11 +237,11 @@ describe("diff view (P12-T04)", () => {
     const out = linesToString(diffViewComponent.render({ diff: EDIT_DIFF }, ctx()))
       .split(String.fromCharCode(10))
       .map((l) => l.trimEnd());
-    expect(out[1]).toBe("40 40  function check(exp: number, now: number) {");
-    expect(out[2]).toBe("41    -  if (exp < now) return false;");
-    expect(out[3]).toBe("   41 +  if (exp <= now) return false;");
-    expect(out[4]).toBe("   42 +  // expired exactly now");
-    expect(out[5]).toBe("42 43    return true;");
+    expect(out[0]).toBe("40 40   function check(exp: number, now: number) {");
+    expect(out[1]).toBe("41    -   if (exp < now) return false;");
+    expect(out[2]).toBe("   41 +   if (exp <= now) return false;");
+    expect(out[3]).toBe("   42 +   // expired exactly now");
+    expect(out[4]).toBe("42 43     return true;");
   });
 
   it("puts add and delete backgrounds on whole rows and highlights the changed words", () => {
@@ -251,22 +252,27 @@ describe("diff view (P12-T04)", () => {
       String.fromCharCode(10) +
       "+const a = 2;";
     const lines = diffViewComponent.render({ diff: pair }, ctx(60));
-    const del = lines[1] ?? [];
-    const add = lines[2] ?? [];
-    expect(del.every((s) => s.style?.includes("diff.del.bg"))).toBe(true);
-    expect(add.every((s) => s.style?.includes("diff.add.bg"))).toBe(true);
+    // The first hunk header is not drawn, so the pair is rows 0 and 1.
+    const del = lines[0] ?? [];
+    const add = lines[1] ?? [];
+    const tinted = (bg: string) => (s: { style?: string | undefined }) =>
+      s.style?.includes(`${bg}.bg`) || s.style?.includes(`${bg}.word.bg`);
+    expect(del.every(tinted("diff.del"))).toBe(true);
+    expect(add.every(tinted("diff.add"))).toBe(true);
     expect(lineWidth(del)).toBe(59);
     expect(lineWidth(add)).toBe(59);
     // Only the changed word is highlighted, not the whole row.
-    expect(del.some((s) => s.style?.startsWith("diff.del.word") && s.text === "1")).toBe(true);
-    expect(add.some((s) => s.style?.startsWith("diff.add.word") && s.text === "2")).toBe(true);
+    expect(del.some((s) => s.style?.includes("diff.del.word.bg") && s.text === "1")).toBe(true);
+    expect(add.some((s) => s.style?.includes("diff.add.word.bg") && s.text === "2")).toBe(true);
+    // The unchanged words stay on the plain row tint.
+    expect(del.some((s) => !s.style?.includes("word") && s.text.includes("const a"))).toBe(true);
   });
 
   it("caps rows and says how many more", () => {
     const big = `@@ -1,40 +1,40 @@\n${Array.from({ length: 40 }, (_, i) => `+line ${i}`).join("\n")}`;
     const lines = diffViewComponent.render({ diff: big, maxLines: 12 }, ctx());
     expect(lines).toHaveLength(13);
-    expect(linesToString([lines[12] ?? []])).toBe("… 29 more lines");
+    expect(linesToString([lines[12] ?? []])).toBe("… 28 more lines");
   });
 
   it("never draws a row wider than the width", () => {
@@ -282,8 +288,8 @@ describe("diff view (P12-T04)", () => {
     const patch = "*** Begin Patch\n*** Update File: a.ts\n@@\n-old\n+new\n*** End Patch";
     const out = linesToString(diffViewComponent.render({ diff: patch }, ctx()));
     expect(out).toContain("*** Update File: a.ts");
-    expect(out).toContain("-old");
-    expect(out).toContain("+new");
+    expect(out).toContain("- old");
+    expect(out).toContain("+ new");
   });
 });
 
@@ -397,15 +403,15 @@ describe("approval card (P12-T03, P12-T04)", () => {
     const first = linesToString(card({ tool: "edit_file", args: { path: "src/a.ts" }, diff: big }));
     expect(first).toContain("Edit file?");
     expect(first).toContain("src/a.ts");
-    expect(first).toContain("+line 18");
-    expect(first).not.toContain("+line 19");
-    expect(first).toContain("rows 1-20 of 41");
+    expect(first).toContain("+ line 19");
+    expect(first).not.toContain("+ line 20");
+    expect(first).toContain("rows 1-20 of 40");
     const scrolled = linesToString(
       card({ tool: "edit_file", args: { path: "src/a.ts" }, diff: big, diffOffset: 10 }),
     );
-    expect(scrolled).toContain("rows 11-30 of 41");
-    expect(scrolled).toContain("+line 20");
-    expect(scrolled).not.toContain("+line 3 ");
+    expect(scrolled).toContain("rows 11-30 of 40");
+    expect(scrolled).toContain("+ line 20");
+    expect(scrolled).not.toContain("+ line 3 ");
     for (const l of card({ tool: "edit_file", args: { path: "src/a.ts" }, diff: EDIT_DIFF })) {
       expect(lineWidth(l)).toBe(69);
     }

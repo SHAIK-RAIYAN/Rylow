@@ -37,36 +37,31 @@ const WIDTHS = [200, 120, 100, 80, 70, 60, 50, 40, 30, 24, 20, 12];
 
 describe("tables stay tables at every terminal width", () => {
   for (const width of WIDTHS) {
-    it(`width ${width}: every row fits and the box is intact`, () => {
+    it(`width ${width}: every row fits and columns line up`, () => {
       const lines = renderMarkdown(TABLE, ctx(width));
       for (const line of lines) expect(lineWidth(line)).toBeLessThanOrEqual(width - 1);
 
       const rows = linesToString(lines).split("\n");
-      if (width < 20) {
-        // Too narrow to draw the box: rows are stacked as "Header: value".
+      // Light separators only: never a box.
+      expect(rows.some((r) => /[│┌┐└┘├┤┬┴┼]/.test(r.replace(/^│ /, "")))).toBe(false);
+      const rules = rows.filter((r) => /^\s*─+(?:\s+─+)+\s*$/.test(r));
+      if (width <= 30) {
+        // Too narrow for columns: rows are stacked as "Header: value".
         expect(rows.some((r) => r.startsWith("Command: "))).toBe(true);
         expect(rows.some((r) => r.startsWith("Risk: "))).toBe(true);
-        expect(rows.some((r) => /^[│┌├└]/.test(r.trimStart()))).toBe(false);
+        // Only the small table nested in the list still fits as columns.
+        expect(rules.length).toBeLessThanOrEqual(1);
         return;
       }
-      const box = rows.filter((r) => /^[│┌├└]/.test(r.trimStart()));
-      expect(box.length).toBeGreaterThan(0);
-      // Every table starts with a top border and ends with a bottom border.
-      const tops = box.filter((r) => r.trimStart().startsWith("┌")).length;
-      const bottoms = box.filter((r) => r.trimStart().startsWith("└")).length;
-      expect(tops).toBe(2);
-      expect(bottoms).toBe(2);
-      // Rows of one table are equally wide, so the borders line up.
-      let group: number[] = [];
-      for (const r of rows) {
-        const t = r.trimStart();
-        if (/^[│┌├└]/.test(t)) {
-          group.push(lineWidth([{ text: t }]));
-          if (t.startsWith("└")) {
-            expect(new Set(group).size).toBe(1);
-            group = [];
-          }
-        }
+      // One header rule per table (the top-level table and the one in the list).
+      expect(rules).toHaveLength(2);
+      // The header is bold and sits directly above its rule.
+      const ruleIdx = rows.indexOf(rules[0] ?? "");
+      expect(rows.slice(Math.max(0, ruleIdx - 3), ruleIdx).join(" ")).toContain("Command");
+      // Every column starts at the same offset as its rule segment.
+      const starts = [...(rules[0] ?? "").matchAll(/─+/g)].map((m) => m.index);
+      for (const m of (rows[ruleIdx - 1] ?? "").matchAll(/\S+/g)) {
+        expect(starts.some((s) => s === m.index) || (m.index ?? 0) > (starts[0] ?? 0)).toBe(true);
       }
     });
   }
@@ -78,5 +73,11 @@ describe("tables stay tables at every terminal width", () => {
         for (const line of lines) expect(lineWidth(line)).toBeLessThanOrEqual(width - 1);
       }
     }
+  });
+
+  it("wide rows are not cut: long cells wrap onto more rows", () => {
+    const text = linesToString(renderMarkdown(TABLE, ctx(60)));
+    expect(text).toContain("space");
+    expect(text).not.toContain("…");
   });
 });

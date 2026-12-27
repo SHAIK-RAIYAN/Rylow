@@ -47,6 +47,9 @@ export const ANSI16_BASE: NonNullable<Theme["ansi16"]> = {
   "status.segment.ctx.crit": { fg: "red", bold: true, inverse: true },
   "diff.add.bg": {},
   "diff.del.bg": {},
+  "diff.add.word.bg": { inverse: true },
+  "diff.del.word.bg": { inverse: true },
+  "md.path": { dim: true, underline: true },
   "diff.add": { fg: "green" },
   "diff.del": { fg: "red" },
   "md.heading": { fg: "magenta", bold: true },
@@ -102,6 +105,9 @@ export const ANSI16_LIGHT: NonNullable<Theme["ansi16"]> = {
   "status.segment.ctx.crit": { fg: "red", bold: true, inverse: true },
   "diff.add.bg": {},
   "diff.del.bg": {},
+  "diff.add.word.bg": { inverse: true },
+  "diff.del.word.bg": { inverse: true },
+  "md.path": { dim: true, underline: true },
   "diff.add": { fg: "green", bold: true },
   "diff.del": { fg: "red", bold: true },
   "md.heading": { fg: "magenta", bold: true },
@@ -124,11 +130,15 @@ export const ANSI16_LIGHT: NonNullable<Theme["ansi16"]> = {
  */
 export const ANSI256_DARK: NonNullable<Theme["ansi256"]> = {
   "diff.add.bg": { bg: "#005f00" },
+  "diff.add.word.bg": { bg: "#008700" },
   "diff.del.bg": { bg: "#5f0000" },
+  "diff.del.word.bg": { bg: "#870000" },
 };
 
 /** The same for light themes: pale green and pale red, apart from the near-white panels. */
 export const ANSI256_LIGHT: NonNullable<Theme["ansi256"]> = {
   "diff.add.bg": { bg: "#d7ffd7" },
+  "diff.add.word.bg": { bg: "#87d787" },
   "diff.del.bg": { bg: "#ffd7d7" },
+  "diff.del.word.bg": { bg: "#ff8787" },
 };

@@ -129,10 +129,10 @@ describe("exit gate 1: a full turn with tools, a diff and a code block", () => {
     expect(text).toContain("⎿ 5 lines");
     expect(text).toMatch(/● Edit a\.ts/);
     expect(text).toContain("⎿ +1 −1");
-    expect(text).toContain("-  if (exp < now) return false;");
-    expect(text).toContain("+  if (exp <= now) return false;");
-    expect(text).toMatch(/│ ts\b/);
-    expect(text).toContain("│ if (exp <= now) return false;");
+    expect(text).toContain("-   if (exp < now) return false;");
+    expect(text).toContain("+   if (exp <= now) return false;");
+    expect(text.split("\n").some((r) => /^ +ts +$/.test(r))).toBe(true);
+    expect(text).toContain(" if (exp <= now) return false;");
     expect(text).toContain("The comparison is now inclusive.");
     expect(text).not.toContain("**");
     // Status line and composer stay at the bottom.
@@ -220,7 +220,7 @@ describe("exit gate 5: NO_COLOR (mono)", () => {
     expect(raw()).not.toContain("48;");
     const text = vt.content().join("\n");
     expect(text).toContain("● Edit a.ts");
-    expect(text).toContain("+  if (exp <= now) return false;");
+    expect(text).toContain("+   if (exp <= now) return false;");
     await app.dispose();
   });
 });
