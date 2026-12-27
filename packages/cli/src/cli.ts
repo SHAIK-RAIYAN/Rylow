@@ -32,6 +32,10 @@ Common flags:
   --theme <name>             Color theme: auto, dark, light, safe, nord, ...
   --yes                      (run) Approve actions without asking
   --json                     Output responses or diagnostics as JSON
+  --stream                   (run --json) Also print live text deltas
+  --stdin                    (run) Add piped input to the prompt
+  --background               (run) Run detached; see 'rylow resume'
+  --cwd <dir>                Work in another folder
   --plain                    No colors, animation or boxes (screen readers)
   --ascii                    Draw with plain ASCII characters only
   --no-alt-screen            Draw in the normal scrollback, not fullscreen
@@ -49,8 +53,8 @@ Commands:
   completion <bash|zsh|fish|powershell> Print a shell completion script
   acp                        Run as an Agent Client Protocol server over stdio
   bench [list|ci|<suite>]    Run offline benchmark suites
-  update [--check]           Check for a newer release
-  uninstall [--purge]        Show uninstall steps, optionally remove saved data
+  update [--check]           Check for a newer release (--force, --json)
+  uninstall [--purge]        Show uninstall steps, optionally remove saved data (--dry-run, --yes)
   doctor                     Check the terminal and system setup
 
 A prompt that starts with "-":  rylow run -- "- add docs"
@@ -412,13 +416,13 @@ ${piped}`
 
 // Auto-run if executed as CLI entry point
 const arg1 = process.argv[1];
+// The entry file of this package, not any script that happens to end in cli.js.
 const isMain =
   typeof arg1 === "string" &&
-  (arg1.endsWith("cli.mjs") ||
-    arg1.endsWith("cli.js") ||
-    arg1.endsWith("cli.ts") ||
-    arg1.endsWith("bin/rylow") ||
-    arg1.endsWith("bin\\rylow"));
+  (/(^|[\\/])@rylow-ai[\\/]cli[\\/]dist[\\/]cli\.mjs$/.test(arg1) ||
+    /(^|[\\/])packages[\\/]cli[\\/](dist|src)[\\/]cli\.(m?js|ts)$/.test(arg1) ||
+    /(^|[\\/])dist[\\/]cli\.mjs$/.test(arg1) ||
+    /(^|[\\/])bin[\\/]rylow(\.cmd|\.js)?$/.test(arg1));
 
 /** runCli that never rejects: an escaped error becomes a concise message and exit code 1. */
 export async function runCliSafely(

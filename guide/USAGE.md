@@ -107,16 +107,16 @@ Generated from the command registry.
 | Command | Subcommands | Flags | What it does |
 | --- | --- | --- | --- |
 | `rylow acp` |  |  | Run as an Agent Client Protocol server over stdio |
-| `rylow auth` | `status` `login` `logout` | `--json` `--with-key-stdin` `--profile` `--no-verify` | Manage credentials and API keys |
+| `rylow auth` | `status` `login` `logout` | `--json` `--with-key-stdin` `--profile` `--no-verify` `--all` | Manage credentials and API keys |
 | `rylow bench` | `list` `ci` `startup` `render` `memory` `tools-schema` `edit` `recovery` `streaming` `longctx` `multiagent` `security` | `--allow-paid` `--ci` | Run offline performance and capability benchmark suites |
 | `rylow completion` | `bash` `zsh` `fish` `powershell` |  | Generate shell completion scripts |
 | `rylow doctor` |  | `--json` | Probe terminal capabilities and system diagnostics |
-| `rylow mcp` | `list` `add` `remove` `test` `import` `presets` | `--preset` `--stdio` `--http` `--from` | Manage Model Context Protocol servers |
-| `rylow model` | `list` `info` `set` `refresh` | `--json` `--provider` `--role` `--free` `--force` `--offline` | Inspect, select, and refresh AI model catalog |
-| `rylow provider` | `list` `show` `test` `add` `remove` | `--json` `--allow-paid` `--model` `--family` `--base-url` `--api-key-env` | Inspect and manage AI LLM providers and endpoints |
-| `rylow resume` |  | `--json` `--last` | Resume previous session |
-| `rylow run` |  | `-p` `--json` `--stream` `--stdin` `--yes` `--mode` `--model` `--effort` `--background` `--plain` | Run coding agent in headless mode |
-| `rylow skills` | `list` `install` `remove` `update` `trust` `block` `validate` | `--scope` `--trust` `--json` | Manage Agent Skills |
-| `rylow uninstall` |  | `--purge` | Show uninstall steps and optionally remove saved data |
-| `rylow update` |  | `--check` | Check for a newer Rylow release |
+| `rylow mcp` | `list` `add` `remove` `enable` `disable` `test` `import` `presets` | `--preset` `--stdio` `--http` `--from` `--oauth` `--bearer-env` | Manage Model Context Protocol servers |
+| `rylow model` | `list` `info` `set` `refresh` | `--json` `--provider` `--all` `--offline` | Inspect, select, and refresh AI model catalog |
+| `rylow provider` | `list` `show` `test` `add` `remove` | `--json` `--allow-paid` `--yes` `--model` `--family` `--base-url` `--api-key-env` `--default-model` `--num-ctx` `--allow-insecure` | Inspect and manage AI LLM providers and endpoints |
+| `rylow resume` |  | `--json` `--last` `--cwd` `--plain` | Resume previous session |
+| `rylow run` |  | `-p` `--json` `--stream` `--stdin` `--yes` `--mode` `--model` `--effort` `--background` `--allow-background` `--cwd` `--session` `--plain` | Run coding agent in headless mode |
+| `rylow skills` | `list` `install` `remove` `update` `trust` `block` `validate` | `--scope` `--trust` `--all` `--check` `--json` | Manage Agent Skills |
+| `rylow uninstall` |  | `--purge` `--dry-run` `--yes` `--json` | Show uninstall steps and optionally remove saved data |
+| `rylow update` |  | `--check` `--force` `--json` | Check for a newer Rylow release |
 <!-- END GENERATED:cli-commands -->
