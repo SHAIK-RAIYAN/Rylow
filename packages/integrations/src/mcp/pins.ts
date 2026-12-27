@@ -34,7 +34,16 @@ export class FileMcpToolPinStore implements McpToolPinStore {
     }
   }
 
-  async save(pins: Record<string, string>): Promise<void> {
+  // Saves run one at a time: on Windows, two renames onto the same file at once fail with EPERM.
+  private saving: Promise<void> = Promise.resolve();
+
+  save(pins: Record<string, string>): Promise<void> {
+    const run = this.saving.then(() => this.write(pins));
+    this.saving = run.catch(() => {});
+    return run;
+  }
+
+  private async write(pins: Record<string, string>): Promise<void> {
     await fs.mkdir(path.dirname(this.file), { recursive: true });
     // Unique per call: two saves in flight must not write the same temp file.
     const tmp = `${this.file}.${process.pid}.${randomUUID()}.tmp`;
