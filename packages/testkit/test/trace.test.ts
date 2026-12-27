@@ -66,6 +66,21 @@ async function drain(it: AsyncIterable<StreamEvent>): Promise<StreamEvent[]> {
 }
 
 describe("golden trace recorder and replay", () => {
+  it("redacts secrets and the root from a recorded stream error", async () => {
+    const failing: ModelClient = {
+      // biome-ignore lint/correctness/useYield: throws before yielding on purpose
+      async *stream() {
+        throw new Error(`401 for key ${SECRET} in ${path.join(ROOT, "a.js")}`);
+      },
+    };
+    const rec = createRecordingModelClient(failing, { roots: [ROOT] });
+    await expect(drain(rec.stream(request("go")))).rejects.toThrow();
+    const message = rec.trace().turns[0]?.error?.message ?? "";
+    expect(message).not.toContain(SECRET);
+    expect(message).not.toContain(ROOT);
+    expect(message).toContain("<ROOT>");
+  });
+
   it("records a redacted copy, passes events through, and writes JSONL", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rylow-trace-"));
     try {

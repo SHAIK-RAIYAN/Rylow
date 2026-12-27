@@ -124,14 +124,16 @@ function mapStrings<T>(value: T, fn: (s: string) => string): T {
   return value;
 }
 
+/** Redacts secrets and replaces the workspace root in one string. */
+export function sanitizeText(text: string, roots: string[]): string {
+  let out = redactSecrets(text);
+  for (const variant of rootVariants(roots)) out = out.split(variant).join(TRACE_ROOT);
+  return out;
+}
+
 /** Redacts secrets and replaces the workspace root, in every string of the event. */
 export function sanitizeEvent(event: StreamEvent, roots: string[]): StreamEvent {
-  const variants = rootVariants(roots);
-  return mapStrings(event, (s) => {
-    let out = redactSecrets(s);
-    for (const variant of variants) out = out.split(variant).join(TRACE_ROOT);
-    return out;
-  });
+  return mapStrings(event, (s) => sanitizeText(s, roots));
 }
 
 /** Puts the real root back into a recorded event. */

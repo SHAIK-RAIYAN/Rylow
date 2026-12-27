@@ -4,6 +4,7 @@ import type { ModelClient, NormalizedRequest, StreamEvent } from "@rylow/ai";
 import {
   keyOfRequest,
   sanitizeEvent,
+  sanitizeText,
   serializeTrace,
   TRACE_VERSION,
   type TraceFile,
@@ -70,7 +71,11 @@ export function createRecordingModelClient(
         }
       } catch (err) {
         const e = err as { message?: string; code?: string };
-        turn.error = { message: e.message ?? String(err), ...(e.code ? { code: e.code } : {}) };
+        // Provider errors can echo keys or paths: same scrubbing as the events.
+        turn.error = {
+          message: sanitizeText(e.message ?? String(err), roots),
+          ...(e.code ? { code: e.code } : {}),
+        };
         throw err;
       } finally {
         turn.key.calls = toolCallsOf(events);
