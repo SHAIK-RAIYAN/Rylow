@@ -774,6 +774,7 @@ export class InteractiveApp {
         !ev.ctrl &&
         !ev.alt &&
         this.state.composer.buffer === "" &&
+        !this.state.composer.shellMode &&
         !this.options.plain
       ) {
         this.state.shortcutsOpen = !this.state.shortcutsOpen;

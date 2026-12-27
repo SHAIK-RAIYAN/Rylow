@@ -501,3 +501,37 @@ describe("reverse history search (UX2-I06)", () => {
     expect(findHistoryMatch(h, "nope", 2)).toBe(-1);
   });
 });
+
+describe("paste chip wrapping (UX2-I02)", () => {
+  it("a chip wraps whole to the next row instead of splitting in the middle", () => {
+    const s = createComposerState();
+    typeText(s, `${"a".repeat(38)} and more`);
+    send(s, { type: "paste", text: lines(52) });
+    const chip = "[Pasted text #1 · 52 lines]";
+    const rows = composerComponent.render(s, ctx(60)).map((r) => r.map((x) => x.text).join(""));
+    expect(rows.some((r) => r.includes(chip))).toBe(true);
+    // The chip is the start of a row, not cut by the right border.
+    expect(rows.filter((r) => r.includes("[Pasted") || r.includes("lines]")).length).toBe(1);
+  });
+
+  it("a chip right after text without a space still moves down whole", () => {
+    const s = createComposerState();
+    typeText(s, "z".repeat(45));
+    send(s, { type: "paste", text: lines(8) });
+    const rows = composerComponent.render(s, ctx(60)).map((r) => r.map((x) => x.text).join(""));
+    expect(rows.filter((r) => r.includes("[Pasted") || r.includes("lines]")).length).toBe(1);
+  });
+});
+
+describe("a multi-line paste without bracketed paste (UX2-I02)", () => {
+  it("the decoder turns a burst of lines into one paste event, so Enter inside it never submits", async () => {
+    const { InputDecoder } = await import("../src/renderer/input.js");
+    const dec = new InputDecoder({});
+    const events = dec.feed("first line\rsecond line\rthird line");
+    expect(events).toEqual([{ type: "paste", text: "first line\rsecond line\rthird line" }]);
+    const s = createComposerState();
+    for (const e of events) send(s, e);
+    expect(s.buffer).toBe("first line\nsecond line\nthird line");
+    dec.dispose();
+  });
+});

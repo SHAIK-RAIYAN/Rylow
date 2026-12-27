@@ -650,3 +650,15 @@ describe("input lane (UX2)", () => {
     });
   });
 });
+
+describe("ask_user card summary (UX2-I10)", () => {
+  it("the finished card says what was chosen, or that it was skipped", async () => {
+    const { describeToolResult } = await import("../src/interactive/tool-feedback.js");
+    expect(
+      describeToolResult("ask_user", JSON.stringify({ status: "answered", answers: ["SQLite"] })),
+    ).toEqual({ summary: "SQLite" });
+    expect(
+      describeToolResult("ask_user", JSON.stringify({ status: "skipped", answers: [] })),
+    ).toEqual({ summary: "skipped" });
+  });
+});

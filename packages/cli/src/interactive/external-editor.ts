@@ -53,7 +53,7 @@ export async function editInExternalEditor(
       // .cmd and .bat editors (code.cmd) only start through a shell on Windows.
       const useShell = platform === "win32";
       const child = useShell
-        ? spawn([cmd, ...args].map((w) => (/\s/.test(w) ? `"${w}"` : w)).join(" "), [`"${file}"`], {
+        ? spawn([cmd, ...args, file].map((w) => (/\s/.test(w) ? `"${w}"` : w)).join(" "), {
             stdio: "inherit",
             shell: true,
             env,

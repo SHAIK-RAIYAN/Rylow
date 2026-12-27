@@ -236,6 +236,14 @@ function layoutLines(
       acc += g.length;
       ends.push(acc);
     }
+    // Graphemes inside a paste chip: it wraps as one piece, never in the middle.
+    const inChip = new Uint8Array(graphemes.length);
+    for (const [a, b] of chipRanges(rawLine)) {
+      for (let k = 0; k < graphemes.length; k++) {
+        const start = k === 0 ? 0 : (ends[k - 1] ?? 0);
+        if (start >= a && (ends[k] ?? 0) <= b) inChip[k] = 1;
+      }
+    }
 
     let gi = 0; // first grapheme of the current visual line
     let visualInLogical = 0;
@@ -257,7 +265,11 @@ function layoutLines(
         curWidth += gWidth;
         cur++;
         const g = graphemes[cur - 1];
-        if (g === " " || g === "\t" || g === "-" || g === "/") lastBreak = cur;
+        if (!inChip[cur - 1] && (g === " " || g === "\t" || g === "-" || g === "/")) {
+          lastBreak = cur;
+        }
+        // The start of a chip is a place to wrap even without a space before it.
+        if (cur < graphemes.length && inChip[cur] && !inChip[cur - 1]) lastBreak = cur;
       }
 
       // If we broke mid-word and had a clean word break, wrap at word

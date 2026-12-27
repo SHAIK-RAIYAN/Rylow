@@ -36,11 +36,21 @@ An untrusted workspace is forced to `ask`. See `SECURITY.md`.
 | --- | --- |
 | `Enter` | Send the prompt or confirm a menu item |
 | `Shift+Enter`, `Alt+Enter`, `Ctrl+J` | New line (or end the line with `\`) |
-| `Tab` | Accept the slash-command suggestion |
-| `Up` / `Down` | Move through suggestions, menus and history |
-| `Esc` | Dismiss a popup; interrupt a running turn |
+| `Tab` | Accept the highlighted slash command or `@file` |
+| `@` | Mention a file: type `@` and a few letters; Rylow is told which files you named |
+| `!` | On an empty prompt: shell mode (the command still asks first) |
+| `Up` / `Down` | Move between lines of the prompt, then through history; move in menus |
+| `Ctrl+R` | Search the prompt history (`Ctrl+R` older, `Enter` use, `Esc` cancel) |
+| `Ctrl+G` | Edit the prompt in `$VISUAL` / `$EDITOR` (Notepad on Windows) |
+| `Ctrl+A` / `Ctrl+E`, `Home` / `End` | Start / end of the line or row |
+| `Ctrl+K` / `Ctrl+U` / `Ctrl+W`, `Ctrl+Y` | Cut to line end / line start / previous word; paste it back |
+| `Alt+B` / `Alt+F`, `Ctrl+Left` / `Ctrl+Right`, `Alt+D` | Move by word; delete the next word |
+| `Esc` `Esc` | Clear the draft; `Up` or `Ctrl+Z` brings it back |
+| `Esc` | Dismiss a popup; skip a question; interrupt a running turn (with prompts queued and an empty prompt it takes the last queued one back to edit) |
 | `Ctrl+C` | Cancel the running turn, clear the prompt, or press twice to exit |
 | `Ctrl+D` | Exit on an empty prompt |
+
+Pastes of more than 3 lines or 800 characters show as a chip such as `[Pasted text #1 · 300 lines]`; the chip moves and deletes as one unit and the full text is sent. Prompts typed while a turn runs wait above the prompt as `Queued: ...` and run in order.
 
 Key handling was tested with synthetic input and a virtual terminal. It has not been checked in a real terminal (KI-022, KI-028).
 
