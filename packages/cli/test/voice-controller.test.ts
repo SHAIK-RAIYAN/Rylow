@@ -411,7 +411,10 @@ describe("errors", () => {
     const spies = [
       vi.spyOn(console, "log").mockImplementation((...a) => void logged.push(a.join(" "))),
       vi.spyOn(console, "error").mockImplementation((...a) => void logged.push(a.join(" "))),
-      vi.spyOn(process.stderr, "write").mockImplementation((c) => (logged.push(String(c)), true)),
+      vi.spyOn(process.stderr, "write").mockImplementation((c) => {
+        logged.push(String(c));
+        return true;
+      }),
     ];
     r.press(keyEv(" ", { ctrl: true }));
     await settle(10);

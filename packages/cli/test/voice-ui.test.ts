@@ -288,7 +288,11 @@ describe("rylow doctor: Voice line", () => {
     let output = "";
     const fv = fakeVoice(emptyStatus());
     const code = await runDoctor(parseArgs(["doctor"]), {
-      stdout: { write: (s: string) => void (output += s) },
+      stdout: {
+        write: (s: string) => {
+          output += s;
+        },
+      },
       env: { TERM: "xterm-256color" },
       voiceLoader: load(fv),
     });

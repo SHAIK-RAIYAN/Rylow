@@ -18,10 +18,10 @@ export class FakeSession {
   private readonly ls = new Map<string, Set<Listener>>();
   constructor(readonly opts: Record<string, unknown>) {}
   on(event: string, fn: Listener): () => void {
-    let set = this.ls.get(event);
-    if (!set) this.ls.set(event, (set = new Set()));
+    const set = this.ls.get(event) ?? new Set<Listener>();
+    this.ls.set(event, set);
     set.add(fn);
-    return () => set?.delete(fn);
+    return () => set.delete(fn);
   }
   off(event: string, fn: Listener): void {
     this.ls.get(event)?.delete(fn);
@@ -302,8 +302,7 @@ export function makeRig(
     press(ev) {
       const used = controller.handleKey(ev);
       if (!used && ev.kind !== "release" && ev.key === "char" && ev.text === " ") {
-        composer.buffer =
-          composer.buffer.slice(0, composer.cursor) + " " + composer.buffer.slice(composer.cursor);
+        composer.buffer = `${composer.buffer.slice(0, composer.cursor)} ${composer.buffer.slice(composer.cursor)}`;
         composer.cursor += 1;
       }
       return used;
