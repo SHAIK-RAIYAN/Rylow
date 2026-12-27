@@ -241,7 +241,7 @@ export const settingsSchema = z.object({
   // Terminal UI
   ui: z
     .object({
-      theme: z.string().default("dark"),
+      theme: z.string().default("auto"),
       maxFps: z.number().int().min(10).max(60).default(30),
       paintBackground: z.boolean().default(false),
       terminalBackground: z.enum(["off", "set", "force"]).default("off"),
@@ -258,7 +258,7 @@ export const settingsSchema = z.object({
       showReasoning: z.enum(["collapsed", "full", "hidden"]).default("collapsed"),
     })
     .default({
-      theme: "dark",
+      theme: "auto",
       maxFps: 30,
       paintBackground: false,
       terminalBackground: "off",

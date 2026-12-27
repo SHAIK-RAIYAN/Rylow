@@ -13,12 +13,12 @@
     },
     "model": {
       "default": {
-        "main": "openai/gpt-4o"
+        "main": ""
       },
       "type": "object",
       "properties": {
         "main": {
-          "default": "openai/gpt-4o",
+          "default": "",
           "type": "string"
         },
         "plan": {
@@ -64,6 +64,21 @@
         "xhigh",
         "max"
       ]
+    },
+    "onboarding": {
+      "type": "object",
+      "properties": {
+        "completed": {
+          "type": "boolean"
+        },
+        "completedAt": {
+          "type": "string"
+        },
+        "skipped": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
     },
     "permissions": {
       "default": {
@@ -589,7 +604,7 @@
     },
     "ui": {
       "default": {
-        "theme": "dark",
+        "theme": "auto",
         "maxFps": 30,
         "paintBackground": false,
         "terminalBackground": "off",
@@ -598,12 +613,13 @@
         "reducedMotion": false,
         "colors": {},
         "ascii": false,
+        "mouse": true,
         "showReasoning": "collapsed"
       },
       "type": "object",
       "properties": {
         "theme": {
-          "default": "dark",
+          "default": "auto",
           "type": "string"
         },
         "maxFps": {
@@ -746,6 +762,10 @@
           "default": false,
           "type": "boolean"
         },
+        "mouse": {
+          "default": true,
+          "type": "boolean"
+        },
         "showReasoning": {
           "default": "collapsed",
           "type": "string",
@@ -766,6 +786,7 @@
         "reducedMotion",
         "colors",
         "ascii",
+        "mouse",
         "showReasoning"
       ],
       "additionalProperties": false

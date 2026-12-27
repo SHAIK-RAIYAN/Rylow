@@ -75,7 +75,7 @@ Generated from the settings schema (`npm run gen:guide`). Nested keys are writte
 | `budget.subagentShare` | number | `0.5` |
 | `budget.hostedApisEnabled` | boolean | `true` |
 | `routing.mode` | "off" \| "suggest" \| "auto" | `"suggest"` |
-| `ui.theme` | string | `"dark"` |
+| `ui.theme` | string | `"auto"` |
 | `ui.maxFps` | integer | `30` |
 | `ui.paintBackground` | boolean | `false` |
 | `ui.terminalBackground` | "off" \| "set" \| "force" | `"off"` |
