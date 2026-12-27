@@ -25,11 +25,15 @@ import type {
 import { unwrapUntrustedToolResult, wrapUntrustedToolResult } from "../untrusted.js";
 import { parseToolArgs } from "./openai-chat.js";
 
+export type ResponsesInputPart =
+  | { type: "input_text"; text: string }
+  | { type: "input_image"; image_url: string };
+
 export type ResponsesInputItem =
   | {
       type: "message";
       role: "system" | "developer" | "user" | "assistant";
-      content: string;
+      content: string | Array<ResponsesInputPart>;
     }
   | {
       type: "function_call";
@@ -107,6 +111,16 @@ export interface OpenAIResponsesRequestPayload {
       }
     | undefined;
   include?: string[] | undefined;
+  text?:
+    | {
+        format: {
+          type: "json_schema";
+          name: string;
+          schema: Record<string, unknown>;
+          strict: boolean;
+        };
+      }
+    | undefined;
   context_management?:
     | Array<{ type: "compaction"; compact_threshold?: number | undefined }>
     | undefined;
@@ -162,7 +176,27 @@ export function encodeResponsesHistory(
         .filter((b): b is Extract<ContentBlock, { type: "text" }> => b.type === "text")
         .map((b) => b.text)
         .join("\n");
-      items.push({ type: "message", role: "user", content: text });
+      const images = msg.content.filter(
+        (b): b is Extract<ContentBlock, { type: "image" }> => b.type === "image",
+      );
+      if (images.length > 0 && currentModel.caps.vision) {
+        items.push({
+          type: "message",
+          role: "user",
+          content: [
+            ...(text ? [{ type: "input_text" as const, text }] : []),
+            ...images.map((im) => ({
+              type: "input_image" as const,
+              image_url: `data:${im.mimeType};base64,${im.data}`,
+            })),
+          ],
+        });
+      } else if (images.length > 0) {
+        const note = images.map((im) => `[image omitted: ${im.alt ?? im.mimeType}]`).join("\n");
+        items.push({ type: "message", role: "user", content: text ? `${text}\n${note}` : note });
+      } else {
+        items.push({ type: "message", role: "user", content: text });
+      }
       continue;
     }
 
@@ -259,7 +293,21 @@ export function decodeResponsesHistory(
       canonical.push({
         id: generateEventId(),
         role: item.role === "developer" ? "system" : item.role,
-        content: [{ type: "text", text: item.content }],
+        content: [
+          {
+            type: "text",
+            text:
+              typeof item.content === "string"
+                ? item.content
+                : item.content
+                    .filter(
+                      (p): p is Extract<ResponsesInputPart, { type: "input_text" }> =>
+                        p.type === "input_text",
+                    )
+                    .map((p) => p.text)
+                    .join("\n"),
+          },
+        ],
       });
       continue;
     }
@@ -433,6 +481,18 @@ export function buildOpenAIResponsesRequest(
     payload.reasoning = { summary: "auto" };
     const effort = responsesEffort(req, quirks);
     if (effort) payload.reasoning.effort = effort;
+  }
+
+  // Structured output: only for models the catalog says take a JSON schema.
+  if (req.responseFormat?.type === "json_schema" && req.model.caps.jsonSchema) {
+    payload.text = {
+      format: {
+        type: "json_schema",
+        name: req.responseFormat.name,
+        schema: req.responseFormat.schema,
+        strict: false,
+      },
+    };
   }
 
   // Provider compaction threshold (F4)

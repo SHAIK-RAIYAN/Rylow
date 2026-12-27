@@ -96,6 +96,7 @@ export interface AnthropicRequestPayload {
   output_config?:
     | {
         effort?: string | undefined;
+        format?: { type: "json_schema"; schema: Record<string, unknown> } | undefined;
       }
     | undefined;
   thinking?:
@@ -366,6 +367,14 @@ export function buildAnthropicRequest(
       payload.thinking = { type: "adaptive" };
       thinkingOn = true;
     }
+  }
+
+  // Structured output (GA): output_config.format, only for models that take a JSON schema.
+  if (req.responseFormat?.type === "json_schema" && req.model.caps.jsonSchema) {
+    payload.output_config = {
+      ...payload.output_config,
+      format: { type: "json_schema", schema: req.responseFormat.schema },
+    };
   }
 
   // 4. Stop sequences

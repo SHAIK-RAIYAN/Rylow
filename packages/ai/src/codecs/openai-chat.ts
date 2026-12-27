@@ -34,9 +34,13 @@ export interface OpenAIToolCall {
   };
 }
 
+export type OpenAIChatContentPart =
+  | { type: "text"; text: string }
+  | { type: "image_url"; image_url: { url: string } };
+
 export interface OpenAIChatWireMessage {
   role: "system" | "developer" | "user" | "assistant" | "tool";
-  content?: string | null | undefined;
+  content?: string | OpenAIChatContentPart[] | null | undefined;
   name?: string | undefined;
   tool_calls?: OpenAIToolCall[] | undefined;
   tool_call_id?: string | undefined;
@@ -60,6 +64,12 @@ export interface OpenAIChatRequestPayload {
       }>
     | undefined;
   tool_choice?: string | { type: "function"; function: { name: string } } | undefined;
+  response_format?:
+    | {
+        type: "json_schema";
+        json_schema: { name: string; schema: Record<string, unknown>; strict: boolean };
+      }
+    | undefined;
   max_tokens?: number | undefined;
   max_completion_tokens?: number | undefined;
   temperature?: number | undefined;
@@ -178,6 +188,7 @@ export function encodeHistory(
   quirks: Quirks = {},
   currentModel?: string,
   toolsPresent?: boolean | undefined,
+  vision?: boolean | undefined,
 ): OpenAIChatWireMessage[] {
   const wireMessages: OpenAIChatWireMessage[] = [];
 
@@ -208,7 +219,27 @@ export function encodeHistory(
         .filter((b): b is Extract<ContentBlock, { type: "text" }> => b.type === "text")
         .map((b) => b.text)
         .join("\n");
-      wireMessages.push({ role: "user", content: userText });
+      const images = msg.content.filter(
+        (b): b is Extract<ContentBlock, { type: "image" }> => b.type === "image",
+      );
+      if (images.length > 0 && vision) {
+        wireMessages.push({
+          role: "user",
+          content: [
+            ...(userText ? [{ type: "text" as const, text: userText }] : []),
+            ...images.map((im) => ({
+              type: "image_url" as const,
+              image_url: { url: `data:${im.mimeType};base64,${im.data}` },
+            })),
+          ],
+        });
+      } else if (images.length > 0) {
+        // A text-only model: say that an image was there instead of dropping it silently.
+        const note = images.map((im) => `[image omitted: ${im.alt ?? im.mimeType}]`).join("\n");
+        wireMessages.push({ role: "user", content: userText ? `${userText}\n${note}` : note });
+      } else {
+        wireMessages.push({ role: "user", content: userText });
+      }
       continue;
     }
 
@@ -291,6 +322,16 @@ export function encodeHistory(
 /**
  * Decode OpenAI Chat Completions wire messages back to canonical messages.
  */
+/** Text of a wire message's content (string, or the text parts of a multimodal array). */
+function wireText(content: string | OpenAIChatContentPart[] | null | undefined): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .filter((p): p is Extract<OpenAIChatContentPart, { type: "text" }> => p.type === "text")
+    .map((p) => p.text)
+    .join("\n");
+}
+
 export function decodeHistory(wireMessages: OpenAIChatWireMessage[]): Message[] {
   const canonical: Message[] = [];
 
@@ -299,7 +340,7 @@ export function decodeHistory(wireMessages: OpenAIChatWireMessage[]): Message[] 
       canonical.push({
         id: generateEventId(),
         role: "system",
-        content: [{ type: "text", text: wire.content ?? "" }],
+        content: [{ type: "text", text: wireText(wire.content) }],
       });
       continue;
     }
@@ -308,7 +349,7 @@ export function decodeHistory(wireMessages: OpenAIChatWireMessage[]): Message[] 
       canonical.push({
         id: generateEventId(),
         role: "user",
-        content: [{ type: "text", text: wire.content ?? "" }],
+        content: [{ type: "text", text: wireText(wire.content) }],
       });
       continue;
     }
@@ -327,7 +368,7 @@ export function decodeHistory(wireMessages: OpenAIChatWireMessage[]): Message[] 
       }
 
       if (wire.content) {
-        blocks.push({ type: "text", text: wire.content });
+        blocks.push({ type: "text", text: wireText(wire.content) });
       }
 
       if (wire.tool_calls) {
@@ -359,7 +400,7 @@ export function decodeHistory(wireMessages: OpenAIChatWireMessage[]): Message[] 
     }
 
     if (wire.role === "tool") {
-      const raw = wire.content ?? "";
+      const raw = wireText(wire.content);
       // Strip untrusted wrapping if present for canonical representation
       const text = unwrapUntrustedToolResult(raw);
 
@@ -422,7 +463,13 @@ export function buildOpenAIChatRequest(
   quirks: Quirks = {},
 ): OpenAIChatRequestPayload {
   const toolsPresent = (req.tools.length > 0 && req.model.caps.tools) || false;
-  const messages = encodeHistory(req.messages, quirks, req.model.id, toolsPresent);
+  const messages = encodeHistory(
+    req.messages,
+    quirks,
+    req.model.id,
+    toolsPresent,
+    req.model.caps.vision === true,
+  );
 
   // Prepend system prompt if provided in req.system
   if (req.system.length > 0) {
@@ -496,6 +543,18 @@ export function buildOpenAIChatRequest(
   const effort = chatEffort(req, quirks);
   if (effort) {
     payload.reasoning_effort = effort;
+  }
+
+  // Structured output: only for models the catalog says take a JSON schema.
+  if (req.responseFormat?.type === "json_schema" && req.model.caps.jsonSchema) {
+    payload.response_format = {
+      type: "json_schema",
+      json_schema: {
+        name: req.responseFormat.name,
+        schema: req.responseFormat.schema,
+        strict: false,
+      },
+    };
   }
 
   if (quirks.noParallelTools) {
@@ -593,11 +652,23 @@ export async function* parseOpenAIChatStream(
           ? completionDetails.reasoning_tokens
           : undefined;
 
+      // OpenRouter always reports what the request cost (credits = USD): trust it over the catalog.
+      const reportedCost =
+        typeof u.cost === "number" && Number.isFinite(u.cost) && u.cost >= 0 ? u.cost : undefined;
+      const cacheWriteTokens =
+        typeof promptDetails?.cache_write_tokens === "number"
+          ? promptDetails.cache_write_tokens
+          : undefined;
+
       finalUsage = {
         inputTokens,
         outputTokens,
         ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
+        ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
         ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
+        ...(reportedCost !== undefined
+          ? { costUsd: reportedCost, costSource: "provider-reported" as const }
+          : {}),
       };
 
       yield { type: "usage", usage: finalUsage };
