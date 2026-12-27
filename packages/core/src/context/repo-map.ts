@@ -1044,6 +1044,19 @@ export class RepoMapIndex {
       }
     }
 
+    return this.rank(options, startTime);
+  }
+
+  /**
+   * Re-ranks the files already indexed, without walking the disk: cheap enough
+   * to run every turn with the files read, edited or mentioned so far as seeds.
+   * Returns an empty map when nothing has been indexed yet.
+   */
+  rankFromCache(options?: RepoMapBuildOptions): RepoMapResult {
+    return this.rank(options, performance.now());
+  }
+
+  private rank(options: RepoMapBuildOptions | undefined, startTime: number): RepoMapResult {
     // 3. Build graph
     const graph = new FileGraph();
     for (const cached of this.fileCache.values()) {
@@ -1059,7 +1072,7 @@ export class RepoMapIndex {
       const queryTerms = options.query
         .toLowerCase()
         .split(/\s+/)
-        .filter((t) => t.length > 1);
+        .filter((t) => t.length > 3);
       for (const [relPath, cached] of this.fileCache) {
         const lowerPath = relPath.toLowerCase();
         let matchCount = 0;

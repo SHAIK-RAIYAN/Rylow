@@ -154,4 +154,20 @@ describe("repo map walking (UX3-B2)", () => {
     const again = await index.buildRepoMap(root, { codeOnly: true });
     expect(again.map).toContain("keep.ts");
   });
+
+  it("rankFromCache re-ranks without a walk and follows the working set", async () => {
+    const w = (p: string, code: string) => fs.writeFile(path.join(root, p), `${code}\n`);
+    await w("src/b.ts", "import { alpha } from './a'; export function beta() { return alpha(); }");
+    await w("lone.ts", "export function lonely() {}");
+    const index = new RepoMapIndex();
+    expect(index.rankFromCache({ maxTokens: 500 }).map).toBe("");
+    await index.buildRepoMap(root, { codeOnly: true });
+    // Files appear on disk afterwards: a cache re-rank must not see them.
+    await w("late.ts", "export function late() {}");
+    const a = index.rankFromCache({ maxTokens: 500, workingSet: ["lone.ts"] });
+    expect(a.map).not.toContain("late.ts");
+    expect(a.map.split("\n")[0]).toBe("lone.ts");
+    const b = index.rankFromCache({ maxTokens: 500, workingSet: ["src/b.ts"] });
+    expect(b.map.split("\n")[0]).not.toBe("lone.ts");
+  });
 });
