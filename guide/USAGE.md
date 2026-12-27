@@ -81,7 +81,7 @@ Generated from the autocomplete registry (`npm run gen:guide`).
 | `/review` | `[flags]` | Have AI models review your changes |
 | `/skills` | `[subcmd]` | List, load or block skills |
 | `/mcp` | `[subcmd]` | Manage connected tool servers |
-| `/settings` | `[key] [value]` | View or change settings |
+| `/settings` | `[search]` | Change settings |
 | `/platform` |  | Choose a provider and its model |
 | `/provider` |  | Same as /platform |
 | `/setup` |  | Run the first-time setup again |

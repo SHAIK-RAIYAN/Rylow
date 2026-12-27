@@ -41,13 +41,23 @@ function deepMerge(target: Record<string, unknown>, patch: Record<string, unknow
   }
 }
 
+/** Path of a folder's own settings file (<folder>/.rylow/settings.json). */
+export function projectSettingsPath(workspaceRoot: string): string {
+  return path.join(workspaceRoot, ".rylow", "settings.json");
+}
+
 /** Reads the user settings file as plain JSON ({} when it does not exist). */
 export async function readUserSettings(
   rylowHome: string = rylowHomeDir(),
 ): Promise<Record<string, unknown>> {
+  return readSettingsFile(userSettingsPath(rylowHome));
+}
+
+/** Reads any settings file as plain JSON ({} when it does not exist). */
+export async function readSettingsFile(file: string): Promise<Record<string, unknown>> {
   try {
     // JSONC is accepted (comments are not preserved when the file is rewritten).
-    const parsed: unknown = parseJsonc(await fs.readFile(userSettingsPath(rylowHome), "utf8"));
+    const parsed: unknown = parseJsonc(await fs.readFile(file, "utf8"));
     return isPlainObject(parsed) ? parsed : {};
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return {};
@@ -68,20 +78,24 @@ export function updateUserSettings(
   patch: SettingsPatch,
   rylowHome: string = rylowHomeDir(),
 ): Promise<SettingsWriteResult> {
-  const run = writeQueue.then(() => writeUserSettings(patch, rylowHome));
+  return updateSettingsFile(userSettingsPath(rylowHome), patch);
+}
+
+/** Same as updateUserSettings for any settings file (the folder's .rylow/settings.json). Shares the write queue. */
+export function updateSettingsFile(
+  file: string,
+  patch: SettingsPatch,
+): Promise<SettingsWriteResult> {
+  const run = writeQueue.then(() => writeSettingsFile(file, patch));
   writeQueue = run.catch(() => undefined);
   return run;
 }
 
-async function writeUserSettings(
-  patch: SettingsPatch,
-  rylowHome: string,
-): Promise<SettingsWriteResult> {
-  const file = userSettingsPath(rylowHome);
+async function writeSettingsFile(file: string, patch: SettingsPatch): Promise<SettingsWriteResult> {
   try {
-    const current = await readUserSettings(rylowHome);
+    const current = await readSettingsFile(file);
     deepMerge(current, patch);
-    await fs.mkdir(rylowHome, { recursive: true });
+    await fs.mkdir(path.dirname(file), { recursive: true });
     const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
     await fs.writeFile(tmp, `${JSON.stringify(current, null, 2)}\n`, "utf8");
     try {
@@ -135,9 +149,25 @@ export async function deleteUserSetting(
   keyPath: string[],
   rylowHome: string = rylowHomeDir(),
 ): Promise<SettingsWriteResult & { existed?: boolean }> {
-  const file = userSettingsPath(rylowHome);
+  return deleteSettingsKey(userSettingsPath(rylowHome), keyPath);
+}
+
+/** Removes one key path from any settings file. Returns whether the key existed. */
+export function deleteSettingsKey(
+  file: string,
+  keyPath: string[],
+): Promise<SettingsWriteResult & { existed?: boolean }> {
+  const run = writeQueue.then(() => removeSettingsKey(file, keyPath));
+  writeQueue = run.catch(() => undefined);
+  return run;
+}
+
+async function removeSettingsKey(
+  file: string,
+  keyPath: string[],
+): Promise<SettingsWriteResult & { existed?: boolean }> {
   try {
-    const current = await readUserSettings(rylowHome);
+    const current = await readSettingsFile(file);
     let node: unknown = current;
     for (const k of keyPath.slice(0, -1)) {
       node = isPlainObject(node) ? node[k] : undefined;
@@ -147,7 +177,7 @@ export async function deleteUserSetting(
       return { ok: true, path: file, existed: false };
     }
     delete node[last];
-    await fs.mkdir(rylowHome, { recursive: true });
+    await fs.mkdir(path.dirname(file), { recursive: true });
     const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
     await fs.writeFile(tmp, `${JSON.stringify(current, null, 2)}\n`, "utf8");
     try {

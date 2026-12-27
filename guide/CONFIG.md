@@ -155,3 +155,9 @@ Put a JSON file in `~/.rylow/themes/` (or `$RYLOW_HOME/themes/`). It is validate
 ```
 
 Fields: `name` (letters, digits, `.`, `-`, `_`), optional `extends` (a built-in or another custom theme), optional `appearance` (`dark`, `light` or `auto`), optional `palette` (name to hex color) and `tokens` (token name to `{ fg, bg, bold, italic, underline, dim }`). Unknown token names are ignored with a warning.
+
+## Changing settings
+
+`/settings` opens a full-screen view: sections on the left, options on the right. Type `/` to search every option, press Tab to save for this folder only, and `/settings mouse` jumps to the first match. Changes apply at once where they can (the screen says "Applies next start" where they cannot) and are saved to `~/.rylow/settings.json`, or to `.rylow/settings.json` with "This folder only". Keys are never shown; the Keys section only says connected, env or not set.
+
+You can also ask Rylow in plain words ("use the light theme", "turn off mouse capture"). It uses the `update_settings` tool, shows a "Change settings?" card with each change as `old → new`, and applies it only after you approve. It cannot change keys, permissions, rules or the sandbox; those stay in `/settings`.

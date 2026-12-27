@@ -230,7 +230,7 @@ const COMMAND_GROUPS: ReadonlyArray<readonly [title: string, commands: readonly 
     "Session",
     ["/sessions", "/tasks", "/context", "/recall", "/memory", "/git", "/review", "/agents"],
   ],
-  ["Models", ["/effort", "/theme", "/platform", "/logout", "/setup"]],
+  ["Models", ["/effort", "/theme", "/settings", "/platform", "/logout", "/setup"]],
 ];
 
 function describe(c: AutocompleteItem, aliases: string[]): HelpRow {

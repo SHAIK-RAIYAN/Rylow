@@ -119,6 +119,10 @@ export function describeToolResult(name: string, content: unknown): ToolResultCa
         return { summary: `signal ${d.signal}`, summaryIsError: true };
       return {};
     }
+    case "update_settings": {
+      const applied = Array.isArray(d.applied) ? d.applied.length : 0;
+      return applied > 0 ? { summary: plural(applied, "change") } : {};
+    }
     case "run_check": {
       const s = d.summary as { passed?: number; failed?: number; errors?: number } | undefined;
       if (typeof s?.failed === "number" && s.failed > 0) {
