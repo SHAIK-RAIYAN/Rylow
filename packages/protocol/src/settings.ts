@@ -302,8 +302,11 @@ export const settingsSchema = z.object({
   // Routing
   routing: z
     .object({
+      // Legacy: nothing reads it (the automatic router was removed, DEC-0123).
       mode: z.enum(["off", "suggest", "auto"]).default("suggest"),
-      // Models (provider/model) to try, in order, when the main model keeps failing.
+      // Models to try, in order, when the main model keeps failing (rate limit, overload,
+      // quota, model removed, refusal) or its context window is too small. Full refs such
+      // as "openrouter/meta-llama/llama-4-maverick:free". Empty: never switch models.
       fallback: z.array(z.string()).default([]),
     })
     .default({ mode: "suggest", fallback: [] }),
@@ -525,6 +528,15 @@ export const settingsSchema = z.object({
       requestTimeoutMs: z.number().int().positive().optional(),
     })
     .default({ connectTimeoutMs: 30000, idleTimeoutMs: 120000 }),
+
+  // Prompt caching
+  cache: z
+    .object({
+      // How long Anthropic keeps a cached prompt prefix. "1h" costs 2x input to write (instead of
+      // 1.25x) and pays off in sessions with pauses longer than 5 minutes.
+      anthropicTtl: z.enum(["5m", "1h"]).default("5m"),
+    })
+    .default({ anthropicTtl: "5m" }),
 
   update: z
     .object({

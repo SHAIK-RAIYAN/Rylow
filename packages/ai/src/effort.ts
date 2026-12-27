@@ -120,6 +120,13 @@ export function catalogEffortValue(
   const levels = (reasoning as { levels?: unknown }).levels;
   if (!levels || typeof levels !== "object") return undefined;
   const native = (levels as Record<string, unknown>)[level];
-  if (typeof native !== "string" || native.length === 0) return undefined;
+  if (typeof native !== "string" || native.length === 0) {
+    // A native-only level ("xhigh") is sent as is when the mapping lists it.
+    const extras = (reasoning as { native?: unknown }).native;
+    if (native === undefined && Array.isArray(extras) && extras.includes(level)) {
+      return forbidden.includes(level) ? undefined : level;
+    }
+    return undefined;
+  }
   return forbidden.includes(native) ? undefined : native;
 }

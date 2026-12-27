@@ -18,7 +18,15 @@ export function cleanModelId(modelId: string, providerId?: string): string {
  * either side ("deepseek/deepseek-reasoner" matches "deepseek-reasoner").
  * Used to decide whether stored reasoning may be replayed to the current model;
  * sessions saved before P06-T04 recorded the prefixed id.
+ * When both providers are known they must match too: the same model name on another
+ * provider (OpenAI vs an OpenRouter route) holds reasoning the other cannot read.
  */
-export function sameModelId(a: string, b: string): boolean {
+export function sameModelId(
+  a: string,
+  b: string,
+  providerA?: string | undefined,
+  providerB?: string | undefined,
+): boolean {
+  if (providerA && providerB && providerA !== providerB) return false;
   return a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
 }

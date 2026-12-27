@@ -4,7 +4,7 @@ export interface RetryOptions {
   maxRetries?: number | undefined;
   baseMs?: number | undefined;
   capMs?: number | undefined;
-  maxWaitMs?: number | undefined; // Max allowed retry-after wait (default 120s)
+  maxWaitMs?: number | undefined; // Max allowed retry-after wait (default 300s)
   signal?: AbortSignal | undefined;
   onRetry?: ((attempt: number, delayMs: number, err: unknown) => void) | undefined;
 }
@@ -15,6 +15,35 @@ export interface BackoffOptions {
   maxWaitMs?: number | undefined;
   /** Longest delay taken from a provider retry-after hint (default 60s). */
   retryAfterCapMs?: number | undefined;
+}
+
+/** A provider hint above this is treated as a quota window and ends retrying. */
+export const MAX_RETRYABLE_WAIT_MS = 300_000;
+
+/**
+ * Sleeps `ms`, rejecting with CANCELLED when `signal` aborts. Rejects at once for an
+ * already-aborted signal and always removes its abort listener.
+ */
+export function sleep(ms: number, signal?: AbortSignal | undefined): Promise<void> {
+  const cancelled = () =>
+    createRylowError({
+      code: "CANCELLED",
+      class: "internal",
+      userMessage: "Cancelled during retry delay",
+      retryable: false,
+    });
+  if (signal?.aborted) return Promise.reject(cancelled());
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(cancelled());
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 /** Longest single wait taken from a provider Retry-After / retryDelay hint. */
@@ -57,14 +86,15 @@ export function calculateBackoffMs(
 ): number {
   const base = options.baseMs ?? 500;
   const cap = options.capMs ?? 30000;
-  const maxWait = options.maxWaitMs ?? 120000;
+  const maxWait = options.maxWaitMs ?? MAX_RETRYABLE_WAIT_MS;
 
   const retryAfter = parseRetryAfter(retryAfterHeader);
   if (retryAfter !== undefined) {
     if (retryAfter > maxWait) {
+      // A wait this long is a quota window, not a blip: stop and let fallback take over.
       throw createRylowError({
-        code: "PROVIDER_RETRYABLE",
-        class: "provider",
+        code: "PROVIDER_QUOTA",
+        class: "budget",
         userMessage: `Provider rate limit wait (${Math.round(retryAfter / 1000)}s) exceeds max allowed wait (${Math.round(maxWait / 1000)}s)`,
         retryable: false,
       });
@@ -137,26 +167,7 @@ export async function executeWithRetry<T>(
         options.onRetry(attempt + 1, delayMs, err);
       }
 
-      await new Promise((resolve, reject) => {
-        const timer = setTimeout(resolve, delayMs);
-        if (options.signal) {
-          options.signal.addEventListener(
-            "abort",
-            () => {
-              clearTimeout(timer);
-              reject(
-                createRylowError({
-                  code: "CANCELLED",
-                  class: "internal",
-                  userMessage: "Operation cancelled during retry wait",
-                  retryable: false,
-                }),
-              );
-            },
-            { once: true },
-          );
-        }
-      });
+      await sleep(delayMs, options.signal);
 
       attempt++;
     }

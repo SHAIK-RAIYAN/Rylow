@@ -1,6 +1,7 @@
 export const AI_LAYER = "ai";
 
 export * from "./auth/index.js";
+export * from "./breaker.js";
 export * from "./catalog/index.js";
 export * from "./client.js";
 export * from "./codecs/anthropic-messages.js";
@@ -26,8 +27,8 @@ export * from "./quirks.js";
 export * from "./registry.js";
 export * from "./retry.js";
 export * from "./retry-status.js";
-export * from "./routing/index.js";
 export * from "./sse.js";
 export * from "./startup-choice.js";
+export * from "./token-count.js";
 export * from "./types.js";
 export * from "./volatile-context.js";

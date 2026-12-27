@@ -23,7 +23,9 @@ export async function verifyApiKey(
   else headers.Authorization = `Bearer ${apiKey}`;
   if (def.family === "anthropic-messages") headers["anthropic-version"] = "2023-06-01";
 
-  const url = `${def.baseUrl.replace(/\/+$/, "")}/models`;
+  // OpenRouter serves /models to anyone: /key is the endpoint that checks the key.
+  const path = def.id === "openrouter" ? "/key" : "/models";
+  const url = `${def.baseUrl.replace(/\/+$/, "")}${path}`;
   try {
     const res = await fetchFn(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
     if (res.ok) return { ok: true, status: res.status };

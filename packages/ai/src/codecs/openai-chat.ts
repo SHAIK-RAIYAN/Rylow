@@ -7,10 +7,15 @@ import {
   type RylowError,
 } from "@rylow/protocol";
 import { catalogEffortValue } from "../effort.js";
-import { classifyProviderError, streamTruncatedError } from "../error-taxonomy.js";
+import {
+  classifyProviderError,
+  streamErrorStatus,
+  streamTruncatedError,
+} from "../error-taxonomy.js";
 import { sameModelId } from "../model-id.js";
 import type { Quirks } from "../quirks.js";
 import { parseSSEStream } from "../sse.js";
+import { openAIToolParameters } from "../tool-schema.js";
 import type {
   Effort,
   NormalizedRequest,
@@ -19,6 +24,7 @@ import type {
   ToolChoice,
   Usage,
 } from "../types.js";
+import { unwrapUntrustedToolResult, wrapUntrustedToolResult } from "../untrusted.js";
 
 export interface OpenAIToolCall {
   id: string;
@@ -29,9 +35,13 @@ export interface OpenAIToolCall {
   };
 }
 
+export type OpenAIChatContentPart =
+  | { type: "text"; text: string }
+  | { type: "image_url"; image_url: { url: string } };
+
 export interface OpenAIChatWireMessage {
   role: "system" | "developer" | "user" | "assistant" | "tool";
-  content?: string | null | undefined;
+  content?: string | OpenAIChatContentPart[] | null | undefined;
   name?: string | undefined;
   tool_calls?: OpenAIToolCall[] | undefined;
   tool_call_id?: string | undefined;
@@ -55,6 +65,12 @@ export interface OpenAIChatRequestPayload {
       }>
     | undefined;
   tool_choice?: string | { type: "function"; function: { name: string } } | undefined;
+  response_format?:
+    | {
+        type: "json_schema";
+        json_schema: { name: string; schema: Record<string, unknown>; strict: boolean };
+      }
+    | undefined;
   max_tokens?: number | undefined;
   max_completion_tokens?: number | undefined;
   temperature?: number | undefined;
@@ -71,51 +87,49 @@ export interface OpenAIChatRequestPayload {
  * Strips trailing commas and balances open braces/brackets.
  */
 export function repairJson(raw: string): string {
-  let trimmed = raw.trim();
-  // Strip trailing commas before closing braces/brackets or end of string
-  trimmed = trimmed.replace(/,(\s*[}\]]|\s*$)/g, "$1");
-
-  // Count unclosed braces and brackets
-  let openBraces = 0;
-  let openBrackets = 0;
+  const trimmed = raw.trim();
+  const out: string[] = [];
+  const stack: string[] = [];
   let inString = false;
   let escaped = false;
 
-  for (let i = 0; i < trimmed.length; i++) {
-    const ch = trimmed[i];
-    if (escaped) {
-      escaped = false;
-      continue;
-    }
-    if (ch === "\\") {
-      escaped = true;
+  for (const ch of trimmed) {
+    if (inString) {
+      out.push(ch);
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
       continue;
     }
     if (ch === '"') {
-      inString = !inString;
-      continue;
+      inString = true;
+      out.push(ch);
+    } else if (ch === "{" || ch === "[") {
+      stack.push(ch === "{" ? "}" : "]");
+      out.push(ch);
+    } else if (ch === "}" || ch === "]") {
+      // A trailing comma before a closer is dropped (outside strings only).
+      let k = out.length - 1;
+      while (k >= 0 && /\s/.test(out[k] ?? "")) k--;
+      if (out[k] === ",") out.splice(k, 1);
+      if (stack[stack.length - 1] === ch) stack.pop();
+      out.push(ch);
+    } else {
+      out.push(ch);
     }
-    if (inString) continue;
-
-    if (ch === "{") openBraces++;
-    else if (ch === "}") openBraces = Math.max(0, openBraces - 1);
-    else if (ch === "[") openBrackets++;
-    else if (ch === "]") openBrackets = Math.max(0, openBrackets - 1);
   }
 
   if (inString) {
-    trimmed += '"';
+    // A cut-off backslash escape cannot be completed; drop it before closing the string.
+    if (escaped) out.pop();
+    out.push('"');
   }
-  while (openBraces > 0) {
-    trimmed += "}";
-    openBraces--;
-  }
-  while (openBrackets > 0) {
-    trimmed += "]";
-    openBrackets--;
-  }
-
-  return trimmed;
+  // Drop a dangling comma at the end of the text, then close open delimiters in reverse order.
+  let k = out.length - 1;
+  while (k >= 0 && /\s/.test(out[k] ?? "")) k--;
+  if (out[k] === ",") out.splice(k, 1);
+  while (stack.length > 0) out.push(stack.pop() as string);
+  return out.join("");
 }
 
 export interface ParsedToolArgs {
@@ -175,6 +189,8 @@ export function encodeHistory(
   quirks: Quirks = {},
   currentModel?: string,
   toolsPresent?: boolean | undefined,
+  vision?: boolean | undefined,
+  provider?: string | undefined,
 ): OpenAIChatWireMessage[] {
   const wireMessages: OpenAIChatWireMessage[] = [];
 
@@ -205,7 +221,27 @@ export function encodeHistory(
         .filter((b): b is Extract<ContentBlock, { type: "text" }> => b.type === "text")
         .map((b) => b.text)
         .join("\n");
-      wireMessages.push({ role: "user", content: userText });
+      const images = msg.content.filter(
+        (b): b is Extract<ContentBlock, { type: "image" }> => b.type === "image",
+      );
+      if (images.length > 0 && vision) {
+        wireMessages.push({
+          role: "user",
+          content: [
+            ...(userText ? [{ type: "text" as const, text: userText }] : []),
+            ...images.map((im) => ({
+              type: "image_url" as const,
+              image_url: { url: `data:${im.mimeType};base64,${im.data}` },
+            })),
+          ],
+        });
+      } else if (images.length > 0) {
+        // A text-only model: say that an image was there instead of dropping it silently.
+        const note = images.map((im) => `[image omitted: ${im.alt ?? im.mimeType}]`).join("\n");
+        wireMessages.push({ role: "user", content: userText ? `${userText}\n${note}` : note });
+      } else {
+        wireMessages.push({ role: "user", content: userText });
+      }
       continue;
     }
 
@@ -229,7 +265,9 @@ export function encodeHistory(
         } else if (block.type === "reasoning") {
           // Invariant 2: Only consider reasoning from the same model
           const isSameModel =
-            !currentModel || !block.model || sameModelId(block.model, currentModel);
+            !currentModel ||
+            !block.model ||
+            sameModelId(block.model, currentModel, block.provider, provider);
           if (isSameModel) {
             if (block.opaque) {
               reasoningContent = block.opaque;
@@ -271,7 +309,7 @@ export function encodeHistory(
               .join("\n");
           }
 
-          const wrappedText = `<untrusted source="tool_result" id="${block.toolCallId}">\n${resultText}\n</untrusted>`;
+          const wrappedText = wrapUntrustedToolResult(block.toolCallId, resultText);
           wireMessages.push({
             role: "tool",
             tool_call_id: block.toolCallId,
@@ -288,6 +326,16 @@ export function encodeHistory(
 /**
  * Decode OpenAI Chat Completions wire messages back to canonical messages.
  */
+/** Text of a wire message's content (string, or the text parts of a multimodal array). */
+function wireText(content: string | OpenAIChatContentPart[] | null | undefined): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .filter((p): p is Extract<OpenAIChatContentPart, { type: "text" }> => p.type === "text")
+    .map((p) => p.text)
+    .join("\n");
+}
+
 export function decodeHistory(wireMessages: OpenAIChatWireMessage[]): Message[] {
   const canonical: Message[] = [];
 
@@ -296,7 +344,7 @@ export function decodeHistory(wireMessages: OpenAIChatWireMessage[]): Message[] 
       canonical.push({
         id: generateEventId(),
         role: "system",
-        content: [{ type: "text", text: wire.content ?? "" }],
+        content: [{ type: "text", text: wireText(wire.content) }],
       });
       continue;
     }
@@ -305,7 +353,7 @@ export function decodeHistory(wireMessages: OpenAIChatWireMessage[]): Message[] 
       canonical.push({
         id: generateEventId(),
         role: "user",
-        content: [{ type: "text", text: wire.content ?? "" }],
+        content: [{ type: "text", text: wireText(wire.content) }],
       });
       continue;
     }
@@ -324,7 +372,7 @@ export function decodeHistory(wireMessages: OpenAIChatWireMessage[]): Message[] 
       }
 
       if (wire.content) {
-        blocks.push({ type: "text", text: wire.content });
+        blocks.push({ type: "text", text: wireText(wire.content) });
       }
 
       if (wire.tool_calls) {
@@ -356,10 +404,9 @@ export function decodeHistory(wireMessages: OpenAIChatWireMessage[]): Message[] 
     }
 
     if (wire.role === "tool") {
-      const raw = wire.content ?? "";
+      const raw = wireText(wire.content);
       // Strip untrusted wrapping if present for canonical representation
-      const match = raw.match(/<untrusted[^>]*>\n?([\s\S]*?)\n?<\/untrusted>/);
-      const text = match?.[1] ? match[1] : raw;
+      const text = unwrapUntrustedToolResult(raw);
 
       canonical.push({
         id: generateEventId(),
@@ -420,7 +467,14 @@ export function buildOpenAIChatRequest(
   quirks: Quirks = {},
 ): OpenAIChatRequestPayload {
   const toolsPresent = (req.tools.length > 0 && req.model.caps.tools) || false;
-  const messages = encodeHistory(req.messages, quirks, req.model.id, toolsPresent);
+  const messages = encodeHistory(
+    req.messages,
+    quirks,
+    req.model.id,
+    toolsPresent,
+    req.model.caps.vision === true,
+    req.model.provider,
+  );
 
   // Prepend system prompt if provided in req.system
   if (req.system.length > 0) {
@@ -440,17 +494,20 @@ export function buildOpenAIChatRequest(
   }
 
   if (req.tools.length > 0 && req.model.caps.tools) {
-    payload.tools = req.tools.map((t) => ({
-      type: "function",
-      function: {
-        name: t.name,
-        description: t.description,
-        parameters: t.inputSchema,
-        ...(t.strict !== undefined ? { strict: t.strict } : {}),
-      },
-    }));
+    payload.tools = req.tools.map((t) => {
+      const { parameters, strict } = openAIToolParameters(t);
+      return {
+        type: "function" as const,
+        function: {
+          name: t.name,
+          description: t.description,
+          parameters,
+          ...(t.strict !== undefined ? { strict } : {}),
+        },
+      };
+    });
 
-    if (req.toolChoice) {
+    if (req.toolChoice && !quirks.noToolChoice) {
       payload.tool_choice = encodeToolChoice(req.toolChoice);
     }
   }
@@ -496,6 +553,18 @@ export function buildOpenAIChatRequest(
     payload.reasoning_effort = effort;
   }
 
+  // Structured output: only for models the catalog says take a JSON schema.
+  if (req.responseFormat?.type === "json_schema" && req.model.caps.jsonSchema) {
+    payload.response_format = {
+      type: "json_schema",
+      json_schema: {
+        name: req.responseFormat.name,
+        schema: req.responseFormat.schema,
+        strict: false,
+      },
+    };
+  }
+
   if (quirks.noParallelTools) {
     payload.parallel_tool_calls = false;
   }
@@ -524,6 +593,7 @@ export async function* parseOpenAIChatStream(
   let stopReason: StopReason = "end_turn";
   let finalUsage: Usage | undefined;
 
+  let sawRefusal = false;
   const toolCalls = new Map<number, ToolAccumulator>();
   // Tool call id -> accumulator index, for providers that omit `index`.
   const callIndexById = new Map<string, number>();
@@ -545,8 +615,18 @@ export async function* parseOpenAIChatStream(
     if (parsed.error && typeof parsed.error === "object") {
       const err = parsed.error as Record<string, unknown>;
       const message = typeof err.message === "string" ? err.message : "Provider stream error";
+      const errType =
+        typeof err.code === "string"
+          ? err.code
+          : typeof err.type === "string"
+            ? err.type
+            : undefined;
       throw classifyProviderError(
-        { status: Number(err.code) || 500, message },
+        {
+          status: Number(err.code) || streamErrorStatus(errType),
+          message,
+          ...(errType ? { code: errType } : {}),
+        },
         { provider: options.provider, model },
       );
     }
@@ -580,11 +660,24 @@ export async function* parseOpenAIChatStream(
           ? completionDetails.reasoning_tokens
           : undefined;
 
+      // OpenRouter always reports what the request cost (credits = USD): trust it over the catalog.
+      const reportedCost =
+        typeof u.cost === "number" && Number.isFinite(u.cost) && u.cost >= 0 ? u.cost : undefined;
+      const cacheWriteTokens =
+        typeof promptDetails?.cache_write_tokens === "number"
+          ? promptDetails.cache_write_tokens
+          : undefined;
+
       finalUsage = {
-        inputTokens,
+        // prompt_tokens includes cached reads (and OpenRouter cache writes): report only the rest.
+        inputTokens: Math.max(0, inputTokens - (cacheReadTokens ?? 0) - (cacheWriteTokens ?? 0)),
         outputTokens,
         ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
+        ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
         ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
+        ...(reportedCost !== undefined
+          ? { costUsd: reportedCost, costSource: "provider-reported" as const }
+          : {}),
       };
 
       yield { type: "usage", usage: finalUsage };
@@ -604,6 +697,13 @@ export async function* parseOpenAIChatStream(
       if (typeof delta.content === "string" && delta.content.length > 0) {
         accumulatedText += delta.content;
         yield { type: "text.delta", text: delta.content };
+      }
+
+      // A refusal arrives as its own delta field: show it and end with stopReason "refusal".
+      if (typeof delta.refusal === "string" && delta.refusal.length > 0) {
+        sawRefusal = true;
+        accumulatedText += delta.refusal;
+        yield { type: "text.delta", text: delta.refusal };
       }
 
       // Reasoning delta (DeepSeek reasoning_content or generic reasoning)
@@ -633,7 +733,11 @@ export async function* parseOpenAIChatStream(
           let acc = toolCalls.get(index);
 
           if (!acc) {
-            const id = typeof tc.id === "string" ? tc.id : generateId("call");
+            // Servers that send empty or repeated ids (llama.cpp, Jan, Ollama /v1) get ours.
+            const id =
+              !options.quirks?.toolCallIdsMissing && typeof tc.id === "string" && tc.id
+                ? tc.id
+                : generateId("call");
             const fn = tc.function as Record<string, unknown> | undefined;
             const name = typeof fn?.name === "string" ? fn.name : "";
             acc = { id, name, argsRaw: "" };
@@ -683,12 +787,13 @@ export async function* parseOpenAIChatStream(
   }
 
   if (!sawTerminal) throw streamTruncatedError(options.provider ?? model);
+  if (sawRefusal && stopReason !== "max_tokens") stopReason = "refusal";
 
   // Finalize all accumulated tool calls. Args that only parsed after repair
   // were cut off when the turn hit the output limit: never report them valid.
   const finalized = new Map<number, ReturnType<typeof parseToolArgs>>();
   for (const [index, acc] of toolCalls.entries()) {
-    const parsed = parseToolArgs(acc.argsRaw);
+    const parsed = parseToolArgs(acc.argsRaw.trim() || "{}");
     finalized.set(index, parsed);
     yield {
       type: "tool_call.end",
@@ -707,7 +812,7 @@ export async function* parseOpenAIChatStream(
         type: "reasoning",
         text: accumulatedReasoning,
         opaque: accumulatedReasoning,
-        provider: "openai",
+        provider: options.provider ?? "openai",
         model,
       },
     };
@@ -720,7 +825,7 @@ export async function* parseOpenAIChatStream(
       type: "reasoning",
       text: accumulatedReasoning,
       opaque: accumulatedReasoning,
-      provider: "openai",
+      provider: options.provider ?? "openai",
       model,
     });
   }
@@ -765,54 +870,65 @@ function isContextOverflowMessage(message: string, bodyText: string): boolean {
   );
 }
 
+/** Message text from the error shapes chat servers use: OpenAI, Ollama, Mistral, gateways. */
+function chatErrorMessage(parsed: unknown): { message?: string; code?: string } {
+  if (!parsed || typeof parsed !== "object") return {};
+  const obj = parsed as Record<string, unknown>;
+  const err = obj.error;
+  let code: string | undefined;
+  let message: string | undefined;
+  if (typeof err === "string") message = err;
+  else if (err && typeof err === "object") {
+    const e = err as Record<string, unknown>;
+    if (typeof e.message === "string") message = e.message;
+    if (typeof e.code === "string") code = e.code;
+    else if (typeof e.type === "string") code = e.type;
+  }
+  if (message === undefined && typeof obj.message === "string") message = obj.message;
+  if (message === undefined && typeof obj.detail === "string") message = obj.detail;
+  if (message === undefined && Array.isArray(obj.detail)) {
+    message = obj.detail
+      .map((d) =>
+        d && typeof d === "object" && typeof (d as { msg?: unknown }).msg === "string"
+          ? (d as { msg: string }).msg
+          : "",
+      )
+      .filter(Boolean)
+      .join("; ");
+  }
+  return { ...(message ? { message } : {}), ...(code ? { code } : {}) };
+}
+
 /**
- * Map OpenAI HTTP errors to canonical RylowError.
+ * Map chat-completions HTTP errors to canonical RylowError through the shared
+ * classifier (quota, model-not-found, 413, 422 included). Only the context-overflow
+ * wording of OpenAI-style bodies is decided here.
  * Normative reference: docs/blueprint/providers/PROVIDER_ADAPTERS.md §8
  */
-export function parseOpenAIChatError(status: number, bodyText: string): RylowError {
-  let message = `OpenAI API HTTP ${status}`;
-  let code = "PROVIDER_REQUEST";
-  let errClass: "provider" | "context" | "auth" = "provider";
-  let retryable = false;
-
+export function parseOpenAIChatError(
+  status: number,
+  bodyText: string,
+  provider?: string | undefined,
+): RylowError {
+  let message = `${provider ?? "Provider"} API HTTP ${status}`;
+  let code: string | undefined;
   try {
-    const parsed = JSON.parse(bodyText) as Record<string, unknown>;
-    const err = parsed.error as Record<string, unknown> | undefined;
-    if (typeof err?.message === "string") {
-      message = err.message;
-    }
+    const found = chatErrorMessage(JSON.parse(bodyText));
+    if (found.message) message = found.message;
+    code = found.code;
   } catch {
-    if (bodyText) {
-      message = bodyText;
-    }
+    if (bodyText) message = bodyText;
   }
 
-  if (status === 401 || status === 403) {
-    code = "PROVIDER_AUTH";
-    errClass = "auth";
-    retryable = false;
-  } else if (
-    status === 408 ||
-    status === 409 ||
-    status === 429 ||
-    status === 529 ||
-    (status >= 500 && status <= 504)
-  ) {
-    code = "PROVIDER_RETRYABLE";
-    errClass = "provider";
-    retryable = true;
-  } else if (status === 400 && isContextOverflowMessage(message, bodyText)) {
-    code = "CONTEXT_OVERFLOW";
-    errClass = "context";
-    retryable = false;
+  if (status === 400 && isContextOverflowMessage(message, bodyText)) {
+    return createRylowError({
+      code: "CONTEXT_OVERFLOW",
+      class: "context",
+      userMessage: message,
+      retryable: false,
+      audience: "user",
+      cause: { status, message },
+    });
   }
-
-  return createRylowError({
-    code,
-    class: errClass,
-    userMessage: message,
-    retryable,
-    audience: "user",
-    cause: { status, message },
-  });
+  return classifyProviderError({ status, message, ...(code ? { code } : {}) }, { provider });
 }

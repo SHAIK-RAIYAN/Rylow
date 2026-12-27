@@ -1424,6 +1424,26 @@
       ],
       "additionalProperties": false
     },
+    "cache": {
+      "default": {
+        "anthropicTtl": "5m"
+      },
+      "type": "object",
+      "properties": {
+        "anthropicTtl": {
+          "default": "5m",
+          "type": "string",
+          "enum": [
+            "5m",
+            "1h"
+          ]
+        }
+      },
+      "required": [
+        "anthropicTtl"
+      ],
+      "additionalProperties": false
+    },
     "update": {
       "default": {
         "checkOnStartup": true
@@ -1482,6 +1502,7 @@
     "lsp",
     "providers",
     "network",
+    "cache",
     "update",
     "telemetry"
   ],

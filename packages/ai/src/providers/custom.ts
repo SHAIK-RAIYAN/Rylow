@@ -7,6 +7,8 @@ export function createCustomProvider(
   config: Partial<ProviderDef> & { id: string; baseUrl: string },
 ): ProviderDef {
   return {
+    // Everything else the caller set (numCtx, ollamaNative, fallbackFamily, tier, listModels, ...) is kept.
+    ...config,
     id: config.id,
     name: config.name ?? `Custom Provider (${config.id})`,
     family: config.family ?? "openai-chat",

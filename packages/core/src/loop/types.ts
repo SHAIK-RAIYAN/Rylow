@@ -133,6 +133,10 @@ export interface RunOutcome {
 export interface RunnerDeps {
   modelClient: ModelClient;
   getModelClient?: ((modelId: string) => ModelClient) | undefined;
+  /** Resolves a fallback ref to full model info (caps, window, price) for routing.fallback. */
+  resolveModel?: ((ref: string) => ModelInfo | undefined) | undefined;
+  /** Fallback model refs (settings routing.fallback), used when the run's own routing sets none. */
+  fallbackModels?: string[] | undefined;
   toolRegistry: ToolRegistry;
   sessionStore?: SessionStore | undefined;
   checkpointManager?: CheckpointManager | undefined;

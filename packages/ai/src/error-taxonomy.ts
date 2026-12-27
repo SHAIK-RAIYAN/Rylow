@@ -6,10 +6,16 @@ import {
   type PerfTrace,
   type RylowError,
 } from "@rylow/protocol";
+import {
+  BREAKER_DEFAULT_COOLDOWN_MS,
+  BREAKER_QUOTA_COOLDOWN_MS,
+  type CircuitBreaker,
+  sharedBreaker,
+} from "./breaker.js";
 import { convertHistory } from "./convert.js";
 import { getRequestPerf } from "./perf-context.js";
-import { calculateBackoffMs } from "./retry.js";
-import type { ModelClient, NormalizedRequest, StreamEvent } from "./types.js";
+import { calculateBackoffMs, parseRetryAfter, sleep } from "./retry.js";
+import type { Effort, ModelClient, ModelInfo, NormalizedRequest, StreamEvent } from "./types.js";
 
 function extractErrorMessage(err: unknown): string {
   if (err instanceof Error) return err.message;
@@ -17,6 +23,81 @@ function extractErrorMessage(err: unknown): string {
     return String((err as { message: unknown }).message);
   }
   return String(err ?? "");
+}
+
+/** Error codes (Node/undici) that are worth retrying. */
+const RETRYABLE_NET_CODES = new Set([
+  "ECONNRESET",
+  "ETIMEDOUT",
+  "EPIPE",
+  "EAI_AGAIN",
+  "ENETUNREACH",
+  "ENETDOWN",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+  "UND_ERR_SOCKET",
+  "ERR_STREAM_PREMATURE_CLOSE",
+]);
+
+/** Provider error codes that mean "no money or quota", never worth retrying. */
+const QUOTA_CODES = new Set([
+  "insufficient_quota",
+  "billing_hard_limit_reached",
+  "credit_balance_too_low",
+  "billing_error",
+  "insufficient_balance",
+  "payment_required",
+]);
+
+const QUOTA_TEXT = [
+  "insufficient credits",
+  "negative balance",
+  "quota exceeded",
+  "exceeded your current quota",
+  "daily cap",
+  "credit balance",
+  "api usage limits",
+  "spend limit",
+  "insufficient balance",
+  "out of credits",
+];
+
+const CONTEXT_TEXT = [
+  "context length",
+  "maximum context",
+  "context window",
+  "tokens exceed",
+  "prompt is too long",
+  "too many tokens",
+  "context_length_exceeded",
+  "string_above_max_length",
+  "input token count",
+  "exceeds the maximum number of tokens",
+  "reduce the length of the messages",
+];
+
+/** First network-level error code found on the error or its `cause` chain (5 deep). */
+export function networkErrorCode(err: unknown): string | undefined {
+  let cur: unknown = err;
+  for (let depth = 0; depth < 5 && cur && typeof cur === "object"; depth++) {
+    const code = (cur as { code?: unknown }).code;
+    if (typeof code === "string" && /^(E[A-Z_]+|UND_ERR_[A-Z_]+|ERR_[A-Z_]+)$/.test(code)) {
+      return code;
+    }
+    cur = (cur as { cause?: unknown }).cause;
+  }
+  return undefined;
+}
+
+/** String error code/type a provider sent (`insufficient_quota`, `overloaded_error`, ...). */
+function providerErrorCode(err: unknown): string | undefined {
+  if (!err || typeof err !== "object") return undefined;
+  for (const key of ["code", "type", "providerCode"]) {
+    const v = (err as Record<string, unknown>)[key];
+    if (typeof v === "string" && /^[a-z][a-z0-9_]*$/.test(v)) return v;
+  }
+  return undefined;
 }
 
 /** Provider wording for "this model cannot call tools" (Ollama, OpenRouter, LM Studio, OpenAI-style). */
@@ -59,6 +140,8 @@ export function classifyProviderError(
     }
   }
 
+  const networkCode = networkErrorCode(err);
+
   // 1. Authentication (401, 403)
   if (status === 401 || status === 403) {
     return createRylowError({
@@ -73,13 +156,11 @@ export function classifyProviderError(
   }
 
   // 2. Quota / Credits (402, negative balance, insufficient credits, free-tier daily cap)
+  const providerCode = providerErrorCode(err);
   if (
     status === 402 ||
-    lowerMsg.includes("insufficient credits") ||
-    lowerMsg.includes("negative balance") ||
-    lowerMsg.includes("quota exceeded") ||
-    lowerMsg.includes("daily cap") ||
-    lowerMsg.includes("credit balance")
+    (providerCode !== undefined && QUOTA_CODES.has(providerCode)) ||
+    QUOTA_TEXT.some((t) => lowerMsg.includes(t))
   ) {
     return createRylowError({
       code: ErrorCode.PROVIDER_QUOTA,
@@ -118,6 +199,25 @@ export function classifyProviderError(
     });
   }
 
+  // 3b. Context overflow (400 wording, or 413 request too large). Checked before the
+  // generic retry branch so an overflow reported inside a stream still triggers compaction.
+  if (
+    status === 413 ||
+    providerCode === "request_too_large" ||
+    providerCode === "context_length_exceeded" ||
+    ((status === 400 || status === 422) && CONTEXT_TEXT.some((t) => lowerMsg.includes(t)))
+  ) {
+    return createRylowError({
+      code: ErrorCode.CONTEXT_OVERFLOW,
+      class: "context",
+      retryable: false,
+      userMessage: `Context window exceeded on model${context?.model ? ` '${context.model}'` : ""}. Requires compaction.`,
+      detail: rawMessage,
+      audience: "user",
+      cause: { status, message: rawMessage, provider: context?.provider },
+    });
+  }
+
   // 4. Retryable Transient Errors (408, 409, 425, 429, 500, 502, 503, 504, 529, network resets)
   if (
     status === 408 ||
@@ -134,7 +234,8 @@ export function classifyProviderError(
     lowerMsg.includes("econnreset") ||
     lowerMsg.includes("etimedout") ||
     lowerMsg.includes("stream_idle") ||
-    lowerMsg.includes("network reset")
+    lowerMsg.includes("network reset") ||
+    (status === undefined && networkCode !== undefined && RETRYABLE_NET_CODES.has(networkCode))
   ) {
     const isRateLimit = status === 429 || lowerMsg.includes("rate limit");
     const hintedWait = (err as { retryAfter?: unknown } | null)?.retryAfter;
@@ -155,27 +256,6 @@ export function classifyProviderError(
           ? { retryAfterSec: hintedWait }
           : {}),
       },
-    });
-  }
-
-  // 5. Context Overflow (400 context length)
-  if (
-    status === 400 &&
-    (lowerMsg.includes("context length") ||
-      lowerMsg.includes("maximum context") ||
-      lowerMsg.includes("context window") ||
-      lowerMsg.includes("tokens exceed") ||
-      lowerMsg.includes("prompt is too long") ||
-      lowerMsg.includes("too many tokens"))
-  ) {
-    return createRylowError({
-      code: ErrorCode.CONTEXT_OVERFLOW,
-      class: "context",
-      retryable: false,
-      userMessage: `Context window exceeded on model${context?.model ? ` '${context.model}'` : ""}. Requires compaction.`,
-      detail: rawMessage,
-      audience: "user",
-      cause: { status, message: rawMessage, provider: context?.provider },
     });
   }
 
@@ -208,13 +288,13 @@ export function classifyProviderError(
     });
   }
 
-  // 7. General 400 Bad Request
-  if (status === 400) {
+  // 7. General 4xx rejection (400, 422, other non-retryable client errors)
+  if (status !== undefined && status >= 400 && status < 500) {
     return createRylowError({
       code: ErrorCode.PROVIDER_REQUEST,
       class: "provider",
       retryable: false,
-      userMessage: `Provider rejected request (HTTP 400): ${rawMessage}`,
+      userMessage: `Provider rejected request (HTTP ${status}): ${rawMessage}`,
       detail: rawMessage,
       audience: "both",
       cause: { status, message: rawMessage, provider: context?.provider },
@@ -302,6 +382,18 @@ export function streamErrorStatus(type: string | undefined): number {
       return 404;
     case "request_too_large":
       return 413;
+    case "context_length_exceeded":
+    case "string_above_max_length":
+      return 400;
+    case "insufficient_quota":
+    case "billing_error":
+    case "billing_hard_limit_reached":
+    case "credit_balance_too_low":
+      return 402;
+    case "invalid_api_key":
+      return 401;
+    case "model_not_found":
+      return 404;
     default:
       return 500;
   }
@@ -473,18 +565,30 @@ export interface FallbackRoutingConfig {
   maxRetries?: number | undefined;
   /** Max retries specifically for connection/stream timeout stalls (default 2). */
   maxTimeoutRetries?: number | undefined;
+  /** Max times one request may be restarted after failing mid-stream (default 2). */
+  maxMidStreamRetries?: number | undefined;
   retryBaseMs?: number | undefined;
   retryCapMs?: number | undefined;
   allowCrossProviderFallback?: boolean | undefined;
+  /** Allow a fallback that costs more than 3x the failed model (default false). */
+  allowCostIncrease?: boolean | undefined;
 }
 
 export interface StreamWithFallbackOptions {
   modelClient: ModelClient;
   getModelClient?: ((modelId: string) => ModelClient) | undefined;
+  /**
+   * Resolves a fallback ref ("provider/model") to full model info (caps, family,
+   * window, pricing). Without it a candidate inherits the failed model's info and
+   * only id/provider change. A ref it cannot resolve is skipped.
+   */
+  resolveModel?: ((ref: string) => ModelInfo | undefined) | undefined;
   request: NormalizedRequest;
   signal?: AbortSignal | undefined;
   routing?: FallbackRoutingConfig | undefined;
   perf?: PerfTrace | undefined;
+  /** Cooldown tracker; defaults to the process-wide breaker. */
+  breaker?: CircuitBreaker | undefined;
   onRetry?: ((attempt: number, delayMs: number, error: RylowError) => void) | undefined;
   onFallback?:
     | ((
@@ -498,11 +602,96 @@ export interface StreamWithFallbackOptions {
   onQuirk?: ((param: string, note: string) => Promise<void> | void) | undefined;
 }
 
+/** Output price (USD per 1M) of a model, when the catalog knows it. */
+function outputPrice(m: ModelInfo): number | undefined {
+  return m.pricing?.outputPerM ?? m.cost?.outputPerMillionUsd ?? undefined;
+}
+
+function requestHasImages(req: NormalizedRequest): boolean {
+  return req.messages.some(
+    (m) => Array.isArray(m.content) && m.content.some((b) => b.type === "image"),
+  );
+}
+
+/** Keeps the effort only when the target model can map it. */
+function effortFor(model: ModelInfo, effort: Effort | undefined): Effort | undefined {
+  if (!effort) return undefined;
+  const r = model.caps.reasoning;
+  if (!r) return undefined;
+  if (typeof r === "object" && (r.levels?.[effort] ?? null) === null) return undefined;
+  return effort;
+}
+
+/**
+ * Whether `cand` can take over from the active model: it must offer what the
+ * request uses (tools, images), stay in the same cost class, and, after a context
+ * overflow, have a larger window.
+ */
+function candidateFits(
+  cand: ModelInfo,
+  req: NormalizedRequest,
+  mode: "any" | "larger-window",
+  allowCostIncrease: boolean,
+): boolean {
+  if (req.tools.length > 0 && req.toolChoice !== "none" && cand.caps.tools === false) return false;
+  if (requestHasImages(req) && cand.caps.vision === false) return false;
+  if (req.responseFormat && cand.caps.jsonSchema === false) return false;
+  if (mode === "larger-window") {
+    const cur = req.model.contextWindow;
+    if (cand.contextWindow == null || (cur != null && cand.contextWindow <= cur)) return false;
+  }
+  if (!allowCostIncrease) {
+    const from = outputPrice(req.model);
+    const to = outputPrice(cand);
+    if (from !== undefined && to !== undefined && to > Math.max(from * 3, 0)) return false;
+  }
+  return true;
+}
+
+/** How a classified failure interacts with the fallback chain. */
+function fallbackMode(c: RylowError): "after-retries" | "immediate" | "larger-window" | "never" {
+  if (c.retryable) return "after-retries";
+  if (c.code === ErrorCode.CONTEXT_OVERFLOW) return "larger-window";
+  if (
+    c.code === ErrorCode.PROVIDER_QUOTA ||
+    c.code === ErrorCode.PROVIDER_MODEL_NOT_FOUND ||
+    c.code === ErrorCode.PROVIDER_REFUSAL
+  ) {
+    return "immediate";
+  }
+  return "never";
+}
+
+function hintedRetryAfter(err: unknown, classified: RylowError): string | number | undefined {
+  const hinted = (err as { retryAfter?: unknown } | null)?.retryAfter;
+  if (typeof hinted === "number" && Number.isFinite(hinted)) return hinted;
+  if (typeof hinted === "string") return hinted;
+  if (classified.cause?.status === 429 && classified.cause.message) {
+    const msMatch = classified.cause.message.match(/retryAfterMs:\s*(\d+)/i);
+    if (msMatch?.[1]) return String(Math.round(parseInt(msMatch[1], 10) / 1000));
+  }
+  return undefined;
+}
+
+function cancelledError(message: string): RylowError {
+  return createRylowError({
+    code: ErrorCode.CANCELLED,
+    class: "internal",
+    userMessage: message,
+    retryable: false,
+  });
+}
+
 /**
  * Executes a streaming LLM call with:
- * 1. Automatic exponential backoff + jitter on retryable errors (429, 500, network)
- * 2. Automatic single-attempt 400 parameter auto-repair (stop, penalties, DeepSeek reasoning)
- * 3. Provider fallback chain on retry exhaustion or overload, respecting routing.allowedProviders
+ * 1. Exponential backoff + jitter on retryable errors (429, 5xx, network), honoring provider hints
+ * 2. One automatic 400 parameter repair
+ * 3. Restart after a mid-stream failure: a `reset` event tells the consumer to drop
+ *    everything since the last `start`, then the request runs again
+ * 4. A fallback chain (routing.fallback): after retries on a retryable error, at once on
+ *    quota / model-not-found / refusal, and to a larger-window model on context overflow.
+ *    Candidates resolve through `resolveModel` (real caps, family, window), must fit the
+ *    request and the cost class, and are skipped while their circuit breaker is open.
  *
  * Normative references:
  * - docs/blueprint/providers/PROVIDER_ADAPTERS.md §8
@@ -511,27 +700,57 @@ export interface StreamWithFallbackOptions {
 export async function* streamWithRetryAndFallback(
   options: StreamWithFallbackOptions,
 ): AsyncGenerator<StreamEvent, void, unknown> {
-  const { modelClient, getModelClient, signal, routing, onRetry, onFallback, onQuirk } = options;
+  const {
+    modelClient,
+    getModelClient,
+    resolveModel,
+    signal,
+    routing,
+    onRetry,
+    onFallback,
+    onQuirk,
+  } = options;
+  const breaker = options.breaker ?? sharedBreaker;
   const perf = options.perf ?? getRequestPerf(options.request);
 
   let currentModel = options.request.model.id;
   let activeReq = options.request;
 
   const fallbackList = routing?.fallback ?? [];
-  const candidates = [currentModel, ...fallbackList];
+  const candidates = [currentModel, ...fallbackList.filter((c) => c !== currentModel)];
   const allowedProviders = routing?.allowedProviders ? new Set(routing.allowedProviders) : null;
+  const allowCostIncrease = routing?.allowCostIncrease === true;
+  const maxRetries = routing?.maxRetries ?? 5;
+  const maxTimeoutRetries = routing?.maxTimeoutRetries ?? 2;
+  const maxMidStreamRetries = routing?.maxMidStreamRetries ?? 2;
 
   let lastError: RylowError | undefined;
+  /** Mode the last failure asked for; a context overflow only moves to a larger window. */
+  let nextMode: "any" | "larger-window" = "any";
 
   for (let candidateIdx = 0; candidateIdx < candidates.length; candidateIdx++) {
     const candidate = candidates[candidateIdx];
     if (!candidate) continue;
 
+    // A candidate that is cooling down is skipped while another one is not.
+    if (
+      candidates.length > 1 &&
+      breaker.isOpen(candidate) &&
+      candidates.some((c) => c !== candidate && !breaker.isOpen(c))
+    ) {
+      continue;
+    }
+
     // If switching to a fallback model
     if (candidate !== currentModel) {
-      const candidateProvider = candidate.includes("/")
-        ? (candidate.split("/")[0] ?? "unknown")
-        : candidate;
+      const resolved = resolveModel?.(candidate);
+      if (resolveModel && !resolved) continue; // unknown ref
+
+      const candidateProvider =
+        resolved?.provider ||
+        (candidate.includes("/")
+          ? (candidate.split("/")[0] ?? "unknown")
+          : activeReq.model.provider);
 
       // Gate: Check allowedProviders
       if (allowedProviders && !allowedProviders.has(candidateProvider)) {
@@ -539,26 +758,37 @@ export async function* streamWithRetryAndFallback(
         continue;
       }
 
+      const nextModel: ModelInfo = resolved
+        ? { ...resolved, id: candidate }
+        : { ...activeReq.model, id: candidate, name: candidate, provider: candidateProvider };
+
+      if (resolved && !candidateFits(nextModel, activeReq, nextMode, allowCostIncrease)) continue;
+
       // Convert history for the target model
       const converted = convertHistory(activeReq.messages, {
         sourceModel: currentModel,
+        sourceProvider: activeReq.model.provider,
+        sourceFamily: activeReq.model.family,
         targetModel: candidate,
         targetProvider: candidateProvider,
+        targetFamily: nextModel.family,
+        ...(resolved ? { targetCaps: nextModel.caps } : {}),
       });
 
       const fromProvider = activeReq.model.provider;
       const fromModel = currentModel;
 
+      const maxOut = nextModel.maxOutput;
       currentModel = candidate;
       activeReq = {
         ...activeReq,
-        model: {
-          ...activeReq.model,
-          id: candidate,
-          name: candidate,
-          provider: candidateProvider,
-        },
+        model: nextModel,
         messages: converted.messages,
+        effort: resolved ? effortFor(nextModel, activeReq.effort) : activeReq.effort,
+        maxOutputTokens:
+          resolved && maxOut != null && maxOut > 0
+            ? Math.min(activeReq.maxOutputTokens, maxOut)
+            : activeReq.maxOutputTokens,
       };
 
       if (onFallback) {
@@ -573,22 +803,14 @@ export async function* streamWithRetryAndFallback(
     }
 
     const client = getModelClient ? getModelClient(currentModel) : modelClient;
-    const maxRetries = routing?.maxRetries ?? 5;
-    const maxTimeoutRetries = routing?.maxTimeoutRetries ?? 2;
     let attempt = 0;
     let timeoutAttempts = 0;
+    let midStreamRetries = 0;
     let repairedQuirkOnce = false;
 
     // Retry loop for this specific model candidate
     while (true) {
-      if (signal?.aborted) {
-        throw createRylowError({
-          code: ErrorCode.CANCELLED,
-          class: "internal",
-          userMessage: "Operation cancelled by user",
-          retryable: false,
-        });
-      }
+      if (signal?.aborted) throw cancelledError("Operation cancelled by user");
 
       // Set once output reached the caller. A bare `start` event carries no
       // output, so a failure right after it can still be retried cleanly.
@@ -626,22 +848,20 @@ export async function* streamWithRetryAndFallback(
         }
 
         // Successfully completed stream without errors
+        breaker.success(currentModel);
         return;
       } catch (err: unknown) {
+        if (signal?.aborted) throw cancelledError("Operation cancelled by user");
         const classified = classifyProviderError(err, {
           provider: activeReq.model.provider,
           model: currentModel,
         });
-
-        // Mid-stream failure: retrying from scratch would duplicate the output
-        // already shown, so never retry or fall back. The loop surfaces the
-        // error and the user can re-ask.
-        if (hasYielded) throw classified;
-
         lastError = classified;
+        const mode = fallbackMode(classified);
 
-        // 1. One-time 400 parameter auto-repair
+        // 1. One-time 400 parameter auto-repair (before any output only)
         if (
+          !hasYielded &&
           (classified.code === ErrorCode.PROVIDER_REQUEST_PARAM ||
             classified.code === ErrorCode.PROVIDER_REQUEST) &&
           !repairedQuirkOnce
@@ -658,32 +878,18 @@ export async function* streamWithRetryAndFallback(
           }
         }
 
-        // 2. Retryable error handling (429, 500, etc.)
+        // 2. Retryable error handling (429, 500, mid-stream drops, etc.)
         const isTimeoutStall =
           classified.code === ErrorCode.PROVIDER_STREAM_IDLE ||
           /timeout|idle/i.test(classified.cause?.message ?? "");
-        if (classified.retryable) {
-          const allowedHere = isTimeoutStall
-            ? timeoutAttempts < maxTimeoutRetries && attempt < maxRetries
-            : attempt < maxRetries;
+        if (mode === "after-retries") {
+          const allowedHere =
+            attempt < maxRetries &&
+            (!isTimeoutStall || timeoutAttempts < maxTimeoutRetries) &&
+            (!hasYielded || midStreamRetries < maxMidStreamRetries);
           if (allowedHere) {
             if (isTimeoutStall) timeoutAttempts++;
-            // Provider hint in seconds, attached by the HTTP client from
-            // retry-after-ms / Retry-After / Gemini RetryInfo.retryDelay.
-            let retryAfterHeader: string | number | undefined;
-            const hinted = (err as { retryAfter?: unknown } | null)?.retryAfter;
-            if (typeof hinted === "number" && Number.isFinite(hinted)) {
-              retryAfterHeader = hinted;
-            } else if (typeof hinted === "string") {
-              retryAfterHeader = hinted;
-            } else if (classified.cause?.status === 429 && classified.cause.message) {
-              const msMatch = classified.cause.message.match(/retryAfterMs:\s*(\d+)/i);
-              if (msMatch?.[1]) {
-                retryAfterHeader = String(Math.round(parseInt(msMatch[1], 10) / 1000));
-              }
-            }
-
-            const delayMs = calculateBackoffMs(attempt, retryAfterHeader, {
+            const delayMs = calculateBackoffMs(attempt, hintedRetryAfter(err, classified), {
               baseMs: routing?.retryBaseMs,
               capMs: routing?.retryCapMs,
             });
@@ -695,36 +901,39 @@ export async function* streamWithRetryAndFallback(
             if (onRetry) {
               onRetry(attempt + 1, delayMs, classified);
             }
+            if (hasYielded) {
+              // Tell the consumer to drop the partial answer: the request runs again.
+              midStreamRetries++;
+              yield { type: "reset", reason: classified.userMessage };
+            }
 
-            await new Promise<void>((resolve, reject) => {
-              let onAbort: (() => void) | undefined;
-              const timer = setTimeout(() => {
-                if (signal && onAbort) signal.removeEventListener("abort", onAbort);
-                resolve();
-              }, delayMs);
-              if (signal) {
-                onAbort = () => {
-                  clearTimeout(timer);
-                  reject(
-                    createRylowError({
-                      code: ErrorCode.CANCELLED,
-                      class: "internal",
-                      userMessage: "Cancelled during retry delay",
-                      retryable: false,
-                    }),
-                  );
-                };
-                signal.addEventListener("abort", onAbort, { once: true });
-              }
-            });
+            await sleep(delayMs, signal);
 
             attempt++;
             continue;
           }
 
-          // Retries exhausted for this candidate!
-          // Break inner retry loop to try the next fallback candidate
+          // Retries exhausted for this candidate. Cool it down and, unless output
+          // already reached the caller, try the next fallback candidate.
+          if (hasYielded) throw classified;
+          const hint = hintedRetryAfter(err, classified);
+          const hintMs = hint === undefined ? undefined : parseRetryAfter(hint);
+          breaker.trip(currentModel, hintMs ?? BREAKER_DEFAULT_COOLDOWN_MS);
+          nextMode = "any";
           break;
+        }
+
+        // Quota, missing model and refusals can move to another model; a context
+        // overflow only to one with a larger window. Never after output was shown.
+        if (!hasYielded && (mode === "immediate" || mode === "larger-window")) {
+          const rest = candidates.slice(candidateIdx + 1);
+          if (rest.length > 0) {
+            if (classified.code === ErrorCode.PROVIDER_QUOTA) {
+              breaker.trip(currentModel, BREAKER_QUOTA_COOLDOWN_MS);
+            }
+            nextMode = mode === "larger-window" ? "larger-window" : "any";
+            break;
+          }
         }
 
         // Non-retryable error (e.g. PROVIDER_AUTH, non-repairable 400, etc.)

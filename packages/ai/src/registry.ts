@@ -101,13 +101,9 @@ export class ProviderRegistry {
     const cred = this.credentialManager.resolveSync(providerId, {
       flagKey: explicitKey,
       profile,
+      envKey: this.get(providerId)?.apiKeyEnv,
     });
-    if (cred) return cred.value;
-
-    const def = this.get(providerId);
-    if (!def?.apiKeyEnv) return undefined;
-
-    return process.env[def.apiKeyEnv];
+    return cred?.value;
   }
 
   /**
@@ -122,13 +118,9 @@ export class ProviderRegistry {
     const cred = await this.credentialManager.resolve(providerId, {
       flagKey: explicitKey,
       profile,
+      envKey: this.get(providerId)?.apiKeyEnv,
     });
-    if (cred) return cred.value;
-
-    const def = this.get(providerId);
-    if (!def?.apiKeyEnv) return undefined;
-
-    return process.env[def.apiKeyEnv];
+    return cred?.value;
   }
 
   /**

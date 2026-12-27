@@ -48,12 +48,17 @@ function discovered(
 
 const trim = (url: string) => url.replace(/\/+$/, "");
 
+/** Longest a discovery request may take: a host that never answers must not hang the CLI. */
+export const DISCOVERY_TIMEOUT_MS = 15_000;
+
+const discoverySignal = (): AbortSignal => AbortSignal.timeout(DISCOVERY_TIMEOUT_MS);
+
 async function getJson(
   fetchFn: typeof fetch,
   url: string,
   init: RequestInit,
 ): Promise<Record<string, unknown>> {
-  const res = await fetchFn(url, init);
+  const res = await fetchFn(url, { signal: discoverySignal(), ...init });
   if (!res.ok) {
     throw new Error(`GET ${url} failed: HTTP ${res.status}`);
   }
@@ -196,6 +201,7 @@ export const ollamaLister: ListModelsFn = async (fetchFn, baseUrl, headers) => {
         method: "POST",
         headers: { "Content-Type": "application/json", ...headers },
         body: JSON.stringify({ model: name }),
+        signal: discoverySignal(),
       });
       if (res.ok) contextWindow = ollamaContextLength(await res.json());
     } catch {
@@ -241,6 +247,14 @@ export async function firstServedModel(
   fetchFn: typeof fetch,
   headers: Record<string, string> = {},
 ): Promise<string | undefined> {
+  if (def.id === "ollama") {
+    // Names only: /api/show for every installed model is not needed to pick the first.
+    const tags = await getJson(fetchFn, `${ollamaHost(def.baseUrl)}/api/tags`, { headers });
+    const first = Array.isArray(tags.models)
+      ? (tags.models as Array<{ name?: unknown }>).find((m) => typeof m.name === "string")
+      : undefined;
+    return typeof first?.name === "string" ? first.name : undefined;
+  }
   const lister = listerFor(def);
   if (!lister) return undefined;
   const models = await lister(fetchFn, def.baseUrl, headers);
