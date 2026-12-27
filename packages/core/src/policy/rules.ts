@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { RiskLevel } from "@rylow/protocol";
+import { commandOf, normalizePolicyPath, pathsOf, urlHostOf } from "./paths.js";
 import type { PolicyRule } from "./types.js";
 
 export interface SettingsLocalFile {
@@ -167,11 +168,25 @@ export class ApprovalRuleManager {
     }
 
     // Pattern determination
+    // Narrow the stored rule to what was approved: the command, the path or the URL host.
+    // A tool-wide rule would approve every later call to that tool, other paths included.
     let pattern = options.pattern;
-    if (!pattern && args && typeof args === "object") {
-      const cmd = (args as Record<string, unknown>).command;
-      if (typeof cmd === "string") {
-        pattern = decision === "always" ? generalizeCommandPattern(cmd) : cmd;
+    let rulePath: string | undefined;
+    let domain: string | undefined;
+    const cmd = commandOf(args);
+    if (!pattern && cmd) {
+      pattern = decision === "always" ? generalizeCommandPattern(cmd) : cmd;
+    }
+    if (!cmd) {
+      const paths = pathsOf(args);
+      const host = urlHostOf(args);
+      if (paths.length === 1 && !host) {
+        rulePath = normalizePolicyPath(paths[0] ?? "");
+      } else if (host && paths.length === 0) {
+        domain = host;
+      } else if (paths.length > 0 || host) {
+        // Several targets cannot be narrowed to one rule: approve this call only.
+        return { approved: true, decision: "once" };
       }
     }
 
@@ -179,6 +194,8 @@ export class ApprovalRuleManager {
       effect: "allow",
       tool,
       pattern,
+      ...(rulePath ? { path: rulePath } : {}),
+      ...(domain ? { domain } : {}),
       scope: decision === "session" ? "session" : "local",
     };
 
