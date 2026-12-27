@@ -56,3 +56,64 @@ describe("ledger objective tracking (P10-T03)", () => {
     expect(ledger.filesChanged.map((f) => f.path)).toEqual(["src/auth.ts"]);
   });
 });
+
+describe("ledger shell and check records (UX3-B2)", () => {
+  const shellRun = (args: unknown, content: string, ok = true) => [
+    ev("tool.proposed", { callId: "s1", name: "shell", args, risk: "R2" } as never),
+    ev("tool.completed", { callId: "s1", name: "shell", content, ok }),
+  ];
+
+  it("takes the shell command from the call and the exit code from JSON string content", () => {
+    const ledger = foldLedger(
+      shellRun({ command: "npm test" }, JSON.stringify({ exitCode: 2, stdout: "boom" })),
+    );
+    expect(ledger.commands[0]?.cmd).toBe("npm test");
+    expect(ledger.commands[0]?.exitCode).toBe(2);
+  });
+
+  it("keeps a null exit code when the command timed out", () => {
+    const ledger = foldLedger(
+      shellRun({ command: "sleep 99" }, JSON.stringify({ exitCode: null, timedOut: true }), false),
+    );
+    expect(ledger.commands[0]?.exitCode).toBeNull();
+  });
+
+  it("records run_check kind from the call when the capped result is not JSON", () => {
+    const ledger = foldLedger([
+      ev("tool.proposed", {
+        callId: "c",
+        name: "run_check",
+        args: { kind: "lint" },
+        risk: "R1",
+      } as never),
+      ev("tool.completed", {
+        callId: "c",
+        name: "run_check",
+        content: "head…[9000 bytes total; middle omitted]…tail",
+        ok: false,
+      }),
+    ]);
+    expect(ledger.checks[0]?.kind).toBe("lint");
+    expect(ledger.checks[0]?.status).toBe("fail");
+  });
+
+  it("keeps only the latest check per kind and command", () => {
+    const run = (id: string, status: string) => [
+      ev("tool.proposed", {
+        callId: id,
+        name: "run_check",
+        args: { kind: "test" },
+        risk: "R1",
+      } as never),
+      ev("tool.completed", {
+        callId: id,
+        name: "run_check",
+        content: JSON.stringify({ kind: "test", command: "npm test", status }),
+        ok: true,
+      }),
+    ];
+    const ledger = foldLedger([...run("a", "fail"), ...run("b", "pass"), ...run("c", "pass")]);
+    expect(ledger.checks).toHaveLength(1);
+    expect(ledger.checks[0]?.status).toBe("pass");
+  });
+});
