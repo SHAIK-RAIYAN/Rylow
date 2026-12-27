@@ -437,8 +437,13 @@ export async function handleModelCommand(
 
     case "/theme": {
       const themeArg = args[0]?.toLowerCase();
+      // dark and light first (they are what most people mean), then the rest in picker order.
+      const pickerIds = themePickerEntries().map((e) => e.id);
       const themes = [
-        ...themePickerEntries().map((e) => e.id),
+        "dark",
+        "light",
+        ...pickerIds.filter((id) => !["auto", "dark", "light"].includes(id)),
+        "auto",
         "safe",
         ...(state.customThemeNames ?? []),
       ];

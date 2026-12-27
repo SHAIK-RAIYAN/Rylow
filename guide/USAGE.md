@@ -64,7 +64,7 @@ Generated from the autocomplete registry (`npm run gen:guide`).
 | `/help` | `[topic]` | Show help and keyboard shortcuts |
 | `/model` | `[id]` | Choose the AI model |
 | `/mode` | `[mode]` | Choose when Rylow asks before acting |
-| `/theme` | `[name]` | Change colors: auto, dark, light, safe |
+| `/theme` | `[name]` | Change colors: 21 themes, dark and light |
 | `/new` |  | Start a new chat (same as /clear) |
 | `/clear` |  | Same as /new |
 | `/resume` | `[id]` | Continue an earlier chat |

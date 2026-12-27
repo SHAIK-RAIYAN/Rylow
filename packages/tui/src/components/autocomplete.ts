@@ -24,7 +24,7 @@ export const DEFAULT_SLASH_COMMANDS: AutocompleteItem[] = [
   { command: "/help", args: "[topic]", description: "Show help and keyboard shortcuts" },
   { command: "/model", args: "[id]", description: "Choose the AI model" },
   { command: "/mode", args: "[mode]", description: "Choose when Rylow asks before acting" },
-  { command: "/theme", args: "[name]", description: "Change colors: auto, dark, light, safe" },
+  { command: "/theme", args: "[name]", description: "Change colors: 21 themes, dark and light" },
   { command: "/new", description: "Start a new chat (same as /clear)" },
   { command: "/clear", description: "Same as /new" },
   { command: "/resume", args: "[id]", description: "Continue an earlier chat" },

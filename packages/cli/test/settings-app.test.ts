@@ -105,12 +105,13 @@ describe("/settings in the app", () => {
     app.handleInput(key("down"));
     app.handleInput(key("down"));
     await sleep(30);
-    expect(state.theme).toBe("light");
+    // auto, dark, oled: two steps down from auto lands on oled.
+    expect(state.theme).toBe("oled");
     app.handleInput(key("enter"));
     await vi.waitFor(async () =>
-      expect((await readUserSettings(home)).ui).toEqual({ theme: "light" }),
+      expect((await readUserSettings(home)).ui).toEqual({ theme: "oled" }),
     );
-    expect(await screen()).toContain("light");
+    expect(await screen()).toContain("oled");
     await app.dispose();
   });
 

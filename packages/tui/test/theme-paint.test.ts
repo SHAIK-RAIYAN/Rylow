@@ -224,11 +224,22 @@ describe("ThemeResolver.formatPaintedLine", () => {
     const r = new ThemeResolver({ theme: "gruvbox-light", colorDepth: 24 });
     const out = r.formatPaintedLine([{ text: "plain" }, { text: "x", style: "accent" }]);
     expect(out.startsWith("\x1b[48;2;251;241;199m")).toBe(true);
-    expect(out.endsWith("\x1b[K\x1b[0m")).toBe(true);
-    expect(out.split("\x1b[48;2;251;241;199m").length - 1).toBeGreaterThanOrEqual(2);
+    expect(out.endsWith("\x1b[K")).toBe(true);
+    // Spans without a background of their own never repeat it.
+    expect(out.split("\x1b[48;2;251;241;199m").length - 1).toBe(1);
     expect(out).toContain("38;2;");
     // Blank rows cost one background set plus the erase.
-    expect(r.formatPaintedLine([])).toBe("\x1b[48;2;251;241;199m\x1b[K\x1b[0m");
+    expect(r.formatPaintedLine([])).toBe("\x1b[48;2;251;241;199m\x1b[K");
+  });
+
+  it("a span with its own background is followed by the row background again, and a last one runs to the edge", () => {
+    const r = new ThemeResolver({ theme: "gruvbox-light", colorDepth: 24 });
+    const row = "\x1b[48;2;251;241;199m";
+    const mid = r.formatPaintedLine([{ text: "a", style: "prompt.chip" }, { text: "b" }]);
+    expect(mid.split(row).length - 1).toBe(2);
+    const last = r.formatPaintedLine([{ text: "a" }, { text: "b", style: "status.bg" }]);
+    // The erase after the last span takes that span's panel color (f2e5bc), not the row's.
+    expect(last).toContain("\x1b[48;2;242;229;188m\x1b[K");
   });
 
   it("falls back to the plain row without a background token or colors", () => {
