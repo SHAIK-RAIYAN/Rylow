@@ -7,6 +7,7 @@ import {
 } from "@rylow/core";
 import {
   generateEventId,
+  generateSessionId,
   isPerfDebugEnabled,
   isRylowError,
   PerfTrace,
@@ -47,7 +48,8 @@ function resultLine(
     v: 1,
     id: generateEventId(),
     ts: new Date().toISOString(),
-    session: sessionId,
+    // A run that failed before it had a session still needs a valid id in its last line.
+    session: sessionId || generateSessionId(),
     agent: "main",
     type: "run.result",
     data: { status, exitCode, summary: redactSecrets(summary), totalUsage: { ...usage } },

@@ -115,6 +115,7 @@ describe("headless --json event contract", () => {
     const last = lines(cap.out()).at(-1);
     expect(last?.type).toBe("run.result");
     expect(last?.data).toMatchObject({ status: "error", exitCode: 2 });
+    expect(rylowEventSchema.safeParse(last).success).toBe(true);
   });
 
   it("redacts secrets in events and in the final summary", async () => {
