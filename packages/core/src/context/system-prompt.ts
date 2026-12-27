@@ -204,9 +204,13 @@ async function loadInstructionsText(
   return stripLeadingHeading(text);
 }
 
-async function loadSkillIndexText(workspaceRoot: string): Promise<string | undefined> {
+/** Skill list for the prompt; untrusted project skills are listed only in a trusted folder. */
+async function loadSkillIndexText(
+  workspaceRoot: string,
+  trusted: boolean,
+): Promise<string | undefined> {
   const { skills } = await discoverSkills({ workspaceRoot });
-  const { indexText } = buildSkillIndex(skills);
+  const { indexText } = buildSkillIndex(skills, { workspaceTrusted: trusted });
   return indexText ? stripLeadingHeading(indexText) : undefined;
 }
 
@@ -265,7 +269,7 @@ export async function gatherSystemPromptInput(
       ? Promise.resolve(precomputed.gitBranch)
       : currentGitBranch(workspaceRoot),
     loadInstructionsText(workspaceRoot, trusted, instructionBudget),
-    loadSkillIndexText(workspaceRoot),
+    loadSkillIndexText(workspaceRoot, trusted),
     loadMemoryFacts(workspaceRoot, trusted),
   ]);
   return {

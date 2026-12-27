@@ -2,6 +2,7 @@ import * as path from "node:path";
 import {
   computeProjectId,
   executeSkillLoad,
+  loadNestedInstructionsFor,
   ProjectMemoryManager,
   persistSkillTrust,
   RepoMapIndex,
@@ -100,7 +101,13 @@ export interface DefaultToolRegistryOptions {
   /** Resolved OS sandbox (settings.sandbox); shell and run_check run inside it when active. */
   sandbox?: ResolvedSandbox | undefined;
   /** settings.shell: extra environment variable names the shell may inherit, and its output cap. */
-  shell?: { envAllowlist?: string[] | undefined; maxOutputBytes?: number | undefined } | undefined;
+  shell?:
+    | {
+        envAllowlist?: string[] | undefined;
+        maxOutputBytes?: number | undefined;
+        windowsShell?: string | undefined;
+      }
+    | undefined;
   /** Asks the person about an untrusted skill the model wants to load; absent means deny. */
   confirmSkill?: SkillConfirm | undefined;
   /** Asks the person a question (the ask_user tool); absent means every question is skipped. */
@@ -205,6 +212,7 @@ export function createDefaultToolRegistry(opts: DefaultToolRegistryOptions = {})
         onOutput: ctx.onOutput,
         ...(opts.shell?.envAllowlist?.length ? { envPassthrough: opts.shell.envAllowlist } : {}),
         ...(opts.shell?.maxOutputBytes ? { maxOutputBytes: opts.shell.maxOutputBytes } : {}),
+        ...(opts.shell?.windowsShell ? { windowsShell: opts.shell.windowsShell } : {}),
         ...sandboxRunOptions(opts.sandbox),
       }),
   });
@@ -483,6 +491,14 @@ export async function createToolRegistry(rt: ToolRegistryRuntime): Promise<Built
     shell: rt.settings.shell,
     confirmSkill: rt.confirmSkill,
     askUser: rt.askUser,
+    // Instruction files in nested folders (AGENTS.md / CLAUDE.md) join the first read or edit there.
+    nestedInstructions: (() => {
+      const loaded = new Set<string>();
+      return async (absTarget: string) =>
+        (await loadNestedInstructionsFor(rt.workspaceRoot, absTarget, loaded, {
+          trusted: rt.trusted !== false,
+        })) || undefined;
+    })(),
   });
   const disposers: Array<() => Promise<void>> = [];
   let disposed = false;

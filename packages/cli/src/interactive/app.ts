@@ -20,7 +20,12 @@ import {
 } from "@rylow/core";
 import { type ApprovalMode, isPerfDebugEnabled, PerfTrace, type RylowEvent } from "@rylow/protocol";
 import type { AskUserHandler } from "@rylow/tools";
-import { DIFF_PREVIEW_TOOLS, previewChange, previewWriteDiff } from "@rylow/tools";
+import {
+  DIFF_PREVIEW_TOOLS,
+  defaultShellJobs,
+  previewChange,
+  previewWriteDiff,
+} from "@rylow/tools";
 import {
   APPROVAL_DIFF_ROWS,
   type AutocompleteItem,
@@ -1752,7 +1757,9 @@ export class InteractiveApp {
             const queue = this.state.queuedPrompts;
             const take = queue.filter((p) => !/^[/!@]/.test(p));
             if (take.length > 0) this.state.queuedPrompts = queue.filter((p) => /^[/!@]/.test(p));
-            return take;
+            // Background commands that ended on their own are reported to the model.
+            const notices = defaultShellJobs.drainNotices(this.runtime.session.sessionId);
+            return [...notices.map((n) => `[background job] ${n}`), ...take];
           },
           // Subagents spend from the same budget as this run.
           extraSpend: () =>

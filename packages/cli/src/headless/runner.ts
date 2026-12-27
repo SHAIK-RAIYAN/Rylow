@@ -16,6 +16,7 @@ import {
   type RylowEvent,
 } from "@rylow/protocol";
 import { redactSecrets } from "@rylow/sandbox";
+import { defaultShellJobs } from "@rylow/tools";
 import { createRuntime, type Runtime } from "../runtime/bootstrap.js";
 import type { HeadlessRunOptions, HeadlessRunResult, HeadlessStatus } from "./types.js";
 
@@ -323,6 +324,11 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
         routing: { fallback: runtime.settings.routing.fallback },
         // Subagents spend from the same budget as this run.
         extraSpend: () => runtime.orchestrator?.getSubagentSpend() ?? { tokens: 0, costUsd: 0 },
+        // Background commands that ended on their own are reported to the model.
+        pendingUserMessages: () =>
+          defaultShellJobs
+            .drainNotices(runtime.session.sessionId)
+            .map((n) => `[background job] ${n}`),
         signal: abort.signal,
         isTrusted: runtime.trusted,
         toolHooks: createToolHooks({

@@ -233,6 +233,8 @@ export interface ExecuteShellOptions {
   envPassthrough?: string[] | undefined;
   /** Cap on captured stdout/stderr bytes (settings.shell.maxOutputBytes). */
   maxOutputBytes?: number | undefined;
+  /** settings.shell.windowsShell: pwsh (default), powershell, cmd or gitbash. Ignored off Windows. */
+  windowsShell?: string | undefined;
   signal?: AbortSignal | undefined;
   /** Live output callback (decoded, redacted chunks), e.g. for a streaming tool card. */
   onOutput?: ((stream: "stdout" | "stderr", text: string) => void) | undefined;
@@ -310,6 +312,7 @@ export async function executeShell(
     env: input.env,
     envPassthrough: options?.envPassthrough,
     maxOutputBytes: options?.maxOutputBytes,
+    windowsShell: options?.windowsShell,
     sandboxed: options?.sandboxed ?? false,
     sandboxProvider: options?.sandboxProvider,
     requireSandbox: options?.requireSandbox,
