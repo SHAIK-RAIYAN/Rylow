@@ -245,7 +245,15 @@ export class MotionDriver {
 
   // ---- pause conditions ----
 
+  private focused = true;
+
+  /** Whether the terminal window has focus (the voice wave reads it). */
+  get isFocused(): boolean {
+    return this.focused;
+  }
+
   setFocused(focused: boolean): void {
+    this.focused = focused;
     if (focused) this.clock.resume("blur");
     else this.clock.pause("blur");
   }
