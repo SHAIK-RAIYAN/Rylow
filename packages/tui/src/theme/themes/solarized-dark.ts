@@ -1,20 +1,21 @@
 import type { Theme } from "../tokens.js";
-import { ANSI16_BASE } from "./ansi16.js";
+import { ANSI16_BASE, ANSI256_DARK } from "./ansi16.js";
 
 export const solarizedDarkTheme: Theme = {
   name: "solarized-dark",
   displayName: "Solarized Dark",
   version: 1,
   ansi16: ANSI16_BASE,
+  ansi256: ANSI256_DARK,
   appearance: "dark",
   palette: {
-    ink: "#A5B4B6",
-    dim: "#90A4A6",
-    subtle: "#899DA0",
+    ink: "#cdd8d9",
+    dim: "#a8b8ba",
+    subtle: "#8fa4a7",
     night: "#002b36",
     panel: "#073642",
     violet: "#9499E6",
-    teal: "#2aa198",
+    teal: "#4bcabf",
     amber: "#D4A31C",
     rose: "#F57774",
     sky: "#4EA8E8",
@@ -27,7 +28,7 @@ export const solarizedDarkTheme: Theme = {
     bg: { bg: "$night" },
     "bg.panel": { bg: "$panel" },
     "bg.elevated": { bg: "#0a4554" },
-    "bg.selection": { bg: "#02232B" },
+    "bg.selection": { bg: "#0f4a5a" },
     border: { fg: "$dim" },
     "border.focus": { fg: "#35BDB2" },
     accent: { fg: "$teal", bold: true },

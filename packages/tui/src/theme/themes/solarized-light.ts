@@ -1,16 +1,17 @@
 import type { Theme } from "../tokens.js";
-import { ANSI16_LIGHT } from "./ansi16.js";
+import { ANSI16_LIGHT, ANSI256_LIGHT } from "./ansi16.js";
 
 export const solarizedLightTheme: Theme = {
   name: "solarized-light",
   displayName: "Solarized Light",
   version: 1,
   ansi16: ANSI16_LIGHT,
+  ansi256: ANSI256_LIGHT,
   appearance: "light",
   palette: {
-    ink: "#3B4C52",
-    dim: "#52646B",
-    subtle: "#57686F",
+    ink: "#2b3a40",
+    dim: "#425359",
+    subtle: "#566a71",
     night: "#fdf6e3",
     panel: "#eee8d5",
     violet: "#5256A8",
@@ -27,7 +28,7 @@ export const solarizedLightTheme: Theme = {
     bg: { bg: "$night" },
     "bg.panel": { bg: "$panel" },
     "bg.elevated": { bg: "#e4dec7" },
-    "bg.selection": { bg: "#EAE3CE" },
+    "bg.selection": { bg: "#e0d9bd" },
     border: { fg: "$dim" },
     "border.focus": { fg: "$teal" },
     accent: { fg: "$teal", bold: true },

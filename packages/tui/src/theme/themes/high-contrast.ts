@@ -1,11 +1,44 @@
 import type { Theme } from "../tokens.js";
 import { ANSI16_BASE } from "./ansi16.js";
 
+/**
+ * 16-color map for the accessibility theme: no dim attribute and no gray-on-black
+ * borders, so text stays at full brightness. Success and error also differ in
+ * hue family (blue vs red, bold and underlined) and carry symbols, never red against green alone.
+ */
+export const ANSI16_SAFE: NonNullable<Theme["ansi16"]> = {
+  ...ANSI16_BASE,
+  "text.muted": { fg: "white" },
+  "text.subtle": { fg: "white" },
+  "status.text": { fg: "white" },
+  "tool.args": { fg: "white" },
+  "tool.queued": { fg: "white" },
+  "prompt.placeholder": { fg: "white" },
+  "status.mode.ask": { fg: "white" },
+  "role.reasoning": { fg: "white", italic: true },
+  "syntax.comment": { fg: "white", italic: true },
+  "syntax.punctuation": { fg: "white" },
+  border: { fg: "brightWhite" },
+  "border.default": { fg: "brightWhite" },
+  success: { fg: "brightCyan", bold: true },
+  "tool.success": { fg: "brightCyan", bold: true },
+  "diff.add": { fg: "brightCyan", bold: true },
+  warning: { fg: "brightYellow", bold: true },
+  error: { fg: "brightRed", bold: true, underline: true },
+  "tool.error": { fg: "brightRed", bold: true, underline: true },
+  "diff.del": { fg: "brightRed", underline: true },
+};
+
 export const highContrastTheme: Theme = {
   name: "high-contrast",
   displayName: "High Contrast",
   version: 1,
-  ansi16: ANSI16_BASE,
+  ansi16: ANSI16_SAFE,
+  // Blue and red cube colors (not green and red) so added and removed rows differ for everyone.
+  ansi256: {
+    "diff.add.bg": { bg: "#00005f" },
+    "diff.del.bg": { bg: "#5f0000" },
+  },
   appearance: "dark",
   palette: {
     ink: "#ffffff",
@@ -14,7 +47,7 @@ export const highContrastTheme: Theme = {
     night: "#000000",
     panel: "#141414",
     violet: "#ff79c6",
-    teal: "#50fa7b",
+    teal: "#66b2ff",
     amber: "#f1fa8c",
     rose: "#ff5555",
     sky: "#8be9fd",
@@ -66,7 +99,7 @@ export const highContrastTheme: Theme = {
     "risk.r3": { fg: "$rose", bold: true },
 
     "diff.add": { fg: "$teal" },
-    "diff.add.bg": { bg: "#0d3319" },
+    "diff.add.bg": { bg: "#0d2a4d" },
     "diff.add.word": { fg: "$teal", bold: true },
     "diff.del": { fg: "$rose" },
     "diff.del.bg": { bg: "#400d11" },
