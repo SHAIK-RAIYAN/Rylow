@@ -610,6 +610,27 @@ export function reduceEvent(
     }
 
     case "provider.retry": {
+      // A retry after text already streamed restarts the answer: drop the unfinished text so the
+      // new attempt does not print after it, and say once that the answer restarted.
+      if (state.currentAssistantStreaming.trim().length > 0 || state.streamHeaderCommitted) {
+        state.currentAssistantStreaming = "";
+        if (state.streamHeaderCommitted) {
+          commitFixedBlock(
+            state,
+            "notice",
+            [
+              [
+                {
+                  text: "  ↻ Connection dropped; the answer restarts below.",
+                  style: "text.subtle",
+                },
+              ],
+            ],
+            renderCtx,
+          );
+        }
+        state.streamHeaderCommitted = false;
+      }
       // The working row shows the label ("Retrying in 4s (rate limited)"); the countdown can be
       // drawn from state.retry (startedAt + delayMs). Any later event clears the label.
       state.lifecycleStatus = event.data.label;
