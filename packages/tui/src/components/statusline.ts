@@ -8,13 +8,15 @@ export interface StatusLineProps {
   effort?: string | undefined;
   contextPercent?: number | undefined;
   costUsd?: number | undefined;
-  /** Some usage had no catalog price: shown as "$?" (or "$0.12+?"). */
+  /** Some usage had no catalog price. The known part is shown with a "+"; with nothing known, no cost at all. */
   costUnknown?: boolean | undefined;
   isFree?: boolean | undefined;
   gitBranch?: string | undefined;
   subagents?: number | undefined;
-  /** A turn is running: the right-hand hint says "esc interrupt". */
+  /** A turn is running: the left hint says "esc to interrupt". */
   running?: boolean | undefined;
+  /** Replaces the left hint ("? for shortcuts"), e.g. "Enter to queue" or "Press Ctrl+C again to exit". */
+  hint?: string | undefined;
 }
 
 /** "anthropic/claude-sonnet-5-5" -> "claude-sonnet-5-5": the provider prefix is noise in a status line. */
@@ -32,83 +34,105 @@ export function contextStyle(pct: number): string {
   return "status.segment.ctx.ok";
 }
 
-function formatCost(props: StatusLineProps): string | undefined {
+/** Spends below this are noise in a status line (and "$0.00" would read as "free"). */
+const MIN_SHOWN_COST_USD = 0.01;
+
+/**
+ * The cost segment, or nothing: never "$?", never "$0.0000". A spend under a
+ * cent is not worth a column; a partly priced total keeps a "+" ("$0.12+").
+ */
+export function formatCost(
+  props: Pick<StatusLineProps, "costUsd" | "costUnknown" | "isFree">,
+): string | undefined {
   if (props.isFree) return "free";
   const known = props.costUsd ?? 0;
-  if (known > 0 || props.costUnknown) {
-    // $0.0042, $0.042, $0.15, $12.30: enough digits to see small spends, no noise on big ones.
-    const digits =
-      known < 0.01
-        ? known.toFixed(4)
-        : known < 1
-          ? known.toFixed(3).replace(/0$/, "")
-          : known.toFixed(2);
-    const knownStr = `$${digits}`;
-    return props.costUnknown ? (known > 0 ? `${knownStr}+?` : "$?") : knownStr;
-  }
-  // Never print a misleading $0.00 when nothing was spent or priced yet.
-  return undefined;
+  if (!(known >= MIN_SHOWN_COST_USD)) return undefined;
+  const text = `$${known.toFixed(2)}`;
+  return props.costUnknown ? `${text}+` : text;
 }
+
+/** What a row keeps, from everything (step 0) down to the mode alone. */
+const DROP_ORDER = [
+  "effort",
+  "agents",
+  "branch",
+  "hint",
+  "cost",
+  "ctx",
+  "model-long",
+  "model-short",
+  "model",
+] as const;
 
 export const statusLineComponent: Component<StatusLineProps> = {
   id: "status-line",
   render(props: StatusLineProps, ctx: RenderCtx): Line[] {
     const total = Math.max(ctx.width, 20) - 1;
-    const gap: StyledSpan = { text: "  ", style: "status.text" };
     const dot = ctx.caps.unicode === "ascii" ? " | " : " · ";
-
-    const left: StyledSpan[] = [{ text: " " }];
-
-    // Model (always) and reasoning effort.
+    const sep: StyledSpan = { text: dot, style: "text.subtle" };
+    const modeStyle = KNOWN_MODES.has(props.mode)
+      ? `status.mode.${props.mode}`
+      : "status.segment.mode";
     const name = shortModelName(props.model);
-    left.push({
-      text: total < 40 ? truncateMiddle(name, 14) : name,
-      style: "status.segment.model",
-    });
-    if (props.effort && total >= 50) {
-      left.push({ text: `${dot}${props.effort}`, style: "status.text" });
-    }
+    const pct = props.contextPercent === undefined ? undefined : Math.round(props.contextPercent);
+    const cost = formatCost(props);
+    const hintText = props.hint ?? (props.running ? "esc to interrupt" : "? for shortcuts");
 
-    // Mode chip, colored by how much the agent may do on its own.
-    if (total >= 40) {
-      left.push(gap, {
-        text: props.mode,
-        style: KNOWN_MODES.has(props.mode) ? `status.mode.${props.mode}` : "status.segment.mode",
-      });
-    }
+    // Everything but the mode is optional. When the row is too narrow, segments
+    // go in DROP_ORDER (the hint on the left before cost and context, the model
+    // is shortened before it goes); the mode, the one thing that says what the
+    // agent may do on its own, is always shown.
+    const build = (step: number): { left: StyledSpan[]; right: StyledSpan[] } => {
+      const dropped = new Set<string>(DROP_ORDER.slice(0, step));
+      const left: StyledSpan[] = [{ text: " " }];
+      if (!dropped.has("hint")) left.push({ text: hintText, style: "text.subtle" });
+      if (!dropped.has("branch") && props.gitBranch && total >= 100) {
+        left.push(sep, { text: props.gitBranch, style: "status.segment.git" });
+      }
+      const right: StyledSpan[] = [];
+      const add = (...spans: StyledSpan[]) => {
+        if (right.length > 0) right.push(sep);
+        right.push(...spans);
+      };
+      if (!dropped.has("agents") && props.subagents && props.subagents > 0) {
+        const n = props.subagents;
+        add({ text: `${n} ${n === 1 ? "agent" : "agents"}`, style: "role.subagent" });
+      }
+      if (!dropped.has("model")) {
+        const max = dropped.has("model-short") ? 6 : dropped.has("model-long") ? 14 : 40;
+        add({ text: truncateMiddle(name, max), style: "status.segment.model" });
+        if (!dropped.has("effort") && props.effort) {
+          right.push(sep, { text: props.effort, style: "status.text" });
+        }
+      }
+      add({ text: props.mode, style: modeStyle });
+      if (!dropped.has("ctx") && pct !== undefined) {
+        add({ text: `${pct}% ctx`, style: contextStyle(pct) });
+      }
+      if (!dropped.has("cost") && cost) {
+        add({
+          text: cost,
+          style: cost === "free" ? "status.segment.ctx.ok" : "status.segment.cost",
+        });
+      }
+      right.push({ text: " " });
+      return { left, right };
+    };
 
-    if (props.contextPercent !== undefined) {
-      const pct = Math.round(props.contextPercent);
-      left.push(gap, { text: `ctx ${pct}%`, style: contextStyle(pct) });
+    let row: Line = [];
+    for (let step = 0; step <= DROP_ORDER.length; step++) {
+      const { left, right } = build(step);
+      const gap = total - lineWidth(left) - lineWidth(right);
+      // The hint and the right side keep two columns between them.
+      if (
+        gap >= 2 ||
+        (gap >= 0 && !left.some((s) => s.style === "text.subtle")) ||
+        step === DROP_ORDER.length
+      ) {
+        row = [...left, { text: " ".repeat(Math.max(0, gap)), style: "status.text" }, ...right];
+        break;
+      }
     }
-
-    const cost = total >= 45 ? formatCost(props) : undefined;
-    if (cost) {
-      left.push(gap, {
-        text: cost,
-        style: cost === "free" ? "status.segment.ctx.ok" : "status.segment.cost",
-      });
-    }
-
-    if (props.subagents && props.subagents > 0 && total >= 60) {
-      left.push(gap, { text: `agents ${props.subagents}`, style: "role.subagent" });
-    }
-
-    if (props.gitBranch && total >= 100) {
-      left.push(gap, { text: props.gitBranch, style: "status.segment.git" });
-    }
-
-    // Key hints on the right, only when they fit with a gap to spare.
-    const hints = props.running ? `esc interrupt${dot}/ commands` : `/ commands${dot}/help`;
-    const row: Line = [...left];
-    const room = total - lineWidth(left) - 3;
-    if (room >= hints.length) {
-      row.push(
-        { text: " ".repeat(total - lineWidth(left) - hints.length - 1), style: "status.text" },
-        { text: hints, style: "text.subtle" },
-      );
-    }
-
     return [withBg(truncateLine(row, total), "status.bg", total)];
   },
 };

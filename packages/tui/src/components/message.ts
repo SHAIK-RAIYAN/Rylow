@@ -1,5 +1,5 @@
 import type { Line } from "../renderer/interface.js";
-import { renderMarkdown, wrapRuns } from "./markdown.js";
+import { renderMarkdown, wrapPreserved } from "./markdown.js";
 import type { Component, RenderCtx } from "./types.js";
 import { boxRow, boxWidthFor, stringWidth } from "./utils.js";
 
@@ -7,21 +7,22 @@ export interface UserMessageProps {
   content: string;
 }
 
-/** Marker and indent of message text: "› " on the first row, two spaces after. */
+/** Marker and indent of message text: "> " / "● " on the first row, two spaces after. */
 const MESSAGE_INDENT = 2;
 
+/** The user's message: a dim "> " and the text exactly as typed (indentation and spacing kept). */
 export const userMessageComponent: Component<UserMessageProps> = {
   id: "user-message",
   render(props: UserMessageProps, ctx: RenderCtx): Line[] {
     const room = Math.max(10, ctx.width - 1 - MESSAGE_INDENT);
     const rows: Line[] = [];
-    for (const paragraph of props.content.split(/\r?\n/)) {
+    for (const paragraph of props.content.split(/\r\n|\r|\n/)) {
       // Word-wrapped to the width: a long line never runs past the edge.
-      rows.push(...wrapRuns(paragraph ? [{ text: paragraph }] : [], room));
+      rows.push(...wrapPreserved(paragraph, room));
     }
     if (rows.length === 0) rows.push([]);
     return rows.map((row, i) => [
-      i === 0 ? { text: "› ", style: "role.user" } : { text: " ".repeat(MESSAGE_INDENT) },
+      i === 0 ? { text: "> ", style: "text.subtle" } : { text: " ".repeat(MESSAGE_INDENT) },
       ...row,
     ]);
   },
@@ -31,16 +32,29 @@ export interface AssistantMessageProps {
   content: string;
   /** Kept for callers that pass it; a streaming message renders exactly like a finished one. */
   streaming?: boolean | undefined;
+  /**
+   * This text continues an answer whose first part is already on screen: no
+   * "●" bullet, just the indent. A streamed answer is committed paragraph by
+   * paragraph; only the first paragraph carries the bullet.
+   */
+  continuation?: boolean | undefined;
 }
 
-/** The assistant's reply is markdown set directly under the conversation, indented to line up with the user's text. */
+/** The assistant's reply: markdown after a "●" bullet, the following rows indented under it. */
 export const assistantMessageComponent: Component<AssistantMessageProps> = {
   id: "assistant-message",
   render(props: AssistantMessageProps, ctx: RenderCtx): Line[] {
     const inner: RenderCtx = { ...ctx, width: Math.max(12, ctx.width - MESSAGE_INDENT) };
-    return renderMarkdown(props.content, inner).map((line) =>
-      line.length === 0 ? line : [{ text: " ".repeat(MESSAGE_INDENT) }, ...line],
-    );
+    const ascii = ctx.caps?.unicode === "ascii";
+    const bullet = { text: ascii ? "* " : "● ", style: "role.assistant" };
+    const indent = { text: " ".repeat(MESSAGE_INDENT) };
+    let first = !props.continuation;
+    return renderMarkdown(props.content, inner).map((line) => {
+      if (line.length === 0) return line;
+      const lead = first ? bullet : indent;
+      first = false;
+      return [lead, ...line];
+    });
   },
 };
 
@@ -76,9 +90,10 @@ export const reasoningBlockComponent: Component<ReasoningBlockProps> = {
         { text: "╮", style: "border" },
       ],
     ];
-    for (const paragraph of props.reasoning.split(/\r?\n/)) {
-      const rows = wrapRuns(paragraph ? [{ text: paragraph, style: "role.reasoning" }] : [], inner);
-      for (const row of rows) result.push(boxRow(row, inner));
+    for (const paragraph of props.reasoning.split(/\r\n|\r|\n/)) {
+      for (const row of wrapPreserved(paragraph, inner, "role.reasoning")) {
+        result.push(boxRow(row, inner));
+      }
     }
     result.push([
       { text: "╰", style: "border" },
