@@ -49,14 +49,19 @@ export class CredentialsFileStore {
   private readonly dirPath: string;
   private readonly onWarning: ((msg: string) => void) | undefined;
   private readonly exec: ExecFileFn;
+  private readonly platform: NodeJS.Platform;
+  private aclChecked = false;
 
   constructor(
     customPath?: string,
     options?: {
       onWarning?: ((msg: string) => void) | undefined;
       execFile?: ExecFileFn | undefined;
+      /** Platform to behave as (tests); defaults to the real one. */
+      platform?: NodeJS.Platform | undefined;
     },
   ) {
+    this.platform = options?.platform ?? process.platform;
     this.onWarning = options?.onWarning;
     this.exec = options?.execFile ?? defaultExec;
     if (customPath) {
@@ -84,8 +89,10 @@ export class CredentialsFileStore {
       return { v: 1, entries: {} };
     }
 
-    // Check permissions on POSIX
-    if (process.platform !== "win32") {
+    // Check permissions: mode bits on POSIX, the ACL (once per process) on Windows
+    if (this.platform === "win32") {
+      await this.ensureWindowsAcl();
+    } else {
       const stat = await fs.promises.stat(this.filePath);
       if ((stat.mode & 0o077) !== 0) {
         throw new InsecureCredentialsFileError(this.filePath, stat.mode);
@@ -143,7 +150,7 @@ export class CredentialsFileStore {
     }
 
     // Apply strict permissions
-    if (process.platform !== "win32") {
+    if (this.platform !== "win32") {
       await fs.promises.chmod(this.filePath, 0o600);
     } else {
       await this.restrictWindowsAcl(this.filePath);
@@ -168,32 +175,61 @@ export class CredentialsFileStore {
   }
 
   /**
-   * Restricts the file to the current user: icacls /inheritance:r /grant:r
-   * "<account>:(F)". The account comes from `whoami` (USERDOMAIN\USERNAME is
-   * wrong for Microsoft and Azure AD accounts). Failures are reported as a
-   * warning, never ignored: the key would otherwise sit in a file other local
-   * users may be able to read.
+   * Restricts the file to the current user: icacls /inheritance:r /grant:r "*<SID>:(F)".
+   * The grant is by SID (`whoami /user`): an account name read from console output breaks
+   * on non-ASCII names and on Microsoft and Azure AD accounts. Without a SID the account
+   * name from `whoami` is the fallback. Failures are reported as a warning, never ignored:
+   * the key would otherwise sit in a file other local users may be able to read.
    */
   private async restrictWindowsAcl(targetPath: string): Promise<void> {
-    let account: string | undefined;
+    let grantee: string | undefined;
     try {
-      account = (await this.exec("whoami", [])).trim() || undefined;
+      const out = await this.exec("whoami", ["/user", "/fo", "csv", "/nh"]);
+      const sid = /"(S-1-[0-9-]+)"/.exec(out)?.[1];
+      if (sid) grantee = `*${sid}`;
     } catch {
-      account = undefined;
+      // Fall through to the account name.
     }
-    account ??= process.env.USERNAME;
-    if (!account) {
+    if (!grantee) {
+      try {
+        grantee = (await this.exec("whoami", [])).trim() || undefined;
+      } catch {
+        grantee = undefined;
+      }
+      grantee ??= process.env.USERNAME;
+    }
+    if (!grantee) {
       this.onWarning?.(
         `Could not determine the current Windows user; permissions on ${targetPath} were not restricted.`,
       );
       return;
     }
     try {
-      await this.exec("icacls.exe", [targetPath, "/inheritance:r", "/grant:r", `${account}:(F)`]);
+      await this.exec("icacls.exe", [targetPath, "/inheritance:r", "/grant:r", `${grantee}:(F)`]);
     } catch (err) {
       this.onWarning?.(
         `Could not restrict permissions on ${targetPath} (icacls failed: ${(err as Error).message}). Other users on this machine may be able to read it.`,
       );
+    }
+  }
+
+  /**
+   * Once per process: a credentials file that inherits permissions (copied in, or its
+   * restriction failed earlier) or names Everyone / Users is tightened to the current user.
+   */
+  private async ensureWindowsAcl(): Promise<void> {
+    if (this.aclChecked) return;
+    this.aclChecked = true;
+    try {
+      const out = await this.exec("icacls.exe", [this.filePath]);
+      if (/\(I\)|Everyone:|BUILTIN\\Users:|Authenticated Users:/i.test(out)) {
+        this.onWarning?.(
+          `The credentials file ${this.filePath} was readable by other users; restricting it to you.`,
+        );
+        await this.restrictWindowsAcl(this.filePath);
+      }
+    } catch {
+      // icacls missing or failing: the write path warns when it matters.
     }
   }
 
@@ -223,7 +259,7 @@ export class CredentialsFileStore {
       try {
         await fs.promises.unlink(this.filePath);
       } catch (err: unknown) {
-        if (process.platform === "win32") {
+        if (this.platform === "win32") {
           try {
             await fs.promises.chmod(this.filePath, 0o666);
             await fs.promises.unlink(this.filePath);
