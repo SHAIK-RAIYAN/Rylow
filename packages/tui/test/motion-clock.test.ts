@@ -174,7 +174,7 @@ describe("resolveMotionProfile (UX2-M01)", () => {
     const c16 = resolveMotionProfile({ caps: { colorDepth: 4, unicode: "full" }, env: {} });
     expect(c16).toMatchObject({ shimmer: "none", fade: false, flash: "bold", scanner: "spinner" });
     const none = resolveMotionProfile({ caps: { colorDepth: 0, unicode: "full" }, env: {} });
-    expect(none).toMatchObject({ shimmer: "none", fade: false, spinner: "dots" });
+    expect(none).toMatchObject({ shimmer: "none", fade: false, flash: "none", spinner: "dots" });
   });
 
   it("reduced: still glyph, coalesced streaming, no effects", () => {

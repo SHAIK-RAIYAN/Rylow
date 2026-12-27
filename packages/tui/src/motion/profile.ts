@@ -108,7 +108,7 @@ export function resolveMotionProfile(inputs: MotionInputs): MotionProfile {
     shimmer: color === 24 ? "truecolor" : color === 8 ? "256" : "none",
     pacing: "adaptive",
     fade: color === 24,
-    flash: color >= 8 ? "color" : "bold",
+    flash: color >= 8 ? "color" : color === 4 ? "bold" : "none",
     scanner: color >= 8 ? "bar" : "spinner",
   };
 }
