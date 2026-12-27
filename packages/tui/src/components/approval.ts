@@ -300,7 +300,10 @@ export const approvalCardComponent: Component<ApprovalCardProps> = {
     if (isCommandTool(props.tool)) {
       const dir = runDirOf(props);
       if (dir) {
-        result.push(row([{ text: `in ${shortenHome(dir, props.home)}`, style: "text.subtle" }]));
+        // The `cwd` argument comes from the model: it is cleaned like the command.
+        result.push(
+          row([{ text: `in ${safeText(shortenHome(dir, props.home))}`, style: "text.subtle" }]),
+        );
       }
       const env = envOf(props);
       for (const [k, val] of env.slice(0, MAX_ENV_ROWS)) {
@@ -332,7 +335,8 @@ export const approvalCardComponent: Component<ApprovalCardProps> = {
     const why =
       props.explanation ?? (typeof a.description === "string" ? a.description : undefined);
     if (why) {
-      result.push(row([{ text: why.replace(/\s+/g, " ").trim(), style: "text.muted" }]));
+      // `description` comes from the model: no escape (ESC[8m hides text) may reach the card.
+      result.push(row([{ text: safeText(why.replace(/\s+/g, " ")).trim(), style: "text.muted" }]));
     }
     const facts = [
       props.sandbox ? `sandbox: ${props.sandbox}` : "",

@@ -182,27 +182,21 @@ export const autocompleteComponent: Component<AutocompleteState> = {
 
     const items = state.items;
     if (items.length === 0) return null;
+    // The row render highlights: a stale index past the end means the last item.
+    const selected = Math.max(0, Math.min(state.selectedIndex, items.length - 1));
 
     if (ev.key === "up") {
-      if (state.selectedIndex > 0) {
-        state.selectedIndex--;
-      } else {
-        state.selectedIndex = items.length - 1;
-      }
+      state.selectedIndex = selected > 0 ? selected - 1 : items.length - 1;
       return null;
     }
 
     if (ev.key === "down") {
-      if (state.selectedIndex < items.length - 1) {
-        state.selectedIndex++;
-      } else {
-        state.selectedIndex = 0;
-      }
+      state.selectedIndex = selected < items.length - 1 ? selected + 1 : 0;
       return null;
     }
 
     if (ev.key === "tab" || ev.key === "enter") {
-      return items[state.selectedIndex] ?? null;
+      return items[selected] ?? null;
     }
 
     return null;

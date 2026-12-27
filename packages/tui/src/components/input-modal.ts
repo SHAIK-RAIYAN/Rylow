@@ -73,8 +73,14 @@ function layoutInputRow(state: InputModalState, ctx?: RenderCtx): InputRowLayout
 
   const graphemes = getGraphemes(state.buffer).map((g) => (state.masked ? "•" : g));
   const cursorIndex = getGraphemes(state.buffer.slice(0, state.cursor)).length;
-  const widthOf = (from: number, to: number) =>
-    graphemes.slice(from, to).reduce((w, g) => w + graphemeWidth(g), 0);
+  // colAt[i]: columns taken by graphemes[0..i). Every width below is one subtraction,
+  // so a long paste does not make each frame quadratic.
+  const colAt = new Array<number>(graphemes.length + 1);
+  colAt[0] = 0;
+  for (let i = 0; i < graphemes.length; i++) {
+    colAt[i + 1] = (colAt[i] ?? 0) + graphemeWidth(graphemes[i] ?? "");
+  }
+  const widthOf = (from: number, to: number) => (colAt[to] ?? 0) - (colAt[from] ?? 0);
 
   let viewStart = Math.min(state.viewStart ?? 0, cursorIndex);
   // Keep one cell after the cursor inside the window.
