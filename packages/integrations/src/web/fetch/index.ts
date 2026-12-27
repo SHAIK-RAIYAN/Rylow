@@ -1,4 +1,5 @@
 import type { ToolContract } from "@rylow/protocol";
+import { wrapUntrusted } from "../../untrusted.js";
 import { WebFetchCache } from "./cache.js";
 import { fetchUrl } from "./fetcher.js";
 import {
@@ -29,7 +30,7 @@ export function wrapFetchOutput(output: WebFetchOutput): string {
     host = "unknown";
   }
 
-  return `<untrusted source="web_fetch:${host}">\n${output.content}\n</untrusted>`;
+  return wrapUntrusted(`web_fetch:${host}`, output.content);
 }
 
 export interface WebFetchToolRegistration {
