@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { getRylowHome } from "./auth/file-store.js";
 import type { ModelClient, NormalizedRequest } from "./types.js";
 
 /** Same bounds and smoothing as the context estimator (core/context/estimator.ts). */
@@ -8,10 +8,7 @@ const MIN_FACTOR = 0.6;
 const MAX_FACTOR = 2.0;
 
 function defaultFile(): string {
-  const home = process.env.RYLOW_HOME
-    ? path.resolve(process.env.RYLOW_HOME)
-    : path.join(os.homedir(), ".rylow");
-  return path.join(home, "cache", "calibration.json");
+  return path.join(getRylowHome(), "cache", "calibration.json");
 }
 
 /**

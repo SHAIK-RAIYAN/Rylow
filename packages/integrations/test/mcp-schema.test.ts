@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  normalizeMcpSchema,
-  sanitizeForAnthropic,
-  sanitizeForGemini,
-  sanitizeForOpenAI,
-} from "../src/mcp/schema.js";
+import { normalizeMcpSchema } from "../src/mcp/schema.js";
 
 // Shapes seen in the official GitHub, filesystem and postgres MCP servers.
 const githubCreateIssue = {
@@ -78,62 +73,13 @@ describe("B7: MCP schema cleanup", () => {
     expect(hasKey(normalizeMcpSchema(filesystemReadMultiple), "$schema")).toBe(false);
   });
 
-  it("keeps Anthropic schemas as plain JSON Schema", () => {
-    const out = sanitizeForAnthropic(githubCreateIssue);
+  it("keeps a plain object schema intact apart from $schema", () => {
+    const out = normalizeMcpSchema(githubCreateIssue);
     expect(hasKey(out, "$schema")).toBe(false);
+    expect(out.required).toEqual(["owner", "repo", "title"]);
     expect((out.properties as Record<string, unknown>).title).toEqual({
       type: "string",
       minLength: 1,
     });
-  });
-
-  it("makes OpenAI strict: all required, optional nullable, no validation keywords", () => {
-    const { schema, strict } = sanitizeForOpenAI(githubCreateIssue);
-    expect(strict).toBe(true);
-    expect(schema.additionalProperties).toBe(false);
-    expect(schema.required).toEqual(Object.keys(schema.properties as object));
-    const p = schema.properties as Record<string, Record<string, unknown>>;
-    expect(p.title).toEqual({ type: "string" });
-    expect(p.milestone?.type).toEqual(["number", "null"]);
-    expect(hasKey(schema, "pattern")).toBe(false);
-    expect(hasKey(schema, "format")).toBe(false);
-    expect(hasKey(schema, "minLength")).toBe(false);
-  });
-
-  it("reports strict:false for an open map", () => {
-    const { strict } = sanitizeForOpenAI({
-      type: "object",
-      properties: { env: { type: "object", additionalProperties: { type: "string" } } },
-    });
-    expect(strict).toBe(false);
-  });
-
-  it("makes Gemini accept it: no additionalProperties, pattern, odd formats, type unions", () => {
-    const out = sanitizeForGemini(githubCreateIssue);
-    const p = out.properties as Record<string, Record<string, unknown>>;
-    expect(hasKey(out, "additionalProperties")).toBe(false);
-    expect(hasKey(out, "pattern")).toBe(false);
-    expect(hasKey(out, "$schema")).toBe(false);
-    expect(p.url?.format).toBeUndefined();
-    expect(p.when?.format).toBe("date-time");
-    expect(p.assignees).toMatchObject({ type: "array", nullable: true });
-    expect(p.state).toMatchObject({ type: "string", enum: ["open", "closed"] });
-    expect(out.required).toEqual(["owner", "repo", "title"]);
-  });
-
-  it("handles oneOf, const and allOf for Gemini", () => {
-    const out = sanitizeForGemini({
-      type: "object",
-      properties: {
-        mode: { const: "fast" },
-        either: { oneOf: [{ type: "string" }, { type: "number" }] },
-        both: { allOf: [{ type: "object", properties: { a: { type: "string" } } }] },
-      },
-    });
-    const p = out.properties as Record<string, Record<string, unknown>>;
-    expect(p.mode).toMatchObject({ enum: ["fast"] });
-    expect(Array.isArray(p.either?.anyOf)).toBe(true);
-    expect(hasKey(out, "oneOf")).toBe(false);
-    expect(hasKey(out, "allOf")).toBe(false);
   });
 });

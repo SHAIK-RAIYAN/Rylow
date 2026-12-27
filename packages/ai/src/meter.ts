@@ -561,7 +561,7 @@ export class UsageMeter {
 export function priceUsage(
   model: ModelInfo | undefined,
   usage: Usage,
-  family: ProtocolFamily | undefined,
+  _family: ProtocolFamily | undefined,
   options?: { referenceDate?: Date | undefined },
 ): {
   costUsd: number | undefined;
@@ -571,7 +571,6 @@ export function priceUsage(
     return { costUsd: usage.costUsd, costSource: usage.costSource ?? "provider-reported" };
   }
   const cacheRead = usage.cacheReadTokens ?? 0;
-  void family;
   // 1 hour cache writes cost 2x the input rate; the rest of the writes use the catalog write rate.
   const write1h = Math.min(usage.cacheWrite1hTokens ?? 0, usage.cacheWriteTokens ?? 0);
   const result = calculateTokenCost(

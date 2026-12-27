@@ -138,6 +138,8 @@ export function encodeAnthropicHistory(
       const blocks: AnthropicContentBlock[] = [];
       for (const b of msg.content) {
         if (b.type === "text") {
+          // The API rejects empty or whitespace-only text blocks.
+          if (!b.text.trim()) continue;
           const hasCacheHint = Boolean((b as { cacheHint?: boolean }).cacheHint);
           blocks.push({
             type: "text",
@@ -192,6 +194,7 @@ export function encodeAnthropicHistory(
             blocks.push({ type: "redacted_thinking", data: b.opaque });
           }
         } else if (b.type === "text") {
+          if (!b.text.trim()) continue;
           blocks.push({
             type: "text",
             text: b.text,
@@ -723,7 +726,7 @@ export async function* parseAnthropicStream(
       } else if (rawStop === "schema_enforcement_failed") {
         throw classifyProviderError(
           { status: 400, message: "The model's output did not match the requested schema." },
-          { provider: "anthropic", model },
+          { provider, model },
         );
       } else if (rawStop === "server_timeout") {
         throw streamTruncatedError(provider);
@@ -764,12 +767,12 @@ export async function* parseAnthropicStream(
         typeof errObj.message === "string" ? errObj.message : "Anthropic stream error";
       throw classifyProviderError(
         { status: streamErrorStatus(type), message, code: type },
-        { provider: "anthropic", model },
+        { provider, model },
       );
     }
   }
 
-  if (!sawMessageStop) throw streamTruncatedError("anthropic");
+  if (!sawMessageStop) throw streamTruncatedError(provider);
 
   // Repaired args are valid only when the turn did not hit the output limit.
   for (const evt of deferredToolEnds) {
@@ -804,7 +807,7 @@ export async function* parseAnthropicStream(
       // A tool block cut off before content_block_stop. On max_tokens surface
       // it (the loop answers it with TOOL_ARGS_TRUNCATED), never as a valid
       // call; otherwise the stream itself is incomplete.
-      if (stopReason !== "max_tokens") throw streamTruncatedError("anthropic");
+      if (stopReason !== "max_tokens") throw streamTruncatedError(provider);
       const rawArgs = state.jsonFragments || "{}";
       const parsedArgs = parseToolArgs(rawArgs);
       finalBlocks.push({
@@ -836,6 +839,7 @@ export async function* parseAnthropicStream(
 export function parseAnthropicError(
   res: { status: number; statusText: string },
   bodyText: string,
+  provider = "anthropic",
 ): RylowError {
   let message = bodyText;
   let codeStr: string | undefined;
@@ -855,8 +859,5 @@ export function parseAnthropicError(
     message = bodyText || res.statusText || `HTTP ${res.status}`;
   }
 
-  return classifyProviderError(
-    { status: res.status, message, code: codeStr },
-    { provider: "anthropic" },
-  );
+  return classifyProviderError({ status: res.status, message, code: codeStr }, { provider });
 }

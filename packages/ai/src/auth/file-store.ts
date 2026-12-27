@@ -24,9 +24,9 @@ export class InsecureCredentialsFileError extends Error {
   }
 }
 
-export function getRylowHome(): string {
-  if (process.env.RYLOW_HOME) {
-    return path.resolve(process.env.RYLOW_HOME);
+export function getRylowHome(env: NodeJS.ProcessEnv = process.env): string {
+  if (env.RYLOW_HOME) {
+    return path.resolve(env.RYLOW_HOME);
   }
   return path.join(os.homedir(), ".rylow");
 }

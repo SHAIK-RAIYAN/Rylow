@@ -24,6 +24,7 @@ import {
 } from "./codecs/openai-responses.js";
 import { remapToolCallIdsAlnum9 } from "./convert.js";
 import { firstServedModel, ollamaHost } from "./discovery.js";
+import { isLocalProvider } from "./free.js";
 import { RequestGuard, withRetryAfter } from "./http-guard.js";
 import { priceUsage } from "./meter.js";
 import { cleanModelId } from "./model-id.js";
@@ -112,13 +113,7 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
         },
       };
 
-      const isLocalProvider =
-        Boolean(def.ollamaNative) ||
-        def.id === "ollama" ||
-        def.id === "llamacpp" ||
-        def.id === "vllm" ||
-        def.id === "lmstudio" ||
-        def.authType === "none";
+      const isLocal = Boolean(def.ollamaNative) || isLocalProvider(def);
       const perf = getRequestPerf(req);
       perf?.setMeta("provider", def.id);
       perf?.setMeta("model", req.model.id);
@@ -130,7 +125,7 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
         firstChunkTimeoutMs: options.firstChunkTimeoutMs,
         idleTimeoutMs: options.idleTimeoutMs,
         totalTimeoutMs: options.requestTimeoutMs,
-        isLocal: isLocalProvider,
+        isLocal,
         perf,
       });
       const post = (url: string, headers: Record<string, string>, payload: unknown) =>
@@ -188,7 +183,11 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
             return;
           }
 
-          throw withRetryAfter(parseOpenAIResponsesError(res, bodyText), res.headers, bodyText);
+          throw withRetryAfter(
+            parseOpenAIResponsesError(res, bodyText, def.id),
+            res.headers,
+            bodyText,
+          );
         }
 
         if (!res.body) {
@@ -271,7 +270,7 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
 
         if (!res.ok) {
           const bodyText = await res.text();
-          throw withRetryAfter(parseAnthropicError(res, bodyText), res.headers, bodyText);
+          throw withRetryAfter(parseAnthropicError(res, bodyText, def.id), res.headers, bodyText);
         }
 
         if (!res.body) {
@@ -335,7 +334,7 @@ export function createHttpModelClient(options: HttpModelClientOptions): ModelCli
       });
       if (!res.ok) {
         const bodyText = await res.text();
-        throw withRetryAfter(parseAnthropicError(res, bodyText), res.headers, bodyText);
+        throw withRetryAfter(parseAnthropicError(res, bodyText, def.id), res.headers, bodyText);
       }
       const json = (await res.json()) as { input_tokens?: unknown };
       if (typeof json.input_tokens !== "number") {
@@ -463,12 +462,7 @@ export function createAutoModelClient(options: AutoModelClientOptions = {}): Mod
     const resolved = await registry.resolveProviderAsync(providerId);
     const def = registry.get(providerId ?? "");
     // Keyless providers (local servers, custom LAN endpoints) declare authType "none".
-    const isLocal =
-      providerId === "ollama" ||
-      providerId === "llamacpp" ||
-      providerId === "vllm" ||
-      providerId === "lmstudio" ||
-      def?.authType === "none";
+    const isLocal = isLocalProvider(def);
     const provName = def?.name ?? providerId ?? "AI";
 
     // Missing credentials are an error, never an assistant answer: the loop must

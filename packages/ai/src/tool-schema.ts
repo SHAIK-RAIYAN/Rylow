@@ -1,8 +1,8 @@
 /**
  * Tool input schemas, per protocol. Built-in tools and MCP servers send arbitrary JSON Schema;
  * each model API accepts a subset. Codecs run every tool schema through the function for
- * their protocol (the integrations package has an equivalent for MCP bridging, but `ai`
- * cannot import it, so the rules live here too).
+ * their protocol. The integrations package keeps only the shared first step for MCP bridging
+ * (`normalizeMcpSchema`): layering forbids it from importing `ai`.
  */
 
 export type JsonSchema = Record<string, unknown>;

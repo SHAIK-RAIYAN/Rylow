@@ -309,11 +309,17 @@ export function encodeGeminiHistory(
       const parts: GeminiPart[] = [];
       for (const b of msg.content) {
         if (b.type === "tool_result") {
-          const fnName = toolNameById.get(b.toolCallId) ?? "tool_result";
-          const rawContent = typeof b.content === "string" ? b.content : JSON.stringify(b.content);
+          const fnName = toolNameById.get(b.toolCallId) ?? b.name;
+          const rawContent =
+            typeof b.content === "string"
+              ? b.content
+              : b.content
+                  .filter((c): c is Extract<ContentBlock, { type: "text" }> => c.type === "text")
+                  .map((c) => c.text)
+                  .join("\n");
           const wrapped = wrapUntrustedToolResult(b.toolCallId, rawContent);
 
-          const isErr = !(b as { ok?: boolean }).ok || Boolean((b as { error?: string }).error);
+          const isErr = !b.ok || Boolean(b.error);
           parts.push({
             functionResponse: {
               ...(isGeminiIssuedId(b.toolCallId) ? { id: b.toolCallId } : {}),
@@ -530,9 +536,8 @@ export function buildGeminiRequest(
     }
   }
 
-  const generationConfig: GeminiGenerationConfig = {
-    maxOutputTokens: req.maxOutputTokens,
-  };
+  const generationConfig: GeminiGenerationConfig = {};
+  if (req.maxOutputTokens > 0) generationConfig.maxOutputTokens = req.maxOutputTokens;
 
   if (req.temperature !== undefined) {
     generationConfig.temperature = req.temperature;
@@ -545,7 +550,11 @@ export function buildGeminiRequest(
   }
   if (req.responseFormat?.type === "json_schema") {
     generationConfig.responseMimeType = "application/json";
-    generationConfig.responseSchema = req.responseFormat.schema;
+    // Same OpenAPI subset as tool parameters ($schema, additionalProperties, ... are rejected).
+    generationConfig.responseSchema = sanitizeSchemaForGemini(req.responseFormat.schema) as Record<
+      string,
+      unknown
+    >;
   }
 
   // Thinking config. Models whose catalog entry maps effort to
