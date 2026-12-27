@@ -100,6 +100,10 @@ export interface RunInput {
    * what it returns is added as user messages in the same run. Return [] when there is nothing.
    */
   pendingUserMessages?: (() => string[]) | undefined;
+  /** Wall-clock cap of the run in ms (settings.budget.maxMinutes). */
+  maxWallClockMs?: number | null | undefined;
+  /** Token cap of the run, input + output (settings.budget.maxTokens). */
+  maxTokens?: number | null | undefined;
   /** A person is watching and can answer a question (interactive app); headless and SDK runs stop instead. */
   canAskUser?: boolean | undefined;
   /** Model profile: auto picks by model size, small = reduced tools and compact prompt, full = off. */

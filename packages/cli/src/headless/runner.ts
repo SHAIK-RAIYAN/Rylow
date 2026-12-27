@@ -200,6 +200,10 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
         mode,
         systemPrompt: runtime.systemPrompt,
         maxTurns: options.maxTurns ?? runtime.settings.budget.maxTurns,
+        maxWallClockMs: runtime.settings.budget.maxMinutes
+          ? runtime.settings.budget.maxMinutes * 60_000
+          : null,
+        maxTokens: runtime.settings.budget.maxTokens,
         maxCostUsd: runtime.settings.budget.maxCostUsd,
         isTrusted: runtime.trusted,
         sandbox: runtime.sandboxContext,

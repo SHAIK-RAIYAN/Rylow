@@ -235,12 +235,17 @@ export const settingsSchema = z.object({
     .object({
       maxCostUsd: z.number().positive().nullable().default(null),
       maxTurns: z.number().int().positive().default(200),
+      // Stop a run after this many minutes or tokens (null = no limit); Rylow writes a short summary first.
+      maxMinutes: z.number().positive().nullable().default(null),
+      maxTokens: z.number().int().positive().nullable().default(null),
       subagentShare: z.number().min(0.1).max(0.9).default(0.5),
       hostedApisEnabled: z.boolean().default(true),
     })
     .default({
       maxCostUsd: null,
       maxTurns: 200,
+      maxMinutes: null,
+      maxTokens: null,
       subagentShare: 0.5,
       hostedApisEnabled: true,
     }),

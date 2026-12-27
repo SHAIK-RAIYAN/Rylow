@@ -141,3 +141,49 @@ describe("steering queue", () => {
     }
   });
 });
+
+describe("graceful limits", () => {
+  it("writes a model summary at the step limit and hands back needs_input", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-limit-"));
+    try {
+      const registry = new ToolRegistry();
+      let n = 0;
+      registerFakeTool(registry, "read_file", "R0", { result: () => `r${n++}` });
+      const client = new ScriptedClient([
+        { toolCalls: [{ id: "a", name: "read_file", args: { path: "1" } }] },
+        { toolCalls: [{ id: "b", name: "read_file", args: { path: "2" } }] },
+        { text: "Done: read two files. Left: edit them." },
+      ]);
+      const session = await SessionStore.create({ projectRoot: dir, baseDir: dir });
+      const outcome = await runAgent(
+        { prompt: "go", projectRoot: dir, session, model: "mock/model", maxTurns: 2 },
+        { modelClient: client, toolRegistry: registry },
+      );
+      expect(outcome.status).toBe("needs_input");
+      expect(outcome.finalAnswer).toContain("Done: read two files");
+      expect(outcome.finalAnswer).toContain("turn limit");
+      // the summary request carries no tools
+      expect(client.requests[2]?.tools).toEqual([]);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("a final answer that only asks the user something needs input, not done", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-ask-"));
+    try {
+      const session = await SessionStore.create({ projectRoot: dir, baseDir: dir });
+      const outcome = await runAgent(
+        { prompt: "make it better", projectRoot: dir, session, model: "mock/model" },
+        {
+          modelClient: new ScriptedClient([{ text: "Which part should I improve?" }]),
+          toolRegistry: new ToolRegistry(),
+        },
+      );
+      expect(outcome.status).toBe("needs_input");
+      expect(outcome.exitCode).toBe(3);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});

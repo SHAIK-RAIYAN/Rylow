@@ -347,6 +347,9 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
   let mistakes = 0;
   // Doom-loop ladder: 1 notice, 2 synthetic result, 3 ask the user, 4 stop.
   let loopStrikes = 0;
+  const runStartedAt = Date.now();
+  let runTokens = 0;
+  let limitHit: "turns" | "time" | "tokens" = "turns";
   const recentAssistantTexts: string[] = [];
   const seenResults = new Set<string>();
   let turnsWithoutProgress = 0;
@@ -1052,9 +1055,61 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
     return { messages, ledgerText, estimate: scaled(), compacted };
   };
 
+  /**
+   * One extra request without tools: the model says what is done and what is left.
+   * Returns "" when the request fails, so the caller falls back to the plain limit notice.
+   */
+  const wrapUpSummary = async (why: string): Promise<string> => {
+    try {
+      const history = convertHistory(session.getState().messages, {
+        sourceModel: modelInfo.id,
+        targetModel: modelInfo.id,
+        targetProvider: modelInfo.provider,
+        targetFamily: modelInfo.family,
+        targetCaps: modelInfo.caps,
+      });
+      const ask: CanonicalMessage = {
+        id: generateEventId(),
+        role: "user",
+        ts: new Date().toISOString(),
+        content: [
+          {
+            type: "text",
+            text: `${why} Do not call tools. In at most 6 short lines say what is done, what is left, and what to do next.`,
+          },
+        ],
+      };
+      const req: NormalizedRequest = {
+        model: modelInfo,
+        system: [{ text: systemText }],
+        // Plain text history: a request with tool blocks but no tools is rejected by some providers.
+        messages: textifyMessages([...history.messages, ask]),
+        tools: [],
+        toolChoice: "none",
+        maxOutputTokens: Math.min(1024, maxOutputTokens),
+        metadata: { sessionId, agentId: "main", role: "main" },
+      };
+      let text = "";
+      for await (const evt of deps.modelClient.stream(req, input.signal)) {
+        if (evt.type === "text.delta") text += evt.text;
+      }
+      return text.trim();
+    } catch {
+      return "";
+    }
+  };
+
   try {
     while (turn <= maxTurns) {
       if (input.signal?.aborted) return await cancelRun();
+      if (input.maxWallClockMs && Date.now() - runStartedAt > input.maxWallClockMs) {
+        limitHit = "time";
+        break;
+      }
+      if (input.maxTokens && runTokens > input.maxTokens) {
+        limitHit = "tokens";
+        break;
+      }
 
       const turnStartedEvt: RylowEvent = {
         v: 1,
@@ -1319,6 +1374,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
             };
             await emit(usageEvt);
             runCostUsd += streamEvt.usage.costUsd ?? 0;
+            runTokens += streamEvt.usage.inputTokens + streamEvt.usage.outputTokens;
             calibration = updateCalibration(
               calibration,
               streamEvt.usage.inputTokens +
@@ -1642,9 +1698,11 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
         await emitEvent("turn.completed", { turnId: `turn_${turn}`, status: "success" });
         await session.fsync();
 
+        // The model ended by asking the user something and did no work: it waits for an answer.
+        const askedQuestion = !runChangedFiles() && /\?\s*$/.test(finalAnswer.trim());
         return {
-          status: "done",
-          exitCode: 0,
+          status: askedQuestion ? "needs_input" : "done",
+          exitCode: askedQuestion ? 3 : 0,
           finalAnswer,
           turns: turn,
           events: collectedEvents,
@@ -1776,17 +1834,40 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
     throw err;
   }
 
-  // Turn limit reached: hand control back to the user instead of failing.
-  const notice = `Reached the turn limit (${maxTurns}). Say "continue" to keep going.`;
-  await emitEvent("budget.exceeded", { metric: "turns", used: maxTurns, limit: maxTurns });
-  await emitEvent("assistant.message", { content: [{ type: "text", text: notice }] });
+  // A limit was reached: the model writes a short summary (one extra request, no tools),
+  // then control goes back to the user instead of the run failing.
+  const limitText =
+    limitHit === "time"
+      ? `Reached the time limit (${Math.round((input.maxWallClockMs ?? 0) / 60000)} min).`
+      : limitHit === "tokens"
+        ? `Reached the token limit (${input.maxTokens}).`
+        : `Reached the turn limit (${maxTurns}).`;
+  const metric = limitHit === "time" ? "wallclock" : limitHit === "tokens" ? "tokens" : "turns";
+  await emitEvent("budget.exceeded", {
+    metric,
+    used:
+      limitHit === "time"
+        ? Date.now() - runStartedAt
+        : limitHit === "tokens"
+          ? runTokens
+          : maxTurns,
+    limit:
+      limitHit === "time"
+        ? (input.maxWallClockMs ?? 0)
+        : limitHit === "tokens"
+          ? (input.maxTokens ?? 0)
+          : maxTurns,
+  });
+  const summary = await wrapUpSummary(limitText);
+  const notice = `${summary ? `${summary}\n\n` : ""}${limitText} Say "continue" to keep going.`;
+  await emitEvent("assistant.message", { content: [{ type: "text", text: summary || notice }] });
   await session.fsync();
 
   return {
     status: "needs_input",
     exitCode: 3,
     finalAnswer: notice,
-    turns: maxTurns,
+    turns: turn > maxTurns ? maxTurns : turn,
     events: collectedEvents,
   };
 }

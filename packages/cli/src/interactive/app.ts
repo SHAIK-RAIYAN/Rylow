@@ -1724,6 +1724,10 @@ export class InteractiveApp {
           sandbox: this.runtime.sandboxContext,
           allowYolo: this.runtime.settings.permissions.allowYolo,
           maxTurns: this.runtime.settings.budget.maxTurns,
+          maxWallClockMs: this.runtime.settings.budget.maxMinutes
+            ? this.runtime.settings.budget.maxMinutes * 60_000
+            : null,
+          maxTokens: this.runtime.settings.budget.maxTokens,
           maxCostUsd: this.runtime.settings.budget.maxCostUsd,
           checks: {
             verifyOnFinish: shellOnly ? false : this.runtime.settings.checks.verifyAfterEdit,

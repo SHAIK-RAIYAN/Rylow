@@ -76,6 +76,8 @@ Generated from the settings schema (`npm run gen:guide`). Nested keys are writte
 | `agents.backgroundTimeoutSec` | integer | `7200` |
 | `budget.maxCostUsd` | number \| null | `null` |
 | `budget.maxTurns` | integer | `200` |
+| `budget.maxMinutes` | number \| null | `null` |
+| `budget.maxTokens` | integer \| null | `null` |
 | `budget.subagentShare` | number | `0.5` |
 | `budget.hostedApisEnabled` | boolean | `true` |
 | `routing.mode` | "off" \| "suggest" \| "auto" | `"suggest"` |
