@@ -1,7 +1,7 @@
-import type { Line, StyledSpan } from "../renderer/interface.js";
-import type { Component, RenderCtx } from "./types.js";
 import { diffWordsWithSpace } from "diff";
+import type { Line, StyledSpan } from "../renderer/interface.js";
 import { highlightLine, languageForPath } from "./highlight.js";
+import type { Component, RenderCtx } from "./types.js";
 import { lineWidth, truncateLine } from "./utils.js";
 
 export interface DiffViewProps {

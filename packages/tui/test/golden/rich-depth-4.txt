@@ -1,9 +1,9 @@
-e[2;40m e[0me[2;40mtse[0me[40m                                              e[0m
-e[2;40m e[0me[35;40mconste[0me[40m a = e[0me[33;40m1e[0me[40m; e[0me[2;3;40m// xe[0me[40m                               e[0m
+<ESC>[2;40m <ESC>[0m<ESC>[2;40mts<ESC>[0m<ESC>[40m                                              <ESC>[0m
+<ESC>[2;40m <ESC>[0m<ESC>[35;40mconst<ESC>[0m<ESC>[40m a = <ESC>[0m<ESC>[33;40m1<ESC>[0m<ESC>[40m; <ESC>[0m<ESC>[2;3;40m// x<ESC>[0m<ESC>[40m                               <ESC>[0m
 
-A e[36;40mcodee[0m and e[4;36mle[0me[2m (https://a.dev)e[0m
-e[95m 1  1 e[0me[37m  e[0me[37mimport a from 'a';e[0m
-e[95m 2    e[0me[31m- e[0me[31mconst total = items.reduce((a, b) => a +…e[0m
-e[95m    2 e[0me[32m+ e[0me[32mconst total = items.reduce((a, b) => a +…e[0m
-e[95m 3  3 e[0me[37m  e[0me[37mexport {};e[0m
-e[2m… 3 more linese[0m
+A <ESC>[36;40mcode<ESC>[0m and <ESC>[4;36ml<ESC>[0m<ESC>[2m (https://a.dev)<ESC>[0m
+<ESC>[95m 1  1 <ESC>[0m<ESC>[37m  <ESC>[0m<ESC>[37mimport a from 'a';<ESC>[0m
+<ESC>[95m 2    <ESC>[0m<ESC>[31m- <ESC>[0m<ESC>[31mconst total = items.reduce((a, b) => a +…<ESC>[0m
+<ESC>[95m    2 <ESC>[0m<ESC>[32m+ <ESC>[0m<ESC>[32mconst total = items.reduce((a, b) => a +…<ESC>[0m
+<ESC>[95m 3  3 <ESC>[0m<ESC>[37m  <ESC>[0m<ESC>[37mexport {};<ESC>[0m
+<ESC>[2m… 3 more lines<ESC>[0m

@@ -398,9 +398,8 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
       // P12-T04: no box and no stats header (the card header carries those);
       // rows have old/new line numbers.
       expect(text).not.toContain("diff math.ts");
-      expect(text).toContain("@@ -1,3 +1,3 @@");
-      expect(text).toContain("+export function add");
-      expect(text).toContain("-export function add");
+      expect(text).toContain("+ export function add");
+      expect(text).toContain("- export function add");
     });
 
     // Journey 9: Approve or reject an operation
@@ -656,8 +655,8 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
       );
       const diffText = linesToString(diffLines);
       // P12-T04: rows are clipped to the width instead of collapsing to a summary.
-      expect(diffText).toContain("+const x = 1;");
-      expect(diffText).toContain("-const x = 0;");
+      expect(diffText).toContain("+ const x = 1;");
+      expect(diffText).toContain("- const x = 0;");
       for (const row of diffLines) {
         expect(row.map((s) => s.text).join("").length).toBeLessThanOrEqual(37);
       }

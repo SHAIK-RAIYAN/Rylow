@@ -1,9 +1,9 @@
-e[38;5;103;48;5;234m e[0me[38;5;103;48;5;234mtse[0me[48;5;234m                                              e[0m
-e[38;5;103;48;5;234m e[0me[38;5;141;48;5;234mconste[0me[48;5;234m a = e[0me[38;5;215;48;5;234m1e[0me[48;5;234m; e[0me[3;38;5;103;48;5;234m// xe[0me[48;5;234m                               e[0m
+<ESC>[38;5;103;48;5;234m <ESC>[0m<ESC>[38;5;103;48;5;234mts<ESC>[0m<ESC>[48;5;234m                                              <ESC>[0m
+<ESC>[38;5;103;48;5;234m <ESC>[0m<ESC>[38;5;141;48;5;234mconst<ESC>[0m<ESC>[48;5;234m a = <ESC>[0m<ESC>[38;5;215;48;5;234m1<ESC>[0m<ESC>[48;5;234m; <ESC>[0m<ESC>[3;38;5;103;48;5;234m// x<ESC>[0m<ESC>[48;5;234m                               <ESC>[0m
 
-A e[38;5;79;48;5;234mcodee[0m and e[4;38;5;75mle[0me[38;5;103m (https://a.dev)e[0m
-e[38;5;145m 1  1 e[0me[38;5;255m  e[0me[38;5;141mimporte[0me[38;5;255m a e[0me[38;5;141mfrome[0me[38;5;255m e[0me[38;5;79m'a'e[0me[38;5;255m;e[0m
-e[38;5;145;48;5;52m 2    e[0me[38;5;204;48;5;52m- e[0me[38;5;141;48;5;52mconste[0me[38;5;255;48;5;52m total = items.e[0me[38;5;75;48;5;52mreducee[0me[38;5;255;48;5;52m((e[0me[38;5;255;48;5;52ma, be[0me[38;5;255;48;5;52m) => a +…e[0m
-e[38;5;145;48;5;22m    2 e[0me[38;5;79;48;5;22m+ e[0me[38;5;141;48;5;22mconste[0me[38;5;255;48;5;22m total = items.e[0me[38;5;75;48;5;22mreducee[0me[38;5;255;48;5;22m((e[0me[38;5;255;48;5;22ma, be[0me[38;5;255;48;5;22m) => a +…e[0m
-e[38;5;145m 3  3 e[0me[38;5;255m  e[0me[38;5;141mexporte[0me[38;5;255m {};e[0m
-e[38;5;103m… 3 more linese[0m
+A <ESC>[38;5;79;48;5;234mcode<ESC>[0m and <ESC>[4;38;5;75ml<ESC>[0m<ESC>[38;5;103m (https://a.dev)<ESC>[0m
+<ESC>[38;5;145m 1  1 <ESC>[0m<ESC>[38;5;255m  <ESC>[0m<ESC>[38;5;141mimport<ESC>[0m<ESC>[38;5;255m a <ESC>[0m<ESC>[38;5;141mfrom<ESC>[0m<ESC>[38;5;255m <ESC>[0m<ESC>[38;5;79m'a'<ESC>[0m<ESC>[38;5;255m;<ESC>[0m
+<ESC>[38;5;145;48;5;52m 2    <ESC>[0m<ESC>[38;5;204;48;5;52m- <ESC>[0m<ESC>[38;5;141;48;5;52mconst<ESC>[0m<ESC>[38;5;255;48;5;52m total = items.<ESC>[0m<ESC>[38;5;75;48;5;52mreduce<ESC>[0m<ESC>[38;5;255;48;5;52m((<ESC>[0m<ESC>[38;5;255;48;5;52ma, b<ESC>[0m<ESC>[38;5;255;48;5;52m) => a +…<ESC>[0m
+<ESC>[38;5;145;48;5;22m    2 <ESC>[0m<ESC>[38;5;79;48;5;22m+ <ESC>[0m<ESC>[38;5;141;48;5;22mconst<ESC>[0m<ESC>[38;5;255;48;5;22m total = items.<ESC>[0m<ESC>[38;5;75;48;5;22mreduce<ESC>[0m<ESC>[38;5;255;48;5;22m((<ESC>[0m<ESC>[38;5;255;48;5;22ma, b<ESC>[0m<ESC>[38;5;255;48;5;22m) => a +…<ESC>[0m
+<ESC>[38;5;145m 3  3 <ESC>[0m<ESC>[38;5;255m  <ESC>[0m<ESC>[38;5;141mexport<ESC>[0m<ESC>[38;5;255m {};<ESC>[0m
+<ESC>[38;5;103m… 3 more lines<ESC>[0m

@@ -510,7 +510,7 @@ describe("golden rich frames (UX2)", () => {
         ...renderMarkdown("```ts\nconst a = 1; // x\n```\n\nA `code` and [l](https://a.dev)", c),
         ...diffViewComponent.render({ diff: GOLDEN_DIFF, maxLines: 4 }, c),
       ];
-      const out = rows.map((l) => r.formatLine(l).replaceAll("\u001b", "\e")).join("\n");
+      const out = rows.map((l) => r.formatLine(l).replaceAll("\u001b", "<ESC>")).join("\n");
       await expect(`${out}\n`).toMatchFileSnapshot(`golden/rich-depth-${depth}.txt`);
     });
   }
