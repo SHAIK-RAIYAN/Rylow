@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { rylowUserAgent } from "@rylow/protocol";
+import { getRylowHome } from "./auth/file-store.js";
 
 /**
  * The free path through OpenRouter: the live model list filtered to ":free" models that can
@@ -28,8 +28,7 @@ interface FreeCacheFile {
 
 /** ~/.rylow/cache/openrouter-free.json (RYLOW_HOME aware). */
 export function openRouterFreeCachePath(env: NodeJS.ProcessEnv = process.env): string {
-  const home = env.RYLOW_HOME ? path.resolve(env.RYLOW_HOME) : path.join(os.homedir(), ".rylow");
-  return path.join(home, "cache", "openrouter-free.json");
+  return path.join(getRylowHome(env), "cache", "openrouter-free.json");
 }
 
 const SIX_HOURS_MS = 6 * 3600 * 1000;
