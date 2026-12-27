@@ -67,8 +67,26 @@ export async function runAuthCommand(
 
   // 1. STATUS
   if (subCommand === "status") {
-    const providerIds = targetProvider ? [targetProvider] : undefined;
+    // Custom providers count too; the list is the providers a model can actually use.
+    for (const w of await applyUserProviderSettings(registry)) stderr.write(`Warning: ${w}\n`);
+    const providerIds = targetProvider
+      ? [targetProvider]
+      : registry
+          .list()
+          .filter((p) => p.id !== "gemini" && p.authType !== "none")
+          .map((p) => p.id);
     const statuses = await credentialManager.getStatus(providerIds);
+    // A custom provider's own key variable (apiKeyEnv) is not in the built-in table.
+    for (const st of statuses) {
+      if (st.hasCredential) continue;
+      const def = registry.get(st.providerId);
+      const fromEnv = def?.apiKeyEnv ? process.env[def.apiKeyEnv] : undefined;
+      if (def?.apiKeyEnv && fromEnv) {
+        st.hasCredential = true;
+        st.source = "env";
+        st.sourceDetail = def.apiKeyEnv;
+      }
+    }
     const keychain = await credentialManager.keychainStatus();
 
     if (args.flags.json) {
@@ -127,6 +145,12 @@ export async function runAuthCommand(
     }
 
     const profile = typeof args.flags.profile === "string" ? args.flags.profile : "default";
+    if (profile !== "default") {
+      stderr.write(
+        "Error: Only the default profile is used when Rylow runs, so a key saved under another profile would never be read.\n",
+      );
+      return 2;
+    }
 
     let apiKey = "";
     try {
@@ -200,11 +224,20 @@ export async function runAuthCommand(
       return 2;
     }
 
-    await credentialManager.delete(targetProvider, profile);
+    const removed = await credentialManager.delete(targetProvider, profile);
+    const remainingEnv = credentialManager.hasEnvCredential(targetProvider);
+    if (!removed.deletedFromKeychain && !removed.deletedFromFile) {
+      stderr.write(
+        `No saved credential for '${targetProvider}' [profile: ${profile}]. Nothing was removed.\n`,
+      );
+      if (remainingEnv) {
+        stderr.write(`Note: Environment variable ${remainingEnv} is set in your shell.\n`);
+      }
+      return 1;
+    }
     stdout.write(`Credential removed for provider '${targetProvider}' [profile: ${profile}].\n`);
 
     // Check if an environment variable is still set in the parent shell
-    const remainingEnv = credentialManager.hasEnvCredential(targetProvider);
     if (remainingEnv) {
       stdout.write(`Note: Environment variable ${remainingEnv} is still set in your shell.\n`);
     }
