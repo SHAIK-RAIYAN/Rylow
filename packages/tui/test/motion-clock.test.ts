@@ -22,6 +22,19 @@ describe("AnimationClock (UX2-M01)", () => {
     return { clock, render };
   }
 
+  it("re-arms after a throwing render or tick (UX4-TUI-01)", () => {
+    const { clock, render } = make();
+    render.mockImplementationOnce(() => {
+      throw new Error("render boom");
+    });
+    clock.start({ id: "a", intervalMs: 80, tick: () => true });
+    expect(() => vi.advanceTimersByTime(80)).toThrow("render boom");
+    expect(clock.armed).toBe(true);
+    vi.advanceTimersByTime(80);
+    expect(render).toHaveBeenCalledTimes(2);
+    clock.dispose();
+  });
+
   it("owns zero timers while idle and again after the last animation stops", () => {
     const { clock } = make();
     expect(vi.getTimerCount()).toBe(0);

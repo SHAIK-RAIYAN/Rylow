@@ -16,11 +16,6 @@ import { ThemeResolver } from "../theme/resolver.js";
 import type { Theme } from "../theme/tokens.js";
 import { blockEditCount, blockOfLine, type HistoryBlock } from "./history-blocks.js";
 import { ESCAPE_TIMEOUT_MS, InputDecoder, REMOTE_ESCAPE_TIMEOUT_MS } from "./input.js";
-import { notificationSequence } from "./notify.js";
-
-// biome-ignore lint/suspicious/noControlCharactersInRegex: matching ANSI SGR escapes
-const SGR_RE = /\x1b\[[0-9;:]*m/g;
-
 import {
   type Frame,
   type InputEvent,
@@ -30,6 +25,10 @@ import {
   type RendererCaps,
   type RendererOptions,
 } from "./interface.js";
+import { notificationSequence } from "./notify.js";
+
+// biome-ignore lint/suspicious/noControlCharactersInRegex: matching ANSI SGR escapes
+const SGR_RE = /\x1b\[[0-9;:]*m/g;
 
 /** Scroll anchor key of the open (streaming) block. */
 const OPEN_BLOCK = Object.freeze({ open: true });
@@ -259,6 +258,11 @@ export class PiTuiRenderer implements Renderer {
     // Every row changes: draw the whole screen again.
     this.lastScreenLines = [];
     if (this.isStarted && this.lastFrame) this.render(this.lastFrame);
+  }
+
+  /** The clip marker for the terminal's Unicode level. */
+  private ellipsis(): string {
+    return this.caps.unicode === "ascii" ? "..." : "…";
   }
 
   /** Painting is on, and there is a screen to paint (fullscreen only; inline keeps the terminal's background). */
@@ -688,7 +692,9 @@ export class PiTuiRenderer implements Renderer {
     // The open (streaming) block follows the history; it is laid out on every frame.
     const histRows = st.rows;
     const openRows: Line[] = [];
-    for (const line of frame.open ?? []) openRows.push(...this.layoutLine(line, maxWidth));
+    for (const line of frame.open ?? []) {
+      for (const row of this.layoutLine(line, maxWidth)) openRows.push(row);
+    }
     const total = histRows.length + openRows.length;
     const widthChanged = this.lastLayoutWidth !== undefined && this.lastLayoutWidth !== maxWidth;
     this.lastLayoutWidth = maxWidth;
@@ -720,7 +726,11 @@ export class PiTuiRenderer implements Renderer {
     const start = Math.max(0, end - chatBudget);
     const hist = histRows.length;
     const visibleChat = start < hist ? histRows.slice(start, Math.min(end, hist)) : [];
-    if (end > hist) visibleChat.push(...openRows.slice(Math.max(0, start - hist), end - hist));
+    if (end > hist) {
+      // A loop, not push(...rows): a long streaming block must not overflow the call stack.
+      for (const row of openRows.slice(Math.max(0, start - hist), end - hist))
+        visibleChat.push(row);
+    }
 
     if (scroll > 0) {
       if (start >= hist) {
@@ -746,7 +756,7 @@ export class PiTuiRenderer implements Renderer {
       visibleChat[visibleChat.length - 1] = truncateLine(
         [{ text: `  ${arrow} ${count}End to jump to latest`, style: "text.subtle" }],
         maxWidth,
-        ascii ? "..." : "…",
+        this.ellipsis(),
       );
     }
 
@@ -782,7 +792,7 @@ export class PiTuiRenderer implements Renderer {
       this.dirtyWhileBlocked = true;
       return;
     }
-    const ellipsis = this.caps.unicode === "ascii" ? "..." : "…";
+    const ellipsis = this.ellipsis();
     const screenLines: string[] = new Array<string>(rows).fill("");
     view.lines.slice(0, rows).forEach((line, i) => {
       screenLines[i] = this.formatScreenRow(
@@ -912,7 +922,7 @@ export class PiTuiRenderer implements Renderer {
     const out: Line[] = [];
     for (const row of splitLineOnNewlines(this.displayLine(line))) {
       if (row.length === 0 || lineWidth(row) <= width) out.push(row);
-      else out.push(...wrapRuns(row, width));
+      else for (const wrapped of wrapRuns(row, width)) out.push(wrapped);
     }
     return out;
   }
@@ -939,7 +949,9 @@ export class PiTuiRenderer implements Renderer {
       ];
     }
     const rows: Line[] = [];
-    for (const line of lines) rows.push(...this.layoutLine(line, width));
+    for (const line of lines) {
+      for (const row of this.layoutLine(line, width)) rows.push(row);
+    }
     this.blockCache.set(block, { key, rows });
     return rows;
   }
@@ -990,6 +1002,7 @@ export class PiTuiRenderer implements Renderer {
     cursor: { row: number; col: number } | null;
   } {
     const maxWidth = Math.max(1, this.size.cols - 1);
+    const ellipsis = this.ellipsis();
     const lines: Line[] = [];
     let cursor: { row: number; col: number } | null = null;
     frame.live.forEach((line, i) => {
@@ -997,7 +1010,7 @@ export class PiTuiRenderer implements Renderer {
         cursor = { row: lines.length, col: Math.min(Math.max(0, frame.cursor.col), maxWidth - 1) };
       }
       for (const row of splitLineOnNewlines(this.displayLine(line))) {
-        lines.push(truncateLine(row, maxWidth, this.caps.unicode === "ascii" ? "..." : "…"));
+        lines.push(truncateLine(row, maxWidth, ellipsis));
       }
     });
     // A live region taller than the screen cannot be redrawn in place (cursor-up
