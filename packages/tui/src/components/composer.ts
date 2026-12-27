@@ -452,7 +452,7 @@ export const composerComponent: Component<ComposerState> = {
     // Focused: accent border. While a turn runs the box stays but turns muted.
     const borderStyle = state.running ? "border.default" : "border.focus";
     const textStyle = state.running ? "text.muted" : "prompt.text";
-    const hint = state.running ? "Enter to queue · Esc to interrupt" : state.placeholder || "";
+    const hint = state.running ? "Enter to queue" : state.placeholder || "";
 
     const cornerTL = isAscii ? "+" : "╭";
     const cornerTR = isAscii ? "+" : "╮";

@@ -5,13 +5,14 @@ import { lineToAscii } from "../theme/ascii.js";
 import { ThemeResolver } from "../theme/resolver.js";
 import type { Theme } from "../theme/tokens.js";
 import { InputDecoder } from "./input.js";
-import type {
-  Frame,
-  InputEvent,
-  Line,
-  Renderer,
-  RendererCaps,
-  RendererOptions,
+import {
+  type Frame,
+  type InputEvent,
+  type Line,
+  openIntoLive,
+  type Renderer,
+  type RendererCaps,
+  type RendererOptions,
 } from "./interface.js";
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: matching ANSI SGR escapes
@@ -161,8 +162,9 @@ export class PlainRenderer implements Renderer {
     }
   }
 
-  render(frame: Frame): void {
+  render(input: Frame): void {
     if (!this.isStarted) return;
+    const frame = openIntoLive(input);
 
     // The committed array was replaced by a shorter one (e.g. a reset): start over.
     if (frame.committed.length < this.committedRenderedCount) this.committedRenderedCount = 0;

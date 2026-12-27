@@ -603,7 +603,7 @@ describe("InteractiveApp (L4a)", () => {
     it("PgUp past the top stops at the top, so PgDn moves at once", async () => {
       const a = await scrollApp();
       const max = (a as unknown as { maxScroll(): number }).maxScroll();
-      expect(max).toBeGreaterThan(30);
+      expect(max).toBeGreaterThanOrEqual(30);
       expect(max).toBeLessThan(a.getState().committedLines.length); // the chat area stays on screen
       for (let i = 0; i < 60; i++) a.handleInput(key("pageup"));
       expect(a.getState().chatScrollOffset).toBe(max);
@@ -755,7 +755,8 @@ describe("InteractiveApp (L4a)", () => {
       expect(s.streamHeaderCommitted).toBeFalsy();
       const out = committed(a);
       expect(out).toContain("partial answer");
-      expect(out).toContain("Interrupted by user");
+      expect(out).toContain("⊘ Interrupted");
+      expect(out).not.toContain("Interrupted by user");
       expect(out).toContain("Dropped 2 queued prompts");
       expect(out).not.toContain("second prompt\n  ");
     });

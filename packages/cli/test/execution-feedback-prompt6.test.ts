@@ -457,7 +457,7 @@ describe("Prompt 6 — Agent Execution Feedback & Error Handling", () => {
           .committedLines.map((line) => line.map((span) => span.text).join(""))
           .join("\n");
 
-        expect(committedText).toContain("Interrupted by user");
+        expect(committedText).toContain("⊘ Interrupted");
       } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });
       }

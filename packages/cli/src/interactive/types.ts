@@ -99,6 +99,8 @@ export interface ToolOutputRegion {
   /** The Line objects currently in committedLines for this block. */
   region: Line[];
   expanded: boolean;
+  /** The history block that draws this output; ctrl+o flips `expanded` and bumps it. */
+  block?: import("@rylow/tui").HistoryBlock | undefined;
 }
 
 export interface InteractiveState {

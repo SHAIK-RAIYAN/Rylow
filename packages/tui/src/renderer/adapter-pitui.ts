@@ -1,23 +1,29 @@
 import process from "node:process";
 import type { TerminalCaps } from "../caps/types.js";
 import { wrapRuns } from "../components/markdown.js";
+import type { RenderCtx } from "../components/types.js";
 import { lineWidth, splitLineOnNewlines, truncateLine } from "../components/utils.js";
 import { lineToAscii } from "../theme/ascii.js";
 import { ThemeResolver } from "../theme/resolver.js";
 import type { Theme } from "../theme/tokens.js";
+import { blockEditCount, blockOfLine, type HistoryBlock } from "./history-blocks.js";
 import { ESCAPE_TIMEOUT_MS, InputDecoder, REMOTE_ESCAPE_TIMEOUT_MS } from "./input.js";
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: matching ANSI SGR escapes
 const SGR_RE = /\x1b\[[0-9;:]*m/g;
 
-import type {
-  Frame,
-  InputEvent,
-  Line,
-  Renderer,
-  RendererCaps,
-  RendererOptions,
+import {
+  type Frame,
+  type InputEvent,
+  type Line,
+  openIntoLive,
+  type Renderer,
+  type RendererCaps,
+  type RendererOptions,
 } from "./interface.js";
+
+/** Scroll anchor key of the open (streaming) block. */
+const OPEN_BLOCK = Object.freeze({ open: true });
 
 /** Resize events closer together than this produce one redraw. */
 const RESIZE_DEBOUNCE_MS = 30;
@@ -44,13 +50,30 @@ function toBasic(text: string): string {
     .replace(/[\u2800-\u28ff]/g, "*");
 }
 
+/** One history item (a block, or a plain line) and the physical rows it occupies. */
+interface Seg {
+  key: object;
+  start: number;
+  count: number;
+}
+
 /** Wrapped chat rows built so far for one width (append-only while the history grows). */
 interface WrapState {
   width: number;
   unicode: RendererCaps["unicode"];
-  /** The committed lines already wrapped, by identity. */
+  themeVersion: number;
+  blockEdits: number;
+  /** The committed lines already laid out, by identity. */
   refs: Line[];
   rows: Line[];
+  segs: Seg[];
+  segByKey: Map<object, Seg>;
+}
+
+/** The top visible chat row, as an item and a row inside it: stable across reflow and new content. */
+interface ScrollAnchor {
+  key: object;
+  row: number;
 }
 
 /**
@@ -89,6 +112,21 @@ export class PiTuiRenderer implements Renderer {
   private kittyPushed = false;
   private modifyOtherKeysOn = false;
   private wrapState?: WrapState | undefined;
+  /** Block layouts per width, theme and block version. */
+  private blockCache = new WeakMap<HistoryBlock, { key: string; rows: Line[] }>();
+  private themeVersion = 0;
+  /** Where the view is pinned while the chat is scrolled up; undefined while following the bottom. */
+  private scrollAnchor?: ScrollAnchor | undefined;
+  /** Scroll offset (rows above the bottom) the last frame used. */
+  private lastScroll = 0;
+  /** Chat rows in total when the user left the bottom; rows added after it are "new". */
+  private pauseTotal?: number | undefined;
+  private lastLayoutWidth?: number | undefined;
+  private lastFrame?: Frame | undefined;
+  /** stdout.write returned false: frames are coalesced until it drains. */
+  private backpressured = false;
+  private dirtyWhileBlocked = false;
+  private drainHandler?: (() => void) | undefined;
   /** Committed lines of the last fullscreen frame, printed to scrollback on exit. */
   private lastCommitted: Line[] = [];
   private lastMaxScroll = 0;
@@ -142,6 +180,13 @@ export class PiTuiRenderer implements Renderer {
 
   setTheme(theme: string | Theme): void {
     this.resolver.setTheme(theme);
+    // Blocks are laid out again with the new theme.
+    this.themeVersion += 1;
+  }
+
+  /** Scroll offset (rows above the bottom of the chat) the last fullscreen frame drew at. */
+  getScrollOffset(): number {
+    return this.lastScroll;
   }
 
   dispatchInput(ev: InputEvent): void {
@@ -167,6 +212,12 @@ export class PiTuiRenderer implements Renderer {
     this.lastCommitted = [];
     this.lastMaxScroll = 0;
     this.wrapState = undefined;
+    this.scrollAnchor = undefined;
+    this.lastScroll = 0;
+    this.pauseTotal = undefined;
+    this.lastLayoutWidth = undefined;
+    this.backpressured = false;
+    this.dirtyWhileBlocked = false;
     this.stopReason = "exit";
 
     // Terminal mode setups
@@ -271,6 +322,12 @@ export class PiTuiRenderer implements Renderer {
             // ignore listener errors
           }
         }
+        // Frames that arrived during the drag were held back: draw the last one now
+        // (a no-op when a listener already did).
+        if (this.dirtyWhileBlocked && this.lastFrame && !this.backpressured) {
+          this.dirtyWhileBlocked = false;
+          this.render(this.lastFrame);
+        }
       }, RESIZE_DEBOUNCE_MS);
     };
 
@@ -291,13 +348,25 @@ export class PiTuiRenderer implements Renderer {
     }
   }
 
-  render(frame: Frame): void {
+  render(input: Frame): void {
     if (!this.isStarted) return;
+    let frame = input;
+    this.lastFrame = frame;
+    // One full repaint per resize burst: frames wait for the debounce timer.
+    // A slow terminal (stdout.write returned false) gets one frame, the latest,
+    // when it drains.
+    // Fullscreen still works out its layout and scroll position (cheap, cached), so
+    // getScrollOffset stays current; it only holds back the terminal write.
+    if (this.mode !== "fullscreen" && this.holdFrames()) {
+      this.dirtyWhileBlocked = true;
+      return;
+    }
 
     if (this.mode === "fullscreen") {
       this.renderFullscreen(frame);
       return;
     }
+    frame = openIntoLive(frame);
 
     const { lines: liveLines, cursor } = this.prepareLive(frame);
     const newLiveLines = liveLines.map((line) => this.formatRow(line));
@@ -367,6 +436,11 @@ export class PiTuiRenderer implements Renderer {
     this.write(this.wrapSync(buffer));
   }
 
+  /** True while a resize burst or a backed-up stdout means the next frame must wait. */
+  private holdFrames(): boolean {
+    return this.resizeTimer !== undefined || this.backpressured;
+  }
+
   /**
    * Fullscreen alternate-screen renderer: renders a scrollable chat viewport in
    * the upper region and pins the composer/status/spinner at the bottom.
@@ -381,28 +455,77 @@ export class PiTuiRenderer implements Renderer {
     const liveStartRow = rows - liveCount;
     const chatBudget = liveStartRow;
 
-    // Wrapped rows are cached per width: only newly committed lines are wrapped.
+    // Blocks are laid out per width and cached; only new history is laid out again.
     this.lastCommitted = frame.committed;
-    const chatPhysical = this.wrappedHistory(frame.committed, maxWidth);
+    const st = this.layoutHistory(frame.committed, maxWidth);
+    // The open (streaming) block follows the history; it is laid out on every frame.
+    const histRows = st.rows;
+    const openRows: Line[] = [];
+    for (const line of frame.open ?? []) openRows.push(...this.layoutLine(line, maxWidth));
+    const total = histRows.length + openRows.length;
+    const widthChanged = this.lastLayoutWidth !== undefined && this.lastLayoutWidth !== maxWidth;
+    this.lastLayoutWidth = maxWidth;
 
-    const maxScroll = Math.max(0, chatPhysical.length - chatBudget);
+    const maxScroll = Math.max(0, total - chatBudget);
     this.lastMaxScroll = maxScroll;
-    const scroll = Math.max(0, Math.min(frame.scrollOffset ?? 0, maxScroll));
-    const end = chatPhysical.length - scroll;
+    // Scrolled up and the caller did not move the view since the last frame:
+    // keep the same content on top (new rows, a finished message or a reflow
+    // must not move it). Otherwise the caller's offset is taken as given.
+    const requested = Math.max(0, frame.scrollOffset ?? 0);
+    let scrollWanted = requested;
+    const anchor = this.scrollAnchor;
+    if (requested > 0 && requested === this.lastScroll && anchor) {
+      if (anchor.key === OPEN_BLOCK) {
+        // Inside the streaming block: rows above it do not change when it is committed, so
+        // its position is a plain row number.
+        scrollWanted = total - (anchor.row + chatBudget);
+      } else {
+        const seg = st.segByKey.get(anchor.key);
+        if (seg) {
+          const top = seg.start + Math.min(anchor.row, Math.max(0, seg.count - 1));
+          scrollWanted = total - (top + chatBudget);
+        }
+      }
+    }
+    const scroll = Math.max(0, Math.min(scrollWanted, maxScroll));
+    this.lastScroll = scroll;
+    const end = total - scroll;
     const start = Math.max(0, end - chatBudget);
-    const visibleChat = chatPhysical.slice(start, end);
+    const hist = histRows.length;
+    const visibleChat = start < hist ? histRows.slice(start, Math.min(end, hist)) : [];
+    if (end > hist) visibleChat.push(...openRows.slice(Math.max(0, start - hist), end - hist));
+
+    if (scroll > 0) {
+      if (start >= hist) {
+        this.scrollAnchor = { key: OPEN_BLOCK, row: start };
+      } else {
+        const seg = segAtRow(st.segs, start);
+        this.scrollAnchor = seg ? { key: seg.key, row: start - seg.start } : undefined;
+      }
+      if (this.pauseTotal === undefined || widthChanged || total < this.pauseTotal) {
+        this.pauseTotal = total;
+      }
+    } else {
+      this.scrollAnchor = undefined;
+      this.pauseTotal = undefined;
+    }
 
     if (scroll > 0 && chatBudget >= 2 && visibleChat.length > 0) {
-      const noun = `new line${scroll === 1 ? "" : "s"}`;
-      const hint =
-        this.caps.unicode === "ascii"
-          ? `  v ${scroll} ${noun} - End to jump to latest`
-          : `  ↓ ${scroll} ${noun} · End to jump to latest`;
+      const fresh = Math.max(0, total - (this.pauseTotal ?? total));
+      const ascii = this.caps.unicode === "ascii";
+      const arrow = ascii ? "v" : "↓";
+      const sep = ascii ? "-" : "·";
+      const count = fresh > 0 ? `${fresh} new line${fresh === 1 ? "" : "s"} ${sep} ` : "";
       visibleChat[visibleChat.length - 1] = truncateLine(
-        [{ text: hint, style: "text.subtle" }],
+        [{ text: `  ${arrow} ${count}End to jump to latest`, style: "text.subtle" }],
         maxWidth,
-        this.caps.unicode === "ascii" ? "..." : "…",
+        ascii ? "..." : "…",
       );
+    }
+
+    if (this.holdFrames()) {
+      this.dirtyWhileBlocked = true;
+      return;
     }
 
     const screenLines: string[] = new Array<string>(rows).fill("");
@@ -457,41 +580,102 @@ export class PiTuiRenderer implements Renderer {
   }
 
   /**
-   * Committed lines as wrapped physical rows at `width`. The result is kept
-   * between frames and extended with the lines committed since, so a frame does
-   * not re-wrap the whole history; a different width or a replaced history
-   * rebuilds it.
+   * The committed history laid out at `width`: blocks are rendered at that
+   * width (cached per block, width, theme and version), plain lines are
+   * wrapped. The result is kept between frames and extended with the lines
+   * committed since, so a frame does not lay the whole history out again; a
+   * different width, a theme change or an edited history rebuilds it (block
+   * layouts that are still valid come from the cache).
    */
-  private wrappedHistory(committed: Line[], width: number): Line[] {
+  private layoutHistory(committed: Line[], width: number): WrapState {
     let st = this.wrapState;
     let from = 0;
     if (
       st &&
       st.width === width &&
       st.unicode === this.caps.unicode &&
+      st.themeVersion === this.themeVersion &&
+      st.blockEdits === blockEditCount() &&
       committed.length >= st.refs.length &&
       st.refs.every((ref, i) => ref === committed[i])
     ) {
       from = st.refs.length;
     } else {
-      st = { width, unicode: this.caps.unicode, refs: [], rows: [] };
+      st = {
+        width,
+        unicode: this.caps.unicode,
+        themeVersion: this.themeVersion,
+        blockEdits: blockEditCount(),
+        refs: [],
+        rows: [],
+        segs: [],
+        segByKey: new Map(),
+      };
       this.wrapState = st;
     }
     for (let i = from; i < committed.length; i++) {
       const line = committed[i] as Line;
       st.refs.push(line);
-      for (const row of splitLineOnNewlines(this.displayLine(line))) {
-        if (row.length === 0 || lineWidth(row) <= width) st.rows.push(row);
-        else st.rows.push(...wrapRuns(row, width));
+      const block = blockOfLine(line);
+      let key: object = line;
+      let rows: Line[];
+      if (block) {
+        // The block's other stored lines are covered by its first one.
+        if (st.segs[st.segs.length - 1]?.key === block) continue;
+        key = block;
+        rows = this.blockRows(block, width);
+      } else {
+        rows = this.layoutLine(line, width);
       }
+      const seg: Seg = { key, start: st.rows.length, count: rows.length };
+      for (const row of rows) st.rows.push(row);
+      st.segs.push(seg);
+      st.segByKey.set(key, seg);
     }
-    return st.rows;
+    return st;
+  }
+
+  /** One logical line as physical rows: converted for the terminal, split on newlines, wrapped. */
+  private layoutLine(line: Line, width: number): Line[] {
+    const out: Line[] = [];
+    for (const row of splitLineOnNewlines(this.displayLine(line))) {
+      if (row.length === 0 || lineWidth(row) <= width) out.push(row);
+      else out.push(...wrapRuns(row, width));
+    }
+    return out;
+  }
+
+  /** A block's rows at `width`, from the cache when it was laid out this way before. */
+  private blockRows(block: HistoryBlock, width: number): Line[] {
+    const key = `${width}|${this.caps.unicode}|${this.themeVersion}|${block.version}`;
+    const cached = this.blockCache.get(block);
+    if (cached && cached.key === key) return cached.rows;
+    const ctx: RenderCtx = {
+      width,
+      rows: this.size.rows,
+      theme: this.resolver.getTheme(),
+      caps: this.caps,
+    };
+    let lines: Line[];
+    try {
+      lines = block.render(ctx);
+    } catch (err) {
+      // A block that cannot draw says so in its place; the rest of the history still shows.
+      const why = err instanceof Error ? err.message : String(err);
+      lines = [
+        [{ text: `(could not draw this ${block.kind} block: ${why})`, style: "text.subtle" }],
+      ];
+    }
+    const rows: Line[] = [];
+    for (const line of lines) rows.push(...this.layoutLine(line, width));
+    this.blockCache.set(block, { key, rows });
+    return rows;
   }
 
   /** The conversation as it was on screen, plus the final line, for normal scrollback. */
   private transcript(): string {
     const maxWidth = Math.max(1, this.size.cols - 1);
-    const rows = this.wrappedHistory(this.lastCommitted, maxWidth);
+    const rows = this.layoutHistory(this.lastCommitted, maxWidth).rows;
     let out = "";
     for (const row of rows.slice(-MAX_TRANSCRIPT_ROWS)) out += `${this.formatRow(row)}\r\n`;
     out += this.finalLineRows(rows.length > 0);
@@ -513,20 +697,13 @@ export class PiTuiRenderer implements Renderer {
       .join("");
   }
 
-  /** The last committed lines that fill at most `budget` physical rows at the current width. */
+  /** The last history rows, laid out at the current width, that fit in `budget` rows. */
   private committedTail(committed: Line[], budget: number): string {
-    const cols = Math.max(1, this.size.cols);
-    const parts: string[] = [];
-    let used = 0;
-    for (let i = committed.length - 1; i >= 0 && used < budget; i--) {
-      const line = committed[i] as Line;
-      for (const row of splitLineOnNewlines(this.displayLine(line))) {
-        used += Math.max(1, Math.ceil(lineWidth(row) / cols));
-      }
-      if (used > budget) break;
-      parts.unshift(this.committedRows(line));
-    }
-    return parts.join("");
+    const rows = this.layoutHistory(committed, Math.max(1, this.size.cols - 1)).rows;
+    return rows
+      .slice(Math.max(0, rows.length - Math.max(0, budget)))
+      .map((row) => `${this.formatRow(row)}\r\n`)
+      .join("");
   }
 
   /**
@@ -604,7 +781,21 @@ export class PiTuiRenderer implements Renderer {
 
   private write(data: string): void {
     try {
-      this.stdout.write(data);
+      const ok = this.stdout.write(data) as boolean | undefined;
+      // The terminal cannot keep up: hold the next frames (render() keeps the
+      // latest one) until stdout drains, instead of queueing every frame in memory.
+      if (ok === false && !this.backpressured && typeof this.stdout.once === "function") {
+        this.backpressured = true;
+        this.drainHandler = () => {
+          this.drainHandler = undefined;
+          this.backpressured = false;
+          if (this.dirtyWhileBlocked && this.lastFrame && this.isStarted) {
+            this.dirtyWhileBlocked = false;
+            this.render(this.lastFrame);
+          }
+        };
+        this.stdout.once("drain", this.drainHandler);
+      }
     } catch {
       // stream closed
     }
@@ -669,6 +860,11 @@ export class PiTuiRenderer implements Renderer {
       process.off("SIGWINCH", this.sigwinchHandler);
       this.sigwinchHandler = undefined;
     }
+    if (this.drainHandler) {
+      this.stdout.off?.("drain", this.drainHandler);
+      this.drainHandler = undefined;
+    }
+    this.backpressured = false;
 
     this.restoreTerminalSync();
   }
@@ -716,4 +912,18 @@ export class PiTuiRenderer implements Renderer {
       }
     }
   }
+}
+
+/** The item whose rows contain physical row `row` (binary search over the item list). */
+function segAtRow(segs: Seg[], row: number): Seg | undefined {
+  let lo = 0;
+  let hi = segs.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const seg = segs[mid] as Seg;
+    if (seg.start + seg.count <= row) lo = mid + 1;
+    else if (seg.start > row) hi = mid - 1;
+    else return seg;
+  }
+  return undefined;
 }

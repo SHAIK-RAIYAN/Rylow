@@ -5,6 +5,7 @@ import type { Renderer, RendererOptions } from "./interface.js";
 
 export * from "./adapter-pitui.js";
 export * from "./adapter-plain.js";
+export * from "./history-blocks.js";
 export * from "./input.js";
 export * from "./interface.js";
 

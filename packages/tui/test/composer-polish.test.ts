@@ -277,8 +277,10 @@ describe("placeholder and running state (P12-T07)", () => {
     const idle = composerComponent.render(createComposerState(), ctx());
     expect(idle[0]?.[0]?.style).toBe("border.focus");
     const running = composerComponent.render({ ...createComposerState(), running: true }, ctx());
+    // One hint rule: the working row owns "esc to interrupt".
+    expect(linesToString(running)).not.toContain("interrupt");
     expect(running[0]?.[0]?.style).toBe("border.default");
-    expect(linesToString(running)).toContain("Enter to queue · Esc to interrupt");
+    expect(linesToString(running)).toContain("Enter to queue");
     expect(linesToString(running)).not.toContain("Ask rylow");
     // Typed text is still shown, dimmed.
     const typing = composerComponent.render({ ...at("hello"), running: true }, ctx());

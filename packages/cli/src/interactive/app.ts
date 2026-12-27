@@ -21,7 +21,6 @@ import {
   APPROVAL_DIFF_ROWS,
   type AutocompleteItem,
   approvalCardComponent,
-  assistantMessageComponent,
   autocompleteComponent,
   type BackgroundColor,
   backgroundFromEnv,
@@ -38,6 +37,7 @@ import {
   type InputEvent,
   inputModalComponent,
   isKnownCommand,
+  type Line,
   lineWidth,
   probeTerminal,
   type RenderCtx,
@@ -53,6 +53,7 @@ import {
 } from "@rylow/tui";
 import { shortSessionId } from "../commands/resume.js";
 import { createRuntime, NO_MODEL_TUI_MESSAGE, type Runtime } from "../runtime/bootstrap.js";
+import { commitBlock, commitComponent, commitFixedBlock } from "./blocks.js";
 import { copyWithOsc52 } from "./commands/shared.js";
 import { confirmSkillViaSelector } from "./commands/skills.js";
 import { executeSlashCommand, isBlockedWhileRunning } from "./commands.js";
@@ -67,6 +68,7 @@ import {
 import { runOnboardingWizard, shouldRunOnboarding } from "./onboarding.js";
 import {
   buildFrame,
+  commitAssistantBlock,
   pauseTimer,
   reduceEvent,
   replayTranscript,
@@ -88,6 +90,8 @@ const PROMPT_AFFECTING_COMMANDS = new Set([
   "/skills",
 ]);
 
+/** Rows from the bottom within which a downward scroll lands on the bottom and resumes auto-follow. */
+const SCROLL_FOLLOW_THRESHOLD = 1;
 const BLOCKED_WHILE_RUNNING_MESSAGE = "Finish or interrupt (Esc) the current turn first.";
 
 /**
@@ -358,16 +362,24 @@ export class InteractiveApp {
     });
 
     // One welcome box, and nothing else: no second header, no safety wall.
-    this.state.committedLines.push(
-      ...welcomeBox(
-        {
-          cwd: shortenHome(this.workspaceRoot, os.homedir()),
-          branch: gitBranch,
-          hasModel: Boolean(this.state.model),
-        },
-        this.renderCtx,
-        Boolean(this.options.plain) || screenReader,
-      ),
+    const welcomeOptions = {
+      cwd: shortenHome(this.workspaceRoot, os.homedir()),
+      branch: gitBranch,
+      hasModel: Boolean(this.state.model),
+    };
+    const welcomePlain = Boolean(this.options.plain) || screenReader;
+    const welcomeBase = { ...this.renderCtx };
+    // A block: the box is laid out again at the width it is drawn at (resize, theme).
+    commitBlock(
+      this.state,
+      "welcome",
+      (at) =>
+        welcomeBox(
+          welcomeOptions,
+          { ...welcomeBase, width: at.width, caps: at.caps },
+          welcomePlain,
+        ),
+      this.renderCtx,
     );
     if (this.state.mode === "yolo") {
       this.state.committedLines.push([
@@ -380,18 +392,27 @@ export class InteractiveApp {
     }
 
     await this.renderer.start({ mode: this.options.plain ? "inline" : "fullscreen" });
+  }
 
-    // Subagent progress does not pass through the main loop's events: poll the orchestrator
-    // so the status line follows the number of running agents.
+  /**
+   * Subagent progress does not pass through the main loop's events: poll the
+   * orchestrator so the status line follows the number of running agents. The
+   * poll runs only while a turn or an agent is running; an idle app has no timers.
+   */
+  private ensureAgentsPoll(): void {
     const orchestrator = this.orchestrator();
-    if (orchestrator) {
-      this.agentsTimer = setInterval(() => {
-        if (orchestrator.getRunningCount() !== (this.state.status.subagents ?? 0)) {
-          this.scheduleRender();
-        }
-      }, 500);
-      this.agentsTimer.unref();
-    }
+    if (!orchestrator || this.agentsTimer || this.isExiting) return;
+    this.agentsTimer = setInterval(() => {
+      const running = orchestrator.getRunningCount();
+      if (running !== (this.state.status.subagents ?? 0)) this.scheduleRender();
+      if (running === 0 && !this.state.isRunning) this.stopAgentsPoll();
+    }, 500);
+    this.agentsTimer.unref();
+  }
+
+  private stopAgentsPoll(): void {
+    if (this.agentsTimer) clearInterval(this.agentsTimer);
+    this.agentsTimer = undefined;
   }
 
   /**
@@ -480,8 +501,17 @@ export class InteractiveApp {
     if (this.isExiting) return;
     // Live count for the status line ("agents: 2 running").
     this.state.status.subagents = this.orchestrator()?.getRunningCount() ?? 0;
+    // While a turn runs the ticker redraws (and so recounts) anyway; background agents
+    // that outlive it get the slow poll, which stops with them.
+    if (this.state.status.subagents > 0 && !this.ticker) this.ensureAgentsPoll();
     const frame = buildFrame(this.state, this.renderCtx);
     this.renderer.render(frame);
+    // While scrolled up the renderer keeps the same content on screen as the history
+    // grows or reflows; mirror the offset it used so the next frame asks for the same view.
+    const used = this.renderer.getScrollOffset?.();
+    if (used !== undefined && (this.state.chatScrollOffset ?? 0) !== used) {
+      this.state.chatScrollOffset = used;
+    }
   }
 
   /**
@@ -747,7 +777,8 @@ export class InteractiveApp {
     // empty composer or Ctrl+End to jump to the latest, Ctrl+Home to the oldest.
     if (!this.options.plain) {
       if (ev.type === "key" && ev.kind !== "release") {
-        const pageStep = Math.max(3, Math.floor((this.renderer.size.rows - 6) / 2));
+        // A page: the chat area (terminal height minus the composer and status rows), less two rows of overlap.
+        const pageStep = Math.max(3, this.renderer.size.rows - 8);
         if (ev.key === "pageup") {
           this.scrollBy(pageStep);
           return;
@@ -860,8 +891,12 @@ export class InteractiveApp {
   /** Scrolls the chat by `delta` lines (positive is up), never past the oldest line or below the latest. */
   private scrollBy(delta: number): void {
     const max = this.maxScroll();
-    const next = (this.state.chatScrollOffset ?? 0) + delta;
-    this.state.chatScrollOffset = Math.min(max, Math.max(0, next));
+    // The offset of the last frame (render() mirrors the renderer's figure into the state).
+    const current = this.state.chatScrollOffset ?? 0;
+    let next = Math.min(max, Math.max(0, current + delta));
+    // Scrolling down to within one row of the bottom resumes auto-follow.
+    if (delta < 0 && next <= SCROLL_FOLLOW_THRESHOLD) next = 0;
+    this.state.chatScrollOffset = next;
     this.scheduleRender();
   }
 
@@ -963,11 +998,11 @@ export class InteractiveApp {
       const dropped = this.state.queuedPrompts.length;
       this.state.queuedPrompts = [];
       if (dropped > 0) {
-        this.state.committedLines.push(
-          ...formatNotice(
-            `Dropped ${dropped} queued ${dropped === 1 ? "prompt" : "prompts"}`,
-            "info",
-          ),
+        commitFixedBlock(
+          this.state,
+          "notice",
+          formatNotice(`Dropped ${dropped} queued ${dropped === 1 ? "prompt" : "prompts"}`, "info"),
+          this.renderCtx,
         );
       }
       handled = true;
@@ -1000,12 +1035,15 @@ export class InteractiveApp {
   }
 
   private showError(err: unknown): void {
-    this.state.committedLines.push(
-      ...formatActionableError(err, {
+    commitFixedBlock(
+      this.state,
+      "error",
+      formatActionableError(err, {
         model: this.state.model,
         workspaceRoot: this.workspaceRoot,
         mode: this.state.mode,
       }),
+      this.renderCtx,
     );
     this.scheduleRender();
   }
@@ -1107,9 +1145,12 @@ export class InteractiveApp {
         await this.runtime.refreshSystemPrompt({ mode: this.state.mode, model: this.state.model });
       }
       if (res.message) {
-        for (const line of res.message.split("\n")) {
-          this.state.committedLines.push([{ text: line, style: "text" }]);
-        }
+        commitFixedBlock(
+          this.state,
+          "command",
+          res.message.split("\n").map((line): Line => [{ text: line, style: "text" }]),
+          this.renderCtx,
+        );
       }
       if (res.quit) {
         this.exit(0);
@@ -1257,9 +1298,7 @@ export class InteractiveApp {
       this.settleLiveRegion(controller.signal.aborted);
       const ascii = this.renderCtx.caps?.unicode === "ascii";
       if (outcome?.status === "cancelled") {
-        this.state.committedLines.push([
-          { text: "⊘ Interrupted by user", style: "tool.cancelled" },
-        ]);
+        this.commitInterrupted();
       } else if (
         outcome?.status === "budget_exceeded" ||
         outcome?.status === "policy_denied" ||
@@ -1267,24 +1306,28 @@ export class InteractiveApp {
         outcome?.status === "blocked_checks"
       ) {
         // A run that stops for budget, denials, the loop guard or failed checks says why.
-        this.state.committedLines.push(
-          ...formatStopReason(outcome.status, outcome.finalAnswer, { ascii }),
+        commitFixedBlock(
+          this.state,
+          "notice",
+          formatStopReason(outcome.status, outcome.finalAnswer, { ascii }),
+          this.renderCtx,
         );
       }
     } catch (err) {
       this.settleLiveRegion(controller.signal.aborted);
       if (controller.signal.aborted) {
-        this.state.committedLines.push([
-          { text: "⊘ Interrupted by user", style: "tool.cancelled" },
-        ]);
+        this.commitInterrupted();
       } else {
-        this.state.committedLines.push(
-          ...formatActionableError(err, {
+        commitFixedBlock(
+          this.state,
+          "error",
+          formatActionableError(err, {
             model: this.state.model,
             workspaceRoot: this.workspaceRoot,
             mode: this.state.mode,
             ascii: this.renderCtx.caps?.unicode === "ascii",
           }),
+          this.renderCtx,
         );
       }
       if (process.env.RYLOW_DEBUG === "1") {
@@ -1324,6 +1367,25 @@ export class InteractiveApp {
     }
   }
 
+  /** One dim "⊘ Interrupted" line after the turn was stopped (once, however the turn ended). */
+  private commitInterrupted(): void {
+    const last = this.state.committedLines[this.state.committedLines.length - 1];
+    if (last?.[0]?.text.startsWith("⊘ Interrupted")) return;
+    commitFixedBlock(
+      this.state,
+      "notice",
+      [
+        [
+          {
+            text: this.renderCtx.caps?.unicode === "ascii" ? "(x) Interrupted" : "⊘ Interrupted",
+            style: "text.subtle",
+          },
+        ],
+      ],
+      this.renderCtx,
+    );
+  }
+
   /**
    * End-of-turn clean-up of what the live region may still hold. Streamed text
    * that was cut off is kept in scrollback (it was already on screen); open tool
@@ -1332,11 +1394,8 @@ export class InteractiveApp {
   private settleLiveRegion(interrupted: boolean): void {
     const state = this.state;
     if (state.currentAssistantStreaming.trim().length > 0) {
-      const lines = assistantMessageComponent.render(
-        { content: state.currentAssistantStreaming },
-        this.renderCtx,
-      );
-      state.committedLines.push(...lines, []);
+      // The cut-off text continues the answer already on screen: no second "●".
+      commitAssistantBlock(state, state.currentAssistantStreaming, this.renderCtx);
     }
     state.currentAssistantStreaming = "";
     state.streamHeaderCommitted = false;
@@ -1345,8 +1404,12 @@ export class InteractiveApp {
       card.status = interrupted ? "cancelled" : "failed";
       if (!interrupted) card.error = "Stopped before it finished";
       card.diff = undefined;
-      state.committedLines.push(
-        ...toolCardComponent.render(toToolCardProps(card, this.now()), this.renderCtx),
+      commitComponent(
+        state,
+        "tool",
+        toolCardComponent,
+        toToolCardProps(card, this.now()),
+        this.renderCtx,
       );
     }
     state.activeToolCards.clear();
@@ -1558,8 +1621,7 @@ export class InteractiveApp {
     this.isExiting = true;
     this.removeProcessHandlers?.();
     this.removeProcessHandlers = undefined;
-    if (this.agentsTimer) clearInterval(this.agentsTimer);
-    this.agentsTimer = undefined;
+    this.stopAgentsPoll();
     this.stopTicker();
     if (this.noticeTimer) clearTimeout(this.noticeTimer);
     this.noticeTimer = undefined;
