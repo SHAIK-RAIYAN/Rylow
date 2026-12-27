@@ -1699,7 +1699,8 @@ export class InteractiveApp {
 
     try {
       const intentRes = classifyPromptIntent(prompt);
-      if (intentRes.intent !== "greeting") {
+      const fastPath = this.runtime.settings.loop.greetingFastPath;
+      if (!fastPath || intentRes.intent !== "greeting") {
         const stopMcpWait = turnPerf.startTimer("mcp_wait");
         await this.runtime.waitForMcp();
         stopMcpWait();
@@ -1732,7 +1733,7 @@ export class InteractiveApp {
           systemPrompt: this.runtime.systemPrompt,
           signal: controller.signal,
           perf: turnPerf,
-          greetingFastPath: true,
+          greetingFastPath: fastPath,
           onEvent: (event: RylowEvent) => this.motion.route(event, applyEvent),
           onApprovalRequest: async (
             promptData: ToolApprovalPrompt,

@@ -452,6 +452,22 @@
       ],
       "additionalProperties": false
     },
+    "loop": {
+      "default": {
+        "greetingFastPath": true
+      },
+      "type": "object",
+      "properties": {
+        "greetingFastPath": {
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "greetingFastPath"
+      ],
+      "additionalProperties": false
+    },
     "memory": {
       "default": {
         "autoAccept": false
@@ -613,7 +629,8 @@
       "default": {
         "theme": "auto",
         "maxFps": 30,
-        "paintBackground": false,
+        "paintBackground": "auto",
+        "banner": "big",
         "terminalBackground": "off",
         "hyperlinks": "auto",
         "screenReader": "auto",
@@ -638,8 +655,21 @@
           "maximum": 60
         },
         "paintBackground": {
-          "default": false,
-          "type": "boolean"
+          "default": "auto",
+          "type": "string",
+          "enum": [
+            "auto",
+            "on",
+            "off"
+          ]
+        },
+        "banner": {
+          "default": "big",
+          "type": "string",
+          "enum": [
+            "big",
+            "compact"
+          ]
         },
         "terminalBackground": {
           "default": "off",
@@ -806,6 +836,7 @@
         "theme",
         "maxFps",
         "paintBackground",
+        "banner",
         "terminalBackground",
         "hyperlinks",
         "screenReader",
@@ -1275,8 +1306,18 @@
           "exclusiveMinimum": 0,
           "maximum": 9007199254740991
         },
+        "firstChunkTimeoutMs": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
         "idleTimeoutMs": {
           "default": 120000,
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "requestTimeoutMs": {
           "type": "integer",
           "exclusiveMinimum": 0,
           "maximum": 9007199254740991
@@ -1333,6 +1374,7 @@
     "context",
     "checkpoints",
     "checks",
+    "loop",
     "memory",
     "agents",
     "budget",

@@ -6,19 +6,27 @@ export interface PromptIntentResult {
 }
 
 const PURE_GREETING_BASE_RE =
-  /^(?:hi|hello|hey|yo|hiya|howdy|good\s+(?:morning|afternoon|evening)|greetings)(?:(?:\s+|,\s*)(?:there|rylow|everyone|team|assistant|friend))?(?:(?:\s+|,\s*)(?:how\s+are\s+you|how'?s\s+it\s+going|what'?s\s+up))?[!?.]*$/i;
+  /^(?:hi|hello|hey|yo|hiya|howdy|good\s+(?:morning|afternoon|evening)|greetings)(?:(?:\s+|,\s*)(?:there|rylow|everyone|team|assistant|friend))?[!?.]*$/i;
 
 const PURE_THANKS_RE =
   /^(?:thanks(?:\s+a\s+lot|\s+so\s+much)?|thank\s+you(?:\s+so\s+much|\s+very\s+much)?|thx|ty)(?:(?:\s+|,\s*)(?:rylow|assistant))?[!?.]*$/i;
-
-const PURE_CHECKIN_RE =
-  /^(?:(?:hi|hello|hey)(?:\s+|,\s*))?(?:how\s+are\s+you(?:\s+doing)?|how'?s\s+it\s+going|what'?s\s+up)[!?.]*$/i;
 
 const CODE_OR_PATH_SIGNAL_RE =
   /[\\/`]|--|\b(?:src|lib|dist|test|tests|packages?|fix|bug|error|fail(?:ing|ed|s)?|build|lint|typecheck|inspect|explain|read|write|edit|patch|run|check|implement|create|delete|search|find|grep|glob|repo|repository|code|file|folder|directory|git|branch|commit|diff|merge|model|mcp|lsp|auth|login|install|deploy|review|summarize|refactor|debug|architecture|middleware|function|class|module|api|endpoint|timeout|stream)\b|\.[a-z0-9]{1,5}\b|\d/i;
 
 const CONVERSATIONAL_QUESTION_RE =
   /^(?:what\s+is\s+(?:rylow|an?\s+[a-z\s]{1,25})|who\s+(?:are\s+you|built\s+rylow|made\s+rylow)|tell\s+me\s+about\s+rylow|how\s+do\s+i\s+use\s+rylow)\??$/i;
+
+/**
+ * True when the fast path may answer: the previous assistant message (if any) was
+ * not a question or a tool call, so a bare "hi" or "thanks" cannot be an answer to
+ * something the model asked. undefined = no previous message, null = not plain text.
+ */
+export function canFastPathReply(previousAssistantText: string | undefined | null): boolean {
+  if (previousAssistantText === undefined) return true;
+  if (previousAssistantText === null) return false;
+  return !previousAssistantText.trim().endsWith("?");
+}
 
 /**
  * Narrow, conservative intent classifier used to avoid unnecessary repository scans
@@ -47,13 +55,6 @@ export function classifyPromptIntent(prompt: string): PromptIntentResult {
     return {
       intent: "greeting",
       reply: "You're welcome! Let me know what you'd like to work on next.",
-    };
-  }
-
-  if (PURE_CHECKIN_RE.test(trimmed)) {
-    return {
-      intent: "greeting",
-      reply: "Doing well! What would you like to work on?",
     };
   }
 

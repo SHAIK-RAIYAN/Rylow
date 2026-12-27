@@ -186,6 +186,14 @@ export const settingsSchema = z.object({
     })
     .default({ verifyAfterEdit: true, verifyKinds: ["typecheck", "test"], maxFixAttempts: 3 }),
 
+  // Agent loop
+  loop: z
+    .object({
+      // Answer a bare "hi" or "thanks" locally, without calling the model.
+      greetingFastPath: z.boolean().default(true),
+    })
+    .default({ greetingFastPath: true }),
+
   // Memory
   memory: z
     .object({

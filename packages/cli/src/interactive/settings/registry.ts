@@ -587,6 +587,16 @@ const BUILT: SettingOption[] = [
     keywords: "verify tests",
   },
   {
+    id: "loop.greetingFastPath",
+    section: "context",
+    label: "Quick hello",
+    hint: "Answer a plain hi or thanks without calling the model.",
+    kind: "bool",
+    key: "loop.greetingFastPath",
+    ai: true,
+    keywords: "greeting hello fast",
+  },
+  {
     id: "checks.maxFixAttempts",
     section: "context",
     label: "Fix attempts",

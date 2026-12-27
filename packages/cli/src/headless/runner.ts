@@ -213,7 +213,7 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
           maxFixAttempts: runtime.settings.checks.maxFixAttempts,
         },
         perf,
-        greetingFastPath: true,
+        greetingFastPath: runtime.settings.loop.greetingFastPath,
         onEvent,
         onApprovalRequest,
       },

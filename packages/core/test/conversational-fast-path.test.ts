@@ -22,13 +22,16 @@ describe("classifyPromptIntent & conversational fast path", () => {
   });
 
   it("classifies pure unambiguous greetings while keeping coding/task prompts on full agent path", () => {
-    for (const g of ["HI", "hi", "Hello.", "Hey!", "Good morning.", "Thanks.", "How are you?"]) {
+    for (const g of ["HI", "hi", "Hello.", "Hey!", "Good morning.", "Thanks."]) {
       const res = classifyPromptIntent(g);
       expect(res.intent, g).toBe("greeting");
       expect(res.reply).toBeTruthy();
     }
 
     for (const coding of [
+      "How are you?",
+      "what's up",
+      "hi how are you",
       "Hi, fix the authentication bug.",
       "Hello, inspect src/auth.ts.",
       "Hey, explain this repository's architecture.",
@@ -181,6 +184,49 @@ describe("classifyPromptIntent & conversational fast path", () => {
       expect(modelCalls).toBe(1);
       expect(repoMapCalls).toBe(0);
       expect(perf.summary().meta.repoMapSkipped).toBe(true);
+    } finally {
+      await session.close();
+    }
+  });
+
+  it("never answers locally when the setting is off or the model just asked a question", async () => {
+    let modelCalls = 0;
+    const client: ModelClient = {
+      async *stream(): AsyncIterable<StreamEvent> {
+        modelCalls++;
+        const text = modelCalls === 1 ? "Which file do you mean?" : "Hi there.";
+        yield { type: "start", model: "mock/model" };
+        yield { type: "text.delta", text };
+        yield {
+          type: "end",
+          stopReason: "end_turn",
+          message: { role: "assistant", content: [{ type: "text", text }] },
+        };
+      },
+    };
+    const session = await SessionStore.create({
+      projectRoot: tmpDir,
+      baseDir: tmpDir,
+      model: "mock/model",
+    });
+    const run = (prompt: string, greetingFastPath: boolean) =>
+      runAgent(
+        { prompt, projectRoot: tmpDir, session, model: "mock/model", greetingFastPath },
+        { modelClient: client, toolRegistry: new ToolRegistry() },
+      );
+    try {
+      await run("update the readme please", true);
+      expect(modelCalls).toBe(1);
+      // The model asked a question: "hi" goes to the model.
+      await run("hi", true);
+      expect(modelCalls).toBe(2);
+      // Fast path off: a plain hello still goes to the model.
+      await run("hello", false);
+      expect(modelCalls).toBe(3);
+      // Plain answer, setting on: local reply.
+      const local = await run("hey", true);
+      expect(modelCalls).toBe(3);
+      expect(local.finalAnswer).toBe("Hello! What would you like to work on?");
     } finally {
       await session.close();
     }

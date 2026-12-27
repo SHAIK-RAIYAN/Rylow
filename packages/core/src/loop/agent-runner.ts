@@ -50,7 +50,7 @@ import {
   type ScheduledToolCall,
   ToolExecutor,
 } from "../tools/executor.js";
-import { classifyPromptIntent } from "./conversational.js";
+import { canFastPathReply, classifyPromptIntent } from "./conversational.js";
 import { DoomLoopGuard } from "./guards.js";
 import type { RunInput, RunnerDeps, RunOutcome } from "./types.js";
 
@@ -296,7 +296,22 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
   // Classify conversational intent before building repo map or calling the provider.
   const intentResult = classifyPromptIntent(input.prompt);
   const fastPathEnabled = input.greetingFastPath === true;
-  if (fastPathEnabled && intentResult.intent === "greeting" && intentResult.reply) {
+  // The message before this prompt: a bare "hi" after a question from the model is an answer.
+  const priorMessages = session.getState().messages;
+  const previousMessage = priorMessages[priorMessages.length - 2];
+  const previousAssistantText =
+    previousMessage === undefined
+      ? undefined
+      : previousMessage.role !== "assistant" ||
+          previousMessage.content.some((c) => c.type === "tool_call")
+        ? null
+        : previousMessage.content.map((c) => (c.type === "text" ? c.text : "")).join("");
+  if (
+    fastPathEnabled &&
+    intentResult.intent === "greeting" &&
+    intentResult.reply &&
+    canFastPathReply(previousAssistantText)
+  ) {
     perf?.setMeta("fastPath", "greeting");
     perf?.setMeta("repoMapSkipped", true);
     const reply = intentResult.reply;
