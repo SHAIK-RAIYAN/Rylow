@@ -613,7 +613,8 @@
       "default": {
         "theme": "auto",
         "maxFps": 30,
-        "paintBackground": false,
+        "paintBackground": "auto",
+        "banner": "big",
         "terminalBackground": "off",
         "hyperlinks": "auto",
         "screenReader": "auto",
@@ -638,8 +639,21 @@
           "maximum": 60
         },
         "paintBackground": {
-          "default": false,
-          "type": "boolean"
+          "default": "auto",
+          "type": "string",
+          "enum": [
+            "auto",
+            "on",
+            "off"
+          ]
+        },
+        "banner": {
+          "default": "big",
+          "type": "string",
+          "enum": [
+            "big",
+            "compact"
+          ]
         },
         "terminalBackground": {
           "default": "off",
@@ -806,6 +820,7 @@
         "theme",
         "maxFps",
         "paintBackground",
+        "banner",
         "terminalBackground",
         "hyperlinks",
         "screenReader",
@@ -816,6 +831,86 @@
         "mouse",
         "screen",
         "showReasoning"
+      ],
+      "additionalProperties": false
+    },
+    "voice": {
+      "default": {
+        "enabled": false,
+        "holdToTalk": true,
+        "engine": "local",
+        "profile": "standard",
+        "language": "en",
+        "device": "",
+        "correction": true,
+        "customTerms": []
+      },
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "type": "boolean"
+        },
+        "holdToTalk": {
+          "default": true,
+          "type": "boolean"
+        },
+        "engine": {
+          "default": "local",
+          "type": "string",
+          "enum": [
+            "local",
+            "deepgram"
+          ]
+        },
+        "profile": {
+          "default": "standard",
+          "type": "string",
+          "enum": [
+            "light",
+            "standard",
+            "quality"
+          ]
+        },
+        "language": {
+          "default": "en",
+          "type": "string",
+          "enum": [
+            "en",
+            "en-IN",
+            "en-GB",
+            "en-US"
+          ]
+        },
+        "device": {
+          "default": "",
+          "type": "string",
+          "maxLength": 200
+        },
+        "correction": {
+          "default": true,
+          "type": "boolean"
+        },
+        "customTerms": {
+          "default": [],
+          "maxItems": 200,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          }
+        }
+      },
+      "required": [
+        "enabled",
+        "holdToTalk",
+        "engine",
+        "profile",
+        "language",
+        "device",
+        "correction",
+        "customTerms"
       ],
       "additionalProperties": false
     },
@@ -1338,6 +1433,7 @@
     "budget",
     "routing",
     "ui",
+    "voice",
     "privacy",
     "mcp",
     "web",

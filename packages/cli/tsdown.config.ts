@@ -9,6 +9,10 @@ export default defineConfig({
   entry: {
     cli: "src/cli.ts",
     index: "src/index.ts",
+    // Voice workers run in their own process/thread, so they are separate files next to
+    // the lazily loaded voice chunk (see packages/voice/src/workers.ts).
+    "voice-engine-worker": "../voice/src/engine/worker.ts",
+    "voice-capture-worker": "../voice/src/capture/pv-worker.ts",
   },
   format: ["esm"],
   clean: true,
@@ -20,7 +24,7 @@ export default defineConfig({
     alwaysBundle: [/^@rylow\//],
     // Optional native module, loaded lazily; the CLI falls back to the
     // credentials file when it is missing (DECISIONS.md DEC-0099).
-    neverBundle: ["@napi-rs/keyring"],
+    neverBundle: ["@napi-rs/keyring", "sherpa-onnx-node", "@picovoice/pvrecorder-node"],
   },
   banner: {
     js: "#!/usr/bin/env node",

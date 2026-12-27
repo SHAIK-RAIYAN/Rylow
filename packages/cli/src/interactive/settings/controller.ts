@@ -8,6 +8,12 @@ import type { Settings } from "@rylow/protocol";
 import { shortName } from "../connect-core.js";
 import { hostedProviders } from "../model-picker.js";
 import type { InteractiveState } from "../types.js";
+import {
+  DEEPGRAM_CREDENTIAL_ID,
+  deepgramKeyState,
+  removeDeepgramKey,
+  saveDeepgramKey,
+} from "../voice/credentials.js";
 import { type KeyState, setEffortLevels, setKeyProviders } from "./registry.js";
 import { SettingsService } from "./service.js";
 import { SettingsView } from "./view.js";
@@ -22,6 +28,8 @@ export interface SettingsDeps {
   runCommand: (input: string) => Promise<string | undefined>;
   openFile: (file: string) => Promise<string | undefined>;
   readText: (title: string, placeholder?: string) => Promise<string | null>;
+  /** One line typed with the characters hidden. */
+  readSecret: (title: string) => Promise<string | null>;
   invalidate: () => void;
 }
 
@@ -49,13 +57,16 @@ export function createSettingsService(deps: SettingsDeps): SettingsService {
 }
 
 /** Where every provider's key comes from, without ever reading a key value into the view. */
-async function keyStatuses(): Promise<Map<string, KeyState>> {
+async function keyStatuses(state: InteractiveState): Promise<Map<string, KeyState>> {
   const ids = hostedProviders(defaultRegistry).map((p) => p.id);
   const out = new Map<string, KeyState>();
   const list = await defaultCredentialManager.getStatus(ids);
   for (const s of list) {
     out.set(s.providerId, s.hasCredential ? (s.source === "env" ? "env" : "connected") : "not set");
   }
+  out.set(DEEPGRAM_CREDENTIAL_ID, await deepgramKeyState());
+  // The voice rows read these too: a fresh look at the microphone and the models.
+  await state.voiceController?.refreshStatus();
   return out;
 }
 
@@ -70,7 +81,16 @@ export function createSettingsView(
     readText: deps.readText,
     runCommand: deps.runCommand,
     openFile: deps.openFile,
-    keyStatuses,
+    keyStatuses: () => keyStatuses(deps.state),
+    voice: {
+      readSecret: deps.readSecret,
+      saveKey: saveDeepgramKey,
+      removeKey: removeDeepgramKey,
+      download: () =>
+        deps.state.voiceController?.downloadModels() ?? Promise.resolve("Voice is not available."),
+      removeModels: () =>
+        deps.state.voiceController?.removeModels() ?? Promise.resolve("Voice is not available."),
+    },
     onClose,
     invalidate: deps.invalidate,
   });

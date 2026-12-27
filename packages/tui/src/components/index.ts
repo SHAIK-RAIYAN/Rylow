@@ -15,3 +15,4 @@ export * from "./statusline.js";
 export * from "./tool-card.js";
 export * from "./types.js";
 export * from "./utils.js";
+export * from "./voice-wave.js";

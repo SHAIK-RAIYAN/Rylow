@@ -59,9 +59,20 @@ export function formatHelpRows(rows: readonly HelpRow[], width: number): string[
 }
 
 /** A topic rendered for the terminal: title, then a table that adapts to `width`. */
-export function renderHelpTopic(topic: HelpTopic, width = 76): string {
-  return [topic.title, "", ...formatHelpRows(topic.rows, width)].join("\n");
+export function renderHelpTopic(
+  topic: HelpTopic,
+  width = 76,
+  opts: { voice?: boolean | undefined } = {},
+): string {
+  const rows = opts.voice && topic.id === "keys" ? [...topic.rows, ...VOICE_KEY_ROWS] : topic.rows;
+  return [topic.title, "", ...formatHelpRows(rows, width)].join("\n");
 }
+
+/** Keys that work only while voice input is on. */
+export const VOICE_KEY_ROWS: readonly HelpRow[] = [
+  ["Hold Space", "Hold 1 second to talk, let go to stop. Words appear in the prompt; Enter sends."],
+  ["Ctrl+Space", "Voice on/off: start or stop talking. Esc cancels."],
+];
 
 function topic(id: string, title: string, summary: string, rows: HelpRow[]): HelpTopic {
   const t: HelpTopic = {
@@ -292,7 +303,7 @@ const OVERVIEW_COMMANDS = 8;
  * The short overview /help prints where there is no menu: what to type, the
  * handful of commands most people use, the keys that matter, and where more is.
  */
-export function getHelpSummary(width = 80): string {
+export function getHelpSummary(width = 80, opts: { voice?: boolean | undefined } = {}): string {
   const essentials = groupedCommands().find(([title]) => title === "Essentials")?.[1] ?? [];
   const keys: HelpRow[] = [
     ["Shift+Tab", "Change the approval mode."],
@@ -300,6 +311,7 @@ export function getHelpSummary(width = 80): string {
     ["?", "Show all shortcuts."],
     ["PgUp / PgDn", "Scroll the conversation."],
   ];
+  if (opts.voice) keys.splice(1, 0, ["Hold Space", "Talk. Ctrl+Space turns talking on and off."]);
   return [
     "Rylow help",
     "",
@@ -318,7 +330,7 @@ export function getHelpSummary(width = 80): string {
 }
 
 /** Every command, grouped (Essentials, Session, Models, Advanced), aliases folded in, then the keys. */
-export function getHelpAll(width = 80): string {
+export function getHelpAll(width = 80, opts: { voice?: boolean | undefined } = {}): string {
   const out: string[] = ["Rylow commands"];
   for (const [title, rows] of groupedCommands()) {
     out.push("", title, ...formatHelpRows(rows, width));
@@ -326,7 +338,7 @@ export function getHelpAll(width = 80): string {
   out.push(
     "",
     "Keys",
-    ...formatHelpRows(KEY_ROWS, width),
+    ...formatHelpRows(opts.voice ? [...KEY_ROWS, ...VOICE_KEY_ROWS] : KEY_ROWS, width),
     "",
     "Topics: /help quickstart | keys | ...",
   );
@@ -337,9 +349,9 @@ export function getHelpAll(width = 80): string {
  * Rows of the compact shortcuts panel ("?" on an empty prompt): at most eight rows
  * of two columns when there is room, one column otherwise.
  */
-export function shortcutsPanelRows(width: number): string[] {
+export function shortcutsPanelRows(width: number, opts: { voice?: boolean } = {}): string[] {
   // Most useful first: a narrow terminal shows only the first eight.
-  const items: Array<[string, string]> = [
+  let items: Array<[string, string]> = [
     ["/", "commands"],
     ["@", "mention a file"],
     ["!", "run a shell command"],
@@ -357,6 +369,25 @@ export function shortcutsPanelRows(width: number): string[] {
     ["Ctrl+O", "expand tool output"],
     ["Ctrl+C", "clear, then exit"],
   ];
+  if (opts.voice) {
+    // Two voice keys in; two of the least needed out, so the panel stays eight rows.
+    const drop = new Set(["Alt+B/F", "PgUp/PgDn"]);
+    const rest = items.filter(([k]) => !drop.has(k));
+    const first = ["/", "@", "!"].map((k) => rest.find(([n]) => n === k) as [string, string]);
+    const tail = rest.filter(
+      ([k]) => !["/", "@", "!", "Shift+Enter", "Ctrl+R", "Shift+drag"].includes(k),
+    );
+    const pick = (k: string) => rest.find(([n]) => n === k) as [string, string];
+    items = [
+      ...first,
+      ["Hold Space", "talk"],
+      ["Ctrl+Space", "voice on/off"],
+      pick("Shift+Enter"),
+      pick("Ctrl+R"),
+      pick("Shift+drag"),
+      ...tail,
+    ];
+  }
   const cell = ([k, d]: [string, string]) => `${k.padEnd(11)} ${d}`;
   const half = Math.ceil(items.length / 2);
   const colWidth = Math.max(...items.map((i) => stringWidth(cell(i)))) + 2;

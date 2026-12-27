@@ -39,7 +39,8 @@
     "@rylow/protocol": "*",
     "@rylow/sandbox": "*",
     "@rylow/tools": "*",
-    "@rylow/tui": "*"
+    "@rylow/tui": "*",
+    "@rylow/voice": "*"
   },
   "optionalDependencies": {
     "@napi-rs/keyring": "2.1.2"

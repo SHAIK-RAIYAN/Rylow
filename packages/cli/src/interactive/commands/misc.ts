@@ -326,6 +326,11 @@ function describeMode(state: InteractiveState): string {
 }
 
 /** Slash commands of the "misc" group. Returns undefined when the command is not in this group. */
+/** Voice keys are listed in help only while voice is on. */
+function voiceOn(state: CommandContext["state"]): boolean {
+  return state.voiceController?.enabled === true;
+}
+
 export async function handleMiscCommand(
   ctx: CommandContext,
 ): Promise<SlashCommandResult | undefined> {
@@ -336,10 +341,16 @@ export async function handleMiscCommand(
       if (topicArg) {
         const found = HELP_TOPICS[topicArg];
         if (found) {
-          return { handled: true, message: renderHelpTopic(found, helpWidth(state)) };
+          return {
+            handled: true,
+            message: renderHelpTopic(found, helpWidth(state), { voice: voiceOn(state) }),
+          };
         }
         if (topicArg === "all") {
-          return { handled: true, message: getHelpAll(helpWidth(state)) };
+          return {
+            handled: true,
+            message: getHelpAll(helpWidth(state), { voice: voiceOn(state) }),
+          };
         }
         // /help <command>: details of one slash command (with or without the slash).
         const wanted = topicArg.startsWith("/") ? topicArg : `/${topicArg}`;
@@ -364,17 +375,26 @@ export async function handleMiscCommand(
         const picked = await state.openSelector("Help", topicItems);
         if (picked?.id) {
           if (picked.id === "all") {
-            return { handled: true, message: getHelpAll(helpWidth(state)) };
+            return {
+              handled: true,
+              message: getHelpAll(helpWidth(state), { voice: voiceOn(state) }),
+            };
           }
           const topic = HELP_TOPICS[picked.id];
           if (topic) {
-            return { handled: true, message: renderHelpTopic(topic, helpWidth(state)) };
+            return {
+              handled: true,
+              message: renderHelpTopic(topic, helpWidth(state), { voice: voiceOn(state) }),
+            };
           }
         }
         return { handled: true };
       }
 
-      return { handled: true, message: getHelpSummary(helpWidth(state)) };
+      return {
+        handled: true,
+        message: getHelpSummary(helpWidth(state), { voice: voiceOn(state) }),
+      };
     }
 
     case "/setup": {

@@ -19,6 +19,8 @@ export interface StatusLineProps {
   running?: boolean | undefined;
   /** Replaces the left hint ("? for shortcuts"), e.g. "Enter to queue" or "Press Ctrl+C again to exit". */
   hint?: string | undefined;
+  /** The microphone is open (listening) or its words are being finished (transcribing). */
+  voice?: "listening" | "transcribing" | undefined;
 }
 
 /** "anthropic/claude-sonnet-5-5" -> "claude-sonnet-5-5": the provider prefix is noise in a status line. */
@@ -99,6 +101,13 @@ export const statusLineComponent: Component<StatusLineProps> = {
         if (right.length > 0) right.push(sep);
         right.push(...spans);
       };
+      if (props.voice) {
+        const dotGlyph = ctx.caps.unicode === "ascii" ? "*" : "●";
+        add({
+          text: `${dotGlyph} ${props.voice === "listening" ? "mic" : "mic…"}`,
+          style: props.voice === "listening" ? "status.segment.ctx.crit" : "text.subtle",
+        });
+      }
       if (!dropped.has("agents") && props.subagents && props.subagents > 0) {
         const n = props.subagents;
         add({ text: `${n} ${n === 1 ? "agent" : "agents"}`, style: "role.subagent" });

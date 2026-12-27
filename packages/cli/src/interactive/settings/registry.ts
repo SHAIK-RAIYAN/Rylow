@@ -19,6 +19,7 @@
 import type { Settings } from "@rylow/protocol";
 import { type ThemeSwatch, themePickerEntries } from "@rylow/tui";
 import type { InteractiveState } from "../types.js";
+import { VOICE_OPTIONS } from "../voice/settings.js";
 
 export type SectionId =
   | "model"
@@ -333,19 +334,6 @@ const BUILT: SettingOption[] = [
     restart: true,
     placeholder: "provider/model",
     keywords: "compact",
-  },
-
-  // Voice: filled in by the voice lane; this row keeps the section from being empty.
-  {
-    id: "voice.soon",
-    section: "voice",
-    label: "Voice input",
-    hint: "Speech to text is coming. Words will appear in the prompt as you speak.",
-    kind: "info",
-    value: () => "Off (coming soon)",
-    disabled: "Coming soon.",
-    resettable: false,
-    keywords: "speech microphone dictation",
   },
 
   // Look
@@ -668,6 +656,8 @@ const BUILT: SettingOption[] = [
   },
 ];
 for (const o of BUILT) registerOption(o);
+// Voice rows live next to the voice code.
+for (const o of VOICE_OPTIONS) registerOption(o);
 
 // Keys: one row per provider that takes a key.
 registerDynamic("keys", (env) => providerKeyRows(env));

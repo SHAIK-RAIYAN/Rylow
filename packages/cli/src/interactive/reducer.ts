@@ -37,6 +37,7 @@ import { composerHint, queuedRows } from "./input-lane.js";
 import { buildSettingsFrame } from "./settings/frame.js";
 import { describeToolResult } from "./tool-feedback.js";
 import type { ActiveToolCard, InteractiveState, ToolOutputRegion } from "./types.js";
+import { voiceRows } from "./voice/rows.js";
 
 /** Reasoning text kept per turn (about 20 KB); only shown when ui.showReasoning is "full". */
 const REASONING_CHARS = 20_000;
@@ -724,6 +725,13 @@ export function reduceEvent(
   }
 }
 
+/** The status line's mic segment: only while the microphone is open or being finished. */
+function voiceIndicator(state: InteractiveState): "listening" | "transcribing" | undefined {
+  const phase = state.voice?.phase;
+  if (phase === "listening" || phase === "starting") return "listening";
+  return phase === "transcribing" ? "transcribing" : undefined;
+}
+
 /**
  * Builds the renderable frame from current interactive state.
  */
@@ -785,7 +793,9 @@ export function buildFrame(state: InteractiveState, renderCtx: RenderCtx): Frame
       }
       // 4d. The shortcuts panel ("?" on an empty composer).
       if (state.shortcutsOpen) {
-        for (const row of shortcutsPanelRows(renderCtx.width)) {
+        for (const row of shortcutsPanelRows(renderCtx.width, {
+          voice: state.voiceController?.enabled === true,
+        })) {
           live.push([{ text: `  ${row}`, style: "text.subtle" }]);
         }
       }
@@ -801,6 +811,9 @@ export function buildFrame(state: InteractiveState, renderCtx: RenderCtx): Frame
       live.push(
         ...composerComponent.render({ ...state.composer, running: state.isRunning }, renderCtx),
       );
+      // Voice sits right under the composer box: the waveform, then its hint row (listening,
+      // transcribing, setup progress or the last problem), then the status line.
+      live.push(...voiceRows(state.voice, renderCtx, false));
       const pos = getComposerCursorPosition(state.composer, renderCtx);
       if (searchRow) {
         frameCursor = { row: searchRowIndex, col: historySearchCursorCol(state.composer) };
@@ -823,6 +836,7 @@ export function buildFrame(state: InteractiveState, renderCtx: RenderCtx): Frame
       {
         ...state.status,
         running: state.isRunning,
+        voice: voiceIndicator(state),
         hint: state.status.hint ?? composerHint(state, renderCtx),
       },
       renderCtx,

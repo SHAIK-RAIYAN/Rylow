@@ -112,6 +112,8 @@ import {
 } from "./settings/index.js";
 import { createShellOnceClient } from "./shell-turn.js";
 import type { InteractiveAppOptions, InteractiveState, SelectorOptions } from "./types.js";
+import { VoiceController } from "./voice/controller.js";
+import { voiceCredentialProvider } from "./voice/credentials.js";
 import { welcomeBox } from "./welcome.js";
 
 /** Slash commands after which the system prompt must be rebuilt. */
@@ -186,6 +188,8 @@ export class InteractiveApp {
   private fileIndex: FileIndex | undefined;
   /** The terminal is handed to an external editor (Ctrl+G): nothing is drawn meanwhile. */
   private editorOpen = false;
+  /** Voice input: hold Space, Ctrl+Space, setup, the engine session. */
+  private voice?: VoiceController | undefined;
 
   constructor(options: InteractiveAppOptions = {}) {
     this.options = options;
@@ -448,6 +452,7 @@ export class InteractiveApp {
       { maxFps: ui.maxFps, fullscreen: !this.options.plain && this.fullscreenChat },
     );
     this.state.onBlockCommitted = (block, kind) => this.motion.transitionIn(block, kind);
+    this.initVoice(screenReader);
 
     // Listen to resize
     this.renderer.onResize((size) => {
@@ -460,6 +465,8 @@ export class InteractiveApp {
     this.renderer.onInput((ev) => {
       this.handleInput(ev);
     });
+    // The probe may learn the terminal reports key releases after the first paint.
+    this.renderer.onProbe?.(() => this.voice?.retryReports());
 
     // One welcome box, and nothing else: no second header, no safety wall.
     const welcomeOptions = {
@@ -517,6 +524,98 @@ export class InteractiveApp {
     const stopRendererStart = perf.startTimer("renderer_start");
     await this.renderer.start({ mode: this.options.plain ? "inline" : "fullscreen" });
     stopRendererStart();
+    this.startVoice();
+  }
+
+  /** Builds the voice controller; the screen shows its state (not in plain output). */
+  private initVoice(screenReader: boolean): void {
+    const plain = Boolean(this.options.plain) || screenReader;
+    const controller = new VoiceController({
+      workspaceRoot: this.workspaceRoot,
+      rylowHome: this.runtime.rylowHome,
+      settings: () => this.runtime.settings.voice,
+      composer: () => this.state.composer,
+      render: () => this.scheduleRender(),
+      now: () => this.now(),
+      notice: (text, ms) => this.showNotice(text, ms),
+      announce: (text) => {
+        if (!plain) return;
+        this.state.committedLines.push([{ text: `  ${text}`, style: "text.subtle" }]);
+        this.scheduleRender();
+      },
+      plain,
+      animated: () => this.animate && this.motion.getProfile().mode === "full",
+      waveMode: () => (plain || !this.animate ? "off" : this.motion.getProfile().mode),
+      clockNow: () => this.motion.clock.now(),
+      focused: () => this.motion.isFocused,
+      waveCtx: () => this.renderCtx,
+      startTicker: (id, ms, tick) =>
+        this.motion.clock.start({ id, intervalMs: ms, tick: (now) => tick(now) }),
+      stopTicker: (id) => this.motion.clock.stop(id),
+      confirm: plain
+        ? undefined
+        : async (title, yes, no) => {
+            const pick = await this.openSelector(title, [
+              { id: "yes", label: yes },
+              { id: "no", label: no },
+            ]);
+            return pick?.id === "yes";
+          },
+      saveSetting: async (key, value) => {
+        const res = await this.settings().apply([{ key, value }], "user", "user");
+        if (!res.ok) throw new Error(res.message);
+      },
+      setKeyReports: (on) => this.renderer.setKeyReports?.(on) ?? false,
+      credentials: voiceCredentialProvider(),
+      vocabularyExtras: () => this.vocabularyExtras(),
+      canArm: () => this.voiceCanArm(true),
+      canStart: () => this.voiceCanArm(false),
+    });
+    this.voice = controller;
+    this.state.voiceController = controller;
+    if (!plain) this.state.voice = controller.ui;
+  }
+
+  /** Voice may start by key only when nothing else owns the keyboard. */
+  private voiceCanArm(strict: boolean): boolean {
+    const st = this.state;
+    if (this.isExiting || this.editorOpen || st.settings) return false;
+    if (st.selector || st.approvalPrompt || st.questionPrompt || st.inputModal) return false;
+    const c = st.composer;
+    if (c.search) return false;
+    if (!strict) return true;
+    // Holding Space inside a slash command, a shell line or an open popup is never talking.
+    if (c.shellMode || c.buffer.trimStart().startsWith("/")) return false;
+    return (st.autocomplete?.items.length ?? 0) === 0;
+  }
+
+  private vocabularyExtras(): {
+    modelIds: string[];
+    projectName?: string | undefined;
+    branch?: string | undefined;
+  } {
+    const ids = new Set<string>();
+    const bare = (id: string) => id.slice(id.lastIndexOf("/") + 1);
+    if (this.state.model) ids.add(bare(this.state.model));
+    try {
+      for (const m of this.runtime.catalog.listModels()) if (m.id) ids.add(bare(m.id));
+    } catch {
+      // The word list works without model names.
+    }
+    return {
+      modelIds: [...ids].slice(0, 300),
+      projectName: path.basename(this.workspaceRoot),
+      branch: this.state.status.gitBranch,
+    };
+  }
+
+  /** After the first paint: key reports on, and the engine warmed in the background. */
+  private startVoice(): void {
+    const voice = this.voice;
+    if (!voice || !this.runtime.settings.voice.enabled) return;
+    voice.applySettings();
+    const t = setTimeout(() => void voice.warm(), 1500);
+    t.unref();
   }
 
   /**
@@ -644,6 +743,14 @@ export class InteractiveApp {
     return this.state;
   }
 
+  /** A view that owns the screen and the keyboard (nothing may draw a wave over it). */
+  private modalOpen(): boolean {
+    const s = this.state;
+    return Boolean(
+      s.approvalPrompt || s.questionPrompt || s.inputModal || s.selector || s.settings,
+    );
+  }
+
   render(): void {
     if (this.isExiting || this.editorOpen) return;
     // Live count for the status line ("agents: 2 running").
@@ -654,6 +761,7 @@ export class InteractiveApp {
       this.ensureAgentsPoll();
     }
     this.motion?.sync();
+    if (this.voice && this.state.voice?.wave && this.modalOpen()) this.voice.dropForModal();
     const frame = buildFrame(this.state, this.renderCtx);
     this.renderer.render(frame);
     if (this.awaitingFirstDeltaRender && this.activeTurnPerf?.enabled) {
@@ -737,6 +845,12 @@ export class InteractiveApp {
     if (this.isExiting) return;
     // A blurred terminal gets no decorative animation until it is focused again.
     if (ev.type === "focus") this.motion.setFocused(ev.focused);
+
+    // Voice sees keys first: Space held to talk, Ctrl+Space, Esc while listening.
+    if (ev.type === "key" && this.voice?.handleKey(ev)) {
+      this.scheduleRender();
+      return;
+    }
 
     // Handle Ctrl+C
     if (ev.type === "key" && ev.key === "char" && ev.ctrl && ev.text === "c") {
@@ -1270,6 +1384,7 @@ export class InteractiveApp {
       openFile: (file: string) => this.openFileInEditor(file),
       readText: async (title: string, placeholder?: string) =>
         this.openTextInput(title, placeholder ? { placeholder } : undefined),
+      readSecret: (title: string) => this.openTextInput(title, { masked: true }),
       invalidate: () => this.scheduleRender(),
     };
   }
@@ -2143,6 +2258,7 @@ export class InteractiveApp {
     this.removeProcessHandlers = undefined;
     this.stopAgentsPoll();
     this.stopTicker();
+    this.voice?.dispose();
     this.motion?.dispose();
     if (this.noticeTimer) clearTimeout(this.noticeTimer);
     this.noticeTimer = undefined;

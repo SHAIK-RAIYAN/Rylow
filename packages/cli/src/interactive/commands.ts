@@ -10,6 +10,7 @@ import {
   YOLO_DISABLED_MESSAGE,
 } from "./commands/shared.js";
 import { handleSkillsCommand } from "./commands/skills.js";
+import { handleVoiceCommand } from "./commands/voice.js";
 import type { InteractiveState } from "./types.js";
 
 export type { SlashCommandResult };
@@ -56,6 +57,7 @@ route(handleSessionCommand, ["/resume", "/sessions", "/undo", "/new", "/clear", 
 route(handleContextCommand, ["/context", "/recall", "/compact", "/memory"]);
 route(handleSkillsCommand, ["/skills"]);
 route(handleMcpCommand, ["/mcp"]);
+route(handleVoiceCommand, ["/voice"]);
 
 /** Every slash command that has a handler. */
 export const ROUTED_COMMANDS: readonly string[] = Object.keys(ROUTES);
