@@ -49,6 +49,8 @@ export interface CompactSessionOptions {
   workspaceRoot: string;
   /** Recent turns kept verbatim (default 3). */
   recentTurns?: number | undefined;
+  /** Aborts the summarizer call (Ctrl+C). */
+  signal?: AbortSignal | undefined;
   /** Extra emphasis for the summarizer (/compact <focus>). */
   focus?: string | undefined;
   /** Tokens of the request outside the messages (system, tools, ledger). */
@@ -98,6 +100,7 @@ export async function compactSession(
     summarizer: opts.summarizer,
     previousSummaries,
     config,
+    signal: opts.signal,
   });
   if (!result) return null;
 
