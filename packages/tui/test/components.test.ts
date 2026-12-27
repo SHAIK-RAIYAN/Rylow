@@ -475,9 +475,8 @@ describe("TUI Core Components (M1-T17)", () => {
       const matches = getFilteredSuggestions("/mo");
       expect(matches.some((m) => m.command === "/model")).toBe(true);
       expect(matches.some((m) => m.command === "/mode")).toBe(true);
-      expect(
-        matches.every((m) => m.command.startsWith("/mo") || m.description.includes("mo")),
-      ).toBe(true);
+      // Matching is on the command name only (descriptions are not searched).
+      expect(matches.every((m) => m.command.includes("mo"))).toBe(true);
     });
 
     it("renders autocomplete popup with commands and descriptions", () => {
