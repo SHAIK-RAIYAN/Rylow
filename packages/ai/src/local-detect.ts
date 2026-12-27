@@ -266,7 +266,13 @@ export class LocalDetector {
       .then((servers) => {
         this.current = servers;
         this.probedOnce = true;
-        for (const l of this.listeners) l(servers);
+        for (const l of this.listeners) {
+          try {
+            l(servers);
+          } catch {
+            // A broken listener must not reject the probe (start() does not await it).
+          }
+        }
         return servers;
       })
       .finally(() => {

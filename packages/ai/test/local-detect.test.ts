@@ -211,4 +211,19 @@ describe("local server detection (UX2-P01)", () => {
     await Promise.all([d.refresh(), d.refresh(), d.refresh()]);
     expect(n).toBeLessThanOrEqual(6);
   });
+
+  it("detector: a throwing listener does not reject the probe or starve other listeners", async () => {
+    const fetchFn = (async () => {
+      throw new TypeError("refused");
+    }) as typeof fetch;
+    const d = new LocalDetector({ fetchFn });
+    const seen: number[] = [];
+    d.onChange(() => {
+      throw new Error("listener bug");
+    });
+    d.onChange((servers) => seen.push(servers.length));
+    await expect(d.refresh()).resolves.toEqual([]);
+    expect(seen).toEqual([0]);
+    expect(d.probed).toBe(true);
+  });
 });
