@@ -6,7 +6,6 @@ import {
   ModelCatalog,
   PROVIDER_ENV_VARS,
   type ProviderDef,
-  UsageMeter,
   validateEffortLevel,
   verifyApiKey,
 } from "@rylow/ai";
@@ -27,6 +26,9 @@ import {
 import { validateKeyFormat } from "../onboarding.js";
 import type { CommandContext, SlashCommandResult } from "./shared.js";
 import {
+  applyModelChange,
+  formatCount,
+  formatUsd,
   MODE_DESCRIPTIONS,
   REFRESH_MODELS_ID,
   readyProviders,
@@ -69,8 +71,8 @@ async function switchModel(ctx: CommandContext, ref: string): Promise<SlashComma
     };
   }
   const previousModel = state.model;
-  state.model = ref;
-  state.status.model = ref;
+  // Name, free badge, unknown-cost flag and context % all follow the new model.
+  applyModelChange(state, ref);
   const saved = await updateUserSettings({ model: { main: ref } });
   if (state.session) {
     await state.session.append({
@@ -170,6 +172,15 @@ ${list || "  (none)"}`,
   return pickModel(ctx, picked.id);
 }
 
+/** Other spellings of a theme; "safe" is the high-contrast, color-blind-safe theme. */
+const THEME_ALIASES: Record<string, string> = {
+  safe: "high-contrast",
+  contrast: "high-contrast",
+  tokyonight: "tokyo-night",
+  "rylow-dark": "dark",
+  "rylow-light": "light",
+};
+
 const COLOR_TOKENS = [
   "accent",
   "text",
@@ -188,25 +199,14 @@ async function handleSettings(ctx: CommandContext): Promise<SlashCommandResult> 
   const val = args[1];
   const file = userSettingsPath();
 
-  if (sub === "model" && val) {
-    const saved = await updateUserSettings({ model: { main: val } });
-    state.model = val;
-    state.status.model = val;
-    return { handled: true, message: `✓ Default model set to: ${val}${settingsWriteNote(saved)}` };
-  }
-  if (sub === "effort" && val) {
-    const saved = await updateUserSettings({ model: { effort: val } });
-    state.status.effort = val;
-    return {
-      handled: true,
-      message: `✓ Default reasoning effort set to: ${val}${settingsWriteNote(saved)}`,
-    };
-  }
+  // The same checks as /model and /effort: a typo is refused, not saved.
+  if (sub === "model" && val) return ctx.rerun(`/model ${val}`);
+  if (sub === "effort" && val) return ctx.rerun(`/effort ${val}`);
 
   const summary = [
     `Rylow User Settings (${file}):`,
     `  Active Model:     ${state.model || "(none; run /setup)"}`,
-    `  Reasoning Effort: ${state.status.effort ?? "medium"}`,
+    `  Reasoning Effort: ${state.status.effort ?? "model default"}`,
     `  Approval Mode:    ${state.mode}`,
     `  Active Theme:     ${state.theme ?? "dark"}`,
     `  Workspace:        ${state.workspaceRoot}`,
@@ -331,91 +331,77 @@ export async function handleModelCommand(
         "high-contrast",
         "mono",
         "auto",
+        "safe",
         ...(state.customThemeNames ?? []),
       ];
 
       if (!themeArg) {
         if (state.openSelector) {
-          const currentTheme = state.theme ?? "dark";
+          const currentRaw = state.theme ?? "dark";
+          const current = THEME_ALIASES[currentRaw] ?? currentRaw;
+          const here = (id: string): string | undefined =>
+            current === id ? "★ current" : undefined;
           const themeItems: SelectorItem<string>[] = [
             {
-              id: "dark",
-              label: "dark (rylow-dark)",
-              badge:
-                currentTheme === "dark" || currentTheme === "rylow-dark" ? "★ current" : undefined,
-              description: "Default modern dark palette",
+              id: "auto",
+              label: "auto",
+              badge: here("auto"),
+              description: "Light or dark, following your terminal",
+            },
+            { id: "dark", label: "dark", badge: here("dark"), description: "Dark background" },
+            {
+              id: "light",
+              label: "light",
+              badge: here("light"),
+              description: "Light background",
+            },
+            {
+              id: "safe",
+              label: "safe",
+              badge: here("high-contrast"),
+              description: "High contrast, safe for color blindness",
             },
             {
               id: "tokyo-night",
               label: "tokyo-night",
-              badge: currentTheme === "tokyo-night" ? "★ current" : undefined,
-              description: "Vibrant dark with cyan/purple accents",
+              badge: here("tokyo-night"),
+              description: "Dark, cyan and purple",
             },
-            {
-              id: "nord",
-              label: "nord",
-              badge: currentTheme === "nord" ? "★ current" : undefined,
-              description: "Arctic, cool blue palette",
-            },
-            {
-              id: "light",
-              label: "light (rylow-light)",
-              badge:
-                currentTheme === "light" || currentTheme === "rylow-light"
-                  ? "★ current"
-                  : undefined,
-              description: "Clean daylight theme",
-            },
+            { id: "nord", label: "nord", badge: here("nord"), description: "Dark, cool blue" },
             {
               id: "solarized-dark",
               label: "solarized-dark",
-              badge: currentTheme === "solarized-dark" ? "★ current" : undefined,
-              description: "Precision color dark palette by Ethan Schoonover",
+              badge: here("solarized-dark"),
+              description: "Dark, soft contrast",
             },
             {
               id: "solarized-light",
               label: "solarized-light",
-              badge: currentTheme === "solarized-light" ? "★ current" : undefined,
-              description: "Warm solarized light palette",
+              badge: here("solarized-light"),
+              description: "Light, warm",
             },
-            {
-              id: "high-contrast",
-              label: "high-contrast",
-              badge: currentTheme === "high-contrast" ? "★ current" : undefined,
-              description: "Maximum contrast for accessibility",
-            },
-            {
-              id: "mono",
-              label: "mono",
-              badge: currentTheme === "mono" ? "★ current" : undefined,
-              description: "Monochrome, zero colors",
-            },
+            { id: "mono", label: "mono", badge: here("mono"), description: "No colors" },
           ];
-          themeItems.push({
-            id: "auto",
-            label: "auto",
-            badge: currentTheme === "auto" ? "★ current" : undefined,
-            description: "Light or dark, following the terminal background",
-          });
           for (const custom of state.customThemeNames ?? []) {
             themeItems.push({
               id: custom,
               label: custom,
-              badge: currentTheme === custom ? "★ current" : undefined,
-              description: "Custom theme from ~/.rylow/themes",
+              badge: here(custom),
+              description: "Your own theme",
             });
           }
           // The theme changes live as the person moves through the list; Esc restores it.
           const before = state.theme ?? "dark";
           const picked = await state.openSelector("Select Terminal Theme", themeItems, {
             onHighlight: (item) => {
-              state.setTheme?.(item.id);
+              state.setTheme?.(THEME_ALIASES[item.id] ?? item.id);
             },
           });
           if (!picked?.id) state.setTheme?.(before);
           if (picked?.id) {
-            state.setTheme?.(picked.id);
-            const saved = await updateUserSettings({ ui: { theme: picked.id } });
+            const name = THEME_ALIASES[picked.id] ?? picked.id;
+            state.setTheme?.(name);
+            const saved = await updateUserSettings({ ui: { theme: name } });
             return {
               handled: true,
               message: `✓ Active theme switched to: ${picked.id}${settingsWriteNote(saved)}`,
@@ -424,68 +410,89 @@ export async function handleModelCommand(
           return { handled: true };
         }
 
-        const lines = [
-          "Themes:",
-          `  Available: ${themes.join(", ")}`,
-          "",
-          "Usage: /theme <name> (e.g. /theme tokyo-night, /theme nord, /theme light)",
-        ];
-        return { handled: true, message: lines.join("\n") };
-      }
-
-      if (
-        !themes.some((t) => t.toLowerCase() === themeArg) &&
-        themeArg !== "tokyonight" &&
-        themeArg !== "contrast"
-      ) {
         return {
           handled: true,
-          message: `Unknown theme '${themeArg}'. Available themes: ${themes.join(", ")}`,
+          message: [
+            "Themes:",
+            `  Available: ${themes.join(", ")}`,
+            "Usage: /theme <name>  (auto follows your terminal; safe is high contrast)",
+          ].join("\n"),
         };
       }
 
-      const switched = state.setTheme?.(themeArg);
-      if (!state.setTheme) state.theme = themeArg;
-      const saved = await updateUserSettings({ ui: { theme: themeArg } });
+      const name = THEME_ALIASES[themeArg] ?? themeArg;
+      if (
+        !themes.some((t) => t.toLowerCase() === name) &&
+        !Object.values(THEME_ALIASES).includes(name)
+      ) {
+        return {
+          handled: true,
+          message: `Unknown theme '${themeArg}'. Available: ${themes.join(", ")}`,
+        };
+      }
+
+      const switched = state.setTheme?.(name);
+      if (!state.setTheme) state.theme = name;
+      const saved = await updateUserSettings({ ui: { theme: name } });
       return {
         handled: true,
-        message: `${
-          switched
-            ? `✓ Active theme switched to: ${themeArg}`
-            : `Theme preference set to: ${themeArg}`
-        }${settingsWriteNote(saved)}`,
+        message: `${switched ? `✓ Active theme switched to: ${themeArg}` : `Theme preference set to: ${themeArg}`}${settingsWriteNote(saved)}`,
       };
     }
 
     case "/cost": {
-      const meter = new UsageMeter();
-      if (state.session) {
-        const events = state.session.getEvents();
-        for (const ev of events) {
-          if (ev.type === "usage.recorded" && ev.data) {
-            const d = ev.data as Record<string, unknown>;
-            meter.record({
-              agent: ev.agent ?? "main",
-              role: (d.role as string) ?? "main",
-              modelRef: (d.model as string) ?? state.model,
-              inputTokens: Number(d.inputTokens ?? 0),
-              outputTokens: Number(d.outputTokens ?? 0),
-              cacheReadTokens: Number(d.cachedInputTokens ?? 0),
-              cacheWriteTokens: Number(d.cacheWriteTokens ?? 0),
-              reasoningTokens: Number(d.reasoningTokens ?? 0),
-              costUsd: d.costUsd !== undefined && d.costUsd !== null ? Number(d.costUsd) : null,
-              costSource:
-                (d.costSource as "catalog" | "provider-reported" | "unknown" | "free") ??
-                (d.costUsd !== undefined ? "catalog" : "unknown"),
-              latencyMs: Number(d.latencyMs ?? 0),
-              ttftMs: Number(d.ttftMs ?? 0),
-              estimated: Boolean(d.estimated),
-              timestamp: ev.ts,
-            });
-          }
+      // Totals per model from the chat's usage records; at most a handful of lines.
+      const byModel = new Map<
+        string,
+        { tokens: number; cost: number; unknown: boolean; free: boolean }
+      >();
+      let requests = 0;
+      let cacheRead = 0;
+      let freshInput = 0;
+      for (const ev of state.session?.getEvents() ?? []) {
+        if (ev.type !== "usage.recorded" || !ev.data) continue;
+        const d = ev.data as Record<string, unknown>;
+        const ref = typeof d.model === "string" && d.model ? d.model : state.model || "unknown";
+        const entry = byModel.get(ref) ?? { tokens: 0, cost: 0, unknown: false, free: true };
+        const input = Number(d.inputTokens ?? 0);
+        const cached = Number(d.cachedInputTokens ?? 0);
+        entry.tokens +=
+          input + Number(d.outputTokens ?? 0) + cached + Number(d.cacheWriteTokens ?? 0);
+        if (typeof d.costUsd === "number") {
+          entry.cost += d.costUsd;
+          if (d.costUsd > 0) entry.free = false;
+        } else {
+          entry.unknown = true;
+          entry.free = false;
         }
+        byModel.set(ref, entry);
+        requests++;
+        cacheRead += cached;
+        freshInput += input;
       }
-      return { handled: true, message: meter.formatCostSummary() };
+      if (requests === 0) {
+        return { handled: true, message: "Nothing spent yet in this chat." };
+      }
+      const costOf = (e: { cost: number; unknown: boolean }): string =>
+        e.unknown ? (e.cost > 0 ? `${formatUsd(e.cost)}+` : "price unknown") : formatUsd(e.cost);
+      const all = [...byModel.entries()];
+      const totalCost = all.reduce((n, [, e]) => n + e.cost, 0);
+      const totalTokens = all.reduce((n, [, e]) => n + e.tokens, 0);
+      const anyUnknown = all.some(([, e]) => e.unknown);
+      const lines = [
+        `This chat: ${anyUnknown ? `${formatUsd(totalCost)}+ (some prices unknown)` : formatUsd(totalCost)} · ${formatCount(totalTokens)} tokens · ${requests} request${requests === 1 ? "" : "s"}`,
+      ];
+      if (all.length > 1) {
+        for (const [ref, e] of all.slice(0, 5)) {
+          lines.push(`  ${ref}: ${costOf(e)} · ${formatCount(e.tokens)} tokens`);
+        }
+        if (all.length > 5) lines.push(`  …and ${all.length - 5} more models`);
+      }
+      if (cacheRead > 0 && cacheRead + freshInput > 0) {
+        const saved = Math.round((cacheRead / (cacheRead + freshInput)) * 100);
+        lines.push(`${saved}% of what was sent had been seen before, which costs less.`);
+      }
+      return { handled: true, message: lines.join("\n") };
     }
 
     case "/effort": {
@@ -686,17 +693,17 @@ Providers: ${providerList}`,
       let provId = args[0]?.toLowerCase();
       if (!provId && state.openSelector) {
         const statuses = await defaultCredentialManager.getStatus();
-        const configured = statuses.filter((s) => s.hasCredential);
+        // Only saved keys can be removed; a key from the environment is not ours to delete.
+        const configured = statuses.filter((s) => s.hasCredential && s.source !== "env");
         if (configured.length === 0) {
-          return { handled: true, message: "No stored credentials found to remove." };
+          return { handled: true, message: "No saved keys to remove." };
         }
         const choices: SelectorItem<string>[] = configured.map((c) => ({
           id: c.providerId,
           label: c.providerId,
           badge: c.source,
-          description: `Fingerprint: ${c.fingerprint ?? "unknown"}`,
         }));
-        const picked = await state.openSelector("Select Provider to Log Out", choices);
+        const picked = await state.openSelector("Remove the saved key for", choices);
         if (!picked?.id) return { handled: true };
         provId = picked.id;
       }
@@ -705,17 +712,27 @@ Providers: ${providerList}`,
         return { handled: true, message: "Usage: /logout <provider>" };
       }
 
-      await defaultCredentialManager.delete(provId);
+      if (!defaultRegistry.get(provId)) {
+        const near = closestId(
+          provId,
+          defaultRegistry.list().map((p) => p.id),
+        );
+        return {
+          handled: true,
+          message: `Unknown provider '${provId}'.${near ? ` Did you mean ${near}?` : ""}`,
+        };
+      }
+
+      const removed = await defaultCredentialManager.delete(provId);
       // The user's own environment variables are never changed: only report them.
       const remainingEnv = defaultCredentialManager.hasEnvCredential(provId);
-      return {
-        handled: true,
-        message: `✓ Logged out of ${provId}. Stored credentials removed.${
-          remainingEnv
-            ? `\nNote: ${remainingEnv} is still set in your environment, so ${provId} stays usable. Unset it in your shell to stop using it.`
-            : ""
-        }`,
-      };
+      const envNote = remainingEnv
+        ? `\n${remainingEnv} is still set in your environment, so ${provId} stays usable. Unset it in your shell to stop using it.`
+        : "";
+      if (!removed.deletedFromKeychain && !removed.deletedFromFile) {
+        return { handled: true, message: `No saved key for ${provId}.${envNote}` };
+      }
+      return { handled: true, message: `✓ Removed the saved key for ${provId}.${envNote}` };
     }
 
     case "/settings":
@@ -726,55 +743,64 @@ Providers: ${providerList}`,
       return pickProvider(ctx);
 
     case "/mode": {
-      const modeArg = args[0] as ApprovalMode | undefined;
-      if (modeArg) {
-        if (modeArg === "yolo" && state.allowYolo !== true) {
+      // "/mode auto" applies to this chat; "/mode auto --save" also makes it the default.
+      const save = args.includes("--save");
+      const modeArg = args.find((a) => !a.startsWith("--"))?.toLowerCase() as
+        | ApprovalMode
+        | undefined;
+
+      const apply = async (mode: ApprovalMode, remember: boolean): Promise<SlashCommandResult> => {
+        if (mode === "yolo" && state.allowYolo !== true) {
           return { handled: true, message: YOLO_DISABLED_MESSAGE };
         }
-        if (VALID_MODES.includes(modeArg)) {
-          state.mode = modeArg;
-          state.status.mode = modeArg;
-          return { handled: true, message: `Approval mode updated to: ${modeArg}` };
+        state.mode = mode;
+        state.status.mode = mode;
+        let note = "";
+        if (remember) {
+          const saved = await updateUserSettings({ permissions: { mode } });
+          note = ` (saved as default)${settingsWriteNote(saved)}`;
         }
         return {
           handled: true,
-          message: `Invalid mode '${modeArg}'. Valid modes: ${VALID_MODES.join(", ")}`,
+          message: `✓ Approval mode updated to: ${mode}. ${MODE_DESCRIPTIONS[mode]}${note}`,
         };
+      };
+
+      if (modeArg) {
+        if (!VALID_MODES.includes(modeArg)) {
+          return {
+            handled: true,
+            message: `Invalid mode '${modeArg}'. Valid modes: ${VALID_MODES.join(", ")}`,
+          };
+        }
+        return apply(modeArg, save);
       }
       if (state.openSelector) {
-        const picked = await state.openSelector(
-          "Select Approval Mode",
-          selectableModes(state).map((m) => ({
+        // One list: the top group changes this chat, the bottom group also remembers the choice.
+        const modes = selectableModes(state);
+        const picked = await state.openSelector("Choose a mode", [
+          ...modes.map((m) => ({
             id: m,
             label: m,
+            group: "For this chat",
             badge: m === state.mode ? "★ current" : undefined,
             description: MODE_DESCRIPTIONS[m],
           })),
-        );
-        if (!picked?.id) return { handled: true };
-        const mode = picked.id as ApprovalMode;
-        // Mode is per-session unless the user explicitly asks to remember it.
-        const scope = await state.openSelector("Apply approval mode to", [
-          { id: "session", label: "This session only", description: "Default" },
-          {
-            id: "remember",
-            label: "Remember as my default",
-            description: "Saved to permissions.mode in ~/.rylow/settings.json",
-          },
+          ...modes.map((m) => ({
+            id: `save:${m}`,
+            label: m,
+            group: "For this chat and as my default",
+            description: MODE_DESCRIPTIONS[m],
+          })),
         ]);
-        if (!scope?.id) return { handled: true };
-        state.mode = mode;
-        state.status.mode = mode;
-        if (scope.id === "remember") {
-          const saved = await updateUserSettings({ permissions: { mode } });
-          return {
-            handled: true,
-            message: `Approval mode updated to: ${mode} (saved as default)${settingsWriteNote(saved)}`,
-          };
-        }
-        return { handled: true, message: `Approval mode updated to: ${mode}` };
+        if (!picked?.id) return { handled: true };
+        const remember = picked.id.startsWith("save:");
+        return apply((remember ? picked.id.slice(5) : picked.id) as ApprovalMode, remember);
       }
-      return { handled: true, message: `Current approval mode: ${state.mode}` };
+      return {
+        handled: true,
+        message: `Current approval mode: ${state.mode}. ${MODE_DESCRIPTIONS[state.mode]}`,
+      };
     }
 
     default:

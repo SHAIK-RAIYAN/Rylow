@@ -59,21 +59,20 @@ describe("/agents shows live state (P11-T05)", () => {
 
       const running = await executeSlashCommand("/agents", app.getState());
       const text = running.message ?? "";
-      expect(text).toContain("2 active");
-      expect(text).toContain("[explore]");
-      expect(text).toContain("[review]");
-      expect(text).toContain("Status:   running (tool: grep)");
-      expect(text).toContain("turns: 2");
-      expect(text).toContain("tokens: 700");
-      expect(text).toContain("elapsed:");
+      expect(text).toContain("2 working");
+      expect(text).toContain("explore · working (using grep)");
+      expect(text).toContain("review · working (using grep)");
+      expect(text).toContain("2 turns");
+      expect(text).toContain("700 tokens");
+      expect(text).toMatch(/\d+s/);
       expect(text).toContain("…"); // the 200-character task is truncated
       expect(text).not.toContain("x".repeat(100));
 
       release?.();
       await orchestrator.agentWait({});
       const done = await executeSlashCommand("/agents", app.getState());
-      expect(done.message).toContain("Status:   completed");
-      expect(done.message).toContain("turns: 4");
+      expect(done.message).toContain("explore · done");
+      expect(done.message).toContain("4 turns");
       expect(done.message).toContain("$0.01");
       expect(orchestrator.getRunningCount()).toBe(0);
       app.render();

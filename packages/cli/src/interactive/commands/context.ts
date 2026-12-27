@@ -4,6 +4,37 @@ import { type MemoryFactKind, ProjectMemoryManager } from "@rylow/core";
 import type { ContextManifestData } from "@rylow/protocol";
 import { relativeTime } from "./session.js";
 import type { CommandContext, SlashCommandResult } from "./shared.js";
+import { formatCount } from "./shared.js";
+
+/** Plain names for the parts of the context. */
+const SECTION_NAMES: Record<string, string> = {
+  system: "instructions",
+  tools: "tools",
+  instructions: "project rules",
+  "skills-index": "skills",
+  ledger: "plan",
+  summary: "summary",
+  "repo-map": "code map",
+  file: "files",
+  retrieval: "search results",
+  "recent-turns": "recent chat",
+  "older-turns": "older chat",
+  environment: "environment",
+  user: "your message",
+};
+
+/** The hits of the last /recall per app, so "--around 2" can name a result by its number. */
+const lastRecall = new WeakMap<object, { event: string }[]>();
+
+const MEMORY_KINDS: readonly MemoryFactKind[] = [
+  "architecture",
+  "convention",
+  "command",
+  "gotcha",
+  "dependency",
+  "decision",
+  "preference",
+];
 
 /** Slash commands of the "context" group. Returns undefined when the command is not in this group. */
 export async function handleContextCommand(
@@ -12,74 +43,74 @@ export async function handleContextCommand(
   const { command, args, state } = ctx;
   switch (command) {
     case "/context": {
-      const session = state.session;
-      const sessionState = session.getState();
-      const events = session.getEvents();
+      const events = state.session.getEvents();
       const lastManifestEvt = [...events].reverse().find((e) => e.type === "context.manifest");
-
-      let manifestData: ContextManifestData | undefined;
-      if (lastManifestEvt && "data" in lastManifestEvt) {
-        manifestData = lastManifestEvt.data as ContextManifestData;
-      }
-      if (!manifestData) {
+      let manifest =
+        lastManifestEvt && "data" in lastManifestEvt
+          ? (lastManifestEvt.data as ContextManifestData)
+          : undefined;
+      // The window comes from the active model; a number is never made up.
+      const window = state.contextWindowOf?.(state.model) ?? manifest?.window;
+      if (!manifest && window) {
+        // Before the first request: what a request would hold, sized for this model.
         const { buildContextPacket } = await import("@rylow/core");
-        const packet = buildContextPacket({
-          model: { contextWindow: 200000, maxOutput: 16000 },
-          ledger: sessionState.ledger,
-          currentUserMessage: "Preview context allocation",
-        });
-        manifestData = packet.manifest;
+        manifest = buildContextPacket({
+          model: { contextWindow: window, maxOutput: Math.min(16000, Math.floor(window / 4)) },
+          ledger: state.session.getState().ledger,
+          currentUserMessage: "",
+        }).manifest;
       }
-
-      const eff = manifestData.effectiveTokens ?? 190000;
-      const est = manifestData.estimatedInput ?? 0;
-      const pct = Math.min(100, Math.round((est / eff) * 100));
-
-      const barLen = 20;
-      const filled = Math.min(barLen, Math.round((pct / 100) * barLen));
-      const bar = "█".repeat(filled) + "░".repeat(barLen - filled);
-
-      const lines = [
-        "Context Budget & Manifest:",
-        `  Model:            ${state.model}`,
-        `  Window:           ${manifestData.maxBudget?.toLocaleString() ?? "200,000"} tokens`,
-        `  Effective Budget: ${eff.toLocaleString()} tokens`,
-        `  Estimated Input:  ${est.toLocaleString()} tokens (${pct}%)`,
-        `  Utilization:      [${bar}] ${pct}%`,
-      ];
-
-      if (manifestData.sections && manifestData.sections.length > 0) {
-        lines.push(`\nSections (${manifestData.sections.length}):`);
-        for (const s of manifestData.sections) {
-          const cacheLabel =
-            s.cache === "prefix" ? "[prefix]" : s.cache === "semi" ? "[semi]  " : "[none]  ";
-          const refStr = s.ref ? ` (${s.ref})` : s.reason ? ` (${s.reason})` : "";
-          lines.push(
-            `  ${cacheLabel} ${s.kind.padEnd(14)} ${s.tokens.toLocaleString().padStart(6)} tok${refStr}`,
-          );
-        }
+      const used = state.lastContextTokens ?? manifest?.estimatedInput;
+      if (used === undefined) {
+        return {
+          handled: true,
+          message: [
+            "Nothing has been sent to the model yet.",
+            window ? `${state.model} can hold ${formatCount(window)} tokens.` : "",
+          ]
+            .filter(Boolean)
+            .join("\n"),
+        };
       }
-
-      if (manifestData.excluded && manifestData.excluded.length > 0) {
-        lines.push(`\nExcluded (${manifestData.excluded.length}):`);
-        for (const x of manifestData.excluded) {
-          lines.push(`  [${x.why}] ${x.kind}: ${x.tokens.toLocaleString()} tok`);
-        }
+      const lines: string[] = [];
+      if (window && window > 0) {
+        const pct = Math.min(100, Math.round((used / window) * 100));
+        const filled = Math.round((pct / 100) * 20);
+        lines.push(
+          `Context: ${pct}% full (${formatCount(used)} of ${formatCount(window)} tokens)`,
+          `[${"█".repeat(filled)}${"░".repeat(20 - filled)}]`,
+        );
+      } else {
+        lines.push(`Context: ${formatCount(used)} tokens in use (window size unknown)`);
       }
-
-      return {
-        handled: true,
-        message: lines.join("\n"),
-      };
+      // The biggest parts, by plain name; cache tiers and trust levels stay internal.
+      const byKind = new Map<string, number>();
+      for (const sec of manifest?.sections ?? []) {
+        byKind.set(sec.kind, (byKind.get(sec.kind) ?? 0) + sec.tokens);
+      }
+      const top = [...byKind.entries()].sort((x, y) => y[1] - x[1]).slice(0, 4);
+      if (top.length > 0) {
+        lines.push(
+          `Biggest parts: ${top.map(([k, t]) => `${SECTION_NAMES[k] ?? k} ${formatCount(t)}`).join(" · ")}`,
+        );
+      }
+      const left = manifest?.excluded?.length ?? 0;
+      if (left > 0) lines.push(`${left} item${left === 1 ? "" : "s"} left out to save space.`);
+      if (window && used / window >= 0.7) lines.push("Getting full. /compact shortens the chat.");
+      return { handled: true, message: lines.join("\n") };
     }
 
     case "/recall": {
-      const query = args.join(" ").trim();
-      if (!query) {
-        return {
-          handled: true,
-          message: "Usage: /recall <query> [--around <eventId>]",
-        };
+      // "--around <n>" shows the neighbours of result n from the last search.
+      const aroundAt = args.indexOf("--around");
+      const aroundArg = aroundAt !== -1 ? args[aroundAt + 1] : undefined;
+      const cleanQuery = args
+        .filter((_, idx) => aroundAt === -1 || (idx !== aroundAt && idx !== aroundAt + 1))
+        .join(" ")
+        .trim();
+      const previous = lastRecall.get(state);
+      if (!cleanQuery && !aroundArg) {
+        return { handled: true, message: "Usage: /recall <words to look for>" };
       }
 
       const session = state.session;
@@ -87,54 +118,63 @@ export async function handleContextCommand(
       if (!index) {
         return {
           handled: true,
-          message:
-            "Recall is unavailable: the session index needs node:sqlite with FTS5 (Node >= 22.5).",
+          message: "Search is not available here (it needs Node 22.5 or newer).",
         };
       }
 
       let aroundId: string | undefined;
-      const aroundIdx = args.indexOf("--around");
-      let cleanQuery = query;
-      if (aroundIdx !== -1 && args[aroundIdx + 1]) {
-        aroundId = args[aroundIdx + 1];
-        cleanQuery = args.filter((_, idx) => idx !== aroundIdx && idx !== aroundIdx + 1).join(" ");
+      if (aroundArg) {
+        const n = Number(aroundArg);
+        aroundId = Number.isInteger(n) ? previous?.[n - 1]?.event : aroundArg;
+        if (!aroundId) {
+          return {
+            handled: true,
+            message: `There is no result ${aroundArg}. Search first with /recall <words>.`,
+          };
+        }
       }
 
       const searchRes = index.searchRecall({
-        query: cleanQuery || query,
+        query: cleanQuery || undefined,
         around: aroundId,
         sessionId: session.sessionId,
       });
+      lastRecall.set(state, searchRes.hits);
 
       if (searchRes.hits.length === 0) {
+        const failed = searchRes.note?.startsWith("FTS search failed");
         return {
           handled: true,
-          message: `No recall matches found for "${query}".`,
+          message: aroundId
+            ? "That result is no longer available."
+            : failed
+              ? `Could not search: ${searchRes.note?.replace("FTS search failed: ", "")}`
+              : `Nothing found for "${cleanQuery}".`,
         };
       }
 
-      const lines = [`Recall search results for "${query}" (${searchRes.hits.length} hit(s)):`];
-      if (searchRes.note) {
-        lines.push(`  Note: ${searchRes.note}`);
-      }
-      lines.push("");
-
-      for (let i = 0; i < searchRes.hits.length; i++) {
-        const hit = searchRes.hits[i];
+      const events = session.getEvents();
+      const shown = searchRes.hits.slice(0, aroundId ? 8 : 5);
+      const lines = [
+        aroundId
+          ? Number.isInteger(Number(aroundArg))
+            ? `Around result ${aroundArg}:`
+            : "Around that result:"
+          : `Found ${searchRes.hits.length} match${searchRes.hits.length === 1 ? "" : "es"}:`,
+      ];
+      for (let i = 0; i < shown.length; i++) {
+        const hit = shown[i];
         if (!hit) continue;
-        const at = session.getEvents().find((e) => e.id === hit.event)?.ts;
+        const at = events.find((e) => e.id === hit.event)?.ts;
         const when = at ? ` · ${relativeTime(Date.parse(at))}` : "";
-        lines.push(
-          `[${i + 1}] Turn ${hit.turn}${when} (${hit.kind}) — ${hit.event} (score: ${hit.score})`,
-        );
-        lines.push(`    ${hit.snippet.replace(/\r?\n/g, " ")}`);
-        lines.push("");
+        const snippet = hit.snippet.replace(/\s+/g, " ").trim();
+        lines.push(`  ${i + 1}. turn ${hit.turn}${when}: ${snippet.slice(0, 100)}`);
       }
-
-      return {
-        handled: true,
-        message: lines.join("\n").trim(),
-      };
+      if (searchRes.hits.length > shown.length) {
+        lines.push(`  …and ${searchRes.hits.length - shown.length} more`);
+      }
+      lines.push("Use /recall --around <number> to see what was around one.");
+      return { handled: true, message: lines.join("\n") };
     }
 
     case "/compact": {
@@ -209,23 +249,15 @@ export async function handleContextCommand(
       }
 
       if (sub === "add") {
-        const rawKind = (args[1]?.toLowerCase() ?? "convention") as MemoryFactKind;
-        const validKinds: MemoryFactKind[] = [
-          "architecture",
-          "convention",
-          "command",
-          "gotcha",
-          "dependency",
-          "decision",
-          "preference",
-        ];
-        const kind: MemoryFactKind = validKinds.includes(rawKind) ? rawKind : "convention";
-        const text = args.slice(2).join(" ");
+        const first = args[1]?.toLowerCase() as MemoryFactKind | undefined;
+        // The first word is the kind only when it is one; otherwise it is part of the fact.
+        const hasKind = first !== undefined && MEMORY_KINDS.includes(first);
+        const kind: MemoryFactKind = hasKind ? first : "convention";
+        const text = args.slice(hasKind ? 2 : 1).join(" ");
         if (!text) {
           return {
             handled: true,
-            message:
-              "Usage: /memory add <architecture|convention|command|gotcha|dependency|decision|preference> <text>",
+            message: `Usage: /memory add [kind] <text>   (kind: ${MEMORY_KINDS.join(", ")}; default convention)`,
           };
         }
 
@@ -269,28 +301,44 @@ export async function handleContextCommand(
       }
 
       if (sub === "import") {
-        let importedCount = 0;
+        let content: string;
         try {
-          const agentsContent = await fs.readFile(
-            path.join(state.workspaceRoot, "AGENTS.md"),
-            "utf-8",
-          );
-          const lines = agentsContent.split("\n");
-          for (const line of lines) {
-            const trimmedLine = line.trim();
-            if (trimmedLine.startsWith("- ") && trimmedLine.length > 5) {
-              const text = trimmedLine.slice(2).trim();
-              await ProjectMemoryManager.proposeFact(state.workspaceRoot, {
-                kind: "convention",
-                text,
-                source: { by: "import", session: state.sessionId },
-                autoAccept: false,
-              });
-              importedCount++;
-            }
+          content = await fs.readFile(path.join(state.workspaceRoot, "AGENTS.md"), "utf-8");
+        } catch (err) {
+          const missing = (err as NodeJS.ErrnoException).code === "ENOENT";
+          return {
+            handled: true,
+            message: missing
+              ? "No AGENTS.md in this folder. Run /init to create one."
+              : `✗ Could not read AGENTS.md: ${(err as Error).message}`,
+          };
+        }
+        let importedCount = 0;
+        let negative = false;
+        for (const line of content.split(/\r?\n/)) {
+          const trimmedLine = line.trim();
+          if (trimmedLine.startsWith("#")) {
+            // Bullets under a "Never" or "Avoid" heading are prohibitions: keep that meaning.
+            negative = /\b(never|avoid|don.?t|do not|forbidden|prohibited)\b/i.test(trimmedLine);
+            continue;
           }
-        } catch {
-          // ignore
+          if (!/^[-*] /.test(trimmedLine) || trimmedLine.length <= 5) continue;
+          let text = trimmedLine.slice(2).trim();
+          if (negative && !/^(never|do not|don.?t|avoid)\b/i.test(text)) text = `Never: ${text}`;
+          try {
+            await ProjectMemoryManager.proposeFact(state.workspaceRoot, {
+              kind: "convention",
+              text,
+              source: { by: "import", session: state.sessionId },
+              autoAccept: false,
+            });
+            importedCount++;
+          } catch (err) {
+            return {
+              handled: true,
+              message: `✗ Stopped after ${importedCount}: ${(err as Error).message}`,
+            };
+          }
         }
         return {
           handled: true,

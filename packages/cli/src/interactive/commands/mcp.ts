@@ -73,18 +73,18 @@ export async function handleMcpCommand(
           return {
             handled: true,
             message:
-              "No MCP servers configured.\nUse 'rylow mcp add <name> ...' or add to .rylow/settings.json.",
+              "No tool servers connected yet.\nType /mcp add to pick one, or run 'rylow mcp add <name> ...' in a terminal.",
           };
         }
 
-        const lines = ["Configured MCP Servers:"];
+        const lines = ["Configured tool servers:"];
         for (const name of allNames) {
           const cfg = userServers[name] ?? projectServers[name] ?? {};
           const scope = userServers[name] ? "user" : "project";
           const type = cfg.type ?? "stdio";
           const perm = cfg.permission ?? "ask";
           const target =
-            cfg.type === "stdio"
+            type === "stdio"
               ? `${cfg.command ?? ""} ${(cfg.args ?? []).join(" ")}`.trim()
               : (cfg.url ?? "");
           lines.push(`  - ${name} [${scope}, ${type}, perm: ${perm}]: ${target}`);
@@ -103,7 +103,9 @@ export async function handleMcpCommand(
           lines.push(`${p.id.padEnd(12)}${p.name.padEnd(28)}${modeStr.padEnd(14)}${p.description}`);
         }
         lines.push("");
-        lines.push("Add a preset via CLI: rylow mcp add <name> --preset <id>");
+        lines.push(
+          "Add one with /mcp add <name> --preset <id> (or run: rylow mcp add <name> --preset <id>)",
+        );
         return { handled: true, message: lines.join("\n") };
       }
 
