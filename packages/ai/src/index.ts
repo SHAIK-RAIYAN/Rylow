@@ -16,6 +16,7 @@ export * from "./free.js";
 export * from "./local-detect.js";
 export * from "./meter.js";
 export * from "./model-info.js";
+export * from "./openrouter-free.js";
 export * from "./privacy-gate.js";
 export * from "./provider-settings.js";
 export * from "./providers/index.js";
