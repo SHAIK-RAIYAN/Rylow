@@ -21,11 +21,9 @@ export const deepseekProvider: ProviderDef = {
   docUrl: "https://api-docs.deepseek.com/guides/thinking_mode/",
   quirks: {
     streamUsage: true,
-    reasoningField: "reasoning_content",
     replayReasoningField: true,
     stripParams: ["temperature", "presence_penalty", "frequency_penalty"],
     effortParam: {
-      path: "reasoning_effort",
       values: {
         minimal: "low",
         low: "low",

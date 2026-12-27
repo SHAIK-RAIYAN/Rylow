@@ -131,3 +131,33 @@ describe("openrouter usage", () => {
     });
   });
 });
+
+describe("quirks that are read", () => {
+  it("noToolChoice omits tool_choice (Ollama /v1)", () => {
+    const base = req(model("openai-chat"), false);
+    const r = {
+      ...base,
+      toolChoice: "auto" as const,
+      tools: [{ name: "t", description: "d", inputSchema: {} }],
+    };
+    expect(buildOpenAIChatRequest(r, {}).tool_choice).toBe("auto");
+    expect(buildOpenAIChatRequest(r, { noToolChoice: true }).tool_choice).toBeUndefined();
+  });
+
+  it("toolCallIdsMissing mints our own ids even when the server sends one", async () => {
+    async function* s(): AsyncIterable<string> {
+      yield `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: "0", function: { name: "ls", arguments: "{}" } }] } }] })}\n\n`;
+      yield `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "tool_calls" }] })}\n\n`;
+      yield "data: [DONE]\n\n";
+    }
+    const ids: string[] = [];
+    for await (const e of parseOpenAIChatStream(s(), {
+      model: "m",
+      quirks: { toolCallIdsMissing: true },
+    })) {
+      if (e.type === "tool_call.start") ids.push(e.id);
+    }
+    expect(ids).toHaveLength(1);
+    expect(ids[0]).not.toBe("0");
+  });
+});

@@ -64,6 +64,7 @@ export const ollamaProvider: ProviderDef = {
   quirks: {
     streamUsage: false,
     toolCallIdsMissing: true,
+    noToolChoice: true,
   },
 };
 

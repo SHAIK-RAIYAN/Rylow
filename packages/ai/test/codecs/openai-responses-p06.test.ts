@@ -130,7 +130,7 @@ describe("responses request building (P06-T06)", () => {
     ).toBeUndefined();
     expect(
       buildOpenAIResponsesRequest(req({ model: bare, effort: "max" }), {
-        effortParam: { path: "reasoning.effort", values: { max: "xhigh" } },
+        effortParam: { values: { max: "xhigh" } },
       }).reasoning?.effort,
     ).toBe("xhigh");
   });

@@ -24,7 +24,6 @@ export const xaiProvider: ProviderDef = {
     streamUsage: true,
     stripParams: ["presence_penalty", "frequency_penalty", "stop", "temperature"],
     effortParam: {
-      path: "reasoning_effort",
       values: {
         minimal: "low",
         low: "low",

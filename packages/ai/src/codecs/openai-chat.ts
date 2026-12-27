@@ -503,7 +503,7 @@ export function buildOpenAIChatRequest(
       },
     }));
 
-    if (req.toolChoice) {
+    if (req.toolChoice && !quirks.noToolChoice) {
       payload.tool_choice = encodeToolChoice(req.toolChoice);
     }
   }
@@ -729,7 +729,11 @@ export async function* parseOpenAIChatStream(
           let acc = toolCalls.get(index);
 
           if (!acc) {
-            const id = typeof tc.id === "string" && tc.id ? tc.id : generateId("call");
+            // Servers that send empty or repeated ids (llama.cpp, Jan, Ollama /v1) get ours.
+            const id =
+              !options.quirks?.toolCallIdsMissing && typeof tc.id === "string" && tc.id
+                ? tc.id
+                : generateId("call");
             const fn = tc.function as Record<string, unknown> | undefined;
             const name = typeof fn?.name === "string" ? fn.name : "";
             acc = { id, name, argsRaw: "" };
