@@ -388,6 +388,16 @@ describe("/memory add and import (CLI-INTERACTIVE-10, UX-COPY-21, -22)", () => {
     expect(facts[0]?.kind).toBe("convention");
   });
 
+  it("a secret-shaped fact is refused with a message, not thrown (UX4-UI-05)", async () => {
+    const rt = await h.boot();
+    const res = await executeSlashCommand(
+      "/memory add api_key=abcdefghijklmnop1234",
+      h.stateFor(rt),
+    );
+    expect(res.message).toContain("Could not add the fact");
+    expect(await ProjectMemoryManager.loadFacts(h.ws())).toEqual([]);
+  });
+
   it("still takes a real kind as the kind", async () => {
     const rt = await h.boot();
     await executeSlashCommand("/memory add gotcha Windows paths need quoting", h.stateFor(rt));

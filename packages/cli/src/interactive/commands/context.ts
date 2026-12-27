@@ -263,17 +263,21 @@ export async function handleContextCommand(
           };
         }
 
-        const res = await ProjectMemoryManager.proposeFact(state.workspaceRoot, {
-          kind,
-          text,
-          source: { by: "user", session: state.sessionId },
-          autoAccept: true,
-        });
-
-        return {
-          handled: true,
-          message: `Added memory fact [${res.fact.id}] (${res.fact.kind}): ${res.fact.text}`,
-        };
+        try {
+          const res = await ProjectMemoryManager.proposeFact(state.workspaceRoot, {
+            kind,
+            text,
+            source: { by: "user", session: state.sessionId },
+            autoAccept: true,
+          });
+          return {
+            handled: true,
+            message: `Added memory fact [${res.fact.id}] (${res.fact.kind}): ${res.fact.text}`,
+          };
+        } catch (err) {
+          // A fact that looks like a secret or is too long is refused with a reason.
+          return { handled: true, message: `Could not add the fact: ${(err as Error).message}` };
+        }
       }
 
       if (sub === "accept") {
