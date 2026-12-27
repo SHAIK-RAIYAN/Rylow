@@ -2,12 +2,15 @@ import { existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { generateEventId, type RylowEvent } from "@rylow/protocol";
+import { WorktreeManager } from "../orchestrator/worktree.js";
 import { computeProjectId, defaultSessionsDir, SessionStore } from "./store.js";
 
 export interface ResumeSessionOptions {
   projectRoot: string;
   sessionId?: string | undefined;
   baseDir?: string | undefined;
+  /** settings.agents.worktreeDir, when the subagent worktrees live somewhere else. */
+  worktreeDir?: string | undefined;
   onWarning?: ((msg: string) => void) | undefined;
 }
 
@@ -20,6 +23,8 @@ export interface ResumeSessionResult {
   session: SessionStore;
   interruptedToolCalls: InterruptedToolCall[];
   resumedEventId: string;
+  /** Subagents that were still running when the session died; now recorded as interrupted. */
+  interruptedAgents: string[];
 }
 
 /**
@@ -161,6 +166,27 @@ export async function resumeSession(options: ResumeSessionOptions): Promise<Resu
     await session.append(failEvent);
   }
 
+  // Subagents that never reported back: the process that ran them is gone.
+  const orphans = Object.values(session.getState().agents)
+    .filter((a) => a.status === "running")
+    .map((a) => a.id);
+  for (const agentId of orphans) {
+    await session.append({
+      v: 1,
+      id: generateEventId(),
+      ts: new Date().toISOString(),
+      session: sessionId,
+      agent: "main",
+      type: "agent.failed",
+      data: {
+        agentId,
+        error:
+          "INTERRUPTED: the session ended while this subagent was running. Its unmerged changes were not kept.",
+      },
+    } as RylowEvent);
+  }
+  if (orphans.length > 0) await cleanOrphanWorktrees(options, sessionId, new Set(orphans));
+
   // Append session.resumed event
   const resumeEvent: RylowEvent = {
     v: 1,
@@ -180,8 +206,30 @@ export async function resumeSession(options: ResumeSessionOptions): Promise<Resu
   return {
     session,
     interruptedToolCalls: interrupted,
+    interruptedAgents: orphans,
     resumedEventId: resumeEvent.id,
   };
+}
+
+/** Removes the worktrees of interrupted subagents, and any other worktree leaked by a dead process. */
+async function cleanOrphanWorktrees(
+  options: ResumeSessionOptions,
+  sessionId: string,
+  orphanIds: ReadonlySet<string>,
+): Promise<void> {
+  try {
+    const manager = new WorktreeManager(options.projectRoot, options.worktreeDir);
+    for (const wt of await manager.listWorktrees()) {
+      if (wt.agentId && orphanIds.has(wt.agentId) && wt.sessionId === sessionId) {
+        await manager.removeWorktree(wt.path, wt.agentId);
+      }
+    }
+    await manager.pruneWorktrees();
+  } catch (err) {
+    options.onWarning?.(
+      `Could not clean up subagent worktrees: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
 }
 
 /** One row of the session picker: what the person needs to recognise a session. */
