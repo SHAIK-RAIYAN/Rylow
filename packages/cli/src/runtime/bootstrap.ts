@@ -33,6 +33,7 @@ import {
   Orchestrator,
   PolicyEngine,
   type PolicyRule,
+  pruneSessions,
   RepoMapIndex,
   type SandboxContext,
   SessionIndexer,
@@ -598,6 +599,18 @@ async function createRuntimeInner(
       maxFileMB: settings.checkpoints.maxFileMB,
       retentionDays: settings.checkpoints.retentionDays,
     });
+  // Old sessions (and checkpoint history) are pruned in the background; never the current one.
+  void pruneSessions({
+    baseDir: opts.sessionsBaseDir,
+    retentionDays: settings.sessions.retentionDays,
+    maxTotalMb: settings.sessions.maxTotalMb,
+    keepSessionIds: [session.sessionId],
+    checkpointManager: checkpoints,
+  }).catch((err) =>
+    settingsWarnings.push(
+      `Could not prune old sessions: ${err instanceof Error ? err.message : String(err)}`,
+    ),
+  );
 
   // Tools and subagents hold this stand-in, so they follow the session when /new or
   // /resume swaps it (see replaceSession); everything else reads the `session` variable.
@@ -692,6 +705,7 @@ async function createRuntimeInner(
         maxPerTask: agentSettings.maxPerTask,
         maxPerSession: agentSettings.maxPerSession,
         keepWorktrees: agentSettings.keepWorktrees,
+        rerunOnConflict: agentSettings.rerunOnConflict,
       },
       onWarning: (msg) => settingsWarnings.push(msg),
       runnerFn: createLoopSubagentRunner({
@@ -757,14 +771,14 @@ ${data?.rawTail ?? ""}`.trim(),
       },
     });
     for (const tool of createOrchestratorTools(orchestrator)) toolRegistry.register(tool);
-    // Subagent spend comes out of the same budget as the main run (API from lane B6; absent before it).
+    // Subagent spend comes out of the same budget as the main run.
     const costCap = settings.budget.maxCostUsd;
-    (
-      orchestrator as unknown as {
-        setRemainingBudget?: (b: { tokens?: number; costUsd?: number }) => void;
-      }
-    ).setRemainingBudget?.({
+    const tokenCap = settings.budget.maxTokens;
+    orchestrator.setRemainingBudget({
       ...(costCap !== null ? { costUsd: costCap * settings.budget.subagentShare } : {}),
+      ...(typeof tokenCap === "number"
+        ? { tokens: Math.floor(tokenCap * settings.budget.subagentShare) }
+        : {}),
     });
   }
 

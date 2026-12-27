@@ -1748,6 +1748,9 @@ export class InteractiveApp {
             if (take.length > 0) this.state.queuedPrompts = queue.filter((p) => /^[/!@]/.test(p));
             return take;
           },
+          // Subagents spend from the same budget as this run.
+          extraSpend: () =>
+            this.runtime.orchestrator?.getSubagentSpend() ?? { tokens: 0, costUsd: 0 },
           toolConcurrency: this.runtime.settings.tools.maxConcurrency,
           toolOutputMaxBytes: this.runtime.settings.tools.maxOutputBytes,
           onEvent: (event: RylowEvent) => this.motion.route(event, applyEvent),

@@ -320,6 +320,8 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
         maxCostUsd: options.maxCostUsd ?? runtime.settings.budget.maxCostUsd,
         rules: policyRules,
         routing: { fallback: runtime.settings.routing.fallback },
+        // Subagents spend from the same budget as this run.
+        extraSpend: () => runtime.orchestrator?.getSubagentSpend() ?? { tokens: 0, costUsd: 0 },
         signal: abort.signal,
         isTrusted: runtime.trusted,
         sandbox: runtime.sandboxContext,
