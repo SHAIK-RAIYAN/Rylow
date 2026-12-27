@@ -164,6 +164,11 @@ export type StreamEvent =
       block: { type: "compaction_item"; provider: string; model: string; opaque: string };
     }
   | { type: "usage"; usage: Usage }
+  /**
+   * The request failed mid-stream and is being run again: drop every event since
+   * the last `start` (text, reasoning, tool calls) before the next attempt arrives.
+   */
+  | { type: "reset"; reason: string }
   | { type: "end"; stopReason: StopReason; message: Message };
 
 export interface ModelClient {

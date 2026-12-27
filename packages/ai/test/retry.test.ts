@@ -33,12 +33,12 @@ describe("Retry & Backoff (M1-T03)", () => {
     expect(parseRetryAfter(undefined)).toBeUndefined();
   });
 
-  it("respects retry-after header and enforces 120s ceiling", () => {
+  it("respects retry-after header and enforces 300s ceiling", () => {
     const delay = calculateBackoffMs(0, "15");
     expect(delay).toBe(15000);
 
     // Exceeding 120s ceiling throws non-retryable error
-    expect(() => calculateBackoffMs(0, "150")).toThrowError(/exceeds max allowed wait/);
+    expect(() => calculateBackoffMs(0, "400")).toThrowError(/exceeds max allowed wait/);
   });
 
   it("identifies retryable error codes and HTTP statuses", () => {

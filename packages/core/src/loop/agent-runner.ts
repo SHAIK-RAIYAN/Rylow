@@ -951,6 +951,7 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
         const stream = streamWithRetryAndFallback({
           modelClient: deps.modelClient,
           getModelClient: deps.getModelClient,
+          resolveModel: deps.resolveModel,
           request: normalizedReq,
           signal: input.signal,
           routing: routingConfig,

@@ -123,25 +123,70 @@ describe("streamWithRetryAndFallback after partial output (P06-T01)", () => {
     messages: [],
   } as unknown as NormalizedRequest;
 
-  it("does not retry once output was yielded, so text is never duplicated", async () => {
+  it("restarts after a mid-stream failure and tells the consumer to drop the partial text", async () => {
     let calls = 0;
     const client: ModelClient = {
       async *stream() {
         calls += 1;
         yield { type: "start", model: "m" };
+        if (calls === 1) {
+          yield { type: "text.delta", text: "partial" };
+          throw Object.assign(new Error("Overloaded"), { status: 529 });
+        }
+        yield { type: "text.delta", text: "whole" };
+      },
+    };
+    const seen: string[] = [];
+    for await (const e of streamWithRetryAndFallback({
+      modelClient: client,
+      request,
+      routing: { retryBaseMs: 1, retryCapMs: 1 },
+    })) {
+      if (e.type === "text.delta") seen.push(e.text);
+      if (e.type === "reset") seen.length = 0;
+    }
+    expect(calls).toBe(2);
+    expect(seen).toEqual(["whole"]);
+  });
+
+  it("gives up after maxMidStreamRetries and surfaces the error", async () => {
+    let calls = 0;
+    const client: ModelClient = {
+      async *stream() {
+        calls += 1;
         yield { type: "text.delta", text: "partial" };
         throw Object.assign(new Error("Overloaded"), { status: 529 });
       },
     };
-    const texts: string[] = [];
     const run = async () => {
-      for await (const e of streamWithRetryAndFallback({ modelClient: client, request })) {
-        if (e.type === "text.delta") texts.push(e.text);
+      for await (const _ of streamWithRetryAndFallback({
+        modelClient: client,
+        request,
+        routing: { retryBaseMs: 1, retryCapMs: 1, maxMidStreamRetries: 1 },
+      })) {
+        // drain
       }
     };
     await expect(run()).rejects.toMatchObject({ retryable: true });
+    expect(calls).toBe(2);
+  });
+
+  it("never restarts a non-retryable mid-stream failure", async () => {
+    let calls = 0;
+    const client: ModelClient = {
+      async *stream() {
+        calls += 1;
+        yield { type: "text.delta", text: "partial" };
+        throw Object.assign(new Error("bad"), { status: 400 });
+      },
+    };
+    const run = async () => {
+      for await (const _ of streamWithRetryAndFallback({ modelClient: client, request })) {
+        // drain
+      }
+    };
+    await expect(run()).rejects.toMatchObject({ retryable: false });
     expect(calls).toBe(1);
-    expect(texts).toEqual(["partial"]);
   });
 
   it("still retries a failure that happened before any output", async () => {

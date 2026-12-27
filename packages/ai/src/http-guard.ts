@@ -63,6 +63,10 @@ export function withRetryAfter(
 ): RylowError {
   const sec = retryAfterSeconds(headers, bodyText);
   if (sec !== undefined) err.retryAfter = sec;
+  // Anthropic: `x-should-retry: false` means the same request will fail again.
+  if (header(headers, "x-should-retry")?.trim().toLowerCase() === "false") {
+    (err as { retryable: boolean }).retryable = false;
+  }
   return err;
 }
 
