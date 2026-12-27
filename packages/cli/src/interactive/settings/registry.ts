@@ -177,11 +177,6 @@ export function allOptions(env: SettingsEnv): SettingOption[] {
   return SECTIONS.flatMap((s) => optionsOf(s.id, env));
 }
 
-/** The option stored under a settings key (static options only). */
-export function optionForKey(key: string): SettingOption | undefined {
-  return options.find((o) => o.key === key);
-}
-
 // ---------------------------------------------------------------------------------------------
 // Helpers shared by the entries below and by the service.
 
