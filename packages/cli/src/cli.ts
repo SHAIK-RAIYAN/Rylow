@@ -3,6 +3,7 @@ import { type ParsedArgs, parseArgs } from "./args.js";
 import { runAuthCommand } from "./commands/auth.js";
 import { type DoctorIO, runDoctor } from "./commands/doctor.js";
 import { runProviderCommand } from "./commands/provider.js";
+import { loadWorkspaceDotenv } from "./runtime/dotenv.js";
 import { installSqliteWarningFilter } from "./warnings.js";
 
 export const CLI_NAME = "rylow";
@@ -31,6 +32,10 @@ Common flags:
   --theme <name>             Color theme: auto, dark, light, safe, nord, ...
   --yes                      (run) Approve actions without asking
   --json                     Output responses or diagnostics as JSON
+  --stream                   (run --json) Also print live text deltas
+  --stdin                    (run) Add piped input to the prompt
+  --background               (run) Run detached; see 'rylow resume'
+  --cwd <dir>                Work in another folder
   --plain                    No colors, animation or boxes (screen readers)
   --ascii                    Draw with plain ASCII characters only
   --no-alt-screen            Draw in the normal scrollback, not fullscreen
@@ -48,8 +53,8 @@ Commands:
   completion <bash|zsh|fish|powershell> Print a shell completion script
   acp                        Run as an Agent Client Protocol server over stdio
   bench [list|ci|<suite>]    Run offline benchmark suites
-  update [--check]           Check for a newer release
-  uninstall [--purge]        Show uninstall steps, optionally remove saved data
+  update [--check]           Check for a newer release (--force, --json)
+  uninstall [--purge]        Show uninstall steps, optionally remove saved data (--dry-run, --yes)
   doctor                     Check the terminal and system setup
 
 A prompt that starts with "-":  rylow run -- "- add docs"
@@ -234,13 +239,8 @@ export async function runCli(
   io: CliIO = {},
 ): Promise<number> {
   if (process.env.NODE_ENV !== "test" && !process.env.VITEST) {
-    try {
-      if (typeof process.loadEnvFile === "function") {
-        process.loadEnvFile();
-      }
-    } catch {
-      // Ignore missing or unreadable .env file
-    }
+    // Provider keys only: a workspace .env may not set RYLOW_*, NODE_*, PATH and the like.
+    loadWorkspaceDotenv(process.cwd());
   }
 
   const stdout = io.stdout ?? process.stdout;
@@ -279,6 +279,15 @@ export async function runCli(
     }
     stdout.write(formatHelp());
     return 0;
+  }
+
+  // The detached worker is `rylow run --internal-background-worker <id>`; it must be
+  // routed before the foreground `run` path below.
+  if (parsed.flags["internal-background-worker"]) {
+    const flag = parsed.flags["internal-background-worker"];
+    const sessionId = typeof flag === "string" ? flag : (parsed.positionals[0] ?? "");
+    const { runInternalBackgroundWorker } = await import("./commands/background.js");
+    return runInternalBackgroundWorker(sessionId, parsed, io);
   }
 
   // Headless runner: rylow run "prompt" or rylow -p "prompt"
@@ -325,6 +334,7 @@ ${piped}`
       mode: typeof modeFlag === "string" ? (modeFlag as ApprovalMode) : undefined,
       model: typeof parsed.flags.model === "string" ? parsed.flags.model : undefined,
       effort: typeof parsed.flags.effort === "string" ? parsed.flags.effort : undefined,
+      handleSignals: true,
       io,
     });
     return res.exitCode;
@@ -358,15 +368,6 @@ ${piped}`
 
   const route = parsed.command ? COMMAND_ROUTES[parsed.command] : undefined;
   if (route) return route(parsed, io);
-
-  if (parsed.flags["internal-background-worker"]) {
-    const sessionId =
-      typeof parsed.flags["internal-background-worker"] === "string"
-        ? parsed.flags["internal-background-worker"]
-        : (parsed.positionals[0] ?? "");
-    const { runInternalBackgroundWorker } = await import("./commands/background.js");
-    return runInternalBackgroundWorker(sessionId, parsed, io);
-  }
 
   // A lone word that is a typo of a command ("rylow modle") must not start a paid run.
   if (parsed.command && parsed.positionals.length === 0 && !KNOWN_COMMANDS.has(parsed.command)) {
@@ -415,13 +416,13 @@ ${piped}`
 
 // Auto-run if executed as CLI entry point
 const arg1 = process.argv[1];
+// The entry file of this package, not any script that happens to end in cli.js.
 const isMain =
   typeof arg1 === "string" &&
-  (arg1.endsWith("cli.mjs") ||
-    arg1.endsWith("cli.js") ||
-    arg1.endsWith("cli.ts") ||
-    arg1.endsWith("bin/rylow") ||
-    arg1.endsWith("bin\\rylow"));
+  (/(^|[\\/])@rylow-ai[\\/]cli[\\/]dist[\\/]cli\.mjs$/.test(arg1) ||
+    /(^|[\\/])packages[\\/]cli[\\/](dist|src)[\\/]cli\.(m?js|ts)$/.test(arg1) ||
+    /(^|[\\/])dist[\\/]cli\.mjs$/.test(arg1) ||
+    /(^|[\\/])bin[\\/]rylow(\.cmd|\.js)?$/.test(arg1));
 
 /** runCli that never rejects: an escaped error becomes a concise message and exit code 1. */
 export async function runCliSafely(

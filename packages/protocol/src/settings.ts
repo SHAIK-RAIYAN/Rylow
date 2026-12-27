@@ -101,7 +101,6 @@ export const settingsSchema = z.object({
       mode: approvalModeSchema.default("auto-edit"),
       allowYolo: z.boolean().default(false),
       additionalDirectories: z.array(z.string()).default([]),
-      protectInstructions: z.boolean().default(true),
       rules: z.array(ruleSchema).default([]),
       // Globs of secret files (.env, keys) read_file may return. User/managed scope only.
       allowSecretRead: z.array(z.string()).default([]),
@@ -110,7 +109,6 @@ export const settingsSchema = z.object({
       mode: "auto-edit",
       allowYolo: false,
       additionalDirectories: [],
-      protectInstructions: true,
       rules: [],
       allowSecretRead: [],
     }),
@@ -201,7 +199,6 @@ export const settingsSchema = z.object({
       maxDepth: z.number().int().min(1).max(2).default(1),
       maxPerTask: z.number().int().min(1).max(12).default(6),
       maxPerSession: z.number().int().min(1).max(200).default(30),
-      asyncDelegate: z.boolean().default(true),
       keepWorktrees: z.boolean().default(false),
       background: z.boolean().default(false),
       backgroundTimeoutSec: z.number().int().positive().default(7200),
@@ -212,7 +209,6 @@ export const settingsSchema = z.object({
       maxDepth: 1,
       maxPerTask: 6,
       maxPerSession: 30,
-      asyncDelegate: true,
       keepWorktrees: false,
       background: false,
       backgroundTimeoutSec: 7200,
@@ -237,8 +233,10 @@ export const settingsSchema = z.object({
   routing: z
     .object({
       mode: z.enum(["off", "suggest", "auto"]).default("suggest"),
+      // Models (provider/model) to try, in order, when the main model keeps failing.
+      fallback: z.array(z.string()).default([]),
     })
-    .default({ mode: "suggest" }),
+    .default({ mode: "suggest", fallback: [] }),
 
   // Terminal UI
   ui: z

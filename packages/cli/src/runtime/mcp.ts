@@ -136,7 +136,7 @@ export class McpController {
     });
     this.manager = manager;
 
-    const timeoutMs = this.opts.startTimeoutMs ?? 10_000;
+    const timeoutMs = this.opts.startTimeoutMs ?? mcp.startupTimeoutMs;
     const statuses: McpServerStatus[] = [];
     const started: string[] = [];
 
@@ -161,7 +161,12 @@ export class McpController {
         continue;
       }
       try {
-        manager.addServer(name, raw, { scope });
+        // mcp.defaultTimeoutMs applies to every server that sets no timeout of its own.
+        manager.addServer(
+          name,
+          { ...raw, timeoutMs: raw.timeoutMs ?? mcp.defaultTimeoutMs },
+          { scope },
+        );
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         if (msg.startsWith("UNAPPROVED_PROJECT_SERVER")) {

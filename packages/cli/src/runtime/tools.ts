@@ -79,6 +79,8 @@ export interface DefaultToolRegistryOptions {
   allowSecretRead?: string[] | undefined;
   /** Resolved OS sandbox (settings.sandbox); shell and run_check run inside it when active. */
   sandbox?: ResolvedSandbox | undefined;
+  /** settings.shell: extra environment variable names the shell may inherit, and its output cap. */
+  shell?: { envAllowlist?: string[] | undefined; maxOutputBytes?: number | undefined } | undefined;
   /** Asks the person about an untrusted skill the model wants to load; absent means deny. */
   confirmSkill?: SkillConfirm | undefined;
   /** Asks the person a question (the ask_user tool); absent means every question is skipped. */
@@ -166,6 +168,8 @@ export function createDefaultToolRegistry(opts: DefaultToolRegistryOptions = {})
       executeShell(input, ctx.projectRoot, {
         signal: ctx.signal,
         onOutput: ctx.onOutput,
+        ...(opts.shell?.envAllowlist?.length ? { envPassthrough: opts.shell.envAllowlist } : {}),
+        ...(opts.shell?.maxOutputBytes ? { maxOutputBytes: opts.shell.maxOutputBytes } : {}),
         ...sandboxRunOptions(opts.sandbox),
       }),
   });
@@ -190,15 +194,25 @@ export function createDefaultToolRegistry(opts: DefaultToolRegistryOptions = {})
     execute: (input, ctx) => executeGitWorktree(input, ctx.projectRoot),
   });
 
+  // Two parallel skill_load calls would open two prompts at once and hang: ask one at a time.
+  let skillPromptQueue: Promise<unknown> = Promise.resolve();
+  const askOneAtATime: SkillConfirm | undefined = opts.confirmSkill
+    ? (skill) => {
+        const run = skillPromptQueue.then(() => (opts.confirmSkill as SkillConfirm)(skill));
+        skillPromptQueue = run.catch(() => undefined);
+        return run;
+      }
+    : undefined;
+
   registry.register({
     contract: skillLoadContract,
     execute: (input, ctx) =>
       executeSkillLoad(input, {
         workspaceRoot: ctx.projectRoot,
         userHome: skillsUserHome(),
-        onApprovalPrompt: opts.confirmSkill
+        onApprovalPrompt: askOneAtATime
           ? async (skill) => {
-              const answer = await (opts.confirmSkill as SkillConfirm)(skill);
+              const answer = await askOneAtATime(skill);
               if (answer.approved && answer.trust) {
                 await persistSkillTrust(skill, "trusted", {
                   workspaceRoot: ctx.projectRoot,
@@ -317,18 +331,27 @@ export function createDefaultToolRegistry(opts: DefaultToolRegistryOptions = {})
   });
 
   const repoMapIndex = new RepoMapIndex();
+  // The index keeps one file cache and prunes it per build, so two builds must not overlap.
+  let repoMapQueue: Promise<unknown> = Promise.resolve();
 
   registry.register({
     contract: repoMapContract,
     execute: (input, ctx) =>
       executeRepoMap(input, ctx.projectRoot, {
-        buildRepoMap: async (opts) => {
+        buildRepoMap: (opts) => {
           const relPath = path.relative(ctx.projectRoot, opts.targetPath);
-          return repoMapIndex.buildRepoMap(ctx.projectRoot, {
-            path: relPath === "" ? "." : relPath,
-            query: opts.query,
-            maxTokens: opts.maxTokens,
-          });
+          const run = repoMapQueue.then(() =>
+            repoMapIndex.buildRepoMap(ctx.projectRoot, {
+              path: relPath === "" ? "." : relPath,
+              query: opts.query,
+              maxTokens: opts.maxTokens,
+              // Ctrl+C stops the walk, and a huge repo is capped.
+              signal: ctx.signal,
+              maxFiles: 20_000,
+            }),
+          );
+          repoMapQueue = run.catch(() => undefined);
+          return run;
         },
       }),
   });
@@ -396,6 +419,7 @@ export async function createToolRegistry(rt: ToolRegistryRuntime): Promise<Built
   const registry = createDefaultToolRegistry({
     allowSecretRead: rt.settings.permissions.allowSecretRead,
     sandbox: rt.sandbox,
+    shell: rt.settings.shell,
     confirmSkill: rt.confirmSkill,
     askUser: rt.askUser,
   });

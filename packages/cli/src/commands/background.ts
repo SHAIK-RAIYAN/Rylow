@@ -106,7 +106,7 @@ export async function runBackgroundSession(
   let childPid = 0;
   if (spawnWorker) {
     const worker = spawnWorker(
-      ["run", "--internal-background-worker", sessionId, "--prompt", prompt],
+      ["run", "--internal-background-worker", sessionId, `--prompt=${prompt}`],
       {
         detached: true,
         cwd: workspaceRoot,
@@ -129,8 +129,7 @@ export async function runBackgroundSession(
       sessionId,
       "--cwd",
       workspaceRoot,
-      "--prompt",
-      prompt,
+      `--prompt=${prompt}`,
     ];
     if (parsed.flags.yes) subArgs.push("--yes");
     if (parsed.flags.mode) subArgs.push("--mode", String(parsed.flags.mode));
@@ -141,6 +140,8 @@ export async function runBackgroundSession(
     const spawnArgs = [...process.execArgv, entry, ...subArgs];
     const child = spawn(process.execPath, spawnArgs, {
       detached: true,
+      // No console window on Windows.
+      windowsHide: true,
       stdio: ["ignore", logFd, logFd],
       cwd: workspaceRoot,
       env: {
@@ -152,6 +153,23 @@ export async function runBackgroundSession(
     });
     childPid = child.pid ?? 0;
     child.unref();
+    // The child holds its own copy of the log handle.
+    fsSync.closeSync(logFd);
+    if (childPid === 0) {
+      stderr.write("Error: could not start the background worker.\n");
+      await writeBackgroundMeta(sessionDir, {
+        pid: 0,
+        sessionId,
+        projectId,
+        prompt,
+        startedAt: new Date().toISOString(),
+        endedAt: new Date().toISOString(),
+        status: "error",
+        exitCode: 1,
+        logPath,
+      });
+      return 1;
+    }
   }
 
   await writeBackgroundMeta(sessionDir, {
@@ -220,6 +238,7 @@ export async function runInternalBackgroundWorker(
     mode: typeof parsed.flags.mode === "string" ? (parsed.flags.mode as ApprovalMode) : undefined,
     model: typeof parsed.flags.model === "string" ? parsed.flags.model : undefined,
     isBackground: true,
+    handleSignals: true,
     sessionDir: session.sessionDir,
     io,
   });

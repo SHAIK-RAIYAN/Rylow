@@ -7,6 +7,7 @@ import {
 } from "@rylow/core";
 import {
   generateEventId,
+  generateSessionId,
   isPerfDebugEnabled,
   isRylowError,
   PerfTrace,
@@ -17,9 +18,53 @@ import { redactSecrets } from "@rylow/sandbox";
 import { createRuntime, type Runtime } from "../runtime/bootstrap.js";
 import type { HeadlessRunOptions, HeadlessRunResult, HeadlessStatus } from "./types.js";
 
+/** Redacts every string inside a JSON-like value (events leave the process as NDJSON). */
+function redactDeep(value: unknown): unknown {
+  if (typeof value === "string") return redactSecrets(value);
+  if (Array.isArray(value)) return value.map(redactDeep);
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) out[k] = redactDeep(v);
+    return out;
+  }
+  return value;
+}
+
+interface Usage {
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+}
+
+/** The final `run.result` line of a --json run. Every --json run ends with exactly one. */
+function resultLine(
+  sessionId: string,
+  status: RunResultEvent["data"]["status"],
+  exitCode: number,
+  summary: string,
+  usage: Usage,
+): string {
+  const event: RunResultEvent = {
+    v: 1,
+    id: generateEventId(),
+    ts: new Date().toISOString(),
+    // A run that failed before it had a session still needs a valid id in its last line.
+    session: sessionId || generateSessionId(),
+    agent: "main",
+    type: "run.result",
+    data: { status, exitCode, summary: redactSecrets(summary), totalUsage: { ...usage } },
+  };
+  return `${JSON.stringify(event)}\n`;
+}
+
+const ZERO_USAGE: Usage = { inputTokens: 0, outputTokens: 0, costUsd: 0 };
+
 /**
  * Executes an autonomous coding agent task headlessly to completion.
- * Emits raw final answer or NDJSON stream, with strict exit codes 0-6 / 130.
+ * Emits raw final answer or NDJSON stream, with strict exit codes:
+ * 0 success, 1 error, 2 usage/config, 3 needs input, 4 stuck loop,
+ * 5 budget or time limit, 6 policy denied, 130 cancelled (Ctrl+C, SIGTERM).
+ * With --json the last stdout line is always one `run.result` event.
  */
 export async function runHeadless(options: HeadlessRunOptions): Promise<HeadlessRunResult> {
   const stdout = options.io?.stdout ?? process.stdout;
@@ -30,6 +75,9 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
     stderr.write(
       'Error: missing required prompt for headless run.\nUsage: rylow run "<prompt>" [--json] [--yes]\n',
     );
+    if (options.json) {
+      stdout.write(resultLine("", "error", 2, "Missing prompt argument", ZERO_USAGE));
+    }
     return {
       exitCode: 2,
       status: "error",
@@ -46,6 +94,7 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
   try {
     runtime = await createRuntime({
       cwd: options.workspaceRoot ?? process.cwd(),
+      ...(options.io?.env ? { env: options.io.env } : {}),
       flags: { model: options.model, mode: options.mode, effort: options.effort },
       // RYLOW_DEBUG_PROMPT=1 only prints the prompt, so it needs no model.
       requireModel: !debugPrompt,
@@ -60,6 +109,7 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
     const message = isRylowError(err) ? err.userMessage : (err as Error).message;
     stderr.write(`Error: ${message}
 `);
+    if (options.json) stdout.write(resultLine("", "error", 2, message, ZERO_USAGE));
     return { exitCode: 2, status: "error", summary: message, turns: 0, eventsEmitted: 0 };
   }
 
@@ -74,8 +124,9 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
   }
 
   const { workspaceRoot, model, mode, session, toolRegistry, modelClient } = runtime;
-  // This run passes no policy rules to the loop, so subagents get none either.
-  runtime.setAgentSource({ rules: () => [] });
+  // Saved allow/deny rules apply to this run and to its subagents.
+  const policyRules = runtime.settings.permissions.rules ?? [];
+  runtime.setAgentSource({ rules: () => policyRules });
   const checkpointManager = runtime.checkpoints;
   const isJson = Boolean(options.json);
   const sessionId = session.getState().meta.id;
@@ -88,7 +139,65 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
   let approvalBlockReason = "";
   let lastErrorMsg = "";
 
-  const onEvent = (event: RylowEvent) => {
+  // One controller ends the run: signals, the time limit and a blocked approval all abort it.
+  const abort = new AbortController();
+  let stopReason: "signal" | "timeout" | "approval" | "external" | undefined;
+  const stop = (reason: NonNullable<typeof stopReason>) => {
+    stopReason ??= reason;
+    abort.abort();
+  };
+  const onExternalAbort = () => stop("external");
+  if (options.signal?.aborted) stop("external");
+  else options.signal?.addEventListener("abort", onExternalAbort, { once: true });
+  let signalsSeen = 0;
+  const onSignal = () => {
+    signalsSeen++;
+    // A second Ctrl+C means "now": skip the clean shutdown.
+    if (signalsSeen > 1) process.exit(130);
+    stop("signal");
+  };
+  if (options.handleSignals) {
+    process.on("SIGINT", onSignal);
+    process.on("SIGTERM", onSignal);
+  }
+  const timeoutSec =
+    options.timeoutSec ?? (options.isBackground ? runtime.settings.agents.backgroundTimeoutSec : 0);
+  const timer = timeoutSec > 0 ? setTimeout(() => stop("timeout"), timeoutSec * 1000) : undefined;
+  timer?.unref?.();
+  const cleanup = () => {
+    if (timer) clearTimeout(timer);
+    options.signal?.removeEventListener("abort", onExternalAbort);
+    if (options.handleSignals) {
+      process.off("SIGINT", onSignal);
+      process.off("SIGTERM", onSignal);
+    }
+  };
+
+  /** Records how a background run ended, so `resume` never calls a failed run completed. */
+  const finishBackgroundMeta = async (
+    metaStatus: "waiting_approval" | "completed" | "error" | "cancelled",
+    code: number,
+  ): Promise<void> => {
+    if (!options.isBackground || !options.sessionDir) return;
+    try {
+      const { readBackgroundMeta, writeBackgroundMeta } = await import("@rylow/core");
+      const current = await readBackgroundMeta(options.sessionDir);
+      if (current) {
+        await writeBackgroundMeta(options.sessionDir, {
+          ...current,
+          endedAt: new Date().toISOString(),
+          status: metaStatus,
+          exitCode: code,
+        });
+      }
+    } catch {
+      // The run already finished; a meta write failure must not change its result.
+    }
+  };
+
+  const onEvent = (raw: RylowEvent) => {
+    // Secrets never leave the process in the event stream.
+    const event = (options.json ? redactDeep(raw) : raw) as RylowEvent;
     eventsEmitted++;
 
     // Track usage metrics
@@ -128,6 +237,7 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
       if (mode === "plan" && prompt.risk !== "R0") {
         approvalBlocked = true;
         approvalBlockReason = `POLICY_DENIED: Cannot execute mutating tool '${prompt.name}' in plan mode`;
+        stop("approval");
         return {
           decision: "deny",
           reason: approvalBlockReason,
@@ -137,6 +247,7 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
       if (prompt.risk === "R3") {
         approvalBlocked = true;
         approvalBlockReason = `POLICY_DENIED: Dangerous R3 tool '${prompt.name}' requires explicit manual confirmation`;
+        stop("approval");
         return {
           decision: "deny",
           reason: approvalBlockReason,
@@ -150,6 +261,7 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
     if (options.isBackground) {
       approvalBlocked = true;
       approvalBlockReason = `WAITING_APPROVAL: Tool '${prompt.name}' (${prompt.risk}) requires user approval. Resume session to approve.`;
+      stop("approval");
       if (options.sessionDir) {
         try {
           const { readBackgroundMeta, writeBackgroundMeta } = await import("@rylow/core");
@@ -181,6 +293,7 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
         ? '; this folder is not trusted, so Rylow asks even in auto mode: run "rylow" in it once and choose Trust, or pass --yes'
         : "";
     approvalBlockReason = `NEEDS_INPUT: Tool '${prompt.name}' (${prompt.risk}) requires approval (re-run with --yes to auto-approve${untrustedHint})`;
+    stop("approval");
     return {
       decision: "deny",
       reason: approvalBlockReason,
@@ -200,7 +313,10 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
         mode,
         systemPrompt: runtime.systemPrompt,
         maxTurns: options.maxTurns ?? runtime.settings.budget.maxTurns,
-        maxCostUsd: runtime.settings.budget.maxCostUsd,
+        maxCostUsd: options.maxCostUsd ?? runtime.settings.budget.maxCostUsd,
+        rules: policyRules,
+        routing: { fallback: runtime.settings.routing.fallback },
+        signal: abort.signal,
         isTrusted: runtime.trusted,
         sandbox: runtime.sandboxContext,
         allowYolo: runtime.settings.permissions.allowYolo,
@@ -242,28 +358,18 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
       stderr.write(`${redactSecrets(err.stack)}\n`);
     }
     if (isJson) {
-      const failed: RunResultEvent = {
-        v: 1,
-        id: generateEventId(),
-        ts: new Date().toISOString(),
-        session: sessionId,
-        agent: "main",
-        type: "run.result",
-        data: {
-          status: "error",
-          exitCode: 1,
-          summary,
-          totalUsage: {
-            inputTokens: totalInputTokens,
-            outputTokens: totalOutputTokens,
-            costUsd: totalCostUsd,
-          },
-        },
-      };
-      stdout.write(`${JSON.stringify(failed)}\n`);
+      stdout.write(
+        resultLine(sessionId, "error", 1, summary, {
+          inputTokens: totalInputTokens,
+          outputTokens: totalOutputTokens,
+          costUsd: totalCostUsd,
+        }),
+      );
     }
+    await finishBackgroundMeta("error", 1);
     return { exitCode: 1, status: "error", summary, turns: 0, eventsEmitted };
   } finally {
+    cleanup();
     await runtime.dispose();
     if (perf.enabled) {
       stderr.write(perf.formatReport("headless"));
@@ -296,8 +402,9 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
     exitCode = 5;
     status = "budget_exceeded";
   } else if (outcome.status === "cancelled") {
-    exitCode = 130;
-    status = "cancelled";
+    // A time limit is a budget stop; Ctrl+C, SIGTERM and host aborts are a cancel.
+    exitCode = stopReason === "timeout" ? 5 : 130;
+    status = stopReason === "timeout" ? "budget_exceeded" : "cancelled";
   } else if (outcome.status === "policy_denied") {
     exitCode = 6;
     status = "blocked";
@@ -308,32 +415,24 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
 
   const rawSummary = approvalBlocked
     ? approvalBlockReason
-    : (outcome.finalAnswer ??
-      (exitCode === 0 ? "Task completed." : lastErrorMsg || "Task failed."));
-  // A failure message can echo provider errors, so it never carries a secret out.
-  const finalSummary = exitCode === 0 ? rawSummary : redactSecrets(rawSummary);
+    : stopReason === "timeout"
+      ? `Stopped: time limit of ${timeoutSec}s reached.`
+      : (outcome.finalAnswer ??
+        (exitCode === 0 ? "Task completed." : lastErrorMsg || "Task failed."));
+  // The answer and failure messages can echo provider errors or file contents: never leak a secret.
+  const finalSummary = redactSecrets(rawSummary);
 
   // 14. In --json mode: emit final run.result line
   if (isJson) {
-    const runResultEvent: RunResultEvent = {
-      v: 1,
-      id: generateEventId(),
-      ts: new Date().toISOString(),
-      session: sessionId,
-      agent: "main",
-      type: "run.result",
-      data: {
-        status: status === "waiting_approval" ? "needs_input" : status,
+    stdout.write(
+      resultLine(
+        sessionId,
+        status === "waiting_approval" ? "needs_input" : status,
         exitCode,
-        summary: finalSummary,
-        totalUsage: {
-          inputTokens: totalInputTokens,
-          outputTokens: totalOutputTokens,
-          costUsd: totalCostUsd,
-        },
-      },
-    };
-    stdout.write(`${JSON.stringify(runResultEvent)}\n`);
+        finalSummary,
+        { inputTokens: totalInputTokens, outputTokens: totalOutputTokens, costUsd: totalCostUsd },
+      ),
+    );
     eventsEmitted++;
   } else {
     // In plain text mode: write final answer to stdout, errors to stderr
@@ -344,27 +443,42 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
     }
   }
 
-  if (options.isBackground && options.sessionDir) {
+  // `rylow resume` tails a background run until it sees this; a run waiting for input is not over.
+  if (options.isBackground && options.sessionStore && status !== "waiting_approval") {
     try {
-      const { readBackgroundMeta, writeBackgroundMeta } = await import("@rylow/core");
-      const currentMeta = await readBackgroundMeta(options.sessionDir);
-      if (currentMeta) {
-        await writeBackgroundMeta(options.sessionDir, {
-          ...currentMeta,
-          endedAt: new Date().toISOString(),
-          status:
-            status === "waiting_approval"
-              ? "waiting_approval"
-              : exitCode === 0
-                ? "completed"
-                : "error",
-          exitCode,
-        });
-      }
+      await options.sessionStore.append({
+        v: 1,
+        id: generateEventId(),
+        ts: new Date().toISOString(),
+        session: sessionId,
+        agent: "main",
+        type: "session.ended",
+        data: {
+          reason:
+            status === "success"
+              ? "done"
+              : status === "cancelled"
+                ? "cancelled"
+                : status === "budget_exceeded"
+                  ? "budget_exceeded"
+                  : "error",
+        },
+      });
     } catch {
-      // ignore
+      // The result is already decided; a log write failure does not change it.
     }
   }
+
+  await finishBackgroundMeta(
+    status === "waiting_approval"
+      ? "waiting_approval"
+      : status === "cancelled"
+        ? "cancelled"
+        : exitCode === 0
+          ? "completed"
+          : "error",
+    exitCode,
+  );
 
   return {
     exitCode,

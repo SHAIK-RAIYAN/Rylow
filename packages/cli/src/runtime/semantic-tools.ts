@@ -51,15 +51,23 @@ export function registerSemanticSearch(opts: SemanticToolsOptions): SemanticHand
       ? undefined
       : "No embeddings provider is configured (context.semanticIndex.provider); BM25 keyword search only.",
     disposed: false,
+    /** Consecutive embeddings failures; one transient error must not end vector search. */
+    failures: 0,
   };
+  const MAX_EMBED_FAILURES = 3;
 
   // Chunks are always indexed (for BM25); vectors are real or empty, never invented.
   const embedForIndex = async (text: string): Promise<number[]> => {
     if (!opts.embed || state.vectorNote || state.disposed || ac.signal.aborted) return [];
     try {
-      return await opts.embed(text);
+      const v = await opts.embed(text);
+      state.failures = 0;
+      return v;
     } catch (err) {
-      state.vectorNote = `Embeddings unavailable (${err instanceof Error ? err.message : String(err)}); BM25 keyword search only.`;
+      state.failures++;
+      if (state.failures >= MAX_EMBED_FAILURES) {
+        state.vectorNote = `Embeddings unavailable (${err instanceof Error ? err.message : String(err)}); BM25 keyword search only.`;
+      }
       return [];
     }
   };
@@ -117,21 +125,43 @@ export function registerSemanticSearch(opts: SemanticToolsOptions): SemanticHand
     contract: semanticSearchContract,
     execute: async (input, ctx) => {
       const vectors = !state.building && !state.vectorNote && opts.embed !== undefined;
+      let queryNote: string | undefined;
+      // The query embedding is one network call: Ctrl+C must not wait for it.
+      const embedQuery = opts.embed
+        ? (q: string) =>
+            new Promise<number[]>((resolve, reject) => {
+              const sig = ctx.signal;
+              if (sig?.aborted) return reject(new Error("cancelled"));
+              const onAbort = () => reject(new Error("cancelled"));
+              sig?.addEventListener("abort", onAbort, { once: true });
+              (opts.embed as (t: string) => Promise<number[]>)(q).then(
+                (v) => {
+                  sig?.removeEventListener("abort", onAbort);
+                  resolve(v);
+                },
+                (e) => {
+                  sig?.removeEventListener("abort", onAbort);
+                  reject(e);
+                },
+              );
+            })
+        : undefined;
       let res = await executeSemanticSearch(input, ctx.projectRoot, {
         index,
         enabled: vectors,
-        embedQueryFn: opts.embed,
+        embedQueryFn: embedQuery,
       }).catch(async (err: unknown) => {
-        // A query-time embeddings failure degrades to BM25 instead of failing the call.
-        state.vectorNote = `Embeddings unavailable (${err instanceof Error ? err.message : String(err)}); BM25 keyword search only.`;
+        // A query-time embeddings failure degrades this call to BM25; the next call tries again.
+        if (ctx.signal?.aborted) throw err;
+        queryNote = `Embeddings unavailable (${err instanceof Error ? err.message : String(err)}); BM25 keyword search only.`;
         return executeSemanticSearch(input, ctx.projectRoot, { index, enabled: false });
       });
       if (res.ok && res.data) {
         const data: SemanticSearchOutput = { ...res.data };
         if (state.building) {
           data.note = `Index is still building (${state.indexed}/${state.total} files); showing BM25 keyword results from what is indexed so far.`;
-        } else if (state.vectorNote) {
-          data.note = state.vectorNote;
+        } else if (state.vectorNote ?? queryNote) {
+          data.note = state.vectorNote ?? queryNote;
         }
         res = { ...res, data };
       }

@@ -13,6 +13,23 @@ export { COMMAND_REGISTRY, type CommandSpec };
  * Must execute in < 100 ms using local cached data only.
  */
 export function getCompletions(words: string[]): string[] {
+  // A trailing empty word is the (empty) word being completed.
+  const given = words.at(-1) === "" ? words.slice(0, -1) : words;
+  const exact = completeExact(given);
+  // A partly typed word ("aut", "provider te") completes against its own position.
+  const prefix = given.at(-1);
+  if (prefix !== undefined && prefix !== "") {
+    const here = completeExact(given.slice(0, -1));
+    // A word that is already a whole candidate ("test") is done: complete what follows it.
+    if (!here.includes(prefix)) {
+      const typed = here.filter((c) => c.startsWith(prefix));
+      if (typed.length > 0) return typed;
+    }
+  }
+  return exact;
+}
+
+function completeExact(words: string[]): string[] {
   // If no words passed, complete top-level commands
   if (words.length === 0) {
     return Object.keys(COMMAND_REGISTRY);

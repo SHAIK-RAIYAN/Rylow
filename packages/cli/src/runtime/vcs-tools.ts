@@ -49,16 +49,24 @@ const GITHUB_UNAVAILABLE =
 const VERCEL_UNAVAILABLE =
   "Vercel is unavailable: the `vercel` CLI is not usable and VERCEL_TOKEN is not set.";
 
+const NEGATIVE_CACHE_MS = 60_000;
+
 /** Resolves the real backend on first use (the detection spawns `gh`/`vercel`), once it works. */
 function lazyBackend<B extends { name: string }>(
   resolve: () => Promise<B | null>,
   unavailable: string,
 ): () => Promise<B> {
   let cached: B | undefined;
+  let missingUntil = 0;
   return async () => {
     if (cached) return cached;
+    // A failed detection spawns the CLI again on every call; remember it for a minute.
+    if (Date.now() < missingUntil) throw new Error(unavailable);
     const found = await resolve();
-    if (!found) throw new Error(unavailable);
+    if (!found) {
+      missingUntil = Date.now() + NEGATIVE_CACHE_MS;
+      throw new Error(unavailable);
+    }
     cached = found;
     return found;
   };

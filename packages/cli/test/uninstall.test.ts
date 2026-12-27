@@ -60,7 +60,7 @@ describe("Uninstall Command & Data Purge (M6-T06)", () => {
     };
 
     try {
-      const code = await runUninstallCommand(parseArgs(["uninstall", "--purge"]), io);
+      const code = await runUninstallCommand(parseArgs(["uninstall", "--purge", "--yes"]), io);
       expect(code).toBe(0);
       expect(out).toContain("Purged saved credentials and API keys");
       expect(out).toContain("Preserved project directories");

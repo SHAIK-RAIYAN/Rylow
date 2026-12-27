@@ -10,10 +10,20 @@ export interface UpdateCheckResult {
   latestVersion: string;
   changelogUrl: string;
   lastChecked: number;
+  /** Set when the registry could not be reached or answered badly; the result is then "unknown", not "up to date". */
+  error?: string | undefined;
 }
 
 export interface InstallMethod {
-  method: "npm-global" | "bun-global" | "bunx" | "npx";
+  method:
+    | "npm-global"
+    | "bun-global"
+    | "pnpm-global"
+    | "yarn-global"
+    | "volta"
+    | "project-local"
+    | "bunx"
+    | "npx";
   command: string;
 }
 
@@ -22,34 +32,62 @@ export const CHANGELOG_BASE_URL = "https://github.com/SHAIK-RAIYAN/Rylow/release
 export const REGISTRY_DIST_TAGS_URL =
   "https://registry.npmjs.org/-/package/@rylow-ai/cli/dist-tags";
 
+const FETCH_TIMEOUT_MS = 2000;
+const SEMVER_RE = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+
+/** True for a plain semantic version; registry and cache values are checked before they are printed. */
+export function isValidVersion(v: unknown): v is string {
+  return typeof v === "string" && v.length <= 64 && SEMVER_RE.test(v.trim());
+}
+
+/** Compares two prerelease strings identifier by identifier, as SemVer 2.0 describes. */
+function comparePrerelease(a: string, b: string): number {
+  const pa = a.split(".");
+  const pb = b.split(".");
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const x = pa[i];
+    const y = pb[i];
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    const xn = /^\d+$/.test(x);
+    const yn = /^\d+$/.test(y);
+    if (xn && yn) {
+      const d = Number(x) - Number(y);
+      if (d !== 0) return d > 0 ? 1 : -1;
+    } else if (xn !== yn) {
+      return xn ? -1 : 1;
+    } else if (x !== y) {
+      return x > y ? 1 : -1;
+    }
+  }
+  return 0;
+}
+
 /**
- * Parses and compares two SemVer strings.
+ * Parses and compares two SemVer strings (build metadata is ignored, a
+ * prerelease tag may contain "-").
  * Returns 1 if a > b, -1 if a < b, 0 if a == b.
  */
 export function compareSemver(a: string, b: string): number {
-  const cleanA = a.replace(/^v/, "").trim();
-  const cleanB = b.replace(/^v/, "").trim();
-
-  const [coreA, preA] = cleanA.split("-") as [string, string | undefined];
-  const [coreB, preB] = cleanB.split("-") as [string, string | undefined];
-
-  const partsA = (coreA ?? "").split(".").map(Number);
-  const partsB = (coreB ?? "").split(".").map(Number);
-
+  const split = (v: string): { core: number[]; pre: string | undefined } => {
+    const noBuild = (v.replace(/^v/, "").trim().split("+")[0] ?? "").trim();
+    const dash = noBuild.indexOf("-");
+    const core = dash === -1 ? noBuild : noBuild.slice(0, dash);
+    const pre = dash === -1 ? undefined : noBuild.slice(dash + 1);
+    return { core: core.split(".").map(Number), pre: pre || undefined };
+  };
+  const x = split(a);
+  const y = split(b);
   for (let i = 0; i < 3; i++) {
-    const numA = partsA[i] ?? 0;
-    const numB = partsB[i] ?? 0;
-    if (numA > numB) return 1;
-    if (numA < numB) return -1;
+    const na = x.core[i] ?? 0;
+    const nb = y.core[i] ?? 0;
+    if (na > nb) return 1;
+    if (na < nb) return -1;
   }
-
   // Same core version: non-prerelease > prerelease
-  if (!preA && preB) return 1;
-  if (preA && !preB) return -1;
-  if (preA && preB) {
-    return preA.localeCompare(preB, undefined, { numeric: true });
-  }
-
+  if (!x.pre && y.pre) return 1;
+  if (x.pre && !y.pre) return -1;
+  if (x.pre && y.pre) return comparePrerelease(x.pre, y.pre);
   return 0;
 }
 
@@ -61,10 +99,10 @@ export interface DistTags {
 /**
  * Picks the registry dist-tag version to compare against. Prerelease builds
  * (any version containing "-") track the newer of `next` and `latest`;
- * stable builds only ever track `latest`.
+ * stable builds only ever track `latest`. Values that are not versions are ignored.
  */
 export function selectTargetVersion(currentVersion: string, tags: DistTags): string | undefined {
-  const pick = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
+  const pick = (v: unknown): string | undefined => (isValidVersion(v) ? v.trim() : undefined);
   const latest = pick(tags.latest);
   const next = pick(tags.next);
   if (currentVersion.includes("-")) {
@@ -78,40 +116,50 @@ export function selectTargetVersion(currentVersion: string, tags: DistTags): str
 
 /**
  * Detects how Rylow CLI was launched and returns the matching upgrade command.
+ * `channel` is the dist-tag to install ("next" for prerelease users).
  * Normative reference: docs/blueprint/product/INSTALLATION_AND_RELEASE.md §5
  */
-export function detectInstallMethod(execPath?: string): InstallMethod {
-  const target = (execPath ?? process.argv[1] ?? "").toLowerCase();
+export function detectInstallMethod(
+  execPath?: string,
+  channel: "latest" | "next" = "latest",
+): InstallMethod {
+  const target = (execPath ?? process.argv[1] ?? "").toLowerCase().replace(/\\/g, "/");
+  const pkg = `@rylow-ai/cli@${channel}`;
 
   // 0. bunx ephemeral execution (bun's temp cache dirs are named bunx-<uid>-<pkg>)
   if (/bunx-/.test(target)) {
-    return {
-      method: "bunx",
-      command: "bunx @rylow-ai/cli@latest",
-    };
+    return { method: "bunx", command: `bunx ${pkg}` };
   }
 
-  // 1. Bun global install (~/.bun/install/global or bun bin)
-  if (target.includes(".bun") || target.includes("bun/bin") || target.includes("bun\\bin")) {
-    return {
-      method: "bun-global",
-      command: "bun add -g @rylow-ai/cli@latest",
-    };
+  // 1. npx or npm-cache execution
+  if (target.includes("/_npx/") || target.includes("npm-cache")) {
+    return { method: "npx", command: `npx ${pkg}` };
   }
 
-  // 2. npx or npm-cache execution
-  if (target.includes("_npx") || target.includes("npm-cache") || target.includes(".npm/_npx")) {
-    return {
-      method: "npx",
-      command: "npx @rylow-ai/cli@latest",
-    };
+  // 2. Bun global install (~/.bun/install/global or ~/.bun/bin): path segments, not substrings
+  if (/\/\.bun\//.test(target) || /\/bun\/bin\//.test(target)) {
+    return { method: "bun-global", command: `bun add -g ${pkg}` };
   }
 
-  // 3. Default: npm global
-  return {
-    method: "npm-global",
-    command: "npm install -g @rylow-ai/cli@latest",
-  };
+  // 3. Other package managers
+  if (/\/\.volta\//.test(target)) return { method: "volta", command: `volta install ${pkg}` };
+  if (/\/pnpm\//.test(target) || /\/\.pnpm\//.test(target)) {
+    return { method: "pnpm-global", command: `pnpm add -g ${pkg}` };
+  }
+  if (/\/\.?yarn\//.test(target)) {
+    return { method: "yarn-global", command: `yarn global add ${pkg}` };
+  }
+
+  // 4. A node_modules folder inside a project (not a global lib folder)
+  if (
+    target.includes("/node_modules/@rylow-ai/cli/") &&
+    !/\/(lib|npm)\/node_modules\//.test(target)
+  ) {
+    return { method: "project-local", command: `npm install @rylow-ai/cli@${channel}` };
+  }
+
+  // 5. Default: npm global
+  return { method: "npm-global", command: `npm install -g ${pkg}` };
 }
 
 export interface CheckUpdateOptions {
@@ -119,18 +167,35 @@ export interface CheckUpdateOptions {
   cacheDir?: string | undefined;
   force?: boolean | undefined;
   fetchFn?: typeof fetch | undefined;
+  /** Skip the network. Defaults to true when RYLOW_OFFLINE is 1 or true. */
   offline?: boolean | undefined;
   now?: number | undefined;
 }
 
+function isOfflineEnv(env: NodeJS.ProcessEnv = process.env): boolean {
+  const v = (env.RYLOW_OFFLINE ?? "").toLowerCase();
+  return v === "1" || v === "true";
+}
+
 /**
  * Checks npm registry for updates with daily cache in ~/.rylow/cache/update.json.
+ * A failed check is reported through `error` and is never cached as "up to date".
  */
 export async function checkForUpdate(options: CheckUpdateOptions = {}): Promise<UpdateCheckResult> {
   const currentVersion = options.currentVersion ?? RYLOW_VERSION;
   const now = options.now ?? Date.now();
   const cacheDir = options.cacheDir ?? path.join(rylowHomeDir(), "cache");
   const cacheFile = path.join(cacheDir, "update.json");
+  const offline = options.offline ?? isOfflineEnv();
+
+  const resultFor = (latestVersion: string, lastChecked: number, error?: string) => ({
+    updateAvailable: compareSemver(latestVersion, currentVersion) > 0,
+    currentVersion,
+    latestVersion,
+    changelogUrl: `${CHANGELOG_BASE_URL}/tag/v${latestVersion}`,
+    lastChecked,
+    ...(error ? { error } : {}),
+  });
 
   // 1. Check existing cache unless force=true
   if (!options.force) {
@@ -140,16 +205,14 @@ export async function checkForUpdate(options: CheckUpdateOptions = {}): Promise<
       if (
         cached &&
         typeof cached.lastChecked === "number" &&
+        // A timestamp in the future (clock change) must not keep the cache alive.
+        cached.lastChecked <= now &&
         now - cached.lastChecked < UPDATE_CACHE_TTL_MS &&
-        typeof cached.latestVersion === "string"
+        isValidVersion(cached.latestVersion) &&
+        // The target depends on the running version (channel), so a cache from another one is stale.
+        cached.currentVersion === currentVersion
       ) {
-        return {
-          updateAvailable: compareSemver(cached.latestVersion, currentVersion) > 0,
-          currentVersion,
-          latestVersion: cached.latestVersion,
-          changelogUrl: `${CHANGELOG_BASE_URL}/tag/v${cached.latestVersion}`,
-          lastChecked: cached.lastChecked,
-        };
+        return resultFor(cached.latestVersion.trim(), cached.lastChecked);
       }
     } catch {
       // cache miss or invalid, proceed to fetch
@@ -157,24 +220,17 @@ export async function checkForUpdate(options: CheckUpdateOptions = {}): Promise<
   }
 
   // 2. If offline, return current
-  if (options.offline) {
-    return {
-      updateAvailable: false,
-      currentVersion,
-      latestVersion: currentVersion,
-      changelogUrl: `${CHANGELOG_BASE_URL}/tag/v${currentVersion}`,
-      lastChecked: now,
-    };
+  if (offline) {
+    return resultFor(currentVersion, now, "offline");
   }
 
-  // 3. Fetch from npm registry
+  // 3. Fetch from npm registry (the timeout covers the body too)
   const fetchImpl = options.fetchFn ?? globalThis.fetch;
-  let latestVersion = currentVersion;
-
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  let latestVersion: string | undefined;
+  let error: string | undefined;
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 2000);
-
     const response = await fetchImpl(REGISTRY_DIST_TAGS_URL, {
       signal: controller.signal,
       headers: {
@@ -182,32 +238,30 @@ export async function checkForUpdate(options: CheckUpdateOptions = {}): Promise<
         Accept: "application/json",
       },
     });
-    clearTimeout(timeout);
-
     if (response.ok) {
       const data = (await response.json()) as DistTags;
-      const target = selectTargetVersion(currentVersion, data);
-      if (target !== undefined) {
-        latestVersion = target;
-      }
+      latestVersion = selectTargetVersion(currentVersion, data);
+      if (latestVersion === undefined) error = "The registry returned no usable version.";
+    } else {
+      error = `The registry answered HTTP ${response.status}.`;
     }
   } catch {
-    // network timeout or offline, keep currentVersion
+    error = "Could not reach the npm registry.";
+  } finally {
+    clearTimeout(timeout);
   }
 
-  const result: UpdateCheckResult = {
-    updateAvailable: compareSemver(latestVersion, currentVersion) > 0,
-    currentVersion,
-    latestVersion,
-    changelogUrl: `${CHANGELOG_BASE_URL}/tag/v${latestVersion}`,
-    lastChecked: now,
-  };
+  if (latestVersion === undefined) {
+    return resultFor(currentVersion, now, error ?? "Update check failed.");
+  }
+  const result = resultFor(latestVersion, now);
 
-  // 4. Save to cache
+  // 4. Save to cache (atomically: two processes may write at once)
+  const tmp = `${cacheFile}.${process.pid}.${now}.tmp`;
   try {
     await fs.mkdir(cacheDir, { recursive: true });
     await fs.writeFile(
-      cacheFile,
+      tmp,
       JSON.stringify(
         {
           lastChecked: result.lastChecked,
@@ -219,8 +273,9 @@ export async function checkForUpdate(options: CheckUpdateOptions = {}): Promise<
       ),
       "utf-8",
     );
+    await fs.rename(tmp, cacheFile);
   } catch {
-    // ignore cache write failures
+    await fs.rm(tmp, { force: true }).catch(() => undefined);
   }
 
   return result;

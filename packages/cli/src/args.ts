@@ -30,6 +30,16 @@ const BOOLEAN_FLAGS = new Set([
   "verify",
   "no-verify",
   "all-projects",
+  "all",
+  "trust",
+  "check",
+  "force",
+  "dry-run",
+  "purge",
+  "oauth",
+  "offline",
+  "allow-paid",
+  "no-update-check",
 ]);
 
 /**

@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseArgs } from "../src/args.js";
 import { runUpdateCommand } from "../src/commands/update.js";
 import { checkForUpdate, compareSemver, detectInstallMethod } from "../src/update/checker.js";
@@ -93,7 +93,12 @@ describe("Update Checker & CLI Command (M6-T05)", () => {
     }
   });
 
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("handles rylow update --check command", async () => {
+    vi.stubEnv("RYLOW_OFFLINE", "1"); // no real registry call in a unit test
     let out = "";
     const io = {
       stdout: {
@@ -112,6 +117,7 @@ describe("Update Checker & CLI Command (M6-T05)", () => {
   });
 
   it("handles rylow update --json formatting", async () => {
+    vi.stubEnv("RYLOW_OFFLINE", "1");
     let out = "";
     const io = {
       stdout: {

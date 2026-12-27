@@ -38,7 +38,6 @@ Generated from the settings schema (`npm run gen:guide`). Nested keys are writte
 | `permissions.mode` | "plan" \| "ask" \| "auto-edit" \| "auto" \| "yolo" | `"auto-edit"` |
 | `permissions.allowYolo` | boolean | `false` |
 | `permissions.additionalDirectories` | string[] | `[]` |
-| `permissions.protectInstructions` | boolean | `true` |
 | `permissions.rules` | object[] | `[]` |
 | `permissions.allowSecretRead` | string[] | `[]` |
 | `sandbox.mode` | "auto" \| "off" \| "srt" \| "docker" | `"auto"` |
@@ -67,7 +66,6 @@ Generated from the settings schema (`npm run gen:guide`). Nested keys are writte
 | `agents.maxDepth` | integer | `1` |
 | `agents.maxPerTask` | integer | `6` |
 | `agents.maxPerSession` | integer | `30` |
-| `agents.asyncDelegate` | boolean | `true` |
 | `agents.keepWorktrees` | boolean | `false` |
 | `agents.background` | boolean | `false` |
 | `agents.backgroundTimeoutSec` | integer | `7200` |
@@ -76,6 +74,7 @@ Generated from the settings schema (`npm run gen:guide`). Nested keys are writte
 | `budget.subagentShare` | number | `0.5` |
 | `budget.hostedApisEnabled` | boolean | `true` |
 | `routing.mode` | "off" \| "suggest" \| "auto" | `"suggest"` |
+| `routing.fallback` | string[] | `[]` |
 | `ui.theme` | string | `"auto"` |
 | `ui.maxFps` | integer | `30` |
 | `ui.paintBackground` | "auto" \| "on" \| "off" | `"auto"` |

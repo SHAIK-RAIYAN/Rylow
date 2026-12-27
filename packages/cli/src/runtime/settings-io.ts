@@ -57,7 +57,8 @@ export async function readUserSettings(
 export async function readSettingsFile(file: string): Promise<Record<string, unknown>> {
   try {
     // JSONC is accepted (comments are not preserved when the file is rewritten).
-    const parsed: unknown = parseJsonc(await fs.readFile(file, "utf8"));
+    // A UTF-8 BOM (Windows editors add one) is not part of the JSON.
+    const parsed: unknown = parseJsonc((await fs.readFile(file, "utf8")).replace(/^\uFEFF/, ""));
     return isPlainObject(parsed) ? parsed : {};
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return {};
@@ -173,7 +174,7 @@ async function removeSettingsKey(
       node = isPlainObject(node) ? node[k] : undefined;
     }
     const last = keyPath[keyPath.length - 1];
-    if (!isPlainObject(node) || last === undefined || !(last in node)) {
+    if (!isPlainObject(node) || last === undefined || !Object.hasOwn(node, last)) {
       return { ok: true, path: file, existed: false };
     }
     delete node[last];

@@ -66,6 +66,16 @@ export function pickSearchBackend(
   return undefined;
 }
 
+/** Hosts web.allowGitHubRead=false blocks for web_fetch. */
+const GITHUB_HOSTS = [
+  "github.com",
+  "api.github.com",
+  "raw.githubusercontent.com",
+  "gist.github.com",
+  "gist.githubusercontent.com",
+  "objects.githubusercontent.com",
+];
+
 /** Registers web_fetch (always, unless web.enabled is false) and web_search (when a backend exists). */
 export function registerWebTools(opts: WebToolsOptions): void {
   const { registry, settings } = opts;
@@ -74,7 +84,10 @@ export function registerWebTools(opts: WebToolsOptions): void {
   const fetchTool = createWebFetchTool({
     allowPrivateNetwork: settings.web.allowPrivateNetwork,
     allowedDomains: settings.web.allowedDomains,
-    deniedDomains: settings.web.deniedDomains,
+    deniedDomains: [
+      ...settings.web.deniedDomains,
+      ...(settings.web.allowGitHubRead ? [] : GITHUB_HOSTS),
+    ],
     maxFetchBytes: settings.web.maxFetchBytes,
     timeoutMs: settings.web.fetchTimeoutMs,
     fetchFn: opts.fetchFn,

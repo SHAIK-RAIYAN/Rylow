@@ -179,6 +179,7 @@ export interface Runtime {
    * one the loop summarizes with the run's own model.
    */
   contextDeps(): {
+    resolveModel: (ref: string) => ModelInfo | undefined;
     contextSettings: ContextBudgeterSettings;
     summarizer?: SummarizerFn;
     sessionIndex?: SqliteSessionIndex;
@@ -202,7 +203,12 @@ export interface Runtime {
    * (settings.model.summarize, else `model`). Returns a one-line result.
    * Throws when the summarizer call fails; the history is then unchanged.
    */
-  compactNow(opts: { model?: string | undefined; focus?: string | undefined }): Promise<string>;
+  compactNow(opts: {
+    model?: string | undefined;
+    focus?: string | undefined;
+    /** Esc cancels the compaction. */
+    signal?: AbortSignal | undefined;
+  }): Promise<string>;
   /** The real system prompt (OS, shell, AGENTS.md, skills, memory, mode rules). */
   systemPrompt: string;
   /**
@@ -370,6 +376,36 @@ export function wireCredentialRedaction(): void {
 }
 
 export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime> {
+  // Everything this call opens, so a failure part-way closes it instead of leaking
+  // the session lock, the SQLite handle and MCP/LSP child processes.
+  const opened: OpenedResources = {};
+  try {
+    return await createRuntimeInner(opts, opened);
+  } catch (err) {
+    try {
+      opened.index?.close();
+    } catch {
+      // already closed
+    }
+    await opened.built?.dispose().catch(() => undefined);
+    if (opened.session) {
+      opened.session.setOnAppended(undefined);
+      await opened.session.close().catch(() => undefined);
+    }
+    throw err;
+  }
+}
+
+interface OpenedResources {
+  session?: SessionStore | undefined;
+  index?: SqliteSessionIndex | undefined;
+  built?: { dispose: () => Promise<void> } | undefined;
+}
+
+async function createRuntimeInner(
+  opts: CreateRuntimeOptions,
+  opened: OpenedResources,
+): Promise<Runtime> {
   const perf = opts.perf;
   const stopRuntimeTotal = perf?.startTimer("runtime_total");
   wireCredentialRedaction();
@@ -388,6 +424,9 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
   const trusted = opts.trusted ?? trustStore.isTrusted(workspaceRoot);
   const trustDecided = opts.trusted !== undefined || trustStore.hasDecision(workspaceRoot);
 
+  // A mode on the command line is checked first (a typo is a usage error), then fed to the
+  // loader's flags layer so an administrator's managed settings still override it.
+  if (flags.mode !== undefined) validateMode(flags.mode);
   const readSettings = (asTrusted: boolean) =>
     loadSettings({
       workspaceRoot,
@@ -395,6 +434,7 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
       env,
       managedPath: opts.managedSettingsPath,
       trusted: asTrusted,
+      flags: { mode: flags.mode, effort: flags.effort },
     });
   const stopSettings = perf?.startTimer("settings");
   const { settings, origins, warnings: settingsWarnings } = await readSettings(trusted);
@@ -415,12 +455,12 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
   // The schema defaults permissions.mode to "auto-edit"; only a mode the user
   // actually configured counts, otherwise the safe default is "ask".
   let mode = validateMode(
-    flags.mode ?? (isExplicit(origins, "permissions.mode") ? settings.permissions.mode : "ask"),
+    isExplicit(origins, "permissions.mode") ? settings.permissions.mode : "ask",
   );
   if (mode === "yolo" && !settings.permissions.allowYolo) {
     const message =
       "Mode 'yolo' is disabled. Set permissions.allowYolo=true in ~/.rylow/settings.json to enable it.";
-    if (flags.mode !== undefined) {
+    if (origins.get("permissions.mode")?.scope === "flags") {
       throw createRylowError({
         code: ErrorCode.CONFIG_INVALID,
         class: "config",
@@ -461,10 +501,12 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
   if (modelInfo) applyLocalModelFacts(modelInfo, registry, localDetector);
   stopModelInfo?.();
 
+  // Flag and RYLOW_EFFORT beat a saved model.effort; a saved top-level effort is the weakest.
+  const effortScope = origins.get("effort")?.scope;
   const effort =
-    flags.effort ??
-    settings.model.effort ??
-    (isExplicit(origins, "effort") ? settings.effort : undefined);
+    effortScope === "flags" || effortScope === "env"
+      ? settings.effort
+      : (settings.model.effort ?? (isExplicit(origins, "effort") ? settings.effort : undefined));
   const theme = flags.theme ?? settings.ui.theme;
 
   const modelClient =
@@ -542,7 +584,17 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
     failClosed: sandbox.failClosed,
   };
   let session = openedSession;
-  const checkpoints = opts.checkpoints ?? new CheckpointManager({ workspaceRoot, projectId });
+  // A session the caller injected stays theirs to close.
+  if (openedSession !== opts.session) opened.session = openedSession;
+  const checkpoints =
+    opts.checkpoints ??
+    new CheckpointManager({
+      workspaceRoot,
+      projectId,
+      maxSizeMB: settings.checkpoints.maxSizeMB,
+      maxFileMB: settings.checkpoints.maxFileMB,
+      retentionDays: settings.checkpoints.retentionDays,
+    });
 
   // Tools and subagents hold this stand-in, so they follow the session when /new or
   // /resume swaps it (see replaceSession); everything else reads the `session` variable.
@@ -564,6 +616,7 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
     if (SqliteSessionIndex.isAvailable()) {
       await fsp.mkdir(rylowHome, { recursive: true });
       sessionIndex = new SqliteSessionIndex(path.join(rylowHome, "index.db"));
+      opened.index = sessionIndex;
       new SessionIndexer(sessionIndex, session, (msg) => settingsWarnings.push(msg)).attach();
       indexerWarn = (msg) => settingsWarnings.push(msg);
     } else {
@@ -608,6 +661,7 @@ export async function createRuntime(opts: CreateRuntimeOptions): Promise<Runtime
         onWarning: (msg) => settingsWarnings.push(msg),
       });
   stopToolReg?.();
+  opened.built = built;
   const toolRegistry = opts.toolRegistry ?? (built as NonNullable<typeof built>).registry;
 
   // Subagents: a real orchestrator whose runner is a runAgent loop on the same model
@@ -700,6 +754,15 @@ ${data?.rawTail ?? ""}`.trim(),
       },
     });
     for (const tool of createOrchestratorTools(orchestrator)) toolRegistry.register(tool);
+    // Subagent spend comes out of the same budget as the main run (API from lane B6; absent before it).
+    const costCap = settings.budget.maxCostUsd;
+    (
+      orchestrator as unknown as {
+        setRemainingBudget?: (b: { tokens?: number; costUsd?: number }) => void;
+      }
+    ).setRemainingBudget?.({
+      ...(costCap !== null ? { costUsd: costCap * settings.budget.subagentShare } : {}),
+    });
   }
 
   const promptFor = async (m: ApprovalMode, ref: string, useStartupBranch = false) =>
@@ -832,6 +895,8 @@ ${data?.rawTail ?? ""}`.trim(),
       const info = ref ? runtime.modelInfoFor(ref) : undefined;
       return {
         contextSettings,
+        // Fallback models resolve to the same model facts the main model uses.
+        resolveModel: (ref: string) => resolveModelInfo(ref, catalog, registry),
         ...(info
           ? {
               summarizer: createModelSummarizer(modelClient, info, {
@@ -843,7 +908,13 @@ ${data?.rawTail ?? ""}`.trim(),
         ...(ctx.repoMapInPrompt ? { repoMap } : {}),
       };
     },
-    async compactNow({ model: ref, focus }) {
+    async compactNow({ model: ref, focus, signal }) {
+      if (signal?.aborted)
+        throw createRylowError({
+          code: ErrorCode.CANCELLED,
+          class: "internal",
+          userMessage: "Cancelled.",
+        });
       const deps = runtime.contextDeps();
       const info = runtime.modelInfoFor(ref || runtime.model);
       if (!info)
@@ -855,14 +926,35 @@ ${data?.rawTail ?? ""}`.trim(),
       const summarizer =
         deps.summarizer ??
         createModelSummarizer(modelClient, info, { sessionId: session.sessionId });
-      const res = await compactSession({
+      const compaction = compactSession({
         session,
         summarizer,
         workspaceRoot,
         recentTurns: 2,
         focus,
         emit: (data) => appendCompactedEvent(session, data),
-      });
+        // Passed on for compactSession versions that take it (lane B2); the race below always applies.
+        ...(signal ? { signal } : {}),
+      } as Parameters<typeof compactSession>[0]);
+      const res = await (signal
+        ? Promise.race([
+            compaction,
+            new Promise<never>((_, reject) => {
+              signal.addEventListener(
+                "abort",
+                () =>
+                  reject(
+                    createRylowError({
+                      code: ErrorCode.CANCELLED,
+                      class: "internal",
+                      userMessage: "Cancelled.",
+                    }),
+                  ),
+                { once: true },
+              );
+            }),
+          ])
+        : compaction);
       if (!res)
         return "Nothing to compact yet: the history is not longer than the turns kept verbatim.";
       const note = res.fallbackUsed

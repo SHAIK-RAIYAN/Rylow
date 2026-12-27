@@ -546,6 +546,39 @@ export const rylowEventSchema = z.discriminatedUnion("type", [
 ]);
 
 export type RylowEvent = z.infer<typeof rylowEventSchema>;
+
+/** Why a stored or streamed event line was not turned into an event. */
+export type EventParseFailure = "invalid_json" | "newer_version" | "unknown_type" | "invalid";
+
+export type EventParseResult =
+  | { ok: true; event: RylowEvent }
+  | { ok: false; reason: EventParseFailure; type?: string | undefined };
+
+/**
+ * Parses one event for a reader that must survive newer writers: an event of a newer
+ * envelope version or an unknown type is reported as such (so the reader can skip it
+ * and say so once) instead of looking like corruption.
+ */
+export function parseEventLenient(input: unknown): EventParseResult {
+  let raw = input;
+  if (typeof raw === "string") {
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      return { ok: false, reason: "invalid_json" };
+    }
+  }
+  if (typeof raw !== "object" || raw === null) return { ok: false, reason: "invalid" };
+  const obj = raw as { v?: unknown; type?: unknown };
+  const type = typeof obj.type === "string" ? obj.type : undefined;
+  if (typeof obj.v === "number" && obj.v > 1) return { ok: false, reason: "newer_version", type };
+  const parsed = rylowEventSchema.safeParse(raw);
+  if (parsed.success) return { ok: true, event: parsed.data };
+  const known = rylowEventSchema.options.some(
+    (o) => (o.shape.type as { value?: string }).value === type,
+  );
+  return { ok: false, reason: known ? "invalid" : "unknown_type", type };
+}
 export type EventType = RylowEvent["type"];
 
 /**
