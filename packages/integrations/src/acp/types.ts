@@ -11,7 +11,8 @@ export interface JsonRpcRequest<T = unknown> {
 
 export interface JsonRpcResponse<T = unknown> {
   jsonrpc: "2.0";
-  id: string | number;
+  /** null only on an error for a request whose id could not be read. */
+  id: string | number | null;
   result?: T;
   error?: {
     code: number;

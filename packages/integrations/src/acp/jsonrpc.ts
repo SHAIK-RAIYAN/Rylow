@@ -1,4 +1,5 @@
 import type { Readable, Writable } from "node:stream";
+import { StringDecoder } from "node:string_decoder";
 import {
   JSON_RPC_ERRORS,
   type JsonRpcMessage,
@@ -25,6 +26,8 @@ export class JsonRpcConnection {
   >();
   private nextRequestId = 1;
   private buffer = "";
+  // Keeps a multi-byte character that is split between two chunks.
+  private readonly decoder = new StringDecoder("utf8");
   private closed = false;
 
   constructor(input: Readable, output: Writable) {
@@ -32,7 +35,7 @@ export class JsonRpcConnection {
     this.output = output;
 
     this.input.on("data", (chunk: Buffer | string) => {
-      this.handleData(typeof chunk === "string" ? chunk : chunk.toString("utf8"));
+      this.handleData(typeof chunk === "string" ? chunk : this.decoder.write(chunk));
     });
 
     this.input.on("close", () => {
@@ -81,9 +84,9 @@ export class JsonRpcConnection {
     // Response
     if ("result" in msg || "error" in msg) {
       const resp = msg as JsonRpcResponse;
-      const pending = this.pendingRequests.get(resp.id);
+      const pending = resp.id === null ? undefined : this.pendingRequests.get(resp.id);
       if (pending) {
-        this.pendingRequests.delete(resp.id);
+        this.pendingRequests.delete(resp.id as string | number);
         clearTimeout(pending.timer);
         if (resp.error) {
           pending.reject(new Error(`JSON-RPC Error ${resp.error.code}: ${resp.error.message}`));
@@ -140,7 +143,7 @@ export class JsonRpcConnection {
     if (this.closed) return;
     const msg: JsonRpcResponse = {
       jsonrpc: "2.0",
-      id: id ?? 0,
+      id,
       error: { code, message, ...(data !== undefined ? { data } : {}) },
     };
     this.writeLine(JSON.stringify(msg));

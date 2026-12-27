@@ -65,15 +65,11 @@ export class AcpAgentServer {
     this.connection = new JsonRpcConnection(input, output);
     this.agentName = options.agentName ?? "rylow";
     this.agentVersion = options.agentVersion ?? RYLOW_VERSION;
+    // No stand-in runner: a server without a real agent must say so, not echo the prompt.
     this.turnRunner =
       options.turnRunner ??
-      (async (prompt, ctx) => {
-        // Default runner emits echo delta and finishes
-        ctx.emitUpdate({
-          updateType: "agent_message_delta",
-          delta: { text: `Processed: ${prompt}` },
-        });
-        return { stopReason: "end_turn" };
+      (async () => {
+        throw new Error("AGENT_NOT_CONNECTED: this ACP server has no agent attached");
       });
 
     this.registerHandlers();
@@ -199,6 +195,12 @@ export class AcpAgentServer {
           throw new Error(`SESSION_NOT_FOUND: Session '${params.sessionId}' does not exist`);
         }
 
+        // One turn per session at a time: a second prompt would take over cancel.
+        if (session.activeController) {
+          throw new Error(
+            `SESSION_BUSY: Session '${session.sessionId}' is already running a prompt`,
+          );
+        }
         const controller = new AbortController();
         session.activeController = controller;
 
@@ -226,11 +228,20 @@ export class AcpAgentServer {
             ...permParams,
             sessionId: session.sessionId,
           };
-          const response = await this.connection.sendRequest<AcpRequestPermissionResult>(
+          // The user may take a long time to answer; only a cancel ends the wait.
+          const ask = this.connection.sendRequest<AcpRequestPermissionResult>(
             ACP_METHODS.REQUEST_PERMISSION,
             fullParams,
+            24 * 60 * 60 * 1000,
           );
-          return response;
+          ask.catch(() => {});
+          const cancelled = new Promise<never>((_, reject) => {
+            const onAbort = () => reject(new Error("OPERATION_ABORTED: turn cancelled"));
+            if (controller.signal.aborted) onAbort();
+            else controller.signal.addEventListener("abort", onAbort, { once: true });
+          });
+          cancelled.catch(() => {});
+          return Promise.race([ask, cancelled]);
         };
 
         const context: AcpTurnContext = {
@@ -251,13 +262,14 @@ export class AcpAgentServer {
           }
           throw err;
         } finally {
-          session.activeController = null;
+          if (session.activeController === controller) session.activeController = null;
         }
       },
     );
   }
 
   close(): void {
+    for (const s of this.sessions.values()) s.activeController?.abort();
     this.connection.close();
     this.sessions.clear();
   }
