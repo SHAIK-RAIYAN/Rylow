@@ -46,6 +46,13 @@
             "xhigh",
             "max"
           ]
+        },
+        "recent": {
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [
@@ -611,9 +618,11 @@
         "hyperlinks": "auto",
         "screenReader": "auto",
         "reducedMotion": false,
+        "motion": "full",
         "colors": {},
         "ascii": false,
         "mouse": true,
+        "screen": "fullscreen",
         "showReasoning": "collapsed"
       },
       "type": "object",
@@ -662,6 +671,15 @@
         "reducedMotion": {
           "default": false,
           "type": "boolean"
+        },
+        "motion": {
+          "default": "full",
+          "type": "string",
+          "enum": [
+            "full",
+            "reduced",
+            "off"
+          ]
         },
         "colors": {
           "default": {},
@@ -766,6 +784,14 @@
           "default": true,
           "type": "boolean"
         },
+        "screen": {
+          "default": "fullscreen",
+          "type": "string",
+          "enum": [
+            "fullscreen",
+            "inline"
+          ]
+        },
         "showReasoning": {
           "default": "collapsed",
           "type": "string",
@@ -784,9 +810,11 @@
         "hyperlinks",
         "screenReader",
         "reducedMotion",
+        "motion",
         "colors",
         "ascii",
         "mouse",
+        "screen",
         "showReasoning"
       ],
       "additionalProperties": false

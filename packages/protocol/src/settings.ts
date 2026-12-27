@@ -250,6 +250,9 @@ export const settingsSchema = z.object({
       hyperlinks: z.enum(["auto", "on", "off"]).default("auto"),
       screenReader: z.enum(["auto", "on", "off"]).default("auto"),
       reducedMotion: z.boolean().default(false),
+      // How much the UI moves: full, reduced (still glyphs, no fades or pacing), off (nothing animates).
+      // RYLOW_MOTION=off|reduced, NO_MOTION=1, a screen reader and SSH lower it (RYLOW_MOTION=full opts back in over SSH).
+      motion: z.enum(["full", "reduced", "off"]).default("full"),
       // Quick color overrides applied on top of the active theme.
       colors: uiColorsSchema.default({}),
       // Draw boxes, glyphs and spinners with plain ASCII characters.
@@ -269,6 +272,7 @@ export const settingsSchema = z.object({
       hyperlinks: "auto",
       screenReader: "auto",
       reducedMotion: false,
+      motion: "full",
       colors: {},
       ascii: false,
       mouse: true,
