@@ -170,10 +170,14 @@ describe("long sessions survive the context window (P10-T03)", () => {
     expect(client.summaryRequests.length).toBeGreaterThan(0);
 
     const last = client.mainRequests.at(-1);
+    // The ledger rides in the per-turn block at the end of the request, not in the cached system prefix.
+    const lastMsg = last?.messages.at(-1);
+    const tail = (lastMsg?.content ?? []).map((b) => (b.type === "text" ? b.text : "")).join("\n");
+    expect(tail).toContain("Refactor the auth module to use sessions");
+    expect(tail).toContain("src/auth.ts");
+    expect(tail).toContain("src/session.ts");
     const sys = (last?.system ?? []).map((b) => b.text).join("\n");
-    expect(sys).toContain("Refactor the auth module to use sessions");
-    expect(sys).toContain("src/auth.ts");
-    expect(sys).toContain("src/session.ts");
+    expect(sys).not.toContain("Refactor the auth module to use sessions");
     expect(last?.system.every((b) => b.cacheHint)).toBe(true);
     expect(validateToolPairIntegrity(session.getState().messages).errors).toEqual([]);
     // The model-visible history really got shorter.

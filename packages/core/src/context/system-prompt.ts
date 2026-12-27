@@ -21,9 +21,10 @@ export interface SystemPromptInput {
   /** Skill index lines ("- name: description"). */
   skillIndexText?: string | undefined;
   memoryFacts?: string[] | undefined;
+  /** Not part of the static prompt (it would bust the prompt cache on a branch switch); sent in the per-turn block. */
   gitBranch?: string | undefined;
   isGitRepo: boolean;
-  /** YYYY-MM-DD; defaults to today (local time). */
+  /** Not part of the static prompt (midnight would bust the cache); sent in the per-turn block. */
   date?: string | undefined;
 }
 
@@ -55,7 +56,7 @@ function shellLabel(shell: SystemPromptInput["shell"]): string {
   return shell.name;
 }
 
-function localDate(): string {
+export function localDateString(): string {
   const d = new Date();
   const mm = String(d.getMonth() + 1).padStart(2, "0");
   const dd = String(d.getDate()).padStart(2, "0");
@@ -81,8 +82,7 @@ export function buildSystemPrompt(i: SystemPromptInput): string {
     `- Working directory (workspace root): ${i.workspaceRoot}`,
     `- Platform: ${platformLabel(i.platform)}`,
     `- Shell used by the \`shell\` tool: ${shellLabel(i.shell)}`,
-    `- Git repository: ${i.isGitRepo ? `yes, branch "${i.gitBranch ?? "unknown"}"` : "no"}`,
-    `- Date: ${i.date ?? localDate()}`,
+    `- Git repository: ${i.isGitRepo ? "yes" : "no"}`,
     `- Approval mode: ${i.mode}`,
   ];
   if (i.toolNames.length > 0) {
@@ -280,6 +280,6 @@ export async function gatherSystemPromptInput(
     memoryFacts,
     gitBranch: branch,
     isGitRepo: branch !== undefined,
-    date: localDate(),
+    date: localDateString(),
   };
 }

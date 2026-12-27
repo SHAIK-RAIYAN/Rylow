@@ -27,22 +27,20 @@ import {
   type ToolCallBlock,
 } from "@rylow/protocol";
 import { buildContextPacket } from "../context/budgeter.js";
-import {
-  compactToolResultsT0,
-  projectNextTurnTokens,
-  shouldTriggerT0,
-} from "../context/compaction-t0.js";
 import { estimateMessagesTokens, estimateTokens, updateCalibration } from "../context/estimator.js";
 import { computeFilesVersion, isCheckStale } from "../context/ledger.js";
+import { compactSession, DEFAULT_T1_SHARE, effectiveWindow, T0_SHARE } from "../context/manager.js";
 import {
-  compactSession,
-  DEFAULT_T1_SHARE,
-  effectiveWindow,
-  ledgerSystemText,
-  recentToolOutputTokens,
-  T0_SHARE,
-} from "../context/manager.js";
+  attachVolatileTail,
+  buildVolatileText,
+  compactionThresholds,
+  FREE_TOKEN_FLOOR,
+  maskOldToolResults,
+  maskStateFor,
+  recentTurnsForTail,
+} from "../context/request-context.js";
 import { createModelSummarizer } from "../context/summarizer.js";
+import { currentGitBranch, localDateString } from "../context/system-prompt.js";
 import { PolicyEngine } from "../policy/engine.js";
 import { SessionStore } from "../session/store.js";
 import {
@@ -350,9 +348,18 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
   const repoMapBlock = repoMapText
     ? `## Repository map (top symbols by importance; may be slightly stale)\n${repoMapText}`
     : "";
-  /** Second system block: the task ledger, then the repository map. */
+  // UX3-B2: everything that changes between turns (date, branch, ledger, repo map) goes in
+  // one volatile block appended after the cached prefix (see context/request-context.ts).
+  const gitBranch = await currentGitBranch(input.projectRoot);
+  const runDate = localDateString();
+  const maskState = maskStateFor(session);
   const dynamicBlock = () =>
-    [ledgerSystemText(session.getState().ledger), repoMapBlock].filter(Boolean).join("\n\n");
+    buildVolatileText({
+      ledger: session.getState().ledger,
+      repoMapBlock,
+      date: runDate,
+      gitBranch,
+    });
 
   /** Records a problem the run recovers from (shown to the user, not the model). */
   const emitWarning = (message: string) =>
@@ -751,29 +758,38 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
     const raw = () => fixed() + estimateMessagesTokens(messages);
     const scaled = () => Math.ceil(raw() * calibration);
 
+    // UX3-B2: masks are remembered per session (maskState), so a result masked once is
+    // masked the same way on every later request and the cached prefix stays stable.
+    const thresholds = compactionThresholds(effective, { t0Share, t1Share });
     const applyT0 = () => {
-      if (
-        force ||
-        shouldTriggerT0(
-          projectNextTurnTokens(scaled(), recentToolOutputTokens(messages)),
-          effective * t0Share,
-          1,
-        )
-      ) {
-        const r = compactToolResultsT0(messages);
-        if (r.tokensSaved > 0) messages = r.messages;
-      }
+      const r = maskOldToolResults({
+        messages,
+        maskState,
+        requestTokens: scaled(),
+        thresholds,
+        force,
+        calibration,
+      });
+      messages = r.messages;
     };
     applyT0();
 
+    const freeFloor = Math.min(FREE_TOKEN_FLOOR, Math.floor(effective * 0.25));
     let compacted = false;
-    if ((force || scaled() > effective * t1Share) && (force || turn >= compactionRetryAt)) {
+    if (
+      (force || scaled() > thresholds.t1 || effective - scaled() < freeFloor) &&
+      (force || turn >= compactionRetryAt)
+    ) {
       try {
         const res = await compactSession({
           session,
           summarizer,
           workspaceRoot: input.projectRoot,
-          recentTurns: force ? 1 : (ctxSettings?.recentTurns ?? 3),
+          recentTurns: force
+            ? 1
+            : (ctxSettings?.recentTurns ??
+              recentTurnsForTail(session.getState().messages, undefined, 2, calibration)),
+          signal: input.signal,
           baseTokens: fixed(),
           emit: (data) => emitEvent("context.compacted", data),
         });
@@ -918,11 +934,9 @@ export async function runAgent(input: RunInput, deps: RunnerDeps): Promise<RunOu
 
       const normalizedReq: NormalizedRequest = {
         model: modelInfo,
-        system: [
-          { text: systemText, cacheHint: true },
-          ...(prepared.ledgerText ? [{ text: prepared.ledgerText, cacheHint: true }] : []),
-        ],
-        messages: historyConversion.messages,
+        // Static prefix only; the per-turn block rides last on the final user turn.
+        system: [{ text: systemText, cacheHint: true }],
+        messages: attachVolatileTail(historyConversion.messages, prepared.ledgerText),
         tools: toolSpecs,
         toolChoice: toolSpecs.length > 0 ? "auto" : "none",
         stop: input.stop,

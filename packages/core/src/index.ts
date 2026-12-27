@@ -10,6 +10,7 @@ export * from "./context/instructions.js";
 export * from "./context/ledger.js";
 export * from "./context/manager.js";
 export * from "./context/repo-map.js";
+export * from "./context/request-context.js";
 export * from "./context/summarizer.js";
 export * from "./context/system-prompt.js";
 export * from "./docs/index.js";
