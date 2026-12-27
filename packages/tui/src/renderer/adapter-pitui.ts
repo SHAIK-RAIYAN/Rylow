@@ -523,7 +523,8 @@ export class PiTuiRenderer implements Renderer {
     }
 
     if (this.mode === "fullscreen") {
-      this.renderFullscreen(frame);
+      if (frame.screen) this.renderScreenView(frame.screen);
+      else this.renderFullscreen(frame);
       return;
     }
     frame = openIntoLive(frame);
@@ -728,7 +729,44 @@ export class PiTuiRenderer implements Renderer {
       screenLines[liveStartRow + i] = this.formatRow(pinnedLive[i] as Line);
     }
 
-    const screenCursorRow = cursor ? liveStartRow + cursor.row : rows - 1;
+    this.paintScreen(
+      rows,
+      screenLines,
+      cursor ? { row: liveStartRow + cursor.row, col: cursor.col } : null,
+    );
+  }
+
+  /**
+   * A full-screen view (Frame.screen, e.g. /settings) replaces the chat and the live region.
+   * The history layout and scroll anchor are left alone, so closing the view brings the chat
+   * back exactly as it was.
+   */
+  private renderScreenView(view: NonNullable<Frame["screen"]>): void {
+    const rows = Math.max(4, this.size.rows);
+    const maxWidth = Math.max(1, this.size.cols - 1);
+    if (this.holdFrames()) {
+      this.dirtyWhileBlocked = true;
+      return;
+    }
+    const ellipsis = this.caps.unicode === "ascii" ? "..." : "…";
+    const screenLines: string[] = new Array<string>(rows).fill("");
+    view.lines.slice(0, rows).forEach((line, i) => {
+      screenLines[i] = this.formatRow(truncateLine(this.displayLine(line), maxWidth, ellipsis));
+    });
+    const cursor =
+      view.cursor && view.cursor.row < rows
+        ? { row: view.cursor.row, col: Math.min(Math.max(0, view.cursor.col), maxWidth - 1) }
+        : null;
+    this.paintScreen(rows, screenLines, cursor);
+  }
+
+  /** Writes the rows that differ from the last paint (all of them after a resize) and places the cursor. */
+  private paintScreen(
+    rows: number,
+    screenLines: string[],
+    cursor: { row: number; col: number } | null,
+  ): void {
+    const screenCursorRow = cursor ? cursor.row : rows - 1;
     const screenCursorCol = cursor ? cursor.col : 0;
     const visible = cursor !== null;
 

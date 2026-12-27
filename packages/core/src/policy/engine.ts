@@ -145,6 +145,13 @@ function commandReferencesSecretFile(command: string): boolean {
   return false;
 }
 
+/**
+ * Tools that change Rylow's own configuration. They ask even where the mode would allow their
+ * risk level (auto, auto-edit, yolo) and no saved rule can approve them in advance: the person
+ * sees every change before it is made.
+ */
+export const ALWAYS_ASK_TOOLS: ReadonlySet<string> = new Set(["update_settings"]);
+
 export class PolicyEngine {
   /**
    * Pure evaluation of the CANONICAL_SPEC §6 approval mode x risk level matrix.
@@ -275,6 +282,15 @@ export class PolicyEngine {
         risk: input.risk,
         reason,
         code,
+      };
+    }
+
+    // 4b. Self-configuration is never silent: no mode and no stored rule lets it through.
+    if (ALWAYS_ASK_TOOLS.has(input.tool)) {
+      return {
+        effect: "ask",
+        risk: input.risk,
+        reason: "Changing Rylow settings always needs your approval",
       };
     }
 

@@ -64,6 +64,8 @@ export interface InteractiveAppOptions {
   checkpointManager?: CheckpointManager | undefined;
   /** Overrides the stored workspace-trust answer (tests and embedders). */
   trusted?: boolean | undefined;
+  /** Opens a file in the person's editor (tests inject one; default $VISUAL / $EDITOR). */
+  openEditor?: ((file: string) => Promise<string | undefined>) | undefined;
   orchestrator?: Orchestrator | undefined;
   /**
    * Where exit, signal and crash handlers are registered (default: process).
@@ -96,6 +98,10 @@ export interface PendingApproval {
   risk: RiskLevel;
   /** Preview of the change for edit tools (redacted unified diff). */
   diff?: string | undefined;
+  /** Rows saying what will change, for tools whose arguments read badly (update_settings). */
+  summary?: string[] | undefined;
+  /** Why, in the model's words (update_settings reason). */
+  explanation?: string | undefined;
   /** First visible diff row; scrolled with the arrow keys. */
   diffOffset?: number | undefined;
   resolve: (resp: {
@@ -241,6 +247,10 @@ export interface InteractiveState {
   restoredCheckpoints?: Set<string> | undefined;
   /** fetch used to check API keys (/login); tests inject a fake. Default global fetch. */
   fetchFn?: typeof fetch | undefined;
+  /** The full-screen settings view while /settings is open (it replaces the chat). */
+  settings?: import("./settings/view.js").SettingsView | null | undefined;
+  /** Opens the settings view, on the first option matching `query` when given. Absent in plain output. */
+  openSettings?: ((query?: string) => void) | undefined;
   openSelector?:
     | (<T = string>(
         title: string,

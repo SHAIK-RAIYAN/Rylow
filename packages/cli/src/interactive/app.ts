@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -94,6 +95,15 @@ import {
   toToolCardProps,
   workingMs,
 } from "./reducer.js";
+import {
+  createSettingsService,
+  createSettingsView,
+  describeUpdate,
+  executeUpdateSettings,
+  type SettingsService,
+  updateSettingsContract,
+  updateSettingsInputSchema,
+} from "./settings/index.js";
 import { createShellOnceClient } from "./shell-turn.js";
 import type { InteractiveAppOptions, InteractiveState, SelectorOptions } from "./types.js";
 import { welcomeBox } from "./welcome.js";
@@ -143,6 +153,8 @@ export class InteractiveApp {
   /** Everything that moves: one clock, the working row, text pacing, transitions (motion.ts). */
   private motion!: MotionDriver;
   private noticeTimer?: ReturnType<typeof setTimeout> | undefined;
+  /** Reads, checks, saves and applies settings (the /settings screen and update_settings). */
+  private settingsService?: SettingsService | undefined;
   /** Prompt history on disk (~/.rylow/history.jsonl, per workspace). */
   private history?: HistoryFile | undefined;
   private historyErrorShown = false;
@@ -331,6 +343,7 @@ export class InteractiveApp {
             return this.openTextInput(title, opts);
           },
       inputModal: null,
+      openSettings: this.options.plain ? undefined : (query) => this.openSettings(query),
       app: this,
       mcp: this.runtime.mcp,
       compact: (focus) => this.runtime.compactNow({ model: this.state.model, focus }),
@@ -355,6 +368,12 @@ export class InteractiveApp {
       },
       sessionIndex: this.runtime.sessionIndex,
     };
+    // The model can change Rylow's own settings when asked (always with approval).
+    this.toolRegistry.register({
+      contract: updateSettingsContract,
+      execute: (input) => executeUpdateSettings(input, this.settings()),
+    });
+
     // Subagents follow the model, mode and approvals the person has set right now.
     this.runtime.setAgentSource({
       model: () => this.state.model,
@@ -771,6 +790,12 @@ export class InteractiveApp {
       return;
     }
 
+    // 2a. The settings screen takes every key while it is open.
+    if (this.state.settings) {
+      this.state.settings.handleInput(ev);
+      return;
+    }
+
     // 2b. Keys that work whatever the composer holds.
     if (ev.type === "key" && ev.kind !== "release") {
       // Shift+Tab cycles the approval mode.
@@ -1123,6 +1148,72 @@ export class InteractiveApp {
     return Boolean(stdin.isTTY) && typeof stdin.setRawMode === "function";
   }
 
+  /** The settings service, created on first use. */
+  private settings(): SettingsService {
+    this.settingsService ??= createSettingsService(this.settingsDeps());
+    return this.settingsService;
+  }
+
+  private settingsDeps() {
+    const app = this;
+    return {
+      state: this.state,
+      get settings() {
+        return app.runtime.settings;
+      },
+      workspaceRoot: this.workspaceRoot,
+      rylowHome: this.runtime.rylowHome,
+      runCommand: async (input: string) => {
+        const res = await executeSlashCommand(input, this.state, this.checkpointManager);
+        const first = res.message
+          ?.split("\n")[0]
+          ?.replace(/^[✓✗⚠]\s*/u, "")
+          .trim();
+        return first || undefined;
+      },
+      openFile: (file: string) => this.openFileInEditor(file),
+      readText: async (title: string, placeholder?: string) =>
+        this.openTextInput(title, placeholder ? { placeholder } : undefined),
+      invalidate: () => this.scheduleRender(),
+    };
+  }
+
+  /** Opens the full-screen settings view (on the first option matching `query`, if given). */
+  private openSettings(query?: string): void {
+    if (this.state.settings || this.isExiting) return;
+    const view = createSettingsView(this.settings(), this.settingsDeps(), () =>
+      this.closeSettings(),
+    );
+    if (query) view.jumpTo(query);
+    this.state.settings = view;
+    this.scheduleRender();
+  }
+
+  /** Back to the chat, exactly as it was. */
+  private closeSettings(): void {
+    this.state.settings = null;
+    this.scheduleRender();
+  }
+
+  /** Opens a file in $VISUAL / $EDITOR; the screen is handed over while the editor runs. */
+  private async openFileInEditor(file: string): Promise<string | undefined> {
+    if (this.options.openEditor) return this.options.openEditor(file);
+    const env = this.options.io?.env ?? process.env;
+    const editor = env.VISUAL || env.EDITOR || (process.platform === "win32" ? "notepad" : "");
+    if (!editor) return `Set $EDITOR to open files. The path is ${file}`;
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      if (!fs.existsSync(file)) fs.writeFileSync(file, "{}\n", "utf8");
+      await this.renderer.stop("suspend");
+      const result = spawnSync(`${editor} "${file}"`, { stdio: "inherit", shell: true });
+      await this.renderer.start({ mode: this.options.plain ? "inline" : "fullscreen" });
+      this.render();
+      return result.error ? `Could not start ${editor}: ${result.error.message}` : undefined;
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
+  }
+
   /** Most lines the chat can scroll up: the renderer's own figure when it reports one, else an estimate. */
   private maxScroll(): number {
     const r = this.renderer as unknown as { getMaxScroll?: () => number; maxScroll?: number };
@@ -1239,6 +1330,10 @@ export class InteractiveApp {
       this.inputModalResolve = undefined;
       this.state.inputModal = null;
       resolve?.(null);
+      handled = true;
+    }
+    if (!handled && this.state.settings) {
+      this.closeSettings();
       handled = true;
     }
     // A slash command that calls models (/review) stops on the same keys.
@@ -1536,12 +1631,27 @@ export class InteractiveApp {
             if (controller.signal.aborted || this.activeAbortController !== controller) {
               return { decision: "deny", reason: "Interrupted" };
             }
+            // A settings change reads as "Theme: dark → light", with the model's reason.
+            let summary: string[] | undefined;
+            let explanation: string | undefined;
+            if (promptData.name === "update_settings") {
+              const input = updateSettingsInputSchema.safeParse(promptData.args);
+              if (input.success) {
+                const described = describeUpdate(input.data, this.settings());
+                // A change that cannot be made is refused without asking.
+                if (described.refused) return { decision: "deny", reason: described.refused };
+                summary = described.rows;
+                explanation = input.data.reason;
+              }
+            }
             pauseTimer(this.state);
             this.renderer.notify?.("Rylow needs approval");
             return new Promise((resolve) => {
               this.state.approvalPrompt = {
                 ...promptData,
                 diff,
+                summary,
+                explanation,
                 diffOffset: 0,
                 resolve,
               };

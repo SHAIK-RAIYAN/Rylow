@@ -55,7 +55,7 @@ export const DEFAULT_SLASH_COMMANDS: AutocompleteItem[] = [
   { command: "/review", args: "[flags]", description: "Have AI models review your changes" },
   { command: "/skills", args: "[subcmd]", description: "List, load or block skills" },
   { command: "/mcp", args: "[subcmd]", description: "Manage connected tool servers" },
-  { command: "/settings", args: "[key] [value]", description: "View or change settings" },
+  { command: "/settings", args: "[search]", description: "Change settings" },
   { command: "/platform", description: "Choose a provider and its model" },
   { command: "/provider", description: "Same as /platform" },
   { command: "/setup", description: "Run the first-time setup again" },

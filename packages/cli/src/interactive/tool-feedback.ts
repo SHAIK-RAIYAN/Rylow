@@ -127,6 +127,10 @@ export function describeToolResult(name: string, content: unknown): ToolResultCa
       const joined = answers.join(", ").replace(/\s+/g, " ");
       return { summary: joined.length > 40 ? `${joined.slice(0, 39)}…` : joined };
     }
+    case "update_settings": {
+      const applied = Array.isArray(d.applied) ? d.applied.length : 0;
+      return applied > 0 ? { summary: plural(applied, "change") } : {};
+    }
     case "run_check": {
       const s = d.summary as { passed?: number; failed?: number; errors?: number } | undefined;
       if (typeof s?.failed === "number" && s.failed > 0) {

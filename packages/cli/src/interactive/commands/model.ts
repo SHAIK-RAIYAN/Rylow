@@ -312,6 +312,12 @@ async function handleSettings(ctx: CommandContext): Promise<SlashCommandResult> 
   if (sub === "model" && val) return ctx.rerun(`/model ${val}`);
   if (sub === "effort" && val) return ctx.rerun(`/effort ${val}`);
 
+  // The full-screen view (everything the app draws itself); "/settings theme" jumps to a match.
+  if (state.openSettings) {
+    state.openSettings(args.join(" ").trim() || undefined);
+    return { handled: true };
+  }
+
   const summary = [
     `Rylow User Settings (${file}):`,
     `  Active Model:     ${state.model || "(none; run /setup)"}`,

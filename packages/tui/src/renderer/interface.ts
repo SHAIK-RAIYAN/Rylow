@@ -27,6 +27,12 @@ export interface Frame {
   open?: Line[] | undefined;
   /** Visual lines scrolled up from the bottom of the chat viewport in fullscreen mode. */
   scrollOffset?: number | undefined;
+  /**
+   * A full-screen view (such as /settings) that replaces the chat and the live region while it
+   * is set. Fullscreen draws these rows over the whole screen and keeps the history layout and
+   * scroll position untouched; inline and plain output show them as the live region.
+   */
+  screen?: { lines: Line[]; cursor?: { row: number; col: number } | null | undefined } | undefined;
 }
 
 export interface RendererCaps {
@@ -158,6 +164,14 @@ export interface Renderer {
  * output, which have no scrolling chat area). The cursor row follows.
  */
 export function openIntoLive(frame: Frame): Frame {
+  if (frame.screen) {
+    return {
+      ...frame,
+      open: undefined,
+      live: frame.screen.lines,
+      cursor: frame.screen.cursor ?? null,
+    };
+  }
   const open = frame.open;
   if (!open || open.length === 0) return frame;
   return {

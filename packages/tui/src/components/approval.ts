@@ -23,6 +23,8 @@ export interface ApprovalCardProps {
   explanation?: string | undefined;
   /** Preview of the change for edit tools (unified diff). */
   diff?: string | undefined;
+  /** Rows that say what will change, for tools whose arguments read badly (update_settings). */
+  summary?: string[] | undefined;
   /** First visible row of the diff or of a long command (PgUp/PgDn scroll it). */
   diffOffset?: number | undefined;
   /** The option the cursor is on, 0-based (up/down move it, Enter takes it). */
@@ -80,6 +82,8 @@ export function approvalTitle(props: ApprovalCardProps): string {
       return "Fetch web page?";
     case "web_search":
       return "Search the web?";
+    case "update_settings":
+      return "Change settings?";
     default: {
       const last = props.tool.split("__").pop() ?? props.tool;
       const words = last.replace(/[_-]+/g, " ").trim();
@@ -145,7 +149,8 @@ function thingFor(props: ApprovalCardProps): string {
 /** The numbered choices of the card. A dangerous action is only ever "Yes" or "No". */
 export function approvalOptions(props: ApprovalCardProps): ApprovalOption[] {
   const out: ApprovalOption[] = [{ choice: "once", labels: ["Yes"] }];
-  if (!approvalIsDangerous(props)) {
+  // A settings change is asked every time; there is no standing approval for it.
+  if (!approvalIsDangerous(props) && props.tool !== "update_settings") {
     const thing = thingFor(props);
     out.push({
       choice: "always",
@@ -185,6 +190,9 @@ function innerWidthFor(width: number | undefined): number {
 /** The text rows naming what will run or change, wrapped (never cut) to `inner` columns. */
 function subjectRows(props: ApprovalCardProps, inner: number): Line[] {
   const a = argsOf(props);
+  if (props.summary && props.summary.length > 0) {
+    return props.summary.flatMap((l) => wrapPreserved(safeText(l), inner, "text"));
+  }
   const command = commandOf(props);
   if (command !== undefined) {
     return command.split(/\r\n|\r|\n/).flatMap((l) => wrapPreserved(safeText(l), inner, "text"));

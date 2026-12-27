@@ -34,6 +34,7 @@ import { isFreeModel } from "./commands/shared.js";
 import { formatActionableError, formatNotice, isLocalServerDown } from "./errors.js";
 import { shortcutsPanelRows } from "./help.js";
 import { composerHint, queuedRows } from "./input-lane.js";
+import { buildSettingsFrame } from "./settings/frame.js";
 import { describeToolResult } from "./tool-feedback.js";
 import type { ActiveToolCard, InteractiveState, ToolOutputRegion } from "./types.js";
 
@@ -727,6 +728,8 @@ export function reduceEvent(
  * Builds the renderable frame from current interactive state.
  */
 export function buildFrame(state: InteractiveState, renderCtx: RenderCtx): Frame {
+  // The settings screen replaces the chat while it is open.
+  if (state.settings) return buildSettingsFrame(state, renderCtx);
   const live: Line[] = [];
   const now = nowOf(state);
   let frameCursor: { row: number; col: number } | null = null;
@@ -749,6 +752,8 @@ export function buildFrame(state: InteractiveState, renderCtx: RenderCtx): Frame
           args: state.approvalPrompt.args,
           risk: state.approvalPrompt.risk,
           diff: state.approvalPrompt.diff,
+          summary: state.approvalPrompt.summary,
+          explanation: state.approvalPrompt.explanation,
           diffOffset: state.approvalPrompt.diffOffset,
           // Shown as ~/proj: the full home path is noise in a small box.
           cwd: shortenHome(state.workspaceRoot, os.homedir()),
