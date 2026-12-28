@@ -3,26 +3,11 @@
 import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Landscape } from "@/components/landscape/landscape";
 import { type Frame, Screen, TERMINAL_THEME } from "@/components/terminal/screen";
-import heroDark from "@/data/frames/hero-dark.json";
-import heroLight from "@/data/frames/hero-light.json";
-import models from "@/data/frames/models.json";
-import narrowDark from "@/data/frames/narrow-dark.json";
-import narrowLight from "@/data/frames/narrow-light.json";
-import themeFrames from "@/data/frames/themes.json";
-import undoDark from "@/data/frames/undo-dark.json";
-import undoLight from "@/data/frames/undo-light.json";
+import first from "@/data/frames/session-first.json";
 import { SHOWN_THEMES } from "@/data/themes";
+import type { Note, Shot, Step } from "./session-steps";
+import { STEP_ORDER, STEP_TEXT } from "./session-text";
 import "./session.css";
-
-type Set = Record<string, Frame>;
-const hd = heroDark as unknown as Set;
-const hl = heroLight as unknown as Set;
-const ud = undoDark as unknown as Set;
-const ul = undoLight as unknown as Set;
-const nd = narrowDark as unknown as Set;
-const nl = narrowLight as unknown as Set;
-const md = models as unknown as Set;
-const tf = themeFrames as unknown as Set;
 
 const COLS = 92;
 const ROWS = 30;
@@ -30,124 +15,16 @@ const PROMPT = "fix the failing test in src/auth.ts";
 const PROMPT_COL = 4; // "│ > " comes first on the prompt row
 const PROMPT_ROW = 27;
 
-type Note = { find: string; text: string; side?: "left" };
-type Shot = { dark: Frame; light?: Frame; ground?: { bg: string; fg: string }; forceDark?: boolean; note?: Note };
-type Crop = { frame: Shot; fromRow: number; rows: number; fromCol?: number; cols?: number };
-type Step = {
-  id: string;
-  title: string;
-  muted: string;
-  /** Frames this step shows, in order across its share of the scroll. */
-  shots: Shot[];
-  /** Camera: scale and the cell (col, row) it centres on; col 0 pins the left edge, so a zoom
-   *  crops only the empty right side of the screen, never words. */
-  cam: { s: number; col: number; row: number };
-  note?: Note;
-  weight: number;
-  /** The compact (phone / reduced motion) version: real frames cropped to 46 columns. */
-  compact: Crop[];
+type Steps = typeof import("./session-steps");
+// Until the steps load, the stage can show its first screen: the typed prompt.
+const FIRST: Step = {
+  id: "ask",
+  ...STEP_TEXT.ask,
+  shots: [{ dark: first.dark as unknown as Frame, light: first.light as unknown as Frame }],
+  cam: { s: 1, col: 46, row: 15 },
+  weight: 1,
+  compact: [],
 };
-
-const pair = (d: Frame, l?: Frame): Shot => ({ dark: d, light: l });
-const themeShots: Shot[] = SHOWN_THEMES.map((t) => ({ dark: tf[t.id], ground: { bg: t.bg, fg: t.fg }, forceDark: true }));
-const MODEL_NOTES = {
-  free: { find: "qwen/qwen3-coder:free", text: "free", side: "left" },
-  local: { find: "qwen3-coder:30b", text: "on your machine", side: "left" },
-  key: { find: "claude-sonnet-4-5", text: "your key", side: "left" },
-} as const;
-const modelShots: Shot[] = (["free", "local", "key"] as const).map((k) => ({ dark: md[k], forceDark: true, note: MODEL_NOTES[k] }));
-
-// One real session, start to finish, plus the two things that make it yours. Every frame is a
-// capture of the Rylow CLI (scripted demo model). Words: two-tone lines, the second muted.
-const STEPS: Step[] = [
-  {
-    id: "ask",
-    title: "Ask in plain words.",
-    muted: "Rylow reads your project and gets to work.",
-    shots: [pair(hd.typed, hl.typed)],
-    cam: { s: 1, col: 46, row: 15 },
-    weight: 1,
-    compact: [{ frame: pair(nd.typed, nl.typed), fromRow: 26, rows: 4 }],
-  },
-  {
-    id: "reads",
-    title: "It reads your code first.",
-    muted: "Then it tells you what it found.",
-    shots: [pair(hd.working, hl.working)],
-    cam: { s: 1.4, col: 0, row: 17 },
-    weight: 1,
-    compact: [{ frame: pair(nd.working, nl.working), fromRow: 8, rows: 9 }],
-  },
-  {
-    id: "edit",
-    title: "Every edit waits for your yes.",
-    muted: "You see the exact change first.",
-    shots: [pair(hd["approval-edit"], hl["approval-edit"])],
-    cam: { s: 1.3, col: 0, row: 23 },
-    note: { find: "return token.exp <= now;", text: "one character" },
-    weight: 1,
-    compact: [{ frame: pair(nd["approval-edit"], nl["approval-edit"]), fromRow: 18, rows: 11 }],
-  },
-  {
-    id: "command",
-    title: "Commands ask too.",
-    muted: "What will run, and where, before it runs.",
-    shots: [pair(hd["approval-shell"], hl["approval-shell"])],
-    cam: { s: 1.3, col: 0, row: 23 },
-    note: { find: "in ~/projects/api", text: "where it runs" },
-    weight: 1,
-    compact: [{ frame: pair(nd.done, nl.done), fromRow: 20, rows: 9 }],
-  },
-  {
-    id: "checks",
-    title: "It checks its own work.",
-    muted: "Tests run, then it tells you what changed.",
-    shots: [pair(hd.done, hl.done)],
-    cam: { s: 1.15, col: 0, row: 18 },
-    note: { find: "Tests  12 passed (12)", text: "all green" },
-    weight: 1,
-    compact: [{ frame: pair(hd.done, hl.done), fromRow: 15, rows: 6, cols: 46 }],
-  },
-  {
-    id: "undo",
-    title: "Changed your mind?",
-    muted: "/undo puts your files back.",
-    shots: [pair(ud["undo-confirm"], ul["undo-confirm"]), pair(ud.undone, ul.undone)],
-    cam: { s: 1.3, col: 0, row: 24 },
-    note: { find: "Restored 1 file. src/auth.ts", text: "back as it was" },
-    weight: 1.4,
-    compact: [{ frame: pair(ud.undone, ul.undone), fromRow: 23, rows: 3, cols: 46 }],
-  },
-  {
-    id: "themes",
-    title: "Make it yours.",
-    muted: "21 themes, dark and light.",
-    shots: themeShots,
-    cam: { s: 1, col: 46, row: 15 },
-    weight: 2.2,
-    compact: [{ frame: themeShots[0], fromRow: 9, rows: 8, cols: 46 }],
-  },
-  {
-    id: "models",
-    title: "Bring any model.",
-    muted: "Free, local, or your own key.",
-    shots: modelShots,
-    cam: { s: 1, col: 46, row: 15 },
-    weight: 1.4,
-    compact: modelShots.map((m) => ({ frame: m, fromRow: 21, rows: 1, fromCol: 46, cols: 46 })),
-  },
-];
-
-const TOTAL = STEPS.reduce((n, s) => n + s.weight, 0);
-const STARTS = STEPS.reduce<number[]>((acc, s, i) => [...acc, i === 0 ? 0 : acc[i - 1] + STEPS[i - 1].weight / TOTAL], []);
-
-function locate(p: number) {
-  let i = STEPS.length - 1;
-  while (i > 0 && p < STARTS[i]) i--;
-  const span = STEPS[i].weight / TOTAL;
-  const local = Math.min(0.999, Math.max(0, (p - STARTS[i]) / span));
-  return { i, sub: Math.floor(local * STEPS[i].shots.length) };
-}
 
 function anchor(frame: Frame, find: string) {
   for (let y = 0; y < frame.lines.length; y++) {
@@ -262,6 +139,32 @@ export function Session() {
   const [pos, setPos] = useState({ i: 0, sub: 0 });
   const [typed, setTyped] = useState<number | null>(0);
   const [mode, setMode] = useState<"stage" | "list" | null>(null);
+  const [data, setData] = useState<Steps | null>(null);
+  const dataRef = useRef<Steps | null>(null);
+
+  // The steps (and their ~400 KB of captures) load once the page is idle, or on the first
+  // scroll, whichever comes first; the first screen needs only the typed prompt.
+  useEffect(() => {
+    let done = false;
+    const load = () => {
+      if (done) return;
+      done = true;
+      import("./session-steps").then((m) => {
+        dataRef.current = m;
+        setData(m);
+      });
+    };
+    // Safari has no requestIdleCallback: a timer stands in.
+    const hasIdle = typeof window.requestIdleCallback === "function";
+    const timer = hasIdle ? null : window.setTimeout(load, 1500);
+    if (hasIdle) window.requestIdleCallback(load, { timeout: 2500 });
+    window.addEventListener("scroll", load, { once: true, passive: true });
+    return () => {
+      done = true;
+      if (timer) clearTimeout(timer);
+      window.removeEventListener("scroll", load);
+    };
+  }, []);
 
   useEffect(() => {
     const mq = matchMedia("(min-width: 768px) and (min-height: 620px) and (prefers-reduced-motion: no-preference)");
@@ -307,7 +210,9 @@ export function Session() {
       const s0 = Number(getComputedStyle(el).getPropertyValue("--s0")) || 0.6;
       if (push.current) push.current.style.transform = `scale(${s0 + (1 - s0) * intro})`;
       if (caption.current) caption.current.style.opacity = String(clamp(intro * 4 - 3));
-      const next = locate(p);
+      const d = dataRef.current;
+      if (!d) return;
+      const next = d.locate(p);
       setPos((cur) => (cur.i === next.i && cur.sub === next.sub ? cur : next));
     };
     const onScroll = () => {
@@ -330,17 +235,23 @@ export function Session() {
     const el = wrap.current;
     if (!el) return;
     const span = el.offsetHeight - window.innerHeight;
-    const y = el.getBoundingClientRect().top + window.scrollY + (STARTS[i] + 0.02) * span;
+    const y = el.getBoundingClientRect().top + window.scrollY + ((data?.STARTS[i] ?? 0) + 0.02) * span;
     window.scrollTo({ top: y, behavior: "smooth" });
   };
 
-  if (mode === "list") return <SessionList />;
 
-  const step = STEPS[pos.i];
+  const STEPS = data?.STEPS ?? [FIRST];
+  const step = STEPS[Math.min(pos.i, STEPS.length - 1)];
   const shot = step.shots[Math.min(pos.sub, step.shots.length - 1)];
   const theme = step.id === "themes" ? SHOWN_THEMES[pos.sub] : null;
 
+  // Both layouts are in the HTML and CSS picks one (session.css), so phones paint their list at
+  // once instead of after hydration; JS only drives the stage where the stage is shown.
   return (
+    <>
+    <div className="session-list-only">
+      <SessionList steps={data?.STEPS ?? null} />
+    </div>
     <section aria-label="Rylow, one task from start to finish" className="session-wrap" ref={wrap}>
       <div className="session-stage">
         <div className="container-page flex h-full flex-col">
@@ -372,15 +283,18 @@ export function Session() {
         </div>
       </div>
     </section>
+    </>
   );
 }
 
 /** Phones and reduced motion: the same steps, stacked, each with its real frame cropped. */
-function SessionList() {
+/** Phones and reduced motion: headings render at once; the cropped frames fill in when loaded. */
+function SessionList({ steps }: { steps: Step[] | null }) {
+  const list = steps ?? STEP_ORDER.map((id) => ({ id, ...STEP_TEXT[id], compact: [] as Step["compact"] }));
   return (
     <section aria-label="Rylow, one task from start to finish" className="container-page mt-16">
       <ol className="flex flex-col gap-14">
-        {STEPS.map((s) => (
+        {list.map((s) => (
           <li key={s.id}>
             <h2 className="text-[1.5rem] leading-snug font-semibold tracking-[-0.025em] text-ink">
               {s.title} <span className="text-ink-3">{s.muted}</span>
@@ -392,7 +306,8 @@ function SessionList() {
                 ))}
               </div>
             )}
-            <div className="mt-5 flex flex-col gap-2">
+            <div className="mt-5 flex min-h-12 flex-col gap-2">
+              {!steps && <div className="session-crop h-24 animate-none" aria-hidden="true" />}
               {s.compact.map((c, k) => {
                 const dark = c.frame.forceDark || !c.frame.light;
                 const crop = (frame: Frame, theme: "dark" | "light") => (

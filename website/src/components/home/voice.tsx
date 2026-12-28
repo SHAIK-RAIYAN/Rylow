@@ -194,7 +194,7 @@ export function VoiceSection() {
             onKeyUp={(e) => {
               if (e.key === " " || e.key === "Enter") stop();
             }}
-            aria-label="Hold to talk (demo)"
+            aria-label="Hold Space to talk (demo)"
           >
             Space
           </button>

@@ -6,6 +6,7 @@ import { Session } from "@/components/home/session";
 import { Videos } from "@/components/home/videos";
 import { VoiceSection } from "@/components/home/voice";
 import { Page } from "@/components/motion/page";
+import { Suspense } from "react";
 
 // One subject, carried down the page (see DIRECTION.md): the hero hands its window to the session
 // stage, which plays one real task from ask to /undo and then makes it yours. The rest of the page
@@ -15,12 +16,23 @@ export default function Home() {
     <Page className="pb-32">
       <Hero />
       <Session />
+      {/* Each boundary hydrates on its own, so below-the-fold sections never block the first screen. */}
       <div className="container-page">
-        <LogoStrip />
-        <Videos />
-        <VoiceSection />
-        <MoreSection />
-        <Close />
+        <Suspense>
+          <LogoStrip />
+        </Suspense>
+        <Suspense>
+          <Videos />
+        </Suspense>
+        <Suspense>
+          <VoiceSection />
+        </Suspense>
+        <Suspense>
+          <MoreSection />
+        </Suspense>
+        <Suspense>
+          <Close />
+        </Suspense>
       </div>
     </Page>
   );

@@ -50,6 +50,8 @@ const DRAWN: Record<string, string> = {
   "▐": "right",
 };
 
+const RUNNABLE = new Set(["─", "━", "█", "▀", "▄"]);
+
 function cells(text: string): ReactNode {
   // Fast path: plain ASCII runs stay one text node.
   // biome-ignore lint/suspicious/noControlCharactersInRegex: matches the printable ASCII range
@@ -68,9 +70,17 @@ function cells(text: string): ReactNode {
       ascii = "";
     }
     const drawn = DRAWN[ch];
+    // A run of the same horizontal glyph (─ █ ▀ ▄) draws as one cell n wide: same pixels, far
+    // fewer elements to hydrate and lay out.
+    if (drawn && RUNNABLE.has(ch) && out.length && (out[out.length - 1] as { props?: { "data-ch"?: string } })?.props?.["data-ch"] === ch) {
+      const prev = out.pop() as React.ReactElement<{ style?: { width: string }; "data-n": number }>;
+      const n = prev.props["data-n"] + 1;
+      out.push(<span key={prev.key} className={`tc tc-d ${drawn}`} data-ch={ch} data-n={n} style={{ width: `${n}ch` }} />);
+      continue;
+    }
     out.push(
       drawn ? (
-        <span key={k++} className={`tc tc-d ${drawn}`} />
+        <span key={k++} className={`tc tc-d ${drawn}`} data-ch={RUNNABLE.has(ch) ? ch : undefined} data-n={1} />
       ) : (
         <span key={k++} className="tc">
           {ch}

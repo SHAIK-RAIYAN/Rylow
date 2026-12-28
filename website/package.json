@@ -6,17 +6,15 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "postbuild": "node scripts/og-ext.mjs",
+    "postbuild": "node scripts/og-ext.mjs && node scripts/rsc-flat.mjs",
     "prebuild": "node scripts/stats.mjs"
   },
   "dependencies": {
-    "@gsap/react": "2.1.2",
     "@mdx-js/loader": "3.1.1",
     "@mdx-js/react": "3.1.1",
     "@next/mdx": "16.5.3",
     "cmdk": "1.1.1",
     "geist": "1.10.0",
-    "gsap": "3.15.1",
     "locomotive-scroll": "5.1.2",
     "motion": "15.0.3",
     "next": "16.5.3",

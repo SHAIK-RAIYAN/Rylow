@@ -1,4 +1,4 @@
-import { Agentation } from "agentation";
+
 import { GeistMono } from "geist/font/mono";
 import { GeistPixelSquare } from "geist/font/pixel/square";
 import { GeistSans } from "geist/font/sans";
@@ -8,6 +8,7 @@ import "./globals.css";
 import "@/components/icons/icons.css";
 import "@/styles/transitions.css";
 import "@/components/terminal/terminal.css";
+import { DevAgentation } from "@/components/dev/dev-agentation";
 import { Footer } from "@/components/layout/footer";
 import { Navbar } from "@/components/layout/navbar";
 import { SmoothScroll } from "@/components/motion/smooth-scroll";
@@ -82,7 +83,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           <Footer />
           <CommandPaletteHost />
         </SmoothScroll>
-        {process.env.NODE_ENV === "development" && <Agentation />}
+        <DevAgentation />
       </body>
     </html>
   );

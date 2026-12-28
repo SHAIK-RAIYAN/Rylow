@@ -18,7 +18,7 @@
   --line-strong: oklch(0 0 0 / 0.14);
   --ink: #0a0a0b;
   --ink-2: #52525b;
-  --ink-3: #8b8b94;
+  --ink-3: #6e6e78; /* 5.0:1 on white, 4.6:1 on --bg-sunken (WCAG AA) */
   --ink-inverse: #ffffff;
 
   /* Rylow colours, used with meaning: violet = Rylow, sky = you/links, teal = success/undo,
@@ -61,7 +61,7 @@
   --line-strong: oklch(1 0 0 / 0.14);
   --ink: #f4f4f6;
   --ink-2: #a1a1aa;
-  --ink-3: #6b6b75;
+  --ink-3: #8b8b95; /* 5.9:1 on --bg, 5.5:1 on --bg-raised (WCAG AA) */
   --ink-inverse: #09090b;
 
   --violet: #9d7cff;
@@ -341,38 +341,6 @@ html.lenis body {
   .voice-shimmer {
     color: var(--ink-2);
     background: none;
-  }
-}
-
-/* ---------- themes ---------- */
-.theme-window {
-  box-shadow: 0 0 0 1px var(--line-strong), var(--shadow-hero);
-  transition: background-color 300ms var(--ease-out);
-}
-/* The new theme's screen cross-blurs in (transitions.dev panel reveal, 2px blur). */
-.theme-swap {
-  animation: theme-in 300ms var(--ease-out) both;
-}
-@keyframes theme-in {
-  from {
-    opacity: 0;
-    filter: blur(2px);
-  }
-}
-.swatch {
-  box-shadow: 0 0 0 1px var(--line-strong);
-  transition: box-shadow 200ms var(--ease-out), transform 150ms var(--ease-out);
-}
-.swatch[data-active="true"] {
-  box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--ink);
-}
-@media (prefers-reduced-motion: reduce) {
-  .theme-swap {
-    animation-duration: 120ms;
-    animation-name: fade-in;
-  }
-  @keyframes fade-in {
-    from { opacity: 0; }
   }
 }
 
@@ -715,4 +683,37 @@ html.lenis body {
 .video-fill {
   background: #fff;
   transform-origin: left;
+}
+/* The hero's entrance runs from first paint (no JS gate), so LCP never waits for hydration. */
+.js .hero-load .w {
+  display: inline-block;
+  animation: hero-word 650ms var(--ease-smooth-out) both;
+  animation-delay: calc(80ms + var(--i, 0) * 55ms);
+}
+.js .hero-load-fade {
+  animation: hero-fade 700ms var(--ease-smooth-out) 360ms both;
+}
+@keyframes hero-word {
+  from {
+    opacity: 0;
+    transform: translateY(0.32em);
+    filter: blur(4px);
+  }
+}
+@keyframes hero-fade {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .js .hero-load .w,
+  .js .hero-load-fade {
+    animation: hero-fade-only 300ms ease both;
+  }
+  @keyframes hero-fade-only {
+    from {
+      opacity: 0;
+    }
+  }
 }

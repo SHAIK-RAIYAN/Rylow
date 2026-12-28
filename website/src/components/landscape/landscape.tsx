@@ -5,6 +5,21 @@ import "./landscape.css";
 // A pine, 40 units tall, origin at its base centre.
 const PINE = "M0 -40L-6 -26H-3L-9 -14H-5L-12 0H12L5 -14H9L3 -26H6Z";
 
+
+// Still stars are drawn as one path per brightness level (four levels) instead of a circle each,
+// so the sky costs four elements, not a hundred and fifty; every ninth star twinkles on its own.
+const TWINKLE = STARS.map((s, i) => ({ s, i })).filter(({ i }) => i % 9 === 0);
+const STILL_STARS = (() => {
+  const levels = new Map<number, string>();
+  STARS.forEach((s, i) => {
+    if (i % 9 === 0) return;
+    const o = Math.round(s.o * 4) / 4 || 0.25;
+    const r = s.r;
+    const arc = `M${s.x - r} ${s.y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`;
+    levels.set(o, (levels.get(o) ?? "") + arc);
+  });
+  return [...levels].map(([o, d]) => ({ o, d }));
+})();
 /**
  * The site's original landscape: sky, sun and moon, stars, five ridges, pines and a small cabin.
  * Every colour and the sun/moon positions come from CSS variables keyed to html[data-theme], so
@@ -60,16 +75,18 @@ export function Landscape({
       <rect width={VIEW.w} height={VIEW.h} fill={`url(#${id}-glow)`} />
 
       <g className="ls-stars">
-        {STARS.map((s, i) => (
+        {STILL_STARS.map((b) => (
+          <path key={b.o} d={b.d} opacity={b.o} className="ls-star" />
+        ))}
+        {TWINKLE.map(({ s, i }) => (
           <circle
-            // biome-ignore lint/suspicious/noArrayIndexKey: static generated art
             key={i}
             cx={s.x}
             cy={s.y}
             r={s.r}
             opacity={s.o}
-            className={i % 9 === 0 ? "ls-star ls-twinkle" : "ls-star"}
-            style={i % 9 === 0 ? { animationDelay: `${(i % 7) * 0.7}s` } : undefined}
+            className="ls-star ls-twinkle"
+            style={{ animationDelay: `${(i % 7) * 0.7}s` }}
           />
         ))}
       </g>

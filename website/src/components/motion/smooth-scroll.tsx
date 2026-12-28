@@ -12,9 +12,9 @@ export function useLenis() {
 }
 
 /**
- * Locomotive Scroll v5 (Lenis) for smooth wheel scrolling, driven by GSAP's ticker so
- * ScrollTrigger and Lenis share one frame. Off under prefers-reduced-motion: the page keeps
- * native scrolling. Touch keeps native scrolling either way (Lenis default).
+ * Locomotive Scroll v5 (Lenis) for smooth wheel scrolling, on its own frame loop. It is only for
+ * mice and trackpads (touch keeps native scrolling either way), so it loads after the page is idle
+ * and only where the pointer is fine. Off under prefers-reduced-motion: native scrolling.
  */
 export function SmoothScroll({ children }: { children: ReactNode }) {
   const [lenis, setLenis] = useState<Lenis | null>(null);
@@ -22,31 +22,26 @@ export function SmoothScroll({ children }: { children: ReactNode }) {
   const first = useRef(true);
 
   useEffect(() => {
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (!matchMedia("(pointer: fine) and (prefers-reduced-motion: no-preference)").matches) return;
     let destroyed = false;
     let cleanup = () => {};
-    (async () => {
-      const [{ default: LocomotiveScroll }, { gsap }, { ScrollTrigger }] = await Promise.all([
-        import("locomotive-scroll"),
-        import("gsap"),
-        import("gsap/ScrollTrigger"),
-      ]);
+    const start = async () => {
+      const { default: LocomotiveScroll } = await import("locomotive-scroll");
       if (destroyed) return;
-      gsap.registerPlugin(ScrollTrigger);
-      const tick = (time: number) => instance.lenisInstance?.raf(time * 1000);
       const instance = new LocomotiveScroll({
         lenisOptions: { duration: 1.05, wheelMultiplier: 1, touchMultiplier: 1 },
         autoStart: true,
-        initCustomTicker: () => gsap.ticker.add(tick),
-        destroyCustomTicker: () => gsap.ticker.remove(tick),
-        scrollCallback: () => ScrollTrigger.update(),
       });
-      gsap.ticker.lagSmoothing(0);
       setLenis(instance.lenisInstance);
       cleanup = () => instance.destroy();
-    })();
+    };
+    // Safari has no requestIdleCallback: a short timer stands in.
+    const idle = typeof window.requestIdleCallback === "function";
+    const handle = idle ? window.requestIdleCallback(() => void start(), { timeout: 2000 }) : window.setTimeout(() => void start(), 800);
     return () => {
       destroyed = true;
+      if (idle) window.cancelIdleCallback(handle);
+      else clearTimeout(handle);
       cleanup();
       setLenis(null);
     };

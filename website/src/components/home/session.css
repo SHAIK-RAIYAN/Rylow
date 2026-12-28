@@ -207,3 +207,17 @@
 .session-clip {
   overflow: hidden;
 }
+
+/* Which layout: the stage on wide, tall screens with motion; the list everywhere else. The same
+   query as the component's matchMedia, so markup and behaviour always agree. */
+.session-list-only {
+  display: none;
+}
+@media (max-width: 767px), (max-height: 619px), (prefers-reduced-motion: reduce) {
+  .session-wrap {
+    display: none;
+  }
+  .session-list-only {
+    display: block;
+  }
+}
