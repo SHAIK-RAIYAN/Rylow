@@ -1,3 +1,4 @@
+import { HomeBackdrop } from "@/components/backdrop/home-backdrop";
 import { Close } from "@/components/home/close";
 import { Hero } from "@/components/home/hero";
 import { LogoStrip } from "@/components/home/logo-strip";
@@ -14,6 +15,7 @@ import { Suspense } from "react";
 export default function Home() {
   return (
     <Page className="pb-32">
+      <HomeBackdrop />
       <Hero />
       <Session />
       {/* Each boundary hydrates on its own, so below-the-fold sections never block the first screen. */}
