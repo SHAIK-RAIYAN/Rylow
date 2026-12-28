@@ -1,6 +1,6 @@
 <div align="center">
 
-<a href="https://shaik-raiyan.github.io/Rylow/"><img src="https://cdn.jsdelivr.net/npm/@rylow-ai/cli@latest/assets/rylow-banner.webp" alt="Rylow" width="720" /></a>
+<a href="https://rylow.raiyan.app/"><img src="https://cdn.jsdelivr.net/npm/@rylow-ai/cli@latest/assets/rylow-banner.webp" alt="Rylow" width="720" /></a>
 
 ### The AI coding agent for your terminal.
 Any model: free, local, or your own key.
@@ -10,7 +10,7 @@ Any model: free, local, or your own key.
 [![license](https://img.shields.io/badge/license-AGPL--3.0-blue)](#license)
 [![node](https://img.shields.io/badge/node-%E2%89%A522.19-339933)](https://nodejs.org/)
 
-**[Website](https://shaik-raiyan.github.io/Rylow/)** · **[Docs](https://shaik-raiyan.github.io/Rylow/docs/)**
+**[Website](https://rylow.raiyan.app/)** · **[Docs](https://rylow.raiyan.app/docs/)**
 
 </div>
 
@@ -65,15 +65,15 @@ Pick a model the first time, then ask:
 
 ## Docs
 
-[Install](https://shaik-raiyan.github.io/Rylow/docs/install/) ·
-[Models](https://shaik-raiyan.github.io/Rylow/docs/models/) ·
-[Modes](https://shaik-raiyan.github.io/Rylow/docs/modes/) ·
-[Commands](https://shaik-raiyan.github.io/Rylow/docs/commands/) ·
-[Voice](https://shaik-raiyan.github.io/Rylow/docs/voice/) ·
-[Scripts and CI](https://shaik-raiyan.github.io/Rylow/docs/headless/) ·
-[Configuration](https://shaik-raiyan.github.io/Rylow/docs/config/) ·
-[Security](https://shaik-raiyan.github.io/Rylow/docs/security/) ·
-[Troubleshooting](https://shaik-raiyan.github.io/Rylow/docs/troubleshooting/)
+[Install](https://rylow.raiyan.app/docs/install/) ·
+[Models](https://rylow.raiyan.app/docs/models/) ·
+[Modes](https://rylow.raiyan.app/docs/modes/) ·
+[Commands](https://rylow.raiyan.app/docs/commands/) ·
+[Voice](https://rylow.raiyan.app/docs/voice/) ·
+[Scripts and CI](https://rylow.raiyan.app/docs/headless/) ·
+[Configuration](https://rylow.raiyan.app/docs/config/) ·
+[Security](https://rylow.raiyan.app/docs/security/) ·
+[Troubleshooting](https://rylow.raiyan.app/docs/troubleshooting/)
 
 ## License
 
