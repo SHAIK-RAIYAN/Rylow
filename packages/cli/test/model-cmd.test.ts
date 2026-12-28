@@ -92,6 +92,25 @@ describe("rylow model CLI command (M3-T11)", () => {
     expect(output).toContain("Model 'unknown/ghost' not found in catalog");
   });
 
+  it("local servers that are not running are listed, not failures (CLI-R08)", async () => {
+    let output = "";
+    const io = {
+      stdout: {
+        write: (str: string) => {
+          output += str;
+          return true;
+        },
+      } as unknown as NodeJS.WriteStream,
+      fetchFn: (async () => {
+        throw new TypeError("fetch failed");
+      }) as unknown as typeof fetch,
+    };
+    const exitCode = await runModelCommand(parseArgs(["model", "refresh"]), io);
+    expect(exitCode).toBe(0);
+    expect(output).toContain("not running: ollama");
+    expect(output).not.toContain("✗ ollama");
+  });
+
   it("rylow model refresh executes refresh with offline flag", async () => {
     let output = "";
     const io = {
