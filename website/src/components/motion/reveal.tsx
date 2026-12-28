@@ -13,12 +13,14 @@ export function Reveal({
   className = "",
   delay = 0,
   margin = "-12% 0px",
+  id,
 }: {
   as?: ElementType;
   children: ReactNode;
   className?: string;
   delay?: number;
   margin?: string;
+  id?: string;
 }) {
   const ref = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -36,7 +38,7 @@ export function Reveal({
     return () => io.disconnect();
   }, [margin]);
   return (
-    <Tag ref={ref} className={className} style={delay ? { "--reveal-delay": `${delay}ms` } : undefined}>
+    <Tag ref={ref} id={id} className={className} style={delay ? { "--reveal-delay": `${delay}ms` } : undefined}>
       {children}
     </Tag>
   );

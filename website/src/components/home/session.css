@@ -1,0 +1,209 @@
+/* The session stage (home). Sticky, natively scrolled; the wrapper's height is the scroll the
+   steps take. --s0 is the window's scale under the hero, read by the scroll handler. */
+.session-wrap {
+  --s0: 0.62;
+  position: relative;
+  height: 760svh;
+  /* Tuck the (still hidden) caption band under the hero, so the wallpaper starts right below it. */
+  margin-top: -156px;
+  pointer-events: none;
+}
+.session-stage {
+  pointer-events: auto;
+  position: sticky;
+  top: 0;
+  height: 100svh;
+  padding-top: 64px; /* the navbar */
+}
+.session-caption {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  min-height: 132px;
+  padding: 28px 0 24px;
+}
+.session-title {
+  max-width: 40rem;
+  font-size: clamp(1.75rem, 2.6vw, 2.25rem);
+  line-height: 1.15;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  color: var(--ink);
+}
+/* Each step's line arrives with a short blur-in; nothing slides. */
+.session-title-in {
+  display: inline-block;
+  animation: session-title-in 420ms var(--ease-out) both;
+}
+@keyframes session-title-in {
+  from {
+    opacity: 0;
+    filter: blur(6px);
+  }
+}
+.session-rail {
+  display: flex;
+  gap: 6px;
+  padding-bottom: 8px;
+}
+.session-tick {
+  display: block;
+  width: 18px;
+  height: 18px;
+  position: relative;
+  cursor: pointer;
+}
+.session-tick::before {
+  content: "";
+  position: absolute;
+  inset: 8px 2px;
+  border-radius: 2px;
+  background: var(--line-strong);
+  transition: background-color 250ms ease, inset 250ms var(--ease-out);
+}
+.session-tick:hover::before {
+  background: var(--ink-3);
+}
+.session-tick[aria-current="step"]::before {
+  inset: 7.5px 0;
+  background: var(--ink);
+}
+
+/* The wallpaper: Rylow's landscape, framing the window on three sides; it runs off the bottom. */
+.session-ground {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+  border-radius: 20px 20px 0 0;
+  box-shadow: 0 0 0 1px var(--line);
+  isolation: isolate;
+}
+.session-push {
+  position: absolute;
+  left: 7%;
+  right: 7%;
+  top: 40px;
+  transform-origin: 50% 0;
+  will-change: transform;
+}
+.session-window {
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 0.18),
+    inset 0 1px 0 rgb(255 255 255 / 0.08),
+    0 40px 90px -20px rgb(0 0 0 / 0.55),
+    0 12px 30px -10px rgb(0 0 0 / 0.35);
+}
+.session-body {
+  overflow: hidden;
+}
+.session-cam {
+  position: relative;
+  transform-origin: 0 0;
+  transition: transform 750ms var(--ease-in-out);
+}
+.session-screen {
+  position: relative;
+  min-height: calc(var(--term-line) * 30);
+  transition: background-color 200ms ease;
+}
+.session-typing {
+  position: absolute;
+  height: var(--term-line);
+}
+.session-cursor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--term-cell);
+  height: var(--term-line);
+  background: var(--violet);
+}
+.session-note {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--term-line);
+  font: 500 12px/1 var(--font-geist-sans);
+  color: var(--violet);
+  white-space: nowrap;
+  animation: session-note-in 500ms 350ms var(--ease-out) both;
+}
+.session-note-line {
+  width: 28px;
+  height: 1px;
+  background: currentColor;
+  opacity: 0.7;
+}
+.session-note-line::before {
+  content: "";
+  display: block;
+  width: 5px;
+  height: 5px;
+  margin: -2px 0 0 -2px;
+  border-radius: 50%;
+  background: currentColor;
+}
+@keyframes session-note-in {
+  from {
+    opacity: 0;
+    transform: translateX(-6px);
+  }
+}
+.session-theme-name {
+  position: absolute;
+  right: 7%;
+  top: 12px;
+  z-index: 1;
+  font: 500 13px/1 var(--font-geist-sans);
+  color: rgb(255 255 255 / 0.75);
+  animation: session-title-in 250ms var(--ease-out) both;
+}
+[data-theme="light"] .session-theme-name,
+:root:not([data-theme="dark"]) .session-theme-name {
+  color: rgb(15 23 42 / 0.6);
+}
+
+/* Compact list (phones, reduced motion). */
+.session-crop {
+  overflow: hidden;
+  border-radius: 12px;
+  background: #f9fafc;
+  box-shadow: 0 0 0 1px var(--line);
+}
+[data-theme="dark"] .session-crop,
+.session-crop.session-crop-dark {
+  background: #0f1117;
+}
+.session-crop > * {
+  --term-cols: 46;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .session-cam,
+  .session-title-in,
+  .session-note {
+    transition: none;
+    animation: none;
+  }
+}
+/* A note to the left of what it names (right-aligned text such as the status line's model). */
+.session-note-left {
+  flex-direction: row-reverse;
+  transform: translateX(-100%);
+  animation-name: session-note-in-left;
+}
+.session-note-left .session-note-line::before {
+  margin-left: auto;
+  margin-right: -2px;
+}
+@keyframes session-note-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(calc(-100% + 6px));
+  }
+}
+.session-clip {
+  overflow: hidden;
+}

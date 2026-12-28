@@ -1,17 +1,19 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import stats from "@/data/stats.json";
 import { site } from "./site";
 
 const KEY = "rylow:downloads";
 const MAX_AGE = 60 * 60 * 1000; // an hour: the registry updates daily
 
 /**
- * Weekly npm downloads for the package, live from api.npmjs.org (CORS-enabled), cached for an
- * hour in localStorage. Starts from the build-time number so the page never shows a gap.
+ * Weekly npm downloads for the package. Starts from the number fetched at build time
+ * (scripts/stats.mjs), then refreshes live from api.npmjs.org (CORS-enabled), cached for an hour
+ * in localStorage. `count` is null when neither is available: callers hide the line, never guess.
  */
 export function useWeeklyDownloads() {
-  const [count, setCount] = useState<number>(site.weeklyDownloadsFallback);
+  const [count, setCount] = useState<number | null>(stats.weekly);
   const [live, setLive] = useState(false);
 
   useEffect(() => {

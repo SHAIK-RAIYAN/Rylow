@@ -200,15 +200,17 @@ export function InstallBox({ compact = false, build = true }: { compact?: boolea
 
       {!compact && (
         <div className="install-meta mt-3 flex items-center justify-between px-1 text-[13px] text-ink-3" data-phase={phase}>
-          <p className="flex items-center gap-2">
-            <span className={`relative flex size-1.5 ${live ? "" : "opacity-50"}`} aria-hidden="true">
-              {live && <span className="absolute inline-flex size-full animate-ping rounded-full bg-teal opacity-60 motion-reduce:hidden" />}
-              <span className="relative inline-flex size-1.5 rounded-full bg-teal" />
-            </span>
-            <span>
-              <SubtleNumber value={count} className="text-ink-2" /> installs last week
-            </span>
-          </p>
+          {/* Real npm numbers only (build time, then live); with neither, the line stays empty. */}
+          {count !== null ? (
+            <p className="flex items-center gap-2" title={live ? "Live from the npm registry" : "From the npm registry at build time"}>
+              <span className={`inline-flex size-1.5 rounded-full bg-teal ${live ? "" : "opacity-50"}`} aria-hidden="true" />
+              <span>
+                <SubtleNumber value={count} className="text-ink-2" /> downloads last week
+              </span>
+            </p>
+          ) : (
+            <span />
+          )}
           {build && (
             <button
               type="button"

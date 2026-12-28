@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "postbuild": "node scripts/og-ext.mjs"
+    "postbuild": "node scripts/og-ext.mjs",
+    "prebuild": "node scripts/stats.mjs"
   },
   "dependencies": {
     "@gsap/react": "2.1.2",

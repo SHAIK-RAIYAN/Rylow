@@ -15,8 +15,6 @@ export const site = {
   license: "AGPL-3.0",
   author: "Shaik Raiyan",
   node: "22.19",
-  // Fallback for the live download count, refreshed at build time by scripts/stats.mjs.
-  weeklyDownloadsFallback: 50,
 } as const;
 
 export type InstallId = "npm" | "pnpm" | "yarn" | "bun" | "npx";

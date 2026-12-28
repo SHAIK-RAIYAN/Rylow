@@ -616,3 +616,34 @@ html.lenis body {
 .heading-anchor:focus-visible {
   opacity: 1;
 }
+
+/* ---------- hero ---------- */
+.hero-title {
+  font-size: clamp(2.75rem, 6.4vw, 4.75rem);
+  line-height: 0.98;
+  font-weight: 600;
+  letter-spacing: -0.045em;
+  color: var(--ink);
+}
+.close-cmd {
+  background: var(--bg-raised);
+  box-shadow: 0 0 0 1px var(--line-strong);
+}
+.hero-row {
+  display: grid;
+  align-items: start;
+  gap: 24px 48px;
+  margin-top: 48px;
+}
+@media (min-width: 768px) {
+  .hero-row {
+    grid-template-columns: minmax(0, 34rem) minmax(0, 1fr);
+  }
+}
+.more-line {
+  max-width: 46rem;
+  font-size: clamp(1.25rem, 2.1vw, 1.625rem);
+  line-height: 1.3;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}

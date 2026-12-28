@@ -82,6 +82,22 @@ function cells(text: string): ReactNode {
   return out;
 }
 
+/** The runs of one row cut to columns [from, from + count), splitting runs at the edges. */
+function sliceRow(row: Run[], from: number, count: number): Run[] {
+  const out: Run[] = [];
+  let x = 0;
+  const end = from + count;
+  for (const r of row) {
+    const chars = Array.from(r.t);
+    const a = Math.max(from, x);
+    const b = Math.min(end, x + chars.length);
+    if (b > a) out.push({ ...r, t: chars.slice(a - x, b - x).join("") });
+    x += chars.length;
+    if (x >= end) break;
+  }
+  return out;
+}
+
 /**
  * One captured Rylow screen: a character grid of colour runs, exactly as the CLI drew it.
  * Cells are 1ch × 1.25em; size comes from --term-size so the frame never reflows.
@@ -92,6 +108,8 @@ export function Screen({
   className = "",
   rows,
   fromRow = 0,
+  fromCol = 0,
+  cols,
   style,
   ground,
 }: {
@@ -103,14 +121,18 @@ export function Screen({
   /** Show only this many rows (from fromRow). */
   rows?: number;
   fromRow?: number;
+  /** Show only this many columns (from fromCol): a crop for narrow layouts. */
+  cols?: number;
+  fromCol?: number;
   style?: CSSProperties;
 }) {
   const t = ground ?? TERMINAL_THEME[theme];
-  const lines = frame.lines.slice(fromRow, rows ? fromRow + rows : undefined);
+  const sliced = frame.lines.slice(fromRow, rows ? fromRow + rows : undefined);
+  const lines = cols ? sliced.map((row) => sliceRow(row, fromCol, cols)) : sliced;
   return (
     <div
       className={`term-screen ${className}`}
-      style={{ "--term-cols": frame.cols, background: t.bg, color: t.fg, ...style } as CSSProperties}
+      style={{ "--term-cols": cols ?? frame.cols, background: t.bg, color: t.fg, ...style } as CSSProperties}
       aria-hidden="true"
     >
       {lines.map((row, y) => (

@@ -2,7 +2,6 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { IconArrowRight } from "@/components/icons";
 import { Reveal } from "@/components/motion/reveal";
-import { SectionHead } from "./section-head";
 
 // Each icon acts out what its row does when the row is hovered or focused (CSS in globals.css):
 // the branch splits, the plug seats, the clock hand turns back, the pipe carries output, the
@@ -82,24 +81,28 @@ const ROWS = [
   },
 ];
 
-/** "There when you need more": the deeper features as a list of rows, not a grid of cards. */
+/**
+ * "There when you need more": the deeper features as large two-tone lines (the name in ink, what
+ * it does muted), one per row, each icon acting out its feature on hover. A change of scale after
+ * the session stage: type carries this section, not another window.
+ */
 export function MoreSection() {
   return (
-    <section aria-labelledby="more" className="py-28 max-sm:py-20">
-      <SectionHead id="more" title="There when you need more." />
-      <ul className="mt-10 border-t border-line">
+    <section aria-labelledby="more" className="pt-36 max-sm:pt-24">
+      <h2 id="more" className="text-[13px] font-medium text-ink-3">
+        There when you need more
+      </h2>
+      <ul className="mt-5 border-t border-line">
         {ROWS.map((r, i) => (
           <Reveal as="li" key={r.title} className="reveal border-b border-line" delay={i * 60}>
-            <Link
-              href={r.href}
-              className="more-row group grid grid-cols-[2.5rem_1fr_auto] items-center gap-x-4 py-5 sm:grid-cols-[2.5rem_14rem_1fr_auto]"
-            >
-              <span className="grid size-10 place-items-center rounded-xl text-ink-2 transition-colors duration-200 group-hover:text-ink">
+            <Link href={r.href} className="more-row group grid grid-cols-[2.75rem_minmax(0,1fr)_auto] items-start gap-x-4 py-7">
+              <span className="mt-0.5 grid size-9 place-items-center text-ink-3 transition-colors duration-200 group-hover:text-ink">
                 {ICONS[r.icon]}
               </span>
-              <span className="text-[15.5px] font-medium text-ink">{r.title}</span>
-              <span className="col-start-2 text-[14.5px] text-ink-3 sm:col-start-auto">{r.text}</span>
-              <IconArrowRight size={16} className="row-span-2 row-start-1 col-start-3 text-ink-3 transition-colors group-hover:text-ink sm:col-start-4" />
+              <p className="more-line text-ink">
+                {r.title}. <span className="text-ink-3 transition-colors duration-200 group-hover:text-ink-2">{r.text}</span>
+              </p>
+              <IconArrowRight size={18} className="mt-2 text-ink-3 transition-[color,transform] duration-200 group-hover:translate-x-0.5 group-hover:text-ink" />
             </Link>
           </Reveal>
         ))}

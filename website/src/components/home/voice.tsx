@@ -96,6 +96,30 @@ export function VoiceSection() {
     kick();
   }, [kick]);
 
+  // Play it once on its own when the panel comes into view (hold ~2.7 s, release), so the
+  // section never sits empty; the result stays in the prompt until someone tries it themselves.
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = panel.current;
+    if (!el) return;
+    let t1 = 0;
+    const io = new IntersectionObserver(
+      ([e]) => {
+        if (!e.isIntersecting) return;
+        io.disconnect();
+        if (s.current.phase !== "idle") return;
+        start();
+        t1 = window.setTimeout(stop, reduce.current ? 200 : 2700);
+      },
+      { threshold: 0.6 },
+    );
+    io.observe(el);
+    return () => {
+      io.disconnect();
+      clearTimeout(t1);
+    };
+  }, [start, stop]);
+
   const listening = phase === "listening";
   const row = phase === "listening" || phase === "transcribing";
 
@@ -107,7 +131,7 @@ export function VoiceSection() {
         <span className="text-ink">nothing is sent until you press Enter</span>.
       </SectionHead>
 
-      <div className="voice-panel mt-12 rounded-2xl p-5 sm:p-7">
+      <div ref={panel} className="voice-panel mt-12 rounded-2xl p-5 sm:p-7">
         <div className="font-mono text-[15px] max-sm:text-[13px]">
           {/* The voice row, where the CLI draws it: status words, then the wave. */}
           <div className="flex h-7 items-center gap-4 text-[13px]" aria-live="polite">
