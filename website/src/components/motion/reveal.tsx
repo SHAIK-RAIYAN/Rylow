@@ -44,15 +44,18 @@ export function Reveal({
   );
 }
 
-/** Splits a line into word spans for `.reveal-words` (server-safe, no measuring). */
-export function Words({ text, start = 0 }: { text: string; start?: number }) {
+/**
+ * Splits a line into word spans for `.reveal-words` (server-safe, no measuring). `end` marks the
+ * heading's last word (where the typing caret rests); pass false on all but a heading's last group.
+ */
+export function Words({ text, start = 0, end = true }: { text: string; start?: number; end?: boolean }) {
   const words = text.split(" ");
   return (
     <>
       {words.map((w, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: words are positional
         <Fragment key={i}>
-          <span className="w" style={{ "--i": i + start } as React.CSSProperties}>
+          <span className={end && i === words.length - 1 ? "w w-end" : "w"} style={{ "--i": i + start } as React.CSSProperties}>
             {w}
           </span>
           {i < words.length - 1 ? " " : null}

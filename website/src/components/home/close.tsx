@@ -16,9 +16,9 @@ export function Close() {
       </Reveal>
       <div className="mt-14 grid items-end gap-x-12 gap-y-8 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <Reveal as="h2" id="close" className="reveal-words text-headline leading-[1.05] font-semibold tracking-[-0.02em] text-ink max-sm:text-[2rem]">
-          <Words text="Open a terminal." />{" "}
+          <Words text="Open a terminal." end={false} />{" "}
           <span className="text-ink-3">
-            <Words text="Type" start={3} />
+            <Words text="Type" start={3} end={false} />
           </span>{" "}
           <Words text="rylow." start={4} />
         </Reveal>

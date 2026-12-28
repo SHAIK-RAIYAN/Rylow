@@ -249,21 +249,49 @@ html.lenis body {
   opacity: 1;
   transform: none;
 }
+/* Headings are typed (Blockwork): each word prints in turn, a violet block caret passes along
+   them like the CLI writing a line, and blinks twice at the end. Positioned out of flow, so
+   nothing shifts while it types. */
 .js .reveal-words .w {
   display: inline-block;
+  position: relative;
   opacity: 0;
-  transform: translateY(0.32em);
-  filter: blur(4px);
-  transition:
-    opacity 650ms var(--ease-smooth-out),
-    transform 650ms var(--ease-smooth-out),
-    filter 650ms var(--ease-smooth-out);
-  transition-delay: calc(var(--reveal-delay, 0ms) + var(--i, 0) * 55ms);
 }
 .js .reveal-words[data-in="true"] .w {
-  opacity: 1;
-  transform: none;
-  filter: blur(0);
+  animation: type-word 1ms steps(1, end) calc(var(--reveal-delay, 0ms) + var(--i, 0) * 75ms) both;
+}
+@keyframes type-word {
+  to { opacity: 1; }
+}
+.js .reveal-words .w::after {
+  content: "";
+  position: absolute;
+  left: calc(100% + 0.1em);
+  top: 0.12em;
+  width: 0.48em;
+  height: 0.84em;
+  background: var(--violet);
+  opacity: 0;
+  pointer-events: none;
+}
+.js .reveal-words[data-in="true"] .w::after {
+  animation: caret-pass 75ms steps(1, end) calc(var(--reveal-delay, 0ms) + var(--i, 0) * 75ms) forwards;
+}
+.js .reveal-words[data-in="true"] .w-end::after {
+  animation: caret-end 1200ms steps(1, end) calc(var(--reveal-delay, 0ms) + var(--i, 0) * 75ms) forwards;
+}
+@keyframes caret-pass {
+  0% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@keyframes caret-end {
+  0%, 40%, 80% { opacity: 1; }
+  20%, 60%, 100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .js .reveal-words .w { opacity: 1; }
+  .js .reveal-words[data-in="true"] .w,
+  .js .reveal-words[data-in="true"] .w::after { animation: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .js .reveal,
