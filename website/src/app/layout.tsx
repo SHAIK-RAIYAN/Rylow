@@ -11,6 +11,7 @@ import "@/components/terminal/terminal.css";
 import { DevAgentation } from "@/components/dev/dev-agentation";
 import { Footer } from "@/components/layout/footer";
 import { Navbar } from "@/components/layout/navbar";
+import { BlockWipe } from "@/components/motion/block-wipe";
 import { SmoothScroll } from "@/components/motion/smooth-scroll";
 import { CommandPaletteHost } from "@/components/palette/palette-host";
 import { JsonLd } from "@/components/seo/json-ld";
@@ -83,6 +84,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           <Footer />
           <CommandPaletteHost />
         </SmoothScroll>
+        <BlockWipe />
         <DevAgentation />
       </body>
     </html>
