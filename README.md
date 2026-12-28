@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./assets/rylow-banner.webp" alt="Rylow" width="720" />
+<a href="https://rylow.vercel.app/"><img src="./assets/rylow-banner.webp" alt="Rylow: the AI coding agent for your terminal" width="820" /></a>
 
 **An AI coding agent for your terminal. Any model: free, local, or your own key.**
 
@@ -27,6 +27,10 @@ rylow                      # start in your project folder
 ```
 
 ## Quick start
+
+<a href="https://rylow.vercel.app/video/quickstart-1080.mp4"><img src="./assets/rylow-quickstart.webp" alt="Quick start: install Rylow, run it in a project, ask for a fix, approve the edit, tests pass" width="820" /></a>
+
+<sub>Quick start, 38 s. Click to watch it in full.</sub>
 
 1. Run `rylow` in a project folder.
 2. Pick a model: a **free** one, a **local** one (Ollama, LM Studio, llama.cpp, vLLM, Jan are found automatically), or **your own API key**.
