@@ -1,6 +1,6 @@
 # One pipeline for the whole project.
 #
-#   pull request -> checks (the PR title is checked by pr-title.yml)
+#   pull request -> checks
 #   push to main -> checks, then release: when the commits since the last tag
 #                   contain feat/fix/perf (or a breaking change), publish the next
 #                   version to npm, tag it and create a GitHub Release.
