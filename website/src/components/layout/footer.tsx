@@ -49,7 +49,7 @@ export function Footer() {
   return (
     <footer className="relative mt-24 overflow-hidden">
       <Reveal className="reveal-words footer-words" margin="-8% 0px">
-        <div className="container-page grid gap-10 pt-16 pb-12 sm:grid-cols-[1.4fr_repeat(3,1fr)]">
+        <div className="container-page flex flex-col gap-10 pt-16 pb-12 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex flex-col gap-4">
             <Link href="/" className="inline-flex w-fit items-center gap-2 text-ink" aria-label="Rylow home">
               <LogoMark className="size-6" />
@@ -67,7 +67,10 @@ export function Footer() {
               </span>
             </div>
           </div>
-          <FooterNav columns={COLUMNS} start={4 + tagWords} />
+          {/* The three link columns as one group, on the right. */}
+          <div className="grid grid-cols-3 gap-x-12 gap-y-8 max-sm:gap-x-6">
+            <FooterNav columns={COLUMNS} start={4 + tagWords} />
+          </div>
         </div>
 
         <div className="container-page flex flex-wrap items-center justify-between gap-2 pb-8 text-[12px] text-ink-3">
