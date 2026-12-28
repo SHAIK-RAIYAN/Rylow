@@ -294,9 +294,10 @@ export function Session() {
       // The box: full width, clipped in to the page's width when not expanded.
       const inset = ((gw - cw) / 2) * (1 - e);
       g.style.clipPath = `inset(0 ${inset.toFixed(1)}px 0 ${inset.toFixed(1)}px round 20px)`;
-      // The window: centred in the page width (and smaller under the hero), or on the right half.
+      // The window: the page's full content width once it arrives (smaller while the hero is
+      // still in view), or on the right half when expanded.
       const s0 = Number(getComputedStyle(el).getPropertyValue("--s0")) || 0.6;
-      const w0 = cw * 0.86 * (s0 + (1 - s0) * intro);
+      const w0 = cw * (s0 + (1 - s0) * intro);
       const scale = w0 / w1 + (1 - w0 / w1) * e;
       const x0 = (gw - w0) / 2;
       const x1 = gw * 0.4;

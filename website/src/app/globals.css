@@ -1418,9 +1418,10 @@ html.theme-fade *::after {
   to { transform: scale(0); }
 }
 
-/* While the world runs, the session stage is a window onto it and the footer opens onto dawn. */
+/* While the world runs, the session stage is a window onto it and the footer sits on the dawn
+   itself, so the footer's own landscape (and the room it takes) goes away. */
 html[data-world="on"] .session-landscape,
-html[data-world="on"] .footer-landscape > * {
+html[data-world="on"] .footer-landscape {
   display: none;
 }
 html[data-world="on"] .session-ground {
@@ -1439,7 +1440,8 @@ html[data-world="on"] .session-ground {
 /* Over the world the footer has no solid plate: a soft scrim that fades out at its edges lets the
    dawn show through, and the words carry the same thin halo as the rest of the page. */
 html[data-world="on"] .footer-words {
-  background: radial-gradient(ellipse 70% 85% at 50% 45%, color-mix(in oklab, var(--bg) 66%, transparent) 0%, color-mix(in oklab, var(--bg) 32%, transparent) 55%, transparent 80%);
+  /* Centred, and fully transparent before it reaches any edge, so it never draws a line. */
+  background: radial-gradient(ellipse 62% 62% at 50% 50%, color-mix(in oklab, var(--bg) 62%, transparent) 0%, color-mix(in oklab, var(--bg) 30%, transparent) 50%, transparent 76%);
 }
 /* Over the dawn the footer's links and tagline use full ink; only the legal line stays quiet. */
 html[data-world="on"] footer :is(a, p) {

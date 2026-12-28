@@ -57,13 +57,17 @@ export function World() {
       let stillTimer = 0;
       const t0 = performance.now();
 
+      // The section across the middle of the screen sets the sky. In the gap between two
+      // sections the sky of the one above stays, so it never drops back to dusk in between.
       const chapter = () => {
         const mid = window.innerHeight * 0.5;
         let name = "dusk";
         for (const s of document.querySelectorAll<HTMLElement>("[data-world]")) {
           if (s.offsetHeight === 0) continue;
           const r = s.getBoundingClientRect();
-          if (r.top <= mid && r.bottom >= mid) name = s.classList.contains("session-wrap") ? "stage" : (s.dataset.world ?? name);
+          if (r.top > mid) continue;
+          const own = s.dataset.world ?? name;
+          name = r.bottom >= mid && s.classList.contains("session-wrap") ? "stage" : own;
         }
         return CHAPTERS[name] ?? CHAPTERS.dusk;
       };
