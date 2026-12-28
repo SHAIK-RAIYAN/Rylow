@@ -344,6 +344,38 @@ html.lenis body {
   }
 }
 
+/* ---------- themes ---------- */
+.theme-window {
+  box-shadow: 0 0 0 1px var(--line-strong), var(--shadow-hero);
+  transition: background-color 300ms var(--ease-out);
+}
+/* The new theme's screen cross-blurs in (transitions.dev panel reveal, 2px blur). */
+.theme-swap {
+  animation: theme-in 300ms var(--ease-out) both;
+}
+@keyframes theme-in {
+  from {
+    opacity: 0;
+    filter: blur(2px);
+  }
+}
+.swatch {
+  box-shadow: 0 0 0 1px var(--line-strong);
+  transition: box-shadow 200ms var(--ease-out), transform 150ms var(--ease-out);
+}
+.swatch[data-active="true"] {
+  box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--ink);
+}
+@media (prefers-reduced-motion: reduce) {
+  .theme-swap {
+    animation-duration: 120ms;
+    animation-name: fade-in;
+  }
+  @keyframes fade-in {
+    from { opacity: 0; }
+  }
+}
+
 /* ---------- marquee (constant motion: linear) ---------- */
 .marquee-track {
   animation: marquee 60s linear infinite;
