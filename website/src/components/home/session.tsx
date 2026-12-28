@@ -270,8 +270,9 @@ export function Session() {
       const gw = g.offsetWidth;
       const gh = g.offsetHeight;
       // The page content width: container-page is max 64rem with 24px gutters (16px on phones).
-      const gutter = window.innerWidth < 640 ? 32 : 48;
-      const cw = Math.min(1024, window.innerWidth) - gutter;
+      const vw = document.documentElement.clientWidth; // without the scrollbar, like the CSS
+      const gutter = vw <= 640 ? 32 : 48;
+      const cw = Math.min(1024, vw) - gutter;
       // The window's layout width is its expanded width; smaller states are scaled from it.
       const ratio = w.offsetHeight / Math.max(1, w.offsetWidth) || 0.7;
       const w1 = Math.min(gw * 0.56, (gh - 64) / ratio);
@@ -301,6 +302,7 @@ export function Session() {
       const x1 = gw * 0.4;
       const y0 = 40;
       const y1 = Math.max(32, (gh - h1) / 2);
+      w.dataset.placed = "true";
       w.style.transform = `translate3d(${(x0 + (x1 - x0) * e).toFixed(1)}px, ${(y0 + (y1 - y0) * e).toFixed(1)}px, 0) scale(${scale.toFixed(4)})`;
       if (copy.current) {
         const o = smooth(0.55, 1, e);

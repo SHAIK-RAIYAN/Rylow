@@ -17,9 +17,13 @@ export function Hero() {
       </h1>
       <div className="hero-row">
         <InstallBox />
-        <p className="hero-load-fade max-w-xs pt-3 text-[1.0625rem] leading-relaxed text-ink-2">
-          An open-source coding agent that <span className="text-ink">asks before anything risky</span>. Free, local, or
-          your own key.
+        {/* One inner span: the paragraph is a flex box (to centre in the box's height), and a flex
+            box would otherwise lay each text run out as its own column. */}
+        <p className="hero-load-fade hero-aside text-ink-2">
+          <span>
+            An open-source coding agent that <span className="text-ink">asks before anything risky</span>. Free, local,
+            or your own key.
+          </span>
         </p>
       </div>
     </section>

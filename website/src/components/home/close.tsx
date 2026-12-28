@@ -27,7 +27,7 @@ export function Close() {
           send it back.
         </Reveal>
       </div>
-      <div className="mt-10 flex flex-wrap items-center gap-3">
+      <Reveal className="reveal-row mt-10 flex flex-wrap items-center gap-3">
         <div className="close-cmd group flex h-12 items-center gap-3 rounded-xl pr-1.5 pl-4 font-mono text-[14.5px]">
           <span className="text-ink-3" aria-hidden="true">
             $
@@ -56,7 +56,7 @@ export function Close() {
           npm package
           <IconArrowUpRight size={13} className="text-ink-3" />
         </a>
-      </div>
+      </Reveal>
     </section>
   );
 }

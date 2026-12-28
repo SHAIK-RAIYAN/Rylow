@@ -51,6 +51,12 @@ export function VoiceSection() {
   const [interim, setInterim] = useState("");
   const [sent, setSent] = useState<{ id: number; text: string } | null>(null);
   const [info, setInfo] = useState(false);
+  // The terminal cursor: where the caret is, while the prompt has focus.
+  const [caret, setCaret] = useState<number | null>(null);
+  const syncCaret = () => {
+    const el = input.current;
+    setCaret(el && document.activeElement === el ? (el.selectionStart ?? el.value.length) : null);
+  };
   const [error, setError] = useState<string | null>(null);
   const wave = useRef<WaveHandle>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -333,7 +339,13 @@ export function VoiceSection() {
               <input
                 ref={input}
                 value={text}
-                onChange={(e) => setText(e.target.value)}
+                onChange={(e) => {
+                  setText(e.target.value);
+                  setCaret(e.target.selectionStart);
+                }}
+                onSelect={syncCaret}
+                onFocus={syncCaret}
+                onBlur={() => setCaret(null)}
                 onKeyDown={onKeyDown}
                 onKeyUp={onKeyUp}
                 placeholder={phase === "idle" && !text ? "Hold Space and speak, or type" : ""}
@@ -342,6 +354,12 @@ export function VoiceSection() {
                 spellCheck={false}
                 autoComplete="off"
               />
+              {caret !== null && !interim && (
+                <span className="voice-interim" aria-hidden="true">
+                  <span className="invisible">{text.slice(0, caret)}</span>
+                  <span className="voice-block">{text[caret] ?? " "}</span>
+                </span>
+              )}
               {interim && (
                 <span className="voice-interim" aria-hidden="true">
                   <span className="invisible">{text ? `${text} ` : ""}</span>

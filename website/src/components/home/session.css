@@ -13,6 +13,8 @@
   position: sticky;
   top: 0;
   height: 100svh;
+  /* cqw = the page width without the scrollbar, the same width the script measures. */
+  container-type: inline-size;
 }
 /* The box: full width under the navbar and always inside the screen; JS clips it in to the
    page's width when it is not expanded. */
@@ -25,7 +27,15 @@
   overflow: hidden;
   border-radius: 20px;
   isolation: isolate;
-  clip-path: inset(0 0 0 0 round 20px);
+  /* From the first paint the box is clipped to the page's content width (as JS keeps it until
+     the stage expands), so it never flashes full width while the page loads. */
+  --cw: calc(min(1024px, 100cqw) - 48px);
+  clip-path: inset(0 calc((100cqw - 32px - var(--cw)) / 2) round 20px);
+}
+@media (max-width: 640px) {
+  .session-ground {
+    --cw: calc(min(1024px, 100cqw) - 32px);
+  }
 }
 .session-push {
   position: absolute;
@@ -34,6 +44,12 @@
   width: 56%;
   transform-origin: 0 0;
   will-change: transform;
+  /* Hidden until the script has placed it, then it fades in where it belongs. */
+  opacity: 0;
+  transition: opacity 400ms var(--ease-out);
+}
+.session-push[data-placed="true"] {
+  opacity: 1;
 }
 /* The step copy on the left of the expanded box. */
 .session-copy {

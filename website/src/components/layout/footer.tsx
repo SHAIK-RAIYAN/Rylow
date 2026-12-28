@@ -68,9 +68,7 @@ export function Footer() {
             </div>
           </div>
           {/* The three link columns as one group, on the right. */}
-          <div className="grid grid-cols-3 gap-x-12 gap-y-8 max-sm:gap-x-6">
-            <FooterNav columns={COLUMNS} start={4 + tagWords} />
-          </div>
+          <FooterNav columns={COLUMNS} start={4 + tagWords} className="grid grid-cols-3 gap-x-12 gap-y-8 max-sm:gap-x-6" />
         </div>
 
         <div className="container-page flex flex-wrap items-center justify-between gap-2 pb-8 text-[12px] text-ink-3">
