@@ -14,6 +14,7 @@ import {
 } from "./breaker.js";
 import { convertHistory } from "./convert.js";
 import { getRequestPerf } from "./perf-context.js";
+import { providerEnvVar } from "./registry.js";
 import { calculateBackoffMs, parseRetryAfter, sleep } from "./retry.js";
 import type { Effort, ModelClient, ModelInfo, NormalizedRequest, StreamEvent } from "./types.js";
 
@@ -142,13 +143,20 @@ export function classifyProviderError(
 
   const networkCode = networkErrorCode(err);
 
-  // 1. Authentication (401, 403)
-  if (status === 401 || status === 403) {
+  // 1. Authentication (401, 403; some providers, xAI and Google, answer a bad key with 400)
+  const badKey400 =
+    status === 400 &&
+    /incorrect api key|invalid api key|api key not valid|invalid x-api-key/i.test(rawMessage);
+  if (status === 401 || status === 403 || badKey400) {
+    // Named for every surface: /login exists only in the interactive app, not in rylow -p.
+    const fix = context?.provider
+      ? ` Set ${providerEnvVar(context.provider)}, or run: rylow auth login ${context.provider}`
+      : "";
     return createRylowError({
       code: ErrorCode.PROVIDER_AUTH,
       class: "auth",
       retryable: false,
-      userMessage: `Authentication failed for provider${context?.provider ? ` '${context.provider}'` : ""}. Run /login to configure your API key.`,
+      userMessage: `Authentication failed for provider${context?.provider ? ` '${context.provider}'` : ""}: the API key was rejected.${fix}`,
       detail: rawMessage,
       audience: "user",
       cause: { status, message: rawMessage, provider: context?.provider },
