@@ -14,6 +14,8 @@ export interface SelectorItem<T = string> {
   id: T;
   label: string;
   badge?: string | undefined;
+  /** The value in use now: marked with a check, and the cursor starts on it. */
+  current?: boolean | undefined;
   description?: string | undefined;
   group?: string | undefined;
   /** Extra words the filter also searches (provider id, aliases) without showing them. */
@@ -48,7 +50,10 @@ export function createSelectorState<T = string>(
   return {
     title,
     items,
-    selectedIndex: 0,
+    selectedIndex: Math.max(
+      0,
+      items.findIndex((item) => item.current),
+    ),
     filterText: "",
     maxVisible,
   };
@@ -194,6 +199,9 @@ export const selectorComponent: Component<SelectorState<unknown>> = {
             ),
             style: "text",
           });
+        }
+        if (item.current) {
+          content.push({ text: ctx?.caps?.unicode === "ascii" ? " *" : " ✓", style: "accent" });
         }
         if (item.badge) content.push({ text: ` [${item.badge}]`, style: "status.segment.mode" });
         if (item.description) content.push({ text: `  ${item.description}`, style: "text.subtle" });

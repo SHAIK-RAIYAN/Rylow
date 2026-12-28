@@ -123,3 +123,26 @@ describe("selector v2: fuzzy search, hotkeys, footer (UX2-P05)", () => {
     }
   });
 });
+
+describe("selector: the current item (UX5-D02)", () => {
+  const withCurrent: SelectorItem[] = [
+    { id: "dark", label: "dark" },
+    { id: "light", label: "light", current: true },
+    { id: "nord", label: "nord" },
+  ];
+
+  it("opens with the cursor on the current item", () => {
+    expect(createSelectorState("Theme", withCurrent).selectedIndex).toBe(1);
+    expect(createSelectorState("Theme", items).selectedIndex).toBe(0);
+  });
+
+  it("marks the current item with a check instead of a word", () => {
+    const out = text(selectorComponent.render(createSelectorState("Theme", withCurrent), ctx()));
+    expect(out).toContain("▶ light ✓");
+    expect(out).not.toContain("current");
+    const ascii = { ...ctx(), caps: { ...ctx().caps, unicode: "ascii" } } as RenderCtx;
+    expect(
+      text(selectorComponent.render(createSelectorState("Theme", withCurrent), ascii)),
+    ).toContain("light *");
+  });
+});

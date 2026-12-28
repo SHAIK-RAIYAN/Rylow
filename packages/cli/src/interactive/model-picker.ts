@@ -210,7 +210,7 @@ export function buildModelPicker(input: ModelPickerInput): SelectorItem<string>[
   const toItem = (row: Row, group: Group): SelectorItem<string> => ({
     id: row.ref,
     label: row.label,
-    ...(row.ref === input.current ? { badge: "current" } : {}),
+    ...(row.ref === input.current ? { current: true } : {}),
     description: metaOf(row),
     group,
     ...(row.tools === false ? { warn: "no tools" } : {}),

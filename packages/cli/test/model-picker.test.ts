@@ -33,7 +33,7 @@ describe("model pickers derive from the catalog (P06-T09)", () => {
       ready: new Set(["openai"]),
     });
     const cur = items.find((i) => i.id === "openai/gpt-6.2-sol");
-    expect(cur?.badge).toBe("current");
+    expect(cur?.current).toBe(true);
     expect(cur?.group).toBe("Recent");
     const other = items.find((i) => i.id.startsWith("openai/") && i.id !== cur?.id);
     expect(other?.group).toBe("Ready");
