@@ -1,0 +1,4 @@
+# Rebuilt by `node build.mjs && node trailer.mjs` from recordings/ and shared/.
+*/assets/
+*/renders/
+*/.hyperframes/

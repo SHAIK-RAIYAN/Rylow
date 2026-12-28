@@ -26,12 +26,10 @@ function filter(value: string, search: string, keywords?: string[]) {
 }
 
 const HOME_SECTIONS = [
-  { id: "models", title: "Bring any model" },
-  { id: "asks-first", title: "It asks before it acts" },
+  { id: "videos", title: "Watch it work (trailer and quick start)" },
   { id: "voice", title: "Voice input" },
-  { id: "themes", title: "Themes" },
   { id: "more", title: "Sub-agents, MCP, sessions, CI" },
-  { id: "open-source", title: "Open source" },
+  { id: "close", title: "Open source" },
 ];
 
 function Item({

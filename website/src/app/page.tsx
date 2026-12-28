@@ -3,6 +3,7 @@ import { Hero } from "@/components/home/hero";
 import { LogoStrip } from "@/components/home/logo-strip";
 import { MoreSection } from "@/components/home/more";
 import { Session } from "@/components/home/session";
+import { Videos } from "@/components/home/videos";
 import { VoiceSection } from "@/components/home/voice";
 import { Page } from "@/components/motion/page";
 
@@ -16,6 +17,7 @@ export default function Home() {
       <Session />
       <div className="container-page">
         <LogoStrip />
+        <Videos />
         <VoiceSection />
         <MoreSection />
         <Close />
