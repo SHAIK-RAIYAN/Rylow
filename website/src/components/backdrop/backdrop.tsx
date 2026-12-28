@@ -2,10 +2,10 @@
 
 import { useEffect, useRef } from "react";
 
-type Palette = { ink: [number, number, number]; violet: [number, number, number]; dark: boolean };
+export type Palette = { ink: [number, number, number]; violet: [number, number, number]; bg: [number, number, number]; dark: boolean };
 
 /** Reads --ink and --violet as RGB from the live theme. */
-function readPalette(): Palette {
+export function readPalette(): Palette {
   const probe = document.createElement("span");
   probe.style.display = "none";
   document.body.appendChild(probe);
@@ -26,12 +26,13 @@ function readPalette(): Palette {
   };
   const ink = rgb("--ink");
   const violet = rgb("--violet");
+  const bg = rgb("--bg");
   probe.remove();
-  return { ink, violet, dark: ink[0] > 128 };
+  return { ink, violet, bg, dark: ink[0] > 128 };
 }
 
 /** Calls back on theme changes (class or data-theme on <html>). */
-function onThemeChange(cb: () => void): () => void {
+export function onThemeChange(cb: () => void): () => void {
   const mo = new MutationObserver(cb);
   mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-theme", "style"] });
   const mq = window.matchMedia("(prefers-color-scheme: dark)");
