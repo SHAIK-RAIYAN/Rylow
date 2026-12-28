@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { SubtleNumber } from "@/components/motion/subtle-number";
 import { TextSwap } from "@/components/motion/text-swap";
 import { type InstallId, installCommands, site } from "@/lib/site";
+import { useDownloads } from "@/lib/use-downloads";
+import { DownloadCurve } from "./download-curve";
 import { CopyButton } from "./copy-button";
 import { Tabs } from "./tabs";
 import "./install.css";
@@ -44,25 +46,13 @@ function Command({ command }: { command: string }) {
  * diagonally from the top-left corner, each part's dashed outline draws with its measured px size,
  * then the surface fills and the parts appear one after another.
  */
-export function InstallBox({
-  compact = false,
-  build = true,
-  lead,
-  onPhase,
-}: {
-  compact?: boolean;
-  build?: boolean;
-  /** A line above the tabs, inside the box (the hero's description); built with the box. */
-  lead?: React.ReactNode;
-  /** Reports the build phase, so a neighbour (the downloads card) can wait for it. */
-  onPhase?: (phase: "idle" | "draft" | "fill" | "done") => void;
-}) {
+export function InstallBox({ compact = false, build = true }: { compact?: boolean; build?: boolean }) {
   const [id, setId] = useState<InstallId>("npm");
   const cmd = installCommands.find((c) => c.id === id) ?? installCommands[0];
   const box = useRef<HTMLDivElement>(null);
   const [phase, setPhase] = useState<"idle" | "draft" | "fill" | "done">(build ? "idle" : "done");
   const [parts, setParts] = useState<Part[]>([]);
-  useEffect(() => onPhase?.(phase), [phase, onPhase]);
+  const { weekly: count, daily, live } = useDownloads();
 
   // Remember the visitor's package manager.
   useEffect(() => {
@@ -82,7 +72,7 @@ export function InstallBox({
     const root = box.current;
     if (!root) return;
     const r = root.getBoundingClientRect();
-    const order = ["lead", "tabs", "hint", "command", "copy"];
+    const order = ["tabs", "hint", "command", "copy"];
     const found: Part[] = [];
     for (const el of [root, ...root.querySelectorAll<HTMLElement>("[data-part]")]) {
       const name = el === root ? "box" : (el.dataset.part ?? "");
@@ -138,13 +128,8 @@ export function InstallBox({
   return (
     <div className={compact ? "w-full max-w-[34rem]" : "w-full max-w-[36rem]"}>
       <div ref={box} className="install-box group/box relative" data-phase={phase}>
-        {lead && (
-          <p data-part="lead" className="install-part install-lead" style={{ "--i": 0 } as React.CSSProperties}>
-            {lead}
-          </p>
-        )}
         <div className="install-row flex items-center justify-between gap-3 px-3 pt-3">
-          <div data-part="tabs" className="install-part" style={{ "--i": 1 } as React.CSSProperties}>
+          <div data-part="tabs" className="install-part" style={{ "--i": 0 } as React.CSSProperties}>
             <Tabs
               items={installCommands.map((c) => ({ id: c.id, label: c.label }))}
               value={id}
@@ -156,19 +141,19 @@ export function InstallBox({
           <span
             data-part="hint"
             className="install-part hidden text-[12px] text-ink-3 sm:block"
-            style={{ "--i": 2 } as React.CSSProperties}
+            style={{ "--i": 1 } as React.CSSProperties}
           >
             Node {site.node}+
           </span>
         </div>
         <div className="flex items-center gap-3 py-3 pl-4 pr-3">
-          <span className="install-part select-none font-mono text-[15px] text-ink-3" aria-hidden="true" style={{ "--i": 3 } as React.CSSProperties}>
+          <span className="install-part select-none font-mono text-[15px] text-ink-3" aria-hidden="true" style={{ "--i": 2 } as React.CSSProperties}>
             $
           </span>
           <code
             data-part="command"
             className="install-part min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-[15px] [scrollbar-width:none]"
-            style={{ "--i": 3 } as React.CSSProperties}
+            style={{ "--i": 2 } as React.CSSProperties}
             role="tabpanel"
             aria-labelledby={`${compact ? "pm-c" : "pm"}-${id}`}
           >
@@ -176,7 +161,7 @@ export function InstallBox({
               <Command command={cmd.command} />
             </TextSwap>
           </code>
-          <div data-part="copy" className="install-part" style={{ "--i": 4 } as React.CSSProperties}>
+          <div data-part="copy" className="install-part" style={{ "--i": 3 } as React.CSSProperties}>
             <CopyButton text={cmd.command} label={`Copy ${cmd.label} install command`} />
           </div>
         </div>
@@ -208,6 +193,22 @@ export function InstallBox({
         )}
       </div>
 
+      {!compact && (
+        <div className="install-meta mt-3 flex min-h-8 items-center justify-between gap-4 px-1 text-[13px] text-ink-3" data-phase={phase}>
+          {/* Real npm numbers only (build time, then live); with neither, the line stays empty. */}
+          {count !== null ? (
+            <p className="flex items-center gap-2" title={live ? "Live from the npm registry" : "From the npm registry at build time"}>
+              <span className={`inline-flex size-1.5 rounded-full bg-teal ${live ? "" : "opacity-50"}`} aria-hidden="true" />
+              <span>
+                <SubtleNumber value={count} className="text-ink-2" /> downloads last week
+              </span>
+            </p>
+          ) : (
+            <span />
+          )}
+          {daily && daily.length > 1 && <DownloadCurve daily={daily} show={phase === "done"} />}
+        </div>
+      )}
     </div>
   );
 }

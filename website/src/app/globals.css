@@ -1054,35 +1054,6 @@ html.theme-fade *::after {
   box-shadow: 0 0 0 1px var(--line-strong), 0 12px 30px -10px rgb(0 0 0 / 0.35);
   transform-origin: top right;
 }
-.install-lead {
-  padding: 14px 16px 2px;
-  font-size: 13.5px;
-  line-height: 1.6;
-  color: var(--ink-2);
-}
-.downloads-card {
-  align-self: stretch;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  padding: 16px 18px;
-  border-radius: 16px;
-  background: var(--bg-raised);
-  box-shadow: 0 0 0 1px var(--line), var(--shadow-raised);
-  opacity: 0;
-  transform: translateY(8px);
-  transition: opacity 500ms var(--ease-out), transform 500ms var(--ease-out);
-}
-.downloads-card[data-show="true"] {
-  opacity: 1;
-  transform: none;
-}
-@media (min-width: 768px) {
-  .hero-row {
-    grid-template-columns: minmax(0, 34rem) minmax(0, 1fr) !important;
-    align-items: stretch !important;
-  }
-}
 /* Scripts and CI diagram. */
 .dg-light {
   fill: var(--line-strong);
