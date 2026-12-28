@@ -251,9 +251,11 @@ export function classifyProviderError(
       code: ErrorCode.PROVIDER_RETRYABLE,
       class: "provider",
       retryable: true,
+      // Read after the retries ran out (the live retry row has its own wording): it states what
+      // happened, not "Backing off..." or "Retrying...".
       userMessage: isRateLimit
-        ? `Rate limit reached on provider${context?.provider ? ` '${context.provider}'` : ""}. Backing off...`
-        : `Provider${context?.provider ? ` '${context.provider}'` : ""} is temporarily unavailable or overloaded (HTTP ${status ?? "network"}). Retrying...`,
+        ? `Rate limit reached on provider${context?.provider ? ` '${context.provider}'` : ""}${status ? ` (HTTP ${status})` : ""}. Wait a minute, or switch model.`
+        : `Provider${context?.provider ? ` '${context.provider}'` : ""} is unavailable or overloaded (${status ? `HTTP ${status}` : "network error"}). Try again shortly, or switch model.`,
       detail: rawMessage,
       audience: "user",
       cause: {
