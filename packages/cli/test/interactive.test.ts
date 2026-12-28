@@ -614,6 +614,7 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
 
     it("/undo restores workspace to previous checkpoint", async () => {
       const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-undo-test-"));
+      let app: InteractiveApp | undefined;
       try {
         const cm = new CheckpointManager({
           workspaceRoot: tmpDir,
@@ -630,7 +631,7 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
         await fs.writeFile(testFile, "version 2", "utf8");
 
         const { io } = createMockIo();
-        const app = new InteractiveApp({
+        app = new InteractiveApp({
           workspaceRoot: tmpDir,
           checkpointManager: cm,
           io,
@@ -652,6 +653,9 @@ describe("Interactive App Wiring & Slash Commands (M1-T19)", () => {
         const restoredContent = await fs.readFile(testFile, "utf8");
         expect(restoredContent).toBe("version 1");
       } finally {
+        // The runtime prunes old checkpoints (git gc) in the background; dispose waits for it,
+        // so no git process is still writing into the folder while it is removed.
+        await app?.dispose();
         await fs.rm(tmpDir, { recursive: true, force: true });
       }
     });
