@@ -368,6 +368,9 @@ async function runAgentTurns(input: RunInput, deps: RunnerDeps): Promise<RunOutc
   const seenResults = new Set<string>();
   let turnsWithoutProgress = 0;
   let finalAnswer: string | undefined;
+  // The model's last words in this run: some models (Gemini) write the summary next to their
+  // last tool call and then end with an empty message.
+  let lastText = "";
   // Text of answers cut off by the output limit, awaiting their continuation.
   let partialAnswer = "";
   let continuations = 0;
@@ -1659,6 +1662,7 @@ async function runAgentTurns(input: RunInput, deps: RunnerDeps): Promise<RunOutc
         .filter((b): b is Extract<ContentBlock, { type: "text" }> => b.type === "text")
         .map((b) => b.text)
         .join("\n");
+      if (responseText.trim()) lastText = responseText;
       const hitOutputLimit = stopReason === "max_tokens" || stopReason === "length";
 
       // The provider refused: this is not an answer, and its tool calls must not run.
@@ -1782,6 +1786,7 @@ async function runAgentTurns(input: RunInput, deps: RunnerDeps): Promise<RunOutc
       // P8 / P9: Final answer (no tool calls)
       if (toolCallBlocks.length === 0) {
         finalAnswer = answerPrefix + responseText;
+        if (!finalAnswer.trim() && lastText.trim()) finalAnswer = lastText.trim();
 
         // Verify-after-edit (AGENT_LOOP §3 P8): only when this run changed files.
         const verifyOnFinish = input.checks?.verifyOnFinish ?? true;

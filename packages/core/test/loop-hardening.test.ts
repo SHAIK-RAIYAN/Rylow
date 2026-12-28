@@ -110,6 +110,25 @@ describe("loop hardening", () => {
     expect(failed && failed.type === "tool.failed" && failed.data.code).toBe("TOOL_INVALID_INPUT");
   });
 
+  it("a run that ends with an empty message keeps the model's summary (CLI-R09)", async () => {
+    registerFakeTool(registry, "read_file", "R0");
+    // Gemini writes the summary next to its last tool call, then ends with nothing.
+    const client = new ScriptedClient([
+      {
+        text: "Fixed: add() subtracted. Tests pass.",
+        toolCalls: [{ id: "r1", name: "read_file", args: { path: "a.ts" } }],
+      },
+      { text: "" },
+    ]);
+    const session = await newSession();
+    const outcome = await runAgent(
+      { prompt: "go", projectRoot: tempDir, session, model: "mock/model" },
+      { modelClient: client, toolRegistry: registry },
+    );
+    expect(outcome.status).toBe("done");
+    expect(outcome.finalAnswer).toBe("Fixed: add() subtracted. Tests pass.");
+  });
+
   it("a parallel batch shares one abort listener on the turn signal (CLI-R04)", async () => {
     const ac = new AbortController();
     let peak = 0;

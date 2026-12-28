@@ -441,7 +441,7 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
       : (outcome.finalAnswer ??
         (exitCode === 0 ? "Task completed." : lastErrorMsg || "Task failed."));
   // The answer and failure messages can echo provider errors or file contents: never leak a secret.
-  const finalSummary = redactSecrets(rawSummary);
+  const finalSummary = redactSecrets(rawSummary).trim();
 
   // 14. In --json mode: emit final run.result line
   if (isJson) {
