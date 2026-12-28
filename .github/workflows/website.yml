@@ -1,4 +1,4 @@
-# The website (website/) is deployed by Vercel at https://rylow.raiyan.app. This workflow builds it
+# The website (website/) is deployed by Vercel at https://rylow.vercel.app. This workflow builds it
 # on every pull request that touches it, so a broken site never reaches main.
 name: Website
 

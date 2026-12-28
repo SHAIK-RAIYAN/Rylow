@@ -1,7 +1,7 @@
 import createMDX from "@next/mdx";
 import type { NextConfig } from "next";
 
-// The site is a static export (deployed on Vercel at https://rylow.raiyan.app). NEXT_PUBLIC_BASE_PATH
+// The site is a static export (deployed on Vercel at https://rylow.vercel.app). NEXT_PUBLIC_BASE_PATH
 // serves it from a sub-path such as /Rylow if a host needs that; normally it is empty.
 const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 

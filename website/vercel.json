@@ -3,9 +3,9 @@
   "redirects": [
     {
       "source": "/:path*",
-      "has": [{ "type": "host", "value": "rylow.vercel.app" }],
-      "destination": "https://rylow.raiyan.app/:path*",
-      "permanent": true
+      "has": [{ "type": "host", "value": "rylow.raiyan.app" }],
+      "destination": "https://rylow.vercel.app/:path*",
+      "permanent": false
     }
   ]
 }
