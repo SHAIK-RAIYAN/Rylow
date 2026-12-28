@@ -911,8 +911,11 @@ interface CachedFileInfo {
  */
 export class RepoMapIndex {
   private readonly fileCache = new Map<string, CachedFileInfo>();
+  /** The resolved import graph of fileCache; rebuilt only after the cache changes. */
+  private graph: FileGraph | undefined;
   clear(): void {
     this.fileCache.clear();
+    this.graph = undefined;
   }
 
   /**
@@ -983,6 +986,7 @@ export class RepoMapIndex {
           const lang = detectLanguage(relPath);
           if (lang === "unknown") {
             // Non-code files yield no symbols or imports; skip reading up to 1 MB per file.
+            this.graph = undefined;
             this.fileCache.set(relPath, {
               mtimeMs: stat.mtimeMs,
               size: stat.size,
@@ -999,6 +1003,7 @@ export class RepoMapIndex {
             if (options?.signal?.aborted) return;
             if (isMinifiedContent(content)) {
               // Cached as an empty node so it is not re-read on every build.
+              this.graph = undefined;
               this.fileCache.set(relPath, {
                 mtimeMs: stat.mtimeMs,
                 size: stat.size,
@@ -1007,6 +1012,7 @@ export class RepoMapIndex {
               return;
             }
             const { symbols, imports } = extractSymbolsRegex(content, lang);
+            this.graph = undefined;
             this.fileCache.set(relPath, {
               mtimeMs: stat.mtimeMs,
               size: stat.size,
@@ -1040,6 +1046,7 @@ export class RepoMapIndex {
     for (const cachedPath of this.fileCache.keys()) {
       if (prefix && !cachedPath.startsWith(prefix)) continue;
       if (!currentFileSet.has(cachedPath)) {
+        this.graph = undefined;
         this.fileCache.delete(cachedPath);
       }
     }
@@ -1057,12 +1064,16 @@ export class RepoMapIndex {
   }
 
   private rank(options: RepoMapBuildOptions | undefined, startTime: number): RepoMapResult {
-    // 3. Build graph
-    const graph = new FileGraph();
-    for (const cached of this.fileCache.values()) {
-      graph.addFile(cached.node);
+    // 3. Build graph (once per index change: re-ranking a turn reuses it)
+    let graph = this.graph;
+    if (!graph) {
+      graph = new FileGraph();
+      for (const cached of this.fileCache.values()) {
+        graph.addFile(cached.node);
+      }
+      graph.resolveEdges();
+      this.graph = graph;
     }
-    graph.resolveEdges();
 
     // 4. Determine seeds for personalized PageRank
     const seeds: string[] = [];

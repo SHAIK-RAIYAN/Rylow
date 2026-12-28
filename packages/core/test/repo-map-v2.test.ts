@@ -170,4 +170,25 @@ describe("repo map walking (UX3-B2)", () => {
     const b = index.rankFromCache({ maxTokens: 500, workingSet: ["src/b.ts"] });
     expect(b.map.split("\n")[0]).not.toBe("lone.ts");
   });
+
+  it("re-ranking reuses the import graph until a rebuild changes a file (UX5-P03)", async () => {
+    const w = (p: string, code: string) => fs.writeFile(path.join(root, p), `${code}\n`);
+    await w("hub.ts", "export function hub() {}");
+    await w("x.ts", "export function x() {}");
+    await w("use.ts", "import { x } from './x'; export function use() { return x(); }");
+    const index = new RepoMapIndex();
+    await index.buildRepoMap(root, { codeOnly: true });
+    const graphOf = () => (index as unknown as { graph?: unknown }).graph;
+    const before = graphOf();
+    expect(before).toBeDefined();
+    index.rankFromCache({ maxTokens: 500, workingSet: ["use.ts"] });
+    expect(graphOf()).toBe(before);
+    // use.ts now imports hub instead of x: the next rank must see the new edge.
+    await new Promise((r) => setTimeout(r, 20));
+    await w("use.ts", "import { hub } from './hub'; export function use() { return hub(); }");
+    await index.buildRepoMap(root, { codeOnly: true });
+    expect(graphOf()).not.toBe(before);
+    const edges = (graphOf() as { edges: Map<string, Set<string>> }).edges;
+    expect([...(edges.get("use.ts") ?? [])]).toEqual(["hub.ts"]);
+  });
 });
