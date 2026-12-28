@@ -1,9 +1,8 @@
 import createMDX from "@next/mdx";
 import type { NextConfig } from "next";
 
-// The site is a static export (GitHub Pages). NEXT_PUBLIC_BASE_PATH is set by the website workflow
-// (.github/workflows/website.yml) when the site is served from a sub-path such as /Rylow; locally
-// it is empty.
+// The site is a static export (deployed on Vercel at https://rylow.vercel.app). NEXT_PUBLIC_BASE_PATH
+// serves it from a sub-path such as /Rylow if a host needs that; normally it is empty.
 const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 
 const nextConfig: NextConfig = {

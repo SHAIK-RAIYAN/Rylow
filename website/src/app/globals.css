@@ -1418,9 +1418,10 @@ html.theme-fade *::after {
   to { transform: scale(0); }
 }
 
-/* While the world runs, the session stage is a window onto it and the footer opens onto dawn. */
+/* While the world runs, the session stage is a window onto it and the footer sits on the dawn
+   itself, so the footer's own landscape (and the room it takes) goes away. */
 html[data-world="on"] .session-landscape,
-html[data-world="on"] .footer-landscape > * {
+html[data-world="on"] .footer-landscape {
   display: none;
 }
 html[data-world="on"] .session-ground {
@@ -1439,18 +1440,43 @@ html[data-world="on"] .session-ground {
 /* Over the world the footer has no solid plate: a soft scrim that fades out at its edges lets the
    dawn show through, and the words carry the same thin halo as the rest of the page. */
 html[data-world="on"] .footer-words {
-  background: radial-gradient(ellipse 70% 85% at 50% 45%, color-mix(in oklab, var(--bg) 66%, transparent) 0%, color-mix(in oklab, var(--bg) 32%, transparent) 55%, transparent 80%);
+  /* Centred, and fully transparent before it reaches any edge, so it never draws a line. */
+  background: radial-gradient(ellipse 62% 62% at 50% 50%, color-mix(in oklab, var(--bg) 62%, transparent) 0%, color-mix(in oklab, var(--bg) 30%, transparent) 50%, transparent 76%);
 }
 /* Over the dawn the footer's links and tagline use full ink; only the legal line stays quiet. */
 html[data-world="on"] footer :is(a, p) {
   color: var(--ink);
 }
 html[data-world="on"] footer :is(a, p, span, h2, h3, li, button) {
-  text-shadow: 0 0 1px var(--bg), 0 0 8px color-mix(in oklab, var(--bg) 75%, transparent);
+  text-shadow: var(--halo);
 }
 /* Copy that sits directly on the world gets a soft halo of the page ground: invisible as
    decoration, enough to keep contrast over bright skies and green valleys. */
-html[data-world="on"] main :is(h1, h2, h3, p, li, a),
-html[data-world="on"] .session-copy {
-  text-shadow: 0 0 1px var(--bg), 0 0 8px color-mix(in oklab, var(--bg) 70%, transparent);
+html[data-world="on"] main :is(h1, h2, h3, p, li, a) {
+  text-shadow: var(--halo);
+}
+/* The session stage's step copy has no halo: it read as an outline around the letters. */
+html[data-world="on"] .session-copy,
+html[data-world="on"] .session-copy * {
+  text-shadow: none;
+}
+/* The halo per theme: on dark, a crisp dark edge plus a glow; on light, only a soft, wide glow,
+   because a crisp white edge around dark text reads as an outline. */
+:root {
+  --halo: 0 0 12px color-mix(in oklab, var(--bg) 55%, transparent);
+}
+[data-theme="dark"] {
+  --halo: 0 0 1px var(--bg), 0 0 8px color-mix(in oklab, var(--bg) 72%, transparent);
+}
+
+/* Over the world the feature stage is glass, not a solid plate: the valley shows through,
+   blurred, so it belongs to the scene in either theme. */
+html[data-world="on"] .more-stage {
+  background: color-mix(in oklab, var(--bg-raised) 58%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(1.15);
+  backdrop-filter: blur(16px) saturate(1.15);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--ink) 12%, transparent);
+}
+html[data-world="on"] .more-stage :is(p, span, a, text) {
+  text-shadow: none;
 }

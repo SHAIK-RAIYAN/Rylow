@@ -3,7 +3,8 @@
 
 export const site = {
   name: "Rylow",
-  url: (process.env.NEXT_PUBLIC_SITE_URL ?? "https://shaik-raiyan.github.io/Rylow").replace(/\/$/, ""),
+  alternateNames: ["Rylow CLI", "Rylow AI coding agent"],
+  url: (process.env.NEXT_PUBLIC_SITE_URL ?? "https://rylow.vercel.app").replace(/\/$/, ""),
   basePath: process.env.NEXT_PUBLIC_BASE_PATH ?? "",
   description:
     "Rylow is an open-source AI coding agent for your terminal. Use any model: free, local or your own key. It asks before anything risky, and /undo puts your files back.",

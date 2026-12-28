@@ -146,7 +146,6 @@ function Window({ shot, cam, note, typed }: { shot: Shot; cam: Step["cam"]; note
           <span className="mac-light bg-[#febc2e]" />
           <span className="mac-light bg-[#28c840]" />
         </span>
-        <span className="mac-title">api — rylow — 92×30</span>
       </div>
       <div className="term-fit session-body">
         {/* The clip sits inside the body's padding, so a zoomed screen never shows in that band. */}
@@ -249,7 +248,7 @@ export function Session() {
   }, [mode]);
 
   // Scroll drives the whole stage, all with transforms and one clip (no layout per frame):
-  // 1. under the hero the box sits at the page's width with the window small inside it;
+  // 1. under the hero the box and the window sit at the page's content width;
   // 2. as it sticks it grows to fill the screen, the window glides to the right half and the
   //    step copy appears on the left; 3. the steps play; 4. at the end it shrinks back.
   useEffect(() => {
@@ -294,9 +293,9 @@ export function Session() {
       // The box: full width, clipped in to the page's width when not expanded.
       const inset = ((gw - cw) / 2) * (1 - e);
       g.style.clipPath = `inset(0 ${inset.toFixed(1)}px 0 ${inset.toFixed(1)}px round 20px)`;
-      // The window: centred in the page width (and smaller under the hero), or on the right half.
-      const s0 = Number(getComputedStyle(el).getPropertyValue("--s0")) || 0.6;
-      const w0 = cw * 0.86 * (s0 + (1 - s0) * intro);
+      // The window: the page's full content width from the start, or on the right half when
+      // expanded.
+      const w0 = cw;
       const scale = w0 / w1 + (1 - w0 / w1) * e;
       const x0 = (gw - w0) / 2;
       const x1 = gw * 0.4;
