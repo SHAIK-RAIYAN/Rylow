@@ -144,7 +144,7 @@ describe("TUI Core Components (M1-T17)", () => {
       );
       const text = linesToString(lines);
       expect(text).toContain("⏸ Delete dist/bundle.js");
-      expect(text).toContain("waiting for approval");
+      expect(text).not.toContain("waiting for approval");
       // No internal risk codes on screen.
       expect(text).not.toContain("R3");
       expect(text).toContain("y yes");

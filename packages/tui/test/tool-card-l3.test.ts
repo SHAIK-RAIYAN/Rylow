@@ -230,14 +230,14 @@ describe("collapsed output with an expand hint", () => {
 });
 
 describe("tool card states", () => {
-  it("awaiting approval says so in words and never prints a risk code", () => {
+  it("awaiting approval shows the paused glyph only (the dialog asks) and never a risk code", () => {
     const out = linesToString(
       toolCardComponent.render(
         { name: "shell", state: "awaiting-approval", args: { command: "rm x" }, risk: "R3" },
         ctx(),
       ),
     );
-    expect(out).toBe("⏸ Bash rm x · waiting for approval");
+    expect(out).toBe("⏸ Bash rm x");
   });
 
   it("cancelled says cancelled on its own row", () => {
