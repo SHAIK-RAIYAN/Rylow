@@ -14,7 +14,7 @@ const H = 300;
 function Agents() {
   const branch = (y: number) => `M118 150 C 158 150, 168 ${y}, 208 ${y} L 332 ${y} C 372 ${y}, 382 150, 422 150`;
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="dg">
+    <svg viewBox={`0 0 ${W} ${H}`} className="dg" aria-hidden="true">
       <path d="M40 150 H480" className="dg-line" />
       <text x="40" y="136" className="dg-label">main</text>
       {[70, 150, 230].map((y, i) => (
@@ -38,7 +38,7 @@ function Mcp() {
     { y: 230, name: "postgres", via: "preset" },
   ];
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="dg">
+    <svg viewBox={`0 0 ${W} ${H}`} className="dg" aria-hidden="true">
       <rect x="36" y="118" width="112" height="64" rx="12" className="dg-box" />
       <text x="92" y="155" textAnchor="middle" className="dg-title">rylow</text>
       <rect x="196" y="40" width="40" height="220" rx="8" className="dg-gate" />
@@ -62,7 +62,7 @@ function Mcp() {
 function Sessions() {
   const days = ["mon", "tue", "wed", "today"];
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="dg">
+    <svg viewBox={`0 0 ${W} ${H}`} className="dg" aria-hidden="true">
       <path d="M40 210 H480" className="dg-line" />
       {days.map((d, i) => (
         <g key={d} style={{ "--k": i } as React.CSSProperties} className="dg-fade">
@@ -98,7 +98,7 @@ function Headless() {
   ];
   const track = "M70 248 H450";
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="dg">
+    <svg viewBox={`0 0 ${W} ${H}`} className="dg" aria-hidden="true">
       <rect x="20" y="10" width="480" height="168" rx="12" className="dg-box" />
       <path d="M20 34 H500" className="dg-line" />
       {[0, 1, 2].map((i) => (
@@ -139,7 +139,7 @@ function Headless() {
 function Private() {
   const inside = ["your code", "rylow", "local model"];
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="dg">
+    <svg viewBox={`0 0 ${W} ${H}`} className="dg" aria-hidden="true">
       <rect x="40" y="40" width="290" height="220" rx="22" className="dg-boundary dg-draw" pathLength={1} />
       <text x="58" y="66" className="dg-label">your machine</text>
       {inside.map((t, i) => (

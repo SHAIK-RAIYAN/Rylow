@@ -40,8 +40,7 @@ function Item({ p }: { p: (typeof PROVIDERS)[number] }) {
 }
 
 /**
- * A slow moving strip of the providers Rylow works with (owner brief: "moving tiny featured
- * works"). Pure CSS: one track rendered twice, translated by half its width on a linear loop,
+ * A slow moving strip of the providers Rylow works with. Pure CSS: one track rendered twice, translated by half its width on a linear loop,
  * 60s per pass, paused on hover and under reduced motion. Edges fade with a mask.
  */
 export function LogoStrip() {

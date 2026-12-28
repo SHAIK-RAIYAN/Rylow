@@ -138,7 +138,12 @@ export const STEPS: Step[] = [
 ];
 
 export const TOTAL = STEPS.reduce((n, s) => n + s.weight, 0);
-export const STARTS = STEPS.reduce<number[]>((acc, s, i) => [...acc, i === 0 ? 0 : acc[i - 1] + STEPS[i - 1].weight / TOTAL], []);
+let at = 0;
+export const STARTS = STEPS.map((s) => {
+  const start = at;
+  at += s.weight / TOTAL;
+  return start;
+});
 
 export function locate(p: number) {
   let i = STEPS.length - 1;

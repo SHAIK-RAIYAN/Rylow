@@ -215,8 +215,6 @@ export interface WorldState {
 }
 
 export interface World {
-  /** True when the GPU is emulated in software (SwiftShader, llvmpipe): draw stills only. */
-  software: boolean;
   /** CSS pixels per world pixel; larger is cheaper. */
   setPixel(px: number): void;
   set(s: Partial<WorldState>): void;
@@ -287,7 +285,6 @@ export async function createWorld(canvas: HTMLCanvasElement, pixel: number): Pro
     aurora: u("uAurora"), flies: u("uFlies"), dawn: u("uDawn"), violet: u("uViolet"),
   };
   gl.uniform3f(U.violet, 0.6, 0.48, 1);
-  const software = false;
   // Targets and eased values: chapters blend, the camera glides.
   const to: WorldState = { progress: 0, aurora: 0, flies: 0, dawn: 0 };
   const cur: WorldState = { ...to };
@@ -307,7 +304,6 @@ export async function createWorld(canvas: HTMLCanvasElement, pixel: number): Pro
   resize();
   let last = -1;
   return {
-    software,
     setPixel(n) {
       px = n;
       resize();

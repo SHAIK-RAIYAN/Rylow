@@ -186,7 +186,7 @@ function Window({ shot, cam, note, typed }: { shot: Shot; cam: Step["cam"]; note
 }
 
 /**
- * The page's one subject (DIRECTION.md): a real Rylow session carried down the page. It starts
+ * The page's one subject: a real Rylow session carried down the page. It starts
  * small under the hero and types its prompt; scrolling pushes it in to full size, it sticks
  * (CSS sticky, native scroll, nothing hijacked) and each step of the scroll advances the session,
  * the camera easing to the part the step is about. Phones and reduced motion get the same steps

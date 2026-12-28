@@ -40,7 +40,7 @@ function Command({ command }: { command: string }) {
 }
 
 /**
- * The install command, the best-looking box on the page (owner brief K3/K4). Package-manager
+ * The install command. Package-manager
  * tabs slide (transitions.dev 16), the command swaps with a blur (04), the copy button turns
  * into a check (53). On every load the box is "built live" in about two seconds: its outline grows
  * diagonally from the top-left corner, each part's dashed outline draws with its measured px size,

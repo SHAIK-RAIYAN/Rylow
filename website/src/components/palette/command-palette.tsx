@@ -12,13 +12,13 @@ import "./palette.css";
 
 // Every search word must start a word in the item (so "undo" never matches "Security").
 // Earlier hits score higher; cmdk then sorts groups by their best item.
-const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function filter(value: string, search: string, keywords?: string[]) {
   // Text after " · " only keeps values unique (the parent page); it is not searched.
   const hay = `${value.split(" · ")[0]} ${keywords?.join(" ") ?? ""}`.toLowerCase();
   let score = 1;
   for (const w of search.toLowerCase().trim().split(/\s+/).filter(Boolean)) {
-    const at = hay.search(new RegExp(`(^|[\\s/@-])${escape(w)}`));
+    const at = hay.search(new RegExp(`(^|[\\s/@-])${escapeRegExp(w)}`));
     if (at < 0) return 0;
     score -= at / 1000;
   }
@@ -57,7 +57,7 @@ function Item({
 }
 
 /**
- * ⌘K / Ctrl+K palette for the whole site (owner brief K7): pages, every docs section, every
+ * ⌘K / Ctrl+K palette for the whole site: pages, every docs section, every
  * Rylow slash command, and site actions. Opened often, so it opens and closes instantly
  * (Emil Kowalski: no animation on keyboard-triggered, high-frequency UI).
  */

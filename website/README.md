@@ -1,7 +1,7 @@
 # Rylow website
 
 The site for [Rylow](https://github.com/SHAIK-RAIYAN/Rylow): Next.js (static export), Tailwind CSS,
-GSAP, Motion, Locomotive Scroll and cmdk. It lives outside the npm workspaces, so it never affects the
+Motion, Locomotive Scroll, cmdk and MDX. It lives outside the npm workspaces, so it never affects the
 CLI build, tests or package.
 
 ```bash
@@ -13,3 +13,24 @@ npm run build      # static site in out/
 
 `NEXT_PUBLIC_BASE_PATH` (for example `/Rylow`) and `NEXT_PUBLIC_SITE_URL` set the sub-path and the
 canonical URL for a deployment.
+
+## How it is put together
+
+- `src/app/`: pages (home, docs, about), metadata, sitemap, `llms.txt`.
+- `src/components/world/`: the home page's background, a pixel-art valley raymarched in one WebGL2
+  fragment shader at low resolution. The scroll moves the camera; sections set the sky through
+  their `data-world` attribute. Without WebGL2, or on a software GPU, the page keeps its own
+  illustrated landscapes (`src/components/landscape/`).
+- `src/components/home/`: the home sections. The session stage plays real Rylow terminal frames
+  (`src/data/frames/`) as you scroll.
+- `src/content/docs/`: the docs, in MDX.
+- `video/`: the trailer and quick-start films (HyperFrames projects built from real recordings).
+
+## Scripts
+
+- `scripts/stats.mjs` (runs before `build`): fetches the package's real npm download counts. If
+  the fetch fails the numbers are hidden, never invented.
+- `scripts/og-ext.mjs`, `scripts/rsc-flat.mjs` (run after `build`): fix-ups for static hosting
+  (image extensions, flat prefetch files).
+- `scripts/frames.mjs`: imports terminal frames captured from the CLI into `src/data/frames/`.
+- `scripts/landscape.mjs`: generates the ridge paths for the illustrated landscape.

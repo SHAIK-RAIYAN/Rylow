@@ -86,7 +86,7 @@ export function Videos() {
 
   const seek = (e: React.MouseEvent<HTMLDivElement>) => {
     const v = video.current;
-    if (!v || !v.duration) return;
+    if (!v?.duration) return;
     const r = e.currentTarget.getBoundingClientRect();
     v.currentTime = ((e.clientX - r.left) / r.width) * v.duration;
   };

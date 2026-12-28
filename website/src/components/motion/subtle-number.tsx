@@ -47,8 +47,11 @@ export function SubtleNumber({ value, className = "" }: { value: number; classNa
   }, [value]);
 
   return (
-    <span ref={ref} className={`t-subtle-number ${className}`} aria-label={fmt(value)}>
-      {parts}
+    <span className={className}>
+      <span className="sr-only">{fmt(value)}</span>
+      <span ref={ref} className="t-subtle-number" aria-hidden="true">
+        {parts}
+      </span>
     </span>
   );
 }

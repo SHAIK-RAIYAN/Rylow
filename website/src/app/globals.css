@@ -162,7 +162,7 @@ p {
   text-wrap: pretty;
 }
 
-/* Thin scrollbars that follow the theme (owner: "nice components scrollbars"). */
+/* Thin scrollbars that follow the theme. */
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--line-strong) transparent;
@@ -1362,72 +1362,36 @@ html.theme-fade *::after {
   }
 }
 
-/* ── Hero background (WEB-24): the pixel field, fixed behind the hero, fades as the session takes the width ── */
-.backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  overflow: hidden;
-  animation: backdrop-in 1.2s ease-out both;
-}
-@keyframes backdrop-in {
-  from { opacity: 0; }
-}
-.backdrop-canvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-/* The pixel field reads as texture, not pattern: it thins toward the centre column of text. */
-.backdrop .backdrop-canvas {
-  mask-image: radial-gradient(ellipse 70% 60% at 50% 45%, rgb(0 0 0 / 0.35), #000 85%);
-}
-.hero-backdrop {
+/* The world: the home page's background (components/world). Drawn at low resolution with hard
+   pixel edges, faded in once its first frame is ready; a veil (the page ground) rises under
+   reading-heavy sections. */
+.world {
   position: relative;
   z-index: -1;
 }
-@media (prefers-reduced-motion: reduce) {
-  .backdrop { animation: none; }
-}
-
-
-/* Blockwork (WEB-26): the WebGL block field behind the hero. Fixed to the viewport; fades in once
-   the engine is ready so the page never flashes an empty canvas. */
-.blocks-canvas {
+.world-canvas {
   position: fixed;
   inset: 0;
   width: 100%;
   height: 100%;
   pointer-events: none;
+  image-rendering: pixelated;
   opacity: 0;
   transition: opacity 900ms ease-out;
 }
-.hero-backdrop[data-ready="true"] .blocks-canvas {
+.world[data-ready="true"] .world-canvas {
   opacity: 1;
 }
-@media (prefers-reduced-motion: reduce) {
-  .blocks-canvas { transition: none; }
-}
-
-/* The close's wordmark in blocks: the canvas bleeds above and below the SVG's box so blocks have
-   room to fly; the SVG keeps the layout, the accessible name and the fallback. */
-.blocks-wordmark {
-  position: relative;
-}
-.blocks-wordmark-canvas {
-  position: absolute;
-  left: -9%;
-  right: -9%;
-  top: -70%;
-  bottom: -70%;
-  width: 118%;
-  height: 240%;
+.world-veil {
+  position: fixed;
+  inset: 0;
   pointer-events: none;
+  background: radial-gradient(ellipse 75% 70% at 50% 50%, var(--bg) 30%, color-mix(in oklab, var(--bg) 40%, transparent) 100%);
+  opacity: 0;
+  transition: opacity 900ms ease;
 }
-.blocks-wordmark[data-live="true"] .blocks-wordmark-svg {
-  visibility: hidden;
+@media (prefers-reduced-motion: reduce) {
+  .world-canvas { transition: none; }
 }
 
 /* Block wipe between the site's parts: the new page shows through shrinking blocks. */
@@ -1454,52 +1418,6 @@ html.theme-fade *::after {
   to { transform: scale(0); }
 }
 
-/* The night valley is drawn at a quarter resolution: hard pixel edges, like the mark. Its sky
-   meets the page ground at the top, so the hero reads as one scene. */
-.landscape-canvas {
-  image-rendering: pixelated;
-  mask-image: linear-gradient(to bottom, transparent 0, #000 22%);
-}
-
-/* Dev-only switcher for comparing hero backgrounds. */
-.backdrop-switch {
-  position: fixed;
-  left: 72px;
-  bottom: 18px;
-  z-index: 60;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding: 4px;
-  border-radius: 999px;
-  border: 1px solid var(--line-strong);
-  background: color-mix(in oklab, var(--bg-raised) 88%, transparent);
-  backdrop-filter: blur(8px);
-  font-size: 12px;
-}
-.backdrop-switch button {
-  padding: 5px 10px;
-  border-radius: 999px;
-  color: var(--ink-2);
-}
-.backdrop-switch button[aria-pressed="true"] {
-  background: var(--ink);
-  color: var(--ink-inverse);
-}
-
-/* The world (WEB-28): one valley behind the whole home page, drawn at low resolution with hard
-   pixel edges. A veil (the page ground) rises under reading-heavy chapters. */
-.world-canvas {
-  image-rendering: pixelated;
-}
-.world-veil {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  background: radial-gradient(ellipse 75% 70% at 50% 50%, var(--bg) 30%, color-mix(in oklab, var(--bg) 40%, transparent) 100%);
-  opacity: 0;
-  transition: opacity 900ms ease;
-}
 /* While the world runs, the session stage is a window onto it and the footer opens onto dawn. */
 html[data-world="on"] .session-landscape,
 html[data-world="on"] .footer-landscape > * {
