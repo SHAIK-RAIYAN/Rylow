@@ -7,5 +7,11 @@
       "destination": "https://rylow.vercel.app/:path*",
       "permanent": false
     }
+  ],
+  "rewrites": [
+    {
+      "source": "/:file(google[0-9a-f]+).html",
+      "destination": "/:file/"
+    }
   ]
 }
