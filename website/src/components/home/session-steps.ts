@@ -48,7 +48,21 @@ const MODEL_NOTES = {
   local: { find: "qwen3-coder:30b", text: "on your machine", side: "left" },
   key: { find: "claude-sonnet-4-5", text: "your key", side: "left" },
 } as const;
-const modelShots: Shot[] = (["free", "local", "key"] as const).map((k) => ({ dark: md[k], forceDark: true, note: MODEL_NOTES[k] }));
+/**
+ * The model captures are 22 rows; every other step is 30. Rylow (fullscreen) pins the input to the
+ * bottom of the terminal, so the missing rows go above the input box, as blank lines, not below it.
+ */
+function padAboveInput(f: Frame, rows = 30): Frame {
+  if (f.rows >= rows) return f;
+  const text = (i: number) => f.lines[i].map((r) => r.t).join("");
+  let box = f.lines.length - 1;
+  while (box > 0 && !text(box).trimStart().startsWith("╭")) box--;
+  const blank = f.lines[box - 1];
+  const fill = Array.from({ length: rows - f.rows }, () => blank);
+  return { ...f, rows, lines: [...f.lines.slice(0, box), ...fill, ...f.lines.slice(box)] };
+}
+
+const modelShots: Shot[] = (["free", "local", "key"] as const).map((k) => ({ dark: padAboveInput(md[k]), forceDark: true, note: MODEL_NOTES[k] }));
 
 // One real session, start to finish, plus the two things that make it yours. Every frame is a
 // capture of the Rylow CLI (scripted demo model). Words: two-tone lines, the second muted.
@@ -119,7 +133,7 @@ export const STEPS: Step[] = [
     shots: modelShots,
     cam: { s: 1, col: 46, row: 15 },
     weight: 1.4,
-    compact: modelShots.map((m) => ({ frame: m, fromRow: 21, rows: 1, fromCol: 46, cols: 46 })),
+    compact: modelShots.map((m) => ({ frame: m, fromRow: 29, rows: 1, fromCol: 46, cols: 46 })),
   },
 ];
 
