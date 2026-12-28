@@ -533,6 +533,35 @@ describe("settings warnings are visible (P03-T06)", () => {
       await fs.rm(home, { recursive: true, force: true });
     }
   });
+
+  it("prewarmRepoMap indexes in the background so the first turn finds the map ready (UX5-P01)", async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-prewarm-home-"));
+    const workspace = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-prewarm-ws-"));
+    vi.stubEnv("RYLOW_HOME", home);
+    try {
+      await fs.mkdir(path.join(workspace, "src"), { recursive: true });
+      for (let i = 0; i < 30; i++) {
+        const next = (i + 1) % 30;
+        await fs.writeFile(
+          path.join(workspace, "src", `m${i}.ts`),
+          `import { f${next} } from "./m${next}";\nexport function f${i}() {}\n`,
+        );
+      }
+      const rt = await createRuntime({ cwd: workspace, model: "mock/echo", trusted: false });
+      rt.prewarmRepoMap();
+      // The first turn's call joins the build already running instead of starting another.
+      const map = await rt.contextDeps().repoMap?.();
+      expect(map).toContain("src/m");
+      const t0 = performance.now();
+      await rt.contextDeps().repoMap?.();
+      expect(performance.now() - t0).toBeLessThan(200);
+      await rt.dispose();
+    } finally {
+      vi.unstubAllEnvs();
+      await fs.rm(home, { recursive: true, force: true });
+      await fs.rm(workspace, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("no-model messages (UX-COPY-10)", () => {

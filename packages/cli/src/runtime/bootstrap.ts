@@ -180,6 +180,8 @@ export interface Runtime {
    * settings.model.summarize names a model, a summarizer that uses it. Without
    * one the loop summarizes with the run's own model.
    */
+  /** Starts building the repo map in the background (idle after startup); no-op when off. */
+  prewarmRepoMap(): void;
   contextDeps(): {
     resolveModel: (ref: string) => ModelInfo | undefined;
     contextSettings: ContextBudgeterSettings;
@@ -802,70 +804,73 @@ ${data?.rawTail ?? ""}`.trim(),
         },
       ),
     );
-  // Ranked repo map for the prompt: built once per session, skipped for $HOME/root,
-  // and aborted cleanly if it takes longer than 1s so it never starves Turn 1 or disk I/O.
+  // Ranked repo map for the prompt: built once per session, skipped for $HOME/root. The app
+  // starts the build in the background once it is idle (prewarmRepoMap), so Turn 1 normally finds
+  // it ready. A turn never waits more than 1s for it: if the build is still running, that turn goes
+  // without a map and the build carries on for the next one (aborted after 10s in the background,
+  // 1s when a turn started it).
   const repoMapIndex = new RepoMapIndex();
   const isHomeOrRoot =
     workspaceRoot === canonicalWorkspaceRoot(os.homedir()) ||
     path.dirname(workspaceRoot) === workspaceRoot;
   let repoMapBuild: Promise<string | undefined> | undefined;
+  const startRepoMapBuild = (
+    hints: { workingSet: string[]; query: string; maxTokens: number } | undefined,
+    budgetMs: number,
+  ): Promise<string | undefined> => {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), budgetMs);
+    timer.unref();
+    return repoMapIndex
+      .buildRepoMap(workspaceRoot, {
+        maxTokens: hints?.maxTokens ?? 1500,
+        workingSet: hints?.workingSet,
+        query: hints?.query,
+        maxFiles: 2500,
+        codeOnly: true,
+        signal: ac.signal,
+      })
+      .then((r) => {
+        perf?.setCounter("repoMapFiles", r.files);
+        perf?.setMeta("repoMapStale", r.stale);
+        return !r.stale && r.files > 20 && r.map ? r.map : undefined;
+      })
+      .catch((err: unknown) => {
+        if (ac.signal.aborted) {
+          perf?.setMeta("repoMapTimedOut", true);
+        } else {
+          settingsWarnings.push(
+            `Repo map skipped: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+        return undefined;
+      })
+      .finally(() => clearTimeout(timer));
+  };
+  const TURN_REPO_MAP_WAIT_MS = 1000;
   const repoMap = async (hints?: {
     workingSet: string[];
     query: string;
     maxTokens: number;
   }): Promise<string | undefined> => {
     if (isHomeOrRoot) return undefined;
-    if (repoMapBuild) {
-      // Indexed already: re-rank for this turn from the cache (no disk walk).
-      const first = await repoMapBuild;
-      if (!first || !hints) return first;
-      const r = repoMapIndex.rankFromCache({
-        maxTokens: hints.maxTokens,
-        workingSet: hints.workingSet,
-        query: hints.query,
-      });
-      return r.map || first;
-    }
-    if (!repoMapBuild) {
-      const ac = new AbortController();
-      let timeoutResolve: ((value: undefined) => void) | undefined;
-      const timeoutPromise = new Promise<undefined>((resolve) => {
-        timeoutResolve = resolve;
-      });
-      const timer = setTimeout(() => {
-        ac.abort();
-        perf?.setMeta("repoMapTimedOut", true);
-        timeoutResolve?.(undefined);
-      }, 1000);
-      timer.unref();
-      repoMapBuild = Promise.race([
-        repoMapIndex
-          .buildRepoMap(workspaceRoot, {
-            maxTokens: hints?.maxTokens ?? 1500,
-            workingSet: hints?.workingSet,
-            query: hints?.query,
-            maxFiles: 2500,
-            codeOnly: true,
-            signal: ac.signal,
-          })
-          .then((r) => {
-            perf?.setCounter("repoMapFiles", r.files);
-            perf?.setMeta("repoMapStale", r.stale);
-            return !r.stale && r.files > 20 && r.map ? r.map : undefined;
-          })
-          .catch((err: unknown) => {
-            if (!ac.signal.aborted) {
-              settingsWarnings.push(
-                `Repo map skipped: ${err instanceof Error ? err.message : String(err)}`,
-              );
-            }
-            return undefined;
-          })
-          .finally(() => clearTimeout(timer)),
-        timeoutPromise,
-      ]);
-    }
-    return repoMapBuild;
+    repoMapBuild ??= startRepoMapBuild(hints, TURN_REPO_MAP_WAIT_MS);
+    let waitTimer: ReturnType<typeof setTimeout> | undefined;
+    const first = await Promise.race([
+      repoMapBuild,
+      new Promise<undefined>((resolve) => {
+        waitTimer = setTimeout(() => resolve(undefined), TURN_REPO_MAP_WAIT_MS);
+        waitTimer.unref();
+      }),
+    ]).finally(() => clearTimeout(waitTimer));
+    if (!first || !hints) return first;
+    // Indexed already: re-rank for this turn from the cache (no disk walk).
+    const r = repoMapIndex.rankFromCache({
+      maxTokens: hints.maxTokens,
+      workingSet: hints.workingSet,
+      query: hints.query,
+    });
+    return r.map || first;
   };
   let promptMode = mode;
   let promptModel = model;
@@ -929,6 +934,10 @@ ${data?.rawTail ?? ""}`.trim(),
     orchestrator,
     setAgentSource(source) {
       agentSource = source;
+    },
+    prewarmRepoMap() {
+      if (isHomeOrRoot || repoMapBuild || !runtime.settings.context.repoMapInPrompt) return;
+      repoMapBuild = startRepoMapBuild(undefined, 10_000);
     },
     contextDeps() {
       const ctx = runtime.settings.context;

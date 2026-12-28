@@ -2141,6 +2141,11 @@ export class InteractiveApp {
     }
 
     this.showUpdateNotice();
+    // Index the repo for the prompt's map while the user is still reading the screen, so the
+    // first turn does not wait for it.
+    setImmediate(() => {
+      if (!this.isExiting) this.runtime.prewarmRepoMap();
+    });
 
     // If initial prompt provided, execute it immediately
     if (this.options.prompt && !this.isExiting) {
