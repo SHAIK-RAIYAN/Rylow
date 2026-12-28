@@ -121,7 +121,9 @@ function WorldBackdrop() {
         const c = chapter();
         world.set({ progress: Math.min(1, window.scrollY / max), aurora: c.aurora, flies: c.flies, dawn: c.dawn });
         // Daylight is brighter behind the copy: a little more veil (never over the stage).
-        veil.style.opacity = String(c.veil > 0 ? Math.min(0.85, c.veil + (isDay ? 0.2 : 0)) : 0);
+        // Phones put copy across the whole width: a little more veil there too.
+        const boost = (isDay ? 0.2 : 0) + (window.innerWidth < 640 ? 0.15 : 0);
+        veil.style.opacity = String(c.veil > 0 ? Math.min(0.85, c.veil + boost) : 0);
         dirty = true;
       };
       const loop = (now: number) => {
