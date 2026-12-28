@@ -96,8 +96,11 @@ function WorldBackdrop() {
     const start = async () => {
       const { createWorld } = await import("@/components/world/world-shader");
       if (disposed) return;
-      const world = createWorld(canvas, window.innerWidth < 640 ? 3 : 4);
+      let px = 4;
+      const world = createWorld(canvas, px);
       if (!world) return;
+      // Stills only (one frame per scroll stop) for reduced motion and software-emulated GPUs.
+      const stills = reduce || world.software;
       const pal = readPalette();
       world.setDay(!pal.dark, true);
       world.setViolet(pal.violet);
@@ -105,6 +108,7 @@ function WorldBackdrop() {
       document.documentElement.dataset.world = "on";
       let raf = 0;
       let dirty = true;
+      let stillTimer = 0;
       const t0 = performance.now();
       const chapter = () => {
         const mid = window.innerHeight * 0.5;
@@ -124,15 +128,40 @@ function WorldBackdrop() {
         // Phones put copy across the whole width: a little more veil there too.
         const boost = (isDay ? 0.2 : 0) + (window.innerWidth < 640 ? 0.15 : 0);
         veil.style.opacity = String(c.veil > 0 ? Math.min(0.85, c.veil + boost) : 0);
-        dirty = true;
+        // Stills redraw once the scroll settles, not on every scroll frame.
+        clearTimeout(stillTimer);
+        stillTimer = window.setTimeout(() => {
+          dirty = true;
+        }, 120);
       };
+      // 30 fps: the world moves slowly. If frames still come late on this device, the world
+      // steps to chunkier pixels (cheaper), and finally to stills.
+      let last = 0;
+      const slow: number[] = [];
+      let stillsNow = stills;
       const loop = (now: number) => {
         raf = requestAnimationFrame(loop);
         if (document.hidden) return;
-        // Reduced motion: still frames, redrawn only when the scroll or theme changes.
-        if (reduce && !dirty) return;
-        dirty = false;
-        world.frame(reduce ? 30000 + (window.scrollY % 1) : now - t0);
+        if (stillsNow) {
+          if (!dirty) return;
+          dirty = false;
+          world.frame(30000);
+          return;
+        }
+        if (now - last < 32) return;
+        if (last) slow.push(now - last);
+        last = now;
+        world.frame(now - t0);
+        if (slow.length >= 45) {
+          const p50 = slow.sort((a, b) => a - b)[22];
+          slow.length = 0;
+          if (p50 > 45) {
+            if (px < 7) {
+              px += 1.5;
+              world.setPixel(px);
+            } else stillsNow = true;
+          }
+        }
       };
       const onMove = (e: PointerEvent) => {
         if (e.pointerType !== "mouse" || reduce) return;
@@ -154,7 +183,14 @@ function WorldBackdrop() {
       );
       onScroll();
       el.dataset.ready = "true";
-      raf = requestAnimationFrame(loop);
+      // The first frame now; the animation once the page has finished loading and settled.
+      world.frame(30000);
+      dirty = false;
+      const go = () => {
+        if (!disposed) raf = requestAnimationFrame(loop);
+      };
+      if (document.readyState === "complete") setTimeout(go, 1200);
+      else window.addEventListener("load", () => setTimeout(go, 1200), { once: true });
       window.addEventListener("scroll", onScroll, { passive: true });
       window.addEventListener("pointermove", onMove, { passive: true });
       window.addEventListener("resize", onResize);

@@ -215,6 +215,10 @@ export interface WorldState {
 }
 
 export interface World {
+  /** True when the GPU is emulated in software (SwiftShader, llvmpipe): draw stills only. */
+  software: boolean;
+  /** CSS pixels per world pixel; larger is cheaper. */
+  setPixel(px: number): void;
   set(s: Partial<WorldState>): void;
   setPointer(x: number, y: number): void;
   setDay(day: boolean, instant?: boolean): void;
@@ -263,15 +267,19 @@ export function createWorld(canvas: HTMLCanvasElement, pixel: number): World | n
     aurora: u("uAurora"), flies: u("uFlies"), dawn: u("uDawn"), violet: u("uViolet"),
   };
   gl.uniform3f(U.violet, 0.6, 0.48, 1);
+  const info = gl.getExtension("WEBGL_debug_renderer_info");
+  const renderer = String(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
+  const software = /swiftshader|llvmpipe|software|basic render/i.test(renderer);
   // Targets and eased values: chapters blend, the camera glides.
   const to: WorldState = { progress: 0, aurora: 0, flies: 0, dawn: 0 };
   const cur: WorldState = { ...to };
   const ptr = { x: 0, y: 0, cx: 0, cy: 0 };
   const day = { to: 0, cur: 0 };
 
+  let px = pixel;
   const resize = () => {
-    const w = Math.max(1, Math.round(canvas.clientWidth / pixel));
-    const h = Math.max(1, Math.round(canvas.clientHeight / pixel));
+    const w = Math.max(1, Math.round(canvas.clientWidth / px));
+    const h = Math.max(1, Math.round(canvas.clientHeight / px));
     canvas.width = w;
     canvas.height = h;
     gl.viewport(0, 0, w, h);
@@ -280,6 +288,11 @@ export function createWorld(canvas: HTMLCanvasElement, pixel: number): World | n
   resize();
   let last = -1;
   return {
+    software,
+    setPixel(n) {
+      px = n;
+      resize();
+    },
     set(s) {
       Object.assign(to, s);
     },
