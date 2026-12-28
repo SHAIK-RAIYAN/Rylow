@@ -180,7 +180,10 @@ describe("Performance & Latency Engineering Scenarios (Phases 1-6)", () => {
 
       // Release second chunk and verify completion.
       releaseSecondChunk?.();
-      await new Promise((r) => setTimeout(r, 40));
+      // Polled like the first chunk: a fixed 40 ms wait raced the frame on a busy CI runner.
+      for (let i = 0; i < 100 && !getStdout().includes("second part."); i++) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
       expect(getStdout()).toContain("second part.");
 
       // Verify immediate interrupt cancels an active turn in <200ms without hanging.

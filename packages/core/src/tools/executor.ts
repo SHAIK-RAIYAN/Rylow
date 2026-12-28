@@ -62,20 +62,24 @@ export const TOOL_OUTPUT_INLINE_LIMIT = 32 * 1024;
 /** Calls in flight at once inside one parallel group. */
 export const DEFAULT_TOOL_CONCURRENCY = 8;
 
-/** Resolves with undefined when the signal aborts, so a tool that ignores it cannot hang the run. */
-function abortRace(signal: AbortSignal): { promise: Promise<undefined>; stop: () => void } {
-  let onAbort: (() => void) | undefined;
-  const promise = new Promise<undefined>((resolve) => {
-    onAbort = () => resolve(undefined);
-    if (signal.aborted) resolve(undefined);
-    else signal.addEventListener("abort", onAbort, { once: true });
-  });
-  return {
-    promise,
-    stop: () => {
-      if (onAbort) signal.removeEventListener("abort", onAbort);
-    },
-  };
+const abortPromises = new WeakMap<AbortSignal, Promise<undefined>>();
+
+/**
+ * Resolves with undefined when the signal aborts, so a tool that ignores it cannot hang the run.
+ * One promise (and one listener) per signal, shared by every call in flight: a listener per call
+ * put eleven or more on the turn's signal during a parallel batch, which Node reports as
+ * "MaxListenersExceededWarning: Possible EventEmitter memory leak detected".
+ */
+function whenAborted(signal: AbortSignal): Promise<undefined> {
+  let promise = abortPromises.get(signal);
+  if (!promise) {
+    promise = new Promise<undefined>((resolve) => {
+      if (signal.aborted) resolve(undefined);
+      else signal.addEventListener("abort", () => resolve(undefined), { once: true });
+    });
+    abortPromises.set(signal, promise);
+  }
+  return promise;
 }
 
 /** How much of a spilled result stays in context (the rest is paged with read_artifact). */
@@ -310,11 +314,13 @@ export class ToolExecutor {
       };
     }
 
-    const raced = abortRace(signal);
+    // Each call gets its own signal that follows the turn's: what a tool attaches (spawn, fetch)
+    // lands on it, not on the turn signal shared by every call in a parallel batch.
+    const callSignal = AbortSignal.any([signal]);
     try {
       const run: Promise<ToolExecutionResult> = registered.execute(parsed.data, {
         session,
-        signal,
+        signal: callSignal,
         callId: call.callId,
         projectRoot,
         sessionIndex: this.sessionIndex,
@@ -325,7 +331,7 @@ export class ToolExecutor {
       });
       // A tool that ignores the signal keeps running, but the run no longer waits for it.
       run.catch(() => undefined);
-      const res = await Promise.race([run, raced.promise]);
+      const res = await Promise.race([run, whenAborted(signal)]);
       if (res === undefined) return cancelledResult(call);
 
       const rendered = renderResult(registered.contract, res);
@@ -375,8 +381,6 @@ export class ToolExecutor {
         error: errorMsg,
         code: "TOOL_FAILED",
       };
-    } finally {
-      raced.stop();
     }
   }
 }

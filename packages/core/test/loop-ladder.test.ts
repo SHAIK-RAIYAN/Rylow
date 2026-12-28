@@ -106,6 +106,42 @@ describe("doom-loop ladder", () => {
   });
 });
 
+describe("repeated commands are not progress (CLI-R03)", () => {
+  it("the same command with the same output, timed differently each run, is noticed", async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-ladder-shell-"));
+    try {
+      const registry = new ToolRegistry();
+      let run = 0;
+      registerFakeTool(registry, "shell", "R2", {
+        result: () => `exit 0 | ${300 + (run++ % 7) * 11}ms | unsandboxed\nshell-0`,
+      });
+      const turns = Array.from({ length: 11 }, (_, i) => ({
+        toolCalls: [{ id: `s${i}`, name: "shell", args: { command: "echo shell-0" } }],
+      }));
+      const client = new ScriptedClient([...turns, { text: "done" }]);
+      const session = await SessionStore.create({ projectRoot: tempDir, baseDir: tempDir });
+      await runAgent(
+        {
+          prompt: "go",
+          projectRoot: tempDir,
+          session,
+          model: "mock/model",
+          mode: "yolo",
+          allowYolo: true,
+        },
+        { modelClient: client, toolRegistry: registry },
+      );
+      const notices = session
+        .getEvents()
+        .filter((e) => e.type === "user.message" && e.data.origin === "loop")
+        .map((e) => (e.type === "user.message" ? e.data.text : ""));
+      expect(notices.length).toBeGreaterThan(0);
+    } finally {
+      await fs.rm(tempDir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("steering queue", () => {
   it("adds messages typed during the run after the next tool batch, in the same run", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-steer-"));

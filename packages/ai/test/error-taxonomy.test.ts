@@ -14,10 +14,48 @@ describe("Error Taxonomy & Provider Mapping (M2-T13)", () => {
     expect(err401.code).toBe(ErrorCode.PROVIDER_AUTH);
     expect(err401.class).toBe("auth");
     expect(err401.retryable).toBe(false);
-    expect(err401.userMessage).toContain("/login");
+    expect(err401.userMessage).toContain("API key was rejected");
 
     const err403 = classifyProviderError({ status: 403, message: "Forbidden" });
     expect(err403.code).toBe(ErrorCode.PROVIDER_AUTH);
+  });
+
+  it('a rate limit says what happened, not "Backing off..." (CLI-R07)', () => {
+    const err = classifyProviderError(
+      { status: 429, message: "Rate limit exceeded" },
+      { provider: "groq" },
+    );
+    expect(err.userMessage).toBe(
+      "Rate limit reached on provider 'groq' (HTTP 429). Wait a minute, or switch model.",
+    );
+    const down = classifyProviderError(
+      { status: 503, message: "overloaded" },
+      { provider: "groq" },
+    );
+    expect(down.userMessage).not.toContain("Retrying");
+  });
+
+  it("names a fix that works outside the app, and reads a bad-key 400 as auth (CLI-R05)", () => {
+    const named = classifyProviderError(
+      { status: 401, message: "Invalid API key" },
+      { provider: "groq" },
+    );
+    expect(named.userMessage).toContain("Set GROQ_API_KEY, or run: rylow auth login groq");
+    expect(named.userMessage).not.toContain("/login");
+    // xAI and Google answer a wrong key with HTTP 400.
+    const xai = classifyProviderError(
+      {
+        status: 400,
+        message: "Incorrect API key provided. You can obtain an API key from https://console.x.ai.",
+      },
+      { provider: "xai" },
+    );
+    expect(xai.code).toBe(ErrorCode.PROVIDER_AUTH);
+    expect(xai.userMessage).toContain("XAI_API_KEY");
+    // Any other 400 stays a request error.
+    expect(classifyProviderError({ status: 400, message: "bad field" }).code).toBe(
+      ErrorCode.PROVIDER_REQUEST,
+    );
   });
 
   it("classifies HTTP 402 and quota/balance errors as PROVIDER_QUOTA", () => {

@@ -200,8 +200,18 @@ export async function runModelCommand(
       const n = catalog.listModels({ provider: pid }).length;
       stdout.write(`  ✓ ${pid}: ${n} model(s)\n`);
     }
-    for (const f of result.failed) {
+    // A local server (Ollama, LM Studio, ...) that is not running is normal, not a failure.
+    const notRunning = result.failed.filter(
+      (f) =>
+        defaultRegistry.get(f.provider)?.authType === "none" &&
+        /fetch failed|ECONNREFUSED|connect/i.test(f.error),
+    );
+    const failed = result.failed.filter((f) => !notRunning.includes(f));
+    for (const f of failed) {
       stdout.write(`  ✗ ${f.provider}: ${f.error}\n`);
+    }
+    if (notRunning.length > 0) {
+      stdout.write(`  - not running: ${notRunning.map((f) => f.provider).join(", ")}\n`);
     }
     if (result.skipped.length > 0) {
       stdout.write(
@@ -211,7 +221,7 @@ export async function runModelCommand(
     stdout.write(
       `Catalog refreshed: ${result.count} model(s) available. Cache: ${catalog.getCachePath()}\n`,
     );
-    return result.failed.length > 0 && result.refreshed.length === 0 ? 1 : 0;
+    return failed.length > 0 && result.refreshed.length === 0 ? 1 : 0;
   }
 
   stderr.write(

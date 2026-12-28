@@ -136,6 +136,26 @@ describe("one line + one next step per failure (UX2-P04)", () => {
     );
   });
 
+  it("a timeout says the provider was slow, not unreachable (CLI-R01)", () => {
+    const headers = rl(
+      "PROVIDER_RETRYABLE",
+      "provider",
+      { message: "connect timeout waiting for response headers" },
+      "google did not start answering within 120s.",
+    );
+    const firstChunk = rl("PROVIDER_STREAM_IDLE", "provider", {}, "No response data");
+    for (const err of [headers, firstChunk]) {
+      const out = text(formatActionableError(err, { provider: "google" }));
+      expect(out).toContain("Google did not answer in time");
+      expect(out).not.toContain("Cannot reach");
+    }
+    // An offline host is still "cannot reach".
+    const offline = text(
+      formatActionableError(new Error("fetch failed: ENOTFOUND x"), { provider: "google" }),
+    );
+    expect(offline).toContain("Cannot reach Google");
+  });
+
   it("5xx: provider trouble", () => {
     const info = classifyInteractiveError(rl("PROVIDER_RETRYABLE", "provider", { status: 503 }), {
       provider: "google",

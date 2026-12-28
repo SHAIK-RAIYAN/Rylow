@@ -352,7 +352,7 @@ describe("openai-chat codec (M1-T02)", () => {
     it("maps HTTP error responses to canonical RylowError codes", () => {
       const authErr = parseOpenAIChatError(401, '{"error":{"message":"Invalid API key"}}');
       expect(authErr.code).toBe("PROVIDER_AUTH");
-      expect(authErr.userMessage).toContain("/login");
+      expect(authErr.userMessage).toContain("API key was rejected");
       expect(authErr.detail).toContain("Invalid API key");
 
       const rateLimitErr = parseOpenAIChatError(429, '{"error":{"message":"Rate limit reached"}}');

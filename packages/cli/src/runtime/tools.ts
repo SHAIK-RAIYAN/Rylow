@@ -535,6 +535,7 @@ export async function createToolRegistry(rt: ToolRegistryRuntime): Promise<Built
     registry,
     settings: rt.settings,
     workspaceRoot: rt.workspaceRoot,
+    env: rt.env,
     spawnClientFn: rt.lspSpawnClientFn,
   });
   if (lsp) disposers.push(() => lsp.shutdownAll());

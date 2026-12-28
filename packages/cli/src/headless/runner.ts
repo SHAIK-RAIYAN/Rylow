@@ -441,7 +441,7 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
       : (outcome.finalAnswer ??
         (exitCode === 0 ? "Task completed." : lastErrorMsg || "Task failed."));
   // The answer and failure messages can echo provider errors or file contents: never leak a secret.
-  const finalSummary = redactSecrets(rawSummary);
+  const finalSummary = redactSecrets(rawSummary).trim();
 
   // 14. In --json mode: emit final run.result line
   if (isJson) {
@@ -456,8 +456,10 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
     );
     eventsEmitted++;
   } else {
-    // In plain text mode: write final answer to stdout, errors to stderr
-    if (exitCode === 0) {
+    // In plain text mode: write the answer to stdout, errors to stderr. An answer that ends by
+    // asking the user something (exit 3) is still the answer, not an error.
+    const modelAsked = !approvalBlocked && outcome.askedUser === true;
+    if (exitCode === 0 || modelAsked) {
       stdout.write(`${finalSummary}\n`);
     } else {
       stderr.write(`${finalSummary}\n`);

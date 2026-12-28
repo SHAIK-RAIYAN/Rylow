@@ -14,6 +14,7 @@ import {
 } from "./breaker.js";
 import { convertHistory } from "./convert.js";
 import { getRequestPerf } from "./perf-context.js";
+import { providerEnvVar } from "./registry.js";
 import { calculateBackoffMs, parseRetryAfter, sleep } from "./retry.js";
 import type { Effort, ModelClient, ModelInfo, NormalizedRequest, StreamEvent } from "./types.js";
 
@@ -142,13 +143,20 @@ export function classifyProviderError(
 
   const networkCode = networkErrorCode(err);
 
-  // 1. Authentication (401, 403)
-  if (status === 401 || status === 403) {
+  // 1. Authentication (401, 403; some providers, xAI and Google, answer a bad key with 400)
+  const badKey400 =
+    status === 400 &&
+    /incorrect api key|invalid api key|api key not valid|invalid x-api-key/i.test(rawMessage);
+  if (status === 401 || status === 403 || badKey400) {
+    // Named for every surface: /login exists only in the interactive app, not in rylow -p.
+    const fix = context?.provider
+      ? ` Set ${providerEnvVar(context.provider)}, or run: rylow auth login ${context.provider}`
+      : "";
     return createRylowError({
       code: ErrorCode.PROVIDER_AUTH,
       class: "auth",
       retryable: false,
-      userMessage: `Authentication failed for provider${context?.provider ? ` '${context.provider}'` : ""}. Run /login to configure your API key.`,
+      userMessage: `Authentication failed for provider${context?.provider ? ` '${context.provider}'` : ""}: the API key was rejected.${fix}`,
       detail: rawMessage,
       audience: "user",
       cause: { status, message: rawMessage, provider: context?.provider },
@@ -243,9 +251,11 @@ export function classifyProviderError(
       code: ErrorCode.PROVIDER_RETRYABLE,
       class: "provider",
       retryable: true,
+      // Read after the retries ran out (the live retry row has its own wording): it states what
+      // happened, not "Backing off..." or "Retrying...".
       userMessage: isRateLimit
-        ? `Rate limit reached on provider${context?.provider ? ` '${context.provider}'` : ""}. Backing off...`
-        : `Provider${context?.provider ? ` '${context.provider}'` : ""} is temporarily unavailable or overloaded (HTTP ${status ?? "network"}). Retrying...`,
+        ? `Rate limit reached on provider${context?.provider ? ` '${context.provider}'` : ""}${status ? ` (HTTP ${status})` : ""}. Wait a minute, or switch model.`
+        : `Provider${context?.provider ? ` '${context.provider}'` : ""} is unavailable or overloaded (${status ? `HTTP ${status}` : "network error"}). Try again shortly, or switch model.`,
       detail: rawMessage,
       audience: "user",
       cause: {
@@ -563,7 +573,7 @@ export interface FallbackRoutingConfig {
   fallback?: string[] | undefined;
   allowedProviders?: string[] | undefined;
   maxRetries?: number | undefined;
-  /** Max retries specifically for connection/stream timeout stalls (default 2). */
+  /** Max retries specifically for connection/stream timeout stalls (default 1). */
   maxTimeoutRetries?: number | undefined;
   /** Max times one request may be restarted after failing mid-stream (default 2). */
   maxMidStreamRetries?: number | undefined;
@@ -721,7 +731,8 @@ export async function* streamWithRetryAndFallback(
   const allowedProviders = routing?.allowedProviders ? new Set(routing.allowedProviders) : null;
   const allowCostIncrease = routing?.allowCostIncrease === true;
   const maxRetries = routing?.maxRetries ?? 5;
-  const maxTimeoutRetries = routing?.maxTimeoutRetries ?? 2;
+  // A timeout already waited minutes; one more try is enough before telling the user.
+  const maxTimeoutRetries = routing?.maxTimeoutRetries ?? 1;
   const maxMidStreamRetries = routing?.maxMidStreamRetries ?? 2;
 
   let lastError: RylowError | undefined;

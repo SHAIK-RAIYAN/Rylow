@@ -1,3 +1,4 @@
+import { getEventListeners } from "node:events";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -107,6 +108,73 @@ describe("loop hardening", () => {
     expect(outcome.status).toBe("done");
     const failed = session.getEvents().find((e) => e.type === "tool.failed");
     expect(failed && failed.type === "tool.failed" && failed.data.code).toBe("TOOL_INVALID_INPUT");
+  });
+
+  it("a run that ends with an empty message keeps the model's summary (CLI-R09)", async () => {
+    registerFakeTool(registry, "read_file", "R0");
+    // Gemini writes the summary next to its last tool call, then ends with nothing.
+    const client = new ScriptedClient([
+      {
+        text: "Fixed: add() subtracted. Tests pass.",
+        toolCalls: [{ id: "r1", name: "read_file", args: { path: "a.ts" } }],
+      },
+      { text: "" },
+    ]);
+    const session = await newSession();
+    const outcome = await runAgent(
+      { prompt: "go", projectRoot: tempDir, session, model: "mock/model" },
+      { modelClient: client, toolRegistry: registry },
+    );
+    expect(outcome.status).toBe("done");
+    expect(outcome.finalAnswer).toBe("Fixed: add() subtracted. Tests pass.");
+  });
+
+  it("a parallel batch shares one abort listener on the turn signal (CLI-R04)", async () => {
+    const ac = new AbortController();
+    let peak = 0;
+    // Like grep spawning ripgrep: the tool attaches its own abort listener to the signal it gets.
+    registry.register({
+      contract: defineToolContract({
+        name: "read_file",
+        description: "x",
+        inputSchema: z.object({ path: z.string() }),
+        outputSchema: z.unknown(),
+        risk: "R0",
+        concurrencySafe: true,
+      }),
+      execute: async (_input, ctx) => {
+        const onAbort = () => undefined;
+        ctx.signal?.addEventListener("abort", onAbort);
+        peak = Math.max(peak, getEventListeners(ac.signal, "abort").length);
+        await new Promise((r) => setTimeout(r, 20));
+        ctx.signal?.removeEventListener("abort", onAbort);
+        return { ok: true, data: "ok" };
+      },
+    });
+    const calls = Array.from({ length: 12 }, (_, i) => ({
+      id: `r${i}`,
+      name: "read_file",
+      args: { path: `f${i}.ts` },
+    }));
+    const warnings: Error[] = [];
+    const onWarning = (w: Error) => warnings.push(w);
+    process.on("warning", onWarning);
+    try {
+      const session = await newSession();
+      await runAgent(
+        { prompt: "go", projectRoot: tempDir, session, model: "mock/model", signal: ac.signal },
+        {
+          modelClient: new ScriptedClient([{ toolCalls: calls }, { text: "done" }]),
+          toolRegistry: registry,
+        },
+      );
+      await new Promise((r) => setImmediate(r));
+    } finally {
+      process.off("warning", onWarning);
+    }
+    // Before: two listeners per call in flight on the turn signal (16 with 8 at once).
+    expect(peak).toBeLessThanOrEqual(4);
+    expect(warnings.filter((w) => w.name === "MaxListenersExceededWarning")).toEqual([]);
   });
 
   it("invalid arguments are refused before the user is asked to approve (UX5-S02)", async () => {

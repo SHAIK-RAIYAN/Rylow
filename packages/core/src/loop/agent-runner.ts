@@ -102,9 +102,14 @@ function describeBadJson(raw: string): string {
   }
 }
 
-/** Short digest of a tool result, so the guard tells "same call, same answer" from progress. */
+/**
+ * Short digest of a tool result, so the guard tells "same call, same answer" from progress.
+ * Timings ("exit 0 | 387ms") are left out: the same command with the same output is the same
+ * answer however long it took, and a timing that differs every run hid every repeat.
+ */
 function resultKey(result: { content: string }): string {
-  return crypto.createHash("sha1").update(result.content).digest("hex").slice(0, 12);
+  const stable = result.content.replace(/\b\d+(?:\.\d+)?\s?(?:ms|s)\b/g, "#");
+  return crypto.createHash("sha1").update(stable).digest("hex").slice(0, 12);
 }
 
 /**
@@ -363,6 +368,9 @@ async function runAgentTurns(input: RunInput, deps: RunnerDeps): Promise<RunOutc
   const seenResults = new Set<string>();
   let turnsWithoutProgress = 0;
   let finalAnswer: string | undefined;
+  // The model's last words in this run: some models (Gemini) write the summary next to their
+  // last tool call and then end with an empty message.
+  let lastText = "";
   // Text of answers cut off by the output limit, awaiting their continuation.
   let partialAnswer = "";
   let continuations = 0;
@@ -895,9 +903,10 @@ async function runAgentTurns(input: RunInput, deps: RunnerDeps): Promise<RunOutc
                 resultKey(result),
               );
           if (result.ok && !result.cancelled) {
-            const call = scheduledCalls.find((c) => c.callId === result.callId);
+            // Progress is an answer not seen before in this run. The same output again is not
+            // progress, whatever the call's risk level (a repeated command used to count).
             const key = `${result.name}#${resultKey(result)}`;
-            if ((call && call.risk !== "R0") || !seenResults.has(key)) progress = true;
+            if (!seenResults.has(key)) progress = true;
             seenResults.add(key);
           }
           if (guard.calmStreak >= 8) loopStrikes = 0;
@@ -1653,6 +1662,7 @@ async function runAgentTurns(input: RunInput, deps: RunnerDeps): Promise<RunOutc
         .filter((b): b is Extract<ContentBlock, { type: "text" }> => b.type === "text")
         .map((b) => b.text)
         .join("\n");
+      if (responseText.trim()) lastText = responseText;
       const hitOutputLimit = stopReason === "max_tokens" || stopReason === "length";
 
       // The provider refused: this is not an answer, and its tool calls must not run.
@@ -1776,6 +1786,7 @@ async function runAgentTurns(input: RunInput, deps: RunnerDeps): Promise<RunOutc
       // P8 / P9: Final answer (no tool calls)
       if (toolCallBlocks.length === 0) {
         finalAnswer = answerPrefix + responseText;
+        if (!finalAnswer.trim() && lastText.trim()) finalAnswer = lastText.trim();
 
         // Verify-after-edit (AGENT_LOOP §3 P8): only when this run changed files.
         const verifyOnFinish = input.checks?.verifyOnFinish ?? true;
@@ -1837,6 +1848,7 @@ async function runAgentTurns(input: RunInput, deps: RunnerDeps): Promise<RunOutc
           status: askedQuestion ? "needs_input" : "done",
           exitCode: askedQuestion ? 3 : 0,
           finalAnswer,
+          ...(askedQuestion ? { askedUser: true } : {}),
           turns: turn,
           events: collectedEvents,
         };

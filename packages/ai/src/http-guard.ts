@@ -1,9 +1,14 @@
 import { createRylowError, ErrorCode, type PerfTrace, type RylowError } from "@rylow/protocol";
 
-/** Max wait for response headers after a model request is sent. */
-export const DEFAULT_CONNECT_TIMEOUT_MS = 30_000;
+/**
+ * Max wait for response headers after a model request is sent. Hosted APIs often send the
+ * headers only with the first token, so a thinking model (or a busy free tier) can be silent
+ * for a long time before them; a host that cannot be reached at all fails much sooner, with
+ * the TCP or DNS error. As long as the idle watchdog: no data for two minutes is a stall.
+ */
+export const DEFAULT_CONNECT_TIMEOUT_MS = 120_000;
 /** Max wait for the first body chunk from hosted providers after headers arrive. */
-export const DEFAULT_FIRST_CHUNK_TIMEOUT_MS = 30_000;
+export const DEFAULT_FIRST_CHUNK_TIMEOUT_MS = 120_000;
 /** Max wait for the first body chunk from local inference engines (Ollama, llama.cpp, vLLM). */
 export const DEFAULT_LOCAL_FIRST_CHUNK_TIMEOUT_MS = 600_000;
 /** Local engines may spend minutes on prompt prefill before the first byte. */
@@ -257,7 +262,8 @@ export class RequestGuard {
       code: ErrorCode.PROVIDER_RETRYABLE,
       class: "provider",
       retryable: true,
-      userMessage: `${this.provider} did not respond within ${Math.round(this.connectMs / 1000)}s.`,
+      userMessage: `${this.provider} did not start answering within ${Math.round(this.connectMs / 1000)}s.`,
+      hint: "Raise network.connectTimeoutMs in settings for slow or reasoning models.",
       audience: "user",
       cause: { provider: this.provider, message: "connect timeout waiting for response headers" },
     });
