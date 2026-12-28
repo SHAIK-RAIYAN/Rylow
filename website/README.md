@@ -11,9 +11,16 @@ npm run dev        # http://localhost:3000
 npm run build      # static site in out/
 ```
 
-`NEXT_PUBLIC_BASE_PATH` (for example `/Rylow`) and `NEXT_PUBLIC_SITE_URL` set the sub-path and the
-canonical URL for a deployment. `.github/workflows/website.yml` builds the site on pull requests that
-touch it and deploys it to GitHub Pages from `main` (Settings > Pages > Source: GitHub Actions).
+The live site is https://rylow.raiyan.app, deployed by Vercel (project root `website/`).
+`rylow.vercel.app` redirects there (`vercel.json`), so search engines index one address.
+`.github/workflows/website.yml` builds the site on every pull request that touches it.
+
+Build-time settings, all optional:
+
+- `NEXT_PUBLIC_SITE_URL`: the canonical URL (default `https://rylow.raiyan.app`).
+- `NEXT_PUBLIC_BASE_PATH`: a sub-path such as `/Rylow`, if the host serves the site from one.
+- `NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION`, `NEXT_PUBLIC_BING_SITE_VERIFICATION`: the meta tag tokens
+  from Google Search Console and Bing Webmaster Tools (set them in Vercel's environment variables).
 
 ## How it is put together
 

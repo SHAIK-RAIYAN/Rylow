@@ -7,7 +7,9 @@ export function JsonLd() {
       "@context": "https://schema.org",
       "@type": "SoftwareApplication",
       name: site.name,
+      alternateName: site.alternateNames,
       description: site.description,
+      image: `${site.url}/icon-512.png`,
       applicationCategory: "DeveloperApplication",
       operatingSystem: "Windows, macOS, Linux",
       softwareRequirements: `Node.js ${site.node} or newer`,
@@ -19,12 +21,16 @@ export function JsonLd() {
       isAccessibleForFree: true,
       offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
       author: { "@type": "Person", name: site.author, url: "https://github.com/SHAIK-RAIYAN" },
+      // The same app on npm and GitHub, so search engines treat them as one thing.
+      sameAs: [site.npm, site.repo],
     },
     {
+      // The site name Google shows above the result: the home page URL exactly as canonical.
       "@context": "https://schema.org",
       "@type": "WebSite",
       name: site.name,
-      url: site.url,
+      alternateName: site.alternateNames,
+      url: `${site.url}/`,
     },
   ];
   return <LdScript data={data} />;
