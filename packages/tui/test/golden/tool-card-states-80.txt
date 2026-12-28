@@ -7,7 +7,7 @@
 ● Check test                                                               4.2s
   ⎿ PASS src/auth/login.test.ts
      Tests: 12 passed
-⏸ Bash npm install zod@4 · waiting for approval
+⏸ Bash npm install zod@4
 ○ Fetch example.com
 ✗ Edit a.ts
   ⎿ pattern not found
