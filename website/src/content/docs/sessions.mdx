@@ -1,0 +1,36 @@
+## Undo
+
+Rylow saves a checkpoint before it changes your files. Type `/undo` to put them back. It tells you which files it will restore and asks first.
+
+<Shot name="undo-confirm" fromRow={12} rows={18} />
+
+`/undo list` shows earlier checkpoints, so you can go further back. Checkpoints live in a separate git store, so your own git history is never touched.
+
+## Resume
+
+Every chat is saved. Pick up where you left off:
+
+```bash
+rylow resume            # the latest chat in this folder
+rylow resume 3f9a       # a chat by the start of its id
+```
+
+Inside Rylow, `/sessions` lists recent chats and `/resume` opens one.
+
+## Recall
+
+Long chat? `/recall` searches earlier parts of it.
+
+```text
+/recall retry logic
+```
+
+## Long chats
+
+Every model can only read so much at once. When a chat fills about 80% of that space, Rylow shortens the older parts into a summary and carries on. Shorten it yourself any time, optionally saying what to keep:
+
+```text
+/compact keep the API decisions
+```
+
+`/context` shows how full the chat is.

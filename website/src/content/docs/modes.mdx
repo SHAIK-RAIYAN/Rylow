@@ -1,0 +1,34 @@
+## The five modes
+
+A mode decides when Rylow asks before acting. Switch with `/mode`, with <Kbd>Shift</Kbd> <Kbd>Tab</Kbd>, or start with `--mode`.
+
+| Mode | What happens |
+| --- | --- |
+| `plan` | Read only. Rylow looks and plans, and changes nothing. |
+| `ask` | Reading is free. Every edit and command asks first. The default. |
+| `auto-edit` | Edits in your project run without asking. Commands still ask. |
+| `auto` | Edits run. Commands run when an OS sandbox is active, otherwise they ask. |
+| `yolo` | Everything runs. Off unless you turn on `permissions.allowYolo`. |
+
+A folder you have not trusted always runs in `ask`.
+
+## Approvals
+
+When Rylow wants to edit a file or run a command, it shows you what it will do and waits.
+
+<Shot name="approval-shell" fromRow={10} rows={20} caption="A command waiting for approval." />
+
+Allow it once, stop asking for that kind of action in this folder, or say no and tell Rylow what to do instead. Rules you save in settings apply to every chat, and to [headless runs](/docs/headless/) too.
+
+## Risk in plain words
+
+Every action gets a risk level, so the approval tells you what is at stake.
+
+| Level | Means | For example |
+| --- | --- | --- |
+| R0 | Only reads | reading files, searching, `git status` |
+| R1 | Edits files in your project | editing or creating a file |
+| R2 | Runs a command that changes things | `npm install`, `git commit` |
+| R3 | Dangerous or unclear | `sudo`, `rm -rf`, commands it cannot parse |
+
+R3 actions, and anything that deletes, only ever offer Yes or No. They cannot be saved as "don't ask again", and project rules can never allow them.

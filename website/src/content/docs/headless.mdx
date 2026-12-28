@@ -1,0 +1,38 @@
+## rylow run
+
+Run one task with no interface, for scripts and CI:
+
+```bash
+rylow run "fix the failing test" --yes
+rylow run "summarize the diff" --json
+cat notes.txt | rylow run --stdin "summarize"
+```
+
+The answer goes to stdout and errors to stderr. A run that needs approval stops instead of guessing: add `--yes`, or save allow rules in settings.
+
+## JSON events
+
+With `--json`, stdout is one JSON event per line and nothing else. Add `--stream` for live text. The last line is always a single `run.result`:
+
+```json
+{"type":"run.result","data":{"status":"success","exitCode":0,"summary":"Task completed."}}
+```
+
+Secrets are removed from every event.
+
+## In CI
+
+The exit code tells your pipeline what happened:
+
+| Code | Means |
+| --- | --- |
+| `0` | Done |
+| `1` | The run failed |
+| `2` | Bad usage or settings |
+| `3` | Needed approval, or hit the turn limit |
+| `4` | Stuck in a loop |
+| `5` | Over the cost or time budget |
+| `6` | Blocked by a rule |
+| `130` | Cancelled |
+
+Set the model with `RYLOW_MODEL` and the mode with `RYLOW_MODE`. Provider keys come from environment variables.

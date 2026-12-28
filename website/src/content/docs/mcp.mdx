@@ -1,0 +1,20 @@
+## Add a server
+
+Give Rylow new tools with Model Context Protocol servers, over stdio or HTTP.
+
+```bash
+rylow mcp add files --stdio "npx -y some-mcp-server"
+rylow mcp add remote --http https://example.com/mcp
+rylow mcp test files      # connect and list its tools
+rylow mcp list
+```
+
+`rylow mcp presets` lists ready-made setups for Docker, Postgres, Redis, GitHub and Vercel. Inside Rylow, `/mcp` shows what is connected.
+
+## Trust and pins
+
+- A server defined in a project's settings does not start until you approve it with `/mcp approve <name>`.
+- Each server can ask before every tool call, and you can allow or block single tools.
+- Everything a server returns is marked as untrusted before the model reads it, so a server cannot slip in instructions.
+
+<Note>MCP support has only been tested against a scripted server so far. Tell us how it goes with yours.</Note>

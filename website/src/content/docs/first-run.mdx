@@ -1,0 +1,23 @@
+## Pick a model
+
+Run `rylow` in your project. With no model saved yet, a short setup starts: choose a provider, a model and how hard it should think. Local servers need no key; cloud providers ask for one. You can run the setup again any time with `/setup`.
+
+<Shot name="model-picker" caption="The model picker. Free and local models are listed first." />
+
+## Ask
+
+Type what you want done, in plain words, and press <Kbd>Enter</Kbd>.
+
+```text
+> fix the failing test in src/auth.ts
+```
+
+Rylow reads the files it needs, makes a plan and starts working. Mention a file with `@` to point it somewhere specific. While it works you can keep typing: new prompts wait in a queue and run in order.
+
+## Approve
+
+Before Rylow edits a file or runs a command, it shows you exactly what will happen. Choose **Yes** to allow it once, **Yes, don't ask again** to stop asking for that kind of action in this folder, or press <Kbd>Esc</Kbd> to say no and tell Rylow what to do instead.
+
+<Shot name="approval-edit" fromRow={10} rows={20} caption="Rylow shows the diff and waits." />
+
+Changed your mind afterwards? `/undo` puts your files back. How much Rylow asks is up to you; see [Modes and approvals](/docs/modes/).

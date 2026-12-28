@@ -1,0 +1,24 @@
+## Your workspace
+
+Rylow's file tools stay inside your project folder, plus any folders you add. Tricks to step outside it, such as `../` paths, symlinks or junctions, are refused. Every edit is checkpointed, so `/undo` can always put it back.
+
+## Secrets
+
+- Files like `.env` and private keys are not read unless you allow it.
+- Known secret values and common key formats are removed from tool output, logs and saved chats.
+- Commands get a trimmed environment, without your keys in it.
+- Web pages, MCP output and other outside text are marked as untrusted before the model reads them.
+
+## Commands
+
+Every command gets a [risk level](/docs/modes/#risk-in-plain-words) before it runs. On macOS and Linux, commands can run in an OS sandbox (Seatbelt, or bubblewrap). Windows has no OS sandbox, so there commands are guarded by approvals.
+
+A deny rule always wins, and a folder you have not trusted cannot grant itself permissions.
+
+## Privacy
+
+- No Rylow account, and no usage data is collected.
+- Your code goes only to the model provider you chose. With a local model it never leaves your machine.
+- Rylow checks npm for a new version on start. Turn that off with `update.checkOnStartup: false`.
+
+Found a security problem? Please report it privately to the [maintainer](https://github.com/SHAIK-RAIYAN).

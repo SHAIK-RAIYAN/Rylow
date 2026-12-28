@@ -1,0 +1,56 @@
+## Requirements
+
+Rylow needs **Node.js 22.19 or newer**. It runs on Windows, macOS and Linux. Check your version with:
+
+```bash
+node --version
+```
+
+## Install
+
+Pick your package manager. Each one installs the `rylow` command.
+
+```bash
+npm install -g @rylow-ai/cli
+pnpm add -g @rylow-ai/cli
+yarn global add @rylow-ai/cli
+bun add -g @rylow-ai/cli
+```
+
+Want to try it first? Run it without installing:
+
+```bash
+npx -y @rylow-ai/cli
+bunx @rylow-ai/cli
+```
+
+## Run it
+
+Open a terminal in your project folder and type:
+
+```bash
+rylow
+```
+
+The first time, Rylow helps you pick a model. That takes about a minute; [First run](/docs/first-run/) walks through it. To check that everything is in place:
+
+```bash
+rylow doctor
+```
+
+## Update and uninstall
+
+```bash
+rylow update --check       # is there a newer version?
+npm install -g @rylow-ai/cli@latest
+```
+
+`rylow uninstall` shows what Rylow has stored and prints the exact command that removes it. It never removes itself without you.
+
+```bash
+rylow uninstall            # show what is stored
+rylow uninstall --dry-run  # same, deletes nothing
+rylow uninstall --purge    # also delete saved keys and chats
+```
+
+<Note>Rylow is in alpha. Expect rough edges, and tell us about them on [GitHub](https://github.com/SHAIK-RAIYAN/Rylow/issues).</Note>

@@ -1,0 +1,54 @@
+Rylow works with almost any model. Pick one with `/model`, or connect a new provider with `/connect`.
+
+## Free models
+
+Some cloud models cost nothing. Rylow lists them first and marks them as free. You still need a free key from the provider, for example from [OpenRouter](https://openrouter.ai/keys), [Google AI Studio](https://aistudio.google.com/apikey) or Groq. You never need a Rylow account.
+
+<Shot name="model-free" fromRow={11} rows={18} />
+
+<Note>Free tiers have limits, and some providers may log your prompts. Check the provider's terms before you send private code.</Note>
+
+## Local models
+
+Run a model on your own machine and nothing leaves it. Rylow looks for these servers on their usual ports, no key needed:
+
+| Server | Address |
+| --- | --- |
+| Ollama | `http://localhost:11434` |
+| LM Studio | `http://localhost:1234/v1` |
+| llama.cpp | `http://localhost:8080/v1` |
+| vLLM | `http://localhost:8000/v1` |
+
+Start the server and load a model first. For llama.cpp, start `llama-server` with `--jinja`, or tool calls will not work.
+
+## Your own key
+
+Bring a key for OpenAI, Anthropic, Google, DeepSeek, xAI, Mistral, Qwen, Moonshot, Z.ai, Groq, Together, Fireworks, Cerebras or OpenRouter.
+
+```bash
+rylow auth login openai    # or /connect inside Rylow
+rylow auth status          # which keys are set, and where from
+```
+
+Rylow also reads the usual environment variables, such as `OPENAI_API_KEY` and `ANTHROPIC_API_KEY`. Keys go to your OS keychain when it is available, otherwise to a file only you can read. They never appear on screen or in logs.
+
+## Switch models
+
+Change model mid-chat with `/model`, or jump straight to one:
+
+```text
+/model openrouter/qwen/qwen3-coder:free
+```
+
+The chat carries on with the new model. `rylow model list` shows the full catalog.
+
+## OpenAI-compatible endpoints
+
+Any server that speaks the OpenAI API works too. Give it a name and its address:
+
+```bash
+rylow provider add my-server --family openai-chat --base-url http://localhost:9000/v1
+rylow provider test my-server
+```
+
+Or describe it in your settings file; see [Configuration](/docs/config/).

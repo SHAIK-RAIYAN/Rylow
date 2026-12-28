@@ -166,7 +166,9 @@
     0 30px 70px -10px rgb(0 0 0 / 0.3),
     0 10px 24px -8px rgb(0 0 0 / 0.18);
 }
-[data-theme="dark"] .mac-window {
+/* Dark-only captures keep a dark window in the light site theme (softer shadow there). */
+[data-theme="dark"] .mac-window,
+.mac-window.mac-window-dark {
   --mw-ground: #0f1117;
   --mw-bar: #1b1d26;
   --mw-bar-line: rgb(0 0 0 / 0.6);

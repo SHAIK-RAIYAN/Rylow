@@ -1,0 +1,19 @@
+## How it works
+
+For bigger tasks, Rylow can hand parts of the work to helper agents. Each one works in its own git worktree, a separate copy of your project, so helpers never trip over each other or over your files. When a helper finishes, its changes are merged back. If your files changed in the meantime, the helper does its part again on top of the new code.
+
+Up to three helpers run at once by default. You can change that, and the other limits, in settings:
+
+```json
+{ "agents": { "maxConcurrent": 3, "maxPerTask": 6 } }
+```
+
+## Watch them
+
+`/agents` lists the helpers and what each is doing. Stop one with:
+
+```text
+/agents cancel <id>
+```
+
+Turn helpers off completely with `agents.enabled: false`.

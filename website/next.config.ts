@@ -22,6 +22,7 @@ const nextConfig: NextConfig = {
   },
 };
 
-const withMDX = createMDX({});
+// Plugins are named by string so Turbopack can pass them to its MDX loader.
+const withMDX = createMDX({ options: { remarkPlugins: [["remark-gfm", {}]] } });
 
 export default withMDX(nextConfig);
