@@ -6,6 +6,8 @@ export interface AutocompleteItem {
   command: string;
   description: string;
   args?: string | undefined;
+  /** Another name for this command: left out of the bare "/" list, found once typed. */
+  aliasOf?: string | undefined;
 }
 
 export interface AutocompleteState {
@@ -21,47 +23,43 @@ export interface AutocompleteState {
  * 50 characters, and say what the command does for the person.
  */
 export const DEFAULT_SLASH_COMMANDS: AutocompleteItem[] = [
-  { command: "/help", args: "[topic]", description: "Show help and keyboard shortcuts" },
+  { command: "/help", args: "[topic]", description: "Help and keyboard shortcuts" },
   { command: "/model", args: "[id]", description: "Choose the AI model" },
-  { command: "/mode", args: "[mode]", description: "Choose when Rylow asks before acting" },
-  { command: "/theme", args: "[name]", description: "Change colors: 21 themes, dark and light" },
-  { command: "/new", description: "Start a new chat (same as /clear)" },
-  { command: "/clear", description: "Same as /new" },
+  { command: "/mode", args: "[mode]", description: "When Rylow asks before acting" },
+  { command: "/connect", args: "[provider]", description: "Add a provider: free, key or local" },
+  { command: "/voice", args: "[subcmd]", description: "Talk instead of typing" },
+  { command: "/undo", args: "[list]", description: "Restore files Rylow changed" },
+  { command: "/diff", description: "Your uncommitted changes" },
   { command: "/resume", args: "[id]", description: "Continue an earlier chat" },
-  { command: "/undo", args: "[list]", description: "Restore files changed by Rylow" },
-  { command: "/diff", description: "Show your uncommitted changes" },
-  { command: "/status", description: "Show model, mode, folder and context use" },
-  { command: "/cost", description: "Show what this chat has cost" },
+  { command: "/new", description: "Start a new chat" },
   { command: "/compact", args: "[focus]", description: "Shorten the chat to free up space" },
-  { command: "/init", description: "Create an AGENTS.md for this project" },
-  {
-    command: "/connect",
-    args: "[provider]",
-    description: "Connect a provider: free, key or local",
-  },
-  { command: "/login", args: "[provider]", description: "Same as /connect" },
-  { command: "/logout", args: "[provider]", description: "Remove a saved API key" },
-  { command: "/effort", args: "[level]", description: "Set how hard the model thinks" },
-  { command: "/export", args: "[file]", description: "Save this chat as a Markdown file" },
-  { command: "/copy", description: "Copy the last answer" },
-  { command: "/context", description: "Show how full the context is" },
-  { command: "/memory", args: "[subcmd]", description: "View or edit what Rylow remembers" },
+  { command: "/theme", args: "[name]", description: "21 themes, dark and light" },
+  { command: "/settings", args: "[search]", description: "All settings" },
+  { command: "/effort", args: "[level]", description: "How hard the model thinks" },
+  { command: "/status", description: "Model, mode, folder and context" },
+  { command: "/context", description: "How full the context is" },
+  { command: "/cost", description: "What this chat has cost" },
+  { command: "/init", description: "Write an AGENTS.md for this project" },
   { command: "/recall", args: "<query>", description: "Search earlier parts of this chat" },
-  { command: "/sessions", description: "List recent chats in this folder" },
-  { command: "/tasks", description: "Show the current plan and changed files" },
-  { command: "/todo", description: "Same as /tasks" },
-  { command: "/agents", args: "[cancel <id>]", description: "Show helper agents, or stop one" },
-  { command: "/git", description: "Show branch, changes and recent commits" },
+  { command: "/memory", args: "[subcmd]", description: "What Rylow remembers" },
+  { command: "/sessions", description: "Recent chats in this folder" },
+  { command: "/tasks", description: "The current plan and changed files" },
+  { command: "/agents", args: "[cancel <id>]", description: "Helper agents, or stop one" },
+  { command: "/git", description: "Branch, changes and recent commits" },
   { command: "/review", args: "[flags]", description: "Have AI models review your changes" },
   { command: "/skills", args: "[subcmd]", description: "List, load or block skills" },
-  { command: "/mcp", args: "[subcmd]", description: "Manage connected tool servers" },
-  { command: "/settings", args: "[search]", description: "Change settings" },
-  { command: "/voice", args: "[subcmd]", description: "Talk instead of typing" },
+  { command: "/mcp", args: "[subcmd]", description: "Connected tool servers" },
+  { command: "/export", args: "[file]", description: "Save this chat as Markdown" },
+  { command: "/copy", description: "Copy the last answer" },
   { command: "/platform", description: "Choose a provider and its model" },
-  { command: "/provider", description: "Same as /platform" },
+  { command: "/logout", args: "[provider]", description: "Remove a saved API key" },
   { command: "/setup", description: "Run the first-time setup again" },
   { command: "/quit", description: "Exit Rylow" },
-  { command: "/exit", description: "Same as /quit" },
+  { command: "/clear", description: "Same as /new", aliasOf: "/new" },
+  { command: "/login", args: "[provider]", description: "Same as /connect", aliasOf: "/connect" },
+  { command: "/todo", description: "Same as /tasks", aliasOf: "/tasks" },
+  { command: "/provider", description: "Same as /platform", aliasOf: "/platform" },
+  { command: "/exit", description: "Same as /quit", aliasOf: "/quit" },
 ];
 
 /**
@@ -81,6 +79,8 @@ export function getFilteredSuggestions(
   }
   const query = trimmed.toLowerCase();
   const bare = query.replace(/^\//, "");
+  // A bare "/" lists each command once; aliases show up as soon as a letter is typed.
+  if (bare === "") return items.filter((item) => !item.aliasOf);
   const exact: AutocompleteItem[] = [];
   const startsWith: AutocompleteItem[] = [];
   const contains: AutocompleteItem[] = [];
@@ -116,7 +116,7 @@ export const autocompleteComponent: Component<AutocompleteState> = {
     if (filtered.length === 0) return [];
 
     const isFile = state.kind === "file";
-    const heading = isFile ? "╭─ Files " : "╭─ Suggestions ";
+    const heading = isFile ? "╭─ Files " : "╭─ Commands ";
     const topBar = "─".repeat(boxWidth - 2);
     const bottomBar = "─".repeat(boxWidth - 2);
 
@@ -128,7 +128,9 @@ export const autocompleteComponent: Component<AutocompleteState> = {
       ],
     ];
 
-    const maxVis = Math.min(filtered.length, 6);
+    // Up to 10 rows, fewer on a short terminal so the prompt stays on screen.
+    const fit = ctx?.rows ? Math.max(4, ctx.rows - 14) : 10;
+    const maxVis = Math.min(filtered.length, 10, fit);
     const selectedIdx = Math.max(0, Math.min(state.selectedIndex, filtered.length - 1));
 
     // Scroll window calculation so active cursor is always visible
@@ -151,6 +153,11 @@ export const autocompleteComponent: Component<AutocompleteState> = {
       result.push(boxRow(content, innerWidth, "│", isSelected ? "bg.selection" : undefined));
     }
 
+    const below = filtered.length - (startIdx + visibleItems.length);
+    if (below > 0) {
+      result.push(boxRow([{ text: `  ↓ ${below} more`, style: "text.subtle" }], innerWidth, "│"));
+    }
+
     result.push([
       { text: "╰", style: "border" },
       { text: bottomBar, style: "border" },
@@ -162,8 +169,8 @@ export const autocompleteComponent: Component<AutocompleteState> = {
         [
           {
             text: isFile
-              ? "   ↑ ↓ Navigate   Tab Insert   Enter Insert   Esc Dismiss"
-              : "   ↑ ↓ Navigate   Tab Complete   Enter Run   Esc Dismiss",
+              ? "   ↑↓ move · Tab/Enter insert · Esc close"
+              : "   ↑↓ move · Tab complete · Enter run · Esc close",
             style: "text.subtle",
           },
         ],
