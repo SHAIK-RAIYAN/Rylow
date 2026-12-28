@@ -12,11 +12,14 @@ npm run build      # static site in out/
 ```
 
 `NEXT_PUBLIC_BASE_PATH` (for example `/Rylow`) and `NEXT_PUBLIC_SITE_URL` set the sub-path and the
-canonical URL for a deployment.
+canonical URL for a deployment. `.github/workflows/website.yml` builds the site on pull requests that
+touch it and deploys it to GitHub Pages from `main` (Settings > Pages > Source: GitHub Actions).
 
 ## How it is put together
 
-- `src/app/`: pages (home, docs, about), metadata, sitemap, `llms.txt`.
+- `src/app/`: pages (home, docs, about), metadata and Open Graph images, `sitemap.xml`, `robots.txt`,
+  the web app manifest, and `llms.txt` / `llms-full.txt` for answer engines. Structured data
+  (schema.org) is in `src/components/seo/`; the "R." icons are in `public/`.
 - `src/components/world/`: the home page's background, a pixel-art valley raymarched in one WebGL2
   fragment shader at low resolution. The scroll moves the camera; sections set the sky through
   their `data-world` attribute. Without WebGL2, or on a software GPU, the page keeps its own

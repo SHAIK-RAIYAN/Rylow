@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { Toc } from "@/components/docs/toc";
 import { IconArrowRight } from "@/components/icons";
 import { Page } from "@/components/motion/page";
+import { DocJsonLd } from "@/components/seo/json-ld";
 import { DOCS, docHref, docIndex } from "@/data/docs";
 
 export const dynamicParams = false;
@@ -36,6 +37,7 @@ export default async function DocPage({ params }: { params: Promise<{ slug: stri
   return (
     <Page className="grid min-w-0 gap-x-10 pt-6 md:pt-0 xl:grid-cols-[minmax(0,1fr)_10.5rem]">
       <article className="min-w-0 max-w-[42rem]">
+        <DocJsonLd title={doc.title} summary={doc.summary} path={docHref(doc.slug)} />
         <header>
           <p className="text-[13px] text-ink-3">{doc.group}</p>
           <h1 className="mt-2 text-[2.25rem] leading-tight font-semibold tracking-[-0.02em] text-ink">{doc.title}</h1>

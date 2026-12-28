@@ -27,6 +27,38 @@ export function JsonLd() {
       url: site.url,
     },
   ];
+  return <LdScript data={data} />;
+}
+
+/** A docs page as an article inside the docs, with its breadcrumb trail (Docs > Page). */
+export function DocJsonLd({ title, summary, path }: { title: string; summary: string; path: string }) {
+  const url = `${site.url}${path}`;
+  const data = [
+    {
+      "@context": "https://schema.org",
+      "@type": "TechArticle",
+      headline: title,
+      description: summary,
+      url,
+      mainEntityOfPage: url,
+      inLanguage: "en",
+      isPartOf: { "@type": "WebSite", name: site.name, url: site.url },
+      about: { "@type": "SoftwareApplication", name: site.name, url: site.url },
+      author: { "@type": "Person", name: site.author, url: "https://github.com/SHAIK-RAIYAN" },
+    },
+    {
+      "@context": "https://schema.org",
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        { "@type": "ListItem", position: 1, name: "Docs", item: `${site.url}/docs/` },
+        { "@type": "ListItem", position: 2, name: title, item: url },
+      ],
+    },
+  ];
+  return <LdScript data={data} />;
+}
+
+function LdScript({ data }: { data: unknown }) {
   return (
     <script
       type="application/ld+json"

@@ -37,6 +37,14 @@ export const metadata: Metadata = {
     "OpenRouter",
     "coding assistant",
   ],
+  // The "R." mark (public/): SVG for current browsers, .ico for the rest, PNG for iOS home screens.
+  icons: {
+    icon: [
+      { url: `${site.basePath}/icon.svg`, type: "image/svg+xml" },
+      { url: `${site.basePath}/favicon.ico`, sizes: "48x48" },
+    ],
+    apple: { url: `${site.basePath}/apple-icon.png`, sizes: "180x180" },
+  },
   alternates: { canonical: "/" },
   openGraph: {
     type: "website",
