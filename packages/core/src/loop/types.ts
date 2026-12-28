@@ -127,6 +127,8 @@ export interface RunOutcome {
   status: RunStatus;
   exitCode: number;
   finalAnswer?: string | undefined;
+  /** needs_input because the model's answer ends by asking the user something (not a limit). */
+  askedUser?: boolean | undefined;
   turns: number;
   events: RylowEvent[];
 }

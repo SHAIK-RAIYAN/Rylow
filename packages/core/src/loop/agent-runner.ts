@@ -1837,6 +1837,7 @@ async function runAgentTurns(input: RunInput, deps: RunnerDeps): Promise<RunOutc
           status: askedQuestion ? "needs_input" : "done",
           exitCode: askedQuestion ? 3 : 0,
           finalAnswer,
+          ...(askedQuestion ? { askedUser: true } : {}),
           turns: turn,
           events: collectedEvents,
         };

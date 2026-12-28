@@ -403,6 +403,25 @@ describe("Headless Runner & NDJSON Streaming (M1-T20 / Integration Scenario 13)"
       }
     });
 
+    it("an answer that ends with a question exits 3 but still prints on stdout (CLI-R02)", async () => {
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-headless-ask-"));
+      try {
+        const { io, getStdout, getStderr } = createMockIo();
+        const result = await runHeadless({
+          prompt: "set up the project",
+          workspaceRoot: tmpDir,
+          modelClient: new ScriptedMockModelClient([{ text: "Which package manager do you use?" }]),
+          model: "mock/echo",
+          io,
+        });
+        expect(result.exitCode).toBe(3);
+        expect(getStdout()).toContain("Which package manager do you use?");
+        expect(getStderr()).not.toContain("Which package manager do you use?");
+      } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
+      }
+    });
+
     it("Exit Code 6 (policy_denied): blocks mutating tool execution in plan mode", async () => {
       const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rylow-headless-6-"));
       try {
