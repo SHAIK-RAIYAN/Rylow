@@ -1,5 +1,5 @@
 /* Day (light theme) and night (dark theme) for the landscape. One transition carries the change:
-   colours ease over 1.2s, the sun sets behind the range while the moon rises, stars fade in and
+   colours ease over 1s (with the theme cross-fade), the sun sets behind the range while the moon rises, stars fade in and
    the cabin window lights. Reduced motion: colours swap with a short fade, nothing travels. */
 
 .landscape {
@@ -67,7 +67,7 @@
 }
 
 .landscape stop {
-  transition: stop-color 1200ms var(--ease-in-out);
+  transition: stop-color 1000ms var(--ease-in-out);
 }
 .ls-sky-0 { stop-color: var(--ls-sky-0); }
 .ls-sky-1 { stop-color: var(--ls-sky-1); }
@@ -82,7 +82,7 @@
 .ls-cabin *,
 .ls-sun-disc,
 .ls-moon-disc {
-  transition: fill 1200ms var(--ease-in-out);
+  transition: fill 1000ms var(--ease-in-out);
 }
 /* Each ridge is lighter at its crest (haze, one light from the sky) and full colour below. */
 .ls-rg0-top { stop-color: color-mix(in oklab, var(--ls-r0) 72%, var(--ls-sky-2)); }
@@ -98,27 +98,27 @@
 .ls-tree-3 { fill: var(--ls-tree-3); }
 .ls-tree-4 { fill: var(--ls-tree-4); }
 .ls-cabin-body { fill: var(--ls-cabin); }
-.ls-cabin-roof { fill: none; stroke: var(--ls-roof); stroke-width: 4; stroke-linejoin: round; transition: stroke 1200ms var(--ease-in-out); }
+.ls-cabin-roof { fill: none; stroke: var(--ls-roof); stroke-width: 4; stroke-linejoin: round; transition: stroke 1000ms var(--ease-in-out); }
 .ls-door { fill: var(--ls-roof); }
 .ls-window { fill: var(--ls-window); }
-.ls-window-glow { fill: var(--ls-glow-window); transition: fill 1200ms var(--ease-in-out) 500ms; }
+.ls-window-glow { fill: var(--ls-glow-window); transition: fill 600ms var(--ease-in-out) 400ms; }
 
 .ls-stars {
   fill: #fff;
   opacity: var(--ls-stars);
-  transition: opacity 1400ms var(--ease-in-out) 300ms;
+  transition: opacity 750ms var(--ease-in-out) 250ms;
 }
 
 .ls-sun {
   transform: translate(1080px, calc(250px + var(--ls-sun-y)));
   opacity: var(--ls-sun-o);
-  transition: transform 1600ms var(--ease-in-out), opacity 1200ms var(--ease-in-out);
+  transition: transform 1000ms var(--ease-in-out), opacity 900ms var(--ease-in-out);
 }
 .ls-sun-disc { fill: var(--ls-sun); }
 .ls-moon {
   transform: translate(420px, calc(170px + var(--ls-moon-y)));
   opacity: var(--ls-moon-o);
-  transition: transform 1600ms var(--ease-in-out), opacity 1200ms var(--ease-in-out);
+  transition: transform 1000ms var(--ease-in-out), opacity 900ms var(--ease-in-out);
 }
 .ls-moon-disc { fill: var(--ls-moon); }
 
@@ -167,7 +167,7 @@
   stroke: var(--ls-rim);
   stroke-width: 1.25;
   vector-effect: non-scaling-stroke;
-  transition: stroke 1.2s ease;
+  transition: stroke 1s var(--ease-in-out);
 }
 .ls-mist-edge {
   stop-color: var(--ls-mist);
@@ -175,11 +175,11 @@
 }
 .ls-mist-core {
   stop-color: var(--ls-mist);
-  transition: stop-color 1.2s ease;
+  transition: stop-color 1s var(--ease-in-out);
 }
 .ls-crater {
   fill: var(--ls-crater);
-  transition: fill 1.2s ease;
+  transition: fill 1s var(--ease-in-out);
 }
 /* Depth: while the session stage pushes in, near ranges move more than far ones (--ls-par goes
    from 1 under the hero to 0 once the stage sticks). Only that scroll moves them; nothing idles. */

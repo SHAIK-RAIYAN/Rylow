@@ -17,6 +17,17 @@ const PROMPT_COL = 4; // "│ > " comes first on the prompt row
 const PROMPT_ROW = 27;
 
 type Steps = typeof import("./session-steps");
+// Short names for the step list beside the big line.
+const LABELS: Record<string, string> = {
+  ask: "Ask",
+  reads: "It reads",
+  edit: "The edit",
+  command: "The command",
+  checks: "The check",
+  undo: "/undo",
+  themes: "Themes",
+  models: "Models",
+};
 // Until the steps load, the stage can show its first screen: the typed prompt.
 const FIRST: Step = {
   id: "ask",
@@ -97,17 +108,25 @@ function Window({ shot, cam, note, typed }: { shot: Shot; cam: Step["cam"]; note
     return () => ro.disconnect();
   }, [frameCam]);
 
+  // Frames cross-fade: the new one fades in over the last (380 ms), then the last is dropped.
+  const [layers, setLayers] = useState<{ id: number; shot: Shot }[]>([{ id: 0, shot }]);
+  useEffect(() => {
+    setLayers((l) => (l[l.length - 1].shot === shot ? l : [...l.slice(-1), { id: l[l.length - 1].id + 1, shot }]));
+    const t = window.setTimeout(() => setLayers((l) => (l.length > 1 ? l.slice(-1) : l)), 420);
+    return () => clearTimeout(t);
+  }, [shot]);
+
   const dark = shot.forceDark;
   const a = note ? anchor(shot.dark, note.find) : null;
   const cell = (c: number) => `calc(var(--term-cell) * ${c})`;
   const line = (r: number) => `calc(var(--term-line) * ${r})`;
-  const screen = (frame: Frame, theme: "dark" | "light") => {
+  const screen = (frame: Frame, theme: "dark" | "light", shot: Shot, live: boolean) => {
     const ground = shot.ground ?? TERMINAL_THEME[theme];
     return (
       <div className="session-screen" style={{ background: ground.bg }}>
         <Screen frame={frame} theme={theme} ground={shot.ground} />
         {/* Typing intro: the prompt row is uncovered one character at a time, cursor after it. */}
-        {typed !== null && typed < PROMPT.length && (
+        {live && typed !== null && typed < PROMPT.length && (
           <span
             className="session-typing"
             style={{ left: cell(PROMPT_COL + typed), top: line(PROMPT_ROW), width: cell(PROMPT.length - typed), background: ground.bg }}
@@ -133,14 +152,22 @@ function Window({ shot, cam, note, typed }: { shot: Shot; cam: Step["cam"]; note
         {/* The clip sits inside the body's padding, so a zoomed screen never shows in that band. */}
         <div className="session-clip">
         <div ref={camEl} className="session-cam" style={{ transform: `translate3d(${t.x}px, ${t.y}px, 0) scale(${cam.s})` }}>
-          {shot.light && !dark ? (
-            <>
-              <div className="only-dark">{screen(shot.dark, "dark")}</div>
-              <div className="only-light">{screen(shot.light, "light")}</div>
-            </>
-          ) : (
-            screen(shot.dark, "dark")
-          )}
+          {layers.map((l, i) => {
+            const live = i === layers.length - 1;
+            const both = l.shot.light && !l.shot.forceDark;
+            return (
+              <div key={l.id} className={i === 0 ? "relative" : "session-frame session-frame-in"}>
+                {both && l.shot.light ? (
+                  <>
+                    <div className="only-dark">{screen(l.shot.dark, "dark", l.shot, live)}</div>
+                    <div className="only-light">{screen(l.shot.light, "light", l.shot, live)}</div>
+                  </>
+                ) : (
+                  screen(l.shot.dark, "dark", l.shot, live)
+                )}
+              </div>
+            );
+          })}
           {a && note && (
             <span
               className={`session-note ${note.side === "left" ? "session-note-left" : ""}`}
@@ -168,7 +195,7 @@ function Window({ shot, cam, note, typed }: { shot: Shot; cam: Step["cam"]; note
 export function Session() {
   const wrap = useRef<HTMLDivElement>(null);
   const push = useRef<HTMLDivElement>(null);
-  const caption = useRef<HTMLDivElement>(null);
+  const copy = useRef<HTMLDivElement>(null);
   const ground = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ i: 0, sub: 0 });
   const [typed, setTyped] = useState<number | null>(0);
@@ -221,48 +248,90 @@ export function Session() {
     return () => clearTimeout(timer);
   }, [mode]);
 
-  // Scroll drives three things: the push-in before the stage sticks, the caption's arrival,
-  // and which step and frame show once it has.
+  // Scroll drives the whole stage, all with transforms and one clip (no layout per frame):
+  // 1. under the hero the box sits at the page's width with the window small inside it;
+  // 2. as it sticks it grows to fill the screen, the window glides to the right half and the
+  //    step copy appears on the left; 3. the steps play; 4. at the end it shrinks back.
   useEffect(() => {
     if (mode !== "stage") return;
     let raf = 0;
     let top0 = 0;
+    let geo = { gw: 0, gh: 0, cw: 0, w1: 0, h1: 0, ratio: 0.7 };
+    const smooth = (a: number, b: number, x: number) => {
+      const t = clamp((x - a) / (b - a));
+      return t * t * (3 - 2 * t);
+    };
     const measure = () => {
       const el = wrap.current;
-      if (!el) return;
+      const g = ground.current;
+      const w = push.current;
+      if (!el || !g || !w) return;
       top0 = el.getBoundingClientRect().top + window.scrollY;
+      const gw = g.offsetWidth;
+      const gh = g.offsetHeight;
+      // The page content width: container-page is max 64rem with 24px gutters (16px on phones).
+      const gutter = window.innerWidth < 640 ? 32 : 48;
+      const cw = Math.min(1024, window.innerWidth) - gutter;
+      // The window's layout width is its expanded width; smaller states are scaled from it.
+      const ratio = w.offsetHeight / Math.max(1, w.offsetWidth) || 0.7;
+      const w1 = Math.min(gw * 0.56, (gh - 64) / ratio);
+      w.style.width = `${Math.round(w1)}px`;
+      geo = { gw, gh, cw, w1, h1: w1 * ratio, ratio };
     };
     const update = () => {
       raf = 0;
       const el = wrap.current;
-      if (!el) return;
+      const g = ground.current;
+      const w = push.current;
+      if (!el || !g || !w) return;
       const vh = window.innerHeight;
       const top = el.getBoundingClientRect().top;
       const intro = clamp(1 - top / Math.max(1, top0));
       const p = clamp(-top / Math.max(1, el.offsetHeight - vh));
-      // Push-in: whole and small under the hero, full size when the stage sticks.
+      const e = smooth(0, 0.07, p) * (1 - smooth(0.93, 1, p));
+      const { gw, gh, cw, w1, h1 } = geo;
+      // The box: full width, clipped in to the page's width when not expanded.
+      const inset = ((gw - cw) / 2) * (1 - e);
+      g.style.clipPath = `inset(0 ${inset.toFixed(1)}px 0 ${inset.toFixed(1)}px round 20px)`;
+      // The window: centred in the page width (and smaller under the hero), or on the right half.
       const s0 = Number(getComputedStyle(el).getPropertyValue("--s0")) || 0.6;
-      if (push.current) push.current.style.transform = `scale(${s0 + (1 - s0) * intro})`;
-      if (caption.current) caption.current.style.opacity = String(clamp(intro * 4 - 3));
-      if (ground.current) ground.current.style.setProperty("--ls-par", String(1 - intro));
+      const w0 = cw * 0.86 * (s0 + (1 - s0) * intro);
+      const scale = w0 / w1 + (1 - w0 / w1) * e;
+      const x0 = (gw - w0) / 2;
+      const x1 = gw * 0.4;
+      const y0 = 40;
+      const y1 = Math.max(32, (gh - h1) / 2);
+      w.style.transform = `translate3d(${(x0 + (x1 - x0) * e).toFixed(1)}px, ${(y0 + (y1 - y0) * e).toFixed(1)}px, 0) scale(${scale.toFixed(4)})`;
+      if (copy.current) {
+        const o = smooth(0.55, 1, e);
+        copy.current.style.opacity = String(o);
+        copy.current.style.transform = `translate3d(${(-24 * (1 - o)).toFixed(1)}px, 0, 0)`;
+        copy.current.style.visibility = o > 0.01 ? "visible" : "hidden";
+      }
+      g.style.setProperty("--ls-par", String(1 - intro));
       const d = dataRef.current;
       if (!d) return;
-      const next = d.locate(p);
+      const next = d.locate(clamp((p - 0.08) / 0.84));
       setPos((cur) => (cur.i === next.i && cur.sub === next.sub ? cur : next));
     };
     const onScroll = () => {
       if (!raf) raf = requestAnimationFrame(update);
     };
-    measure();
-    update();
-    window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", () => {
+    const onResize = () => {
       measure();
       onScroll();
-    });
+    };
+    measure();
+    update();
+    const ro = new ResizeObserver(onResize);
+    if (ground.current) ro.observe(ground.current);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onResize);
     return () => {
       cancelAnimationFrame(raf);
+      ro.disconnect();
       window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onResize);
     };
   }, [mode]);
 
@@ -270,10 +339,10 @@ export function Session() {
     const el = wrap.current;
     if (!el) return;
     const span = el.offsetHeight - window.innerHeight;
-    const y = el.getBoundingClientRect().top + window.scrollY + ((data?.STARTS[i] ?? 0) + 0.02) * span;
+    const q = (data?.STARTS[i] ?? 0) + 0.02;
+    const y = el.getBoundingClientRect().top + window.scrollY + (0.08 + q * 0.84) * span;
     window.scrollTo({ top: y, behavior: "smooth" });
   };
-
 
   const STEPS = data?.STEPS ?? [FIRST];
   const step = STEPS[Math.min(pos.i, STEPS.length - 1)];
@@ -284,40 +353,48 @@ export function Session() {
   // once instead of after hydration; JS only drives the stage where the stage is shown.
   return (
     <>
-    <div className="session-list-only">
-      <SessionList steps={data?.STEPS ?? null} />
-    </div>
-    <section aria-label="Rylow, one task from start to finish" className="session-wrap" ref={wrap}>
-      <div className="session-stage">
-        <div className="container-page flex h-full flex-col">
-          <div ref={caption} className="session-caption" style={{ opacity: 0 }}>
-            <h2 className="session-title" aria-live="polite">
-              <AnimatePresence mode="popLayout" initial={false}>
-                <CaptionLine key={step.id} title={step.title} muted={step.muted} />
-              </AnimatePresence>
-            </h2>
-            <ol className="session-rail" aria-label="Steps">
-              {STEPS.map((s, i) => (
-                <li key={s.id}>
-                  <button type="button" onClick={() => goTo(i)} aria-label={s.title} aria-current={i === pos.i ? "step" : undefined} className="session-tick" />
-                </li>
-              ))}
-            </ol>
-          </div>
+      <div className="session-list-only">
+        <SessionList steps={data?.STEPS ?? null} />
+      </div>
+      <section aria-label="Rylow, one task from start to finish" className="session-wrap" ref={wrap}>
+        <div className="session-stage">
           <div className="session-ground" ref={ground}>
             <Landscape className="absolute inset-0" />
-            {theme && (
-              <p className="session-theme-name" key={theme.id}>
-                {theme.name}
-              </p>
-            )}
+            <div ref={copy} className="session-copy" style={{ opacity: 0, visibility: "hidden" }}>
+              <ol className="session-steps" aria-label="Steps">
+                {STEPS.map((x, i) => (
+                  <li key={x.id}>
+                    <button type="button" onClick={() => goTo(i)} aria-current={i === pos.i ? "step" : undefined} className="session-step">
+                      {LABELS[x.id] ?? x.id}
+                    </button>
+                  </li>
+                ))}
+              </ol>
+              <h2 className="session-title" aria-live="polite">
+                <AnimatePresence mode="popLayout" initial={false}>
+                  <CaptionLine key={step.id} title={step.title} muted={step.muted} />
+                </AnimatePresence>
+              </h2>
+              <AnimatePresence mode="popLayout" initial={false}>
+                {theme && (
+                  <motion.p
+                    key={theme.id}
+                    className="session-theme-name"
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0, transition: { duration: 0.25 } }}
+                    exit={{ opacity: 0, y: -6, transition: { duration: 0.15 } }}
+                  >
+                    {theme.name}
+                  </motion.p>
+                )}
+              </AnimatePresence>
+            </div>
             <div ref={push} className="session-push">
               <Window shot={shot} cam={step.cam} note={shot.note ?? step.note} typed={pos.i === 0 ? typed : null} />
             </div>
           </div>
         </div>
-      </div>
-    </section>
+      </section>
     </>
   );
 }

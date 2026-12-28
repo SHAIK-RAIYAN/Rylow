@@ -3,8 +3,6 @@
 import { type PointerEvent, useMemo, useState } from "react";
 import type { Day } from "@/lib/use-downloads";
 
-const W = 148;
-const H = 30;
 const PAD = 3;
 
 /** Monotone cubic (Fritsch–Carlson) through the points: smooth, and never dips below the data. */
@@ -49,7 +47,7 @@ const fmt = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en
  * Every real npm download since the package was created, as a running total: a curve that only
  * climbs. It draws itself in once the install box is built; pointing at it reads out any day.
  */
-export function DownloadCurve({ daily, show }: { daily: Day[]; show: boolean }) {
+export function DownloadCurve({ daily, show, width: W = 148, height: H = 30 }: { daily: Day[]; show: boolean; width?: number; height?: number }) {
   const [hover, setHover] = useState<number | null>(null);
   const { pts, line, area, totals } = useMemo(() => {
     let run = 0;
@@ -62,7 +60,7 @@ export function DownloadCurve({ daily, show }: { daily: Day[]; show: boolean }) 
     const line = monotonePath(pts);
     const last = pts[pts.length - 1];
     return { pts, line, area: `${line}L${last.x} ${H}L${pts[0].x} ${H}Z`, totals };
-  }, [daily]);
+  }, [daily, W, H]);
 
   const move = (e: PointerEvent<SVGSVGElement>) => {
     const r = e.currentTarget.getBoundingClientRect();

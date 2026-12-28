@@ -1,5 +1,6 @@
 "use client";
 
+import { AnimatePresence, motion } from "motion/react";
 import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
 import { SectionHead } from "./section-head";
 import { VoiceWave, type WaveHandle } from "./voice-wave";
@@ -48,7 +49,8 @@ export function VoiceSection() {
   const [phase, setPhase] = useState<Phase>("idle");
   const [text, setText] = useState("");
   const [interim, setInterim] = useState("");
-  const [sent, setSent] = useState<string[]>([]);
+  const [sent, setSent] = useState<{ id: number; text: string } | null>(null);
+  const [info, setInfo] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const wave = useRef<WaveHandle>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -215,7 +217,7 @@ export function VoiceSection() {
   const send = () => {
     const t = text.trim();
     if (!t) return;
-    setSent((s) => [...s.slice(-2), t]);
+    setSent((s) => ({ id: (s?.id ?? 0) + 1, text: t }));
     setText("");
   };
 
@@ -256,16 +258,54 @@ export function VoiceSection() {
         <span className="text-ink">nothing is sent until you press Enter</span>.
       </SectionHead>
 
-      <div className="voice-panel mt-12 rounded-2xl p-5 sm:p-7">
+      <div className="voice-panel relative mt-12 rounded-2xl p-5 sm:p-7">
+        {/* About this demo: a small "i" in the corner; its note opens on hover, focus or click. */}
+        <div className="voice-info" onPointerEnter={() => setInfo(true)} onPointerLeave={() => setInfo(false)}>
+          <button
+            type="button"
+            className="voice-info-btn pressable"
+            aria-label="About this voice demo"
+            aria-expanded={info}
+            aria-controls="voice-info-note"
+            onClick={() => setInfo((v) => !v)}
+            onFocus={() => setInfo(true)}
+            onBlur={() => setInfo(false)}
+          >
+            i
+          </button>
+          <AnimatePresence>
+            {info && (
+              <motion.p
+                id="voice-info-note"
+                role="note"
+                className="voice-info-note"
+                initial={{ opacity: 0, y: -4, scale: 0.97 }}
+                animate={{ opacity: 1, y: 0, scale: 1, transition: { duration: 0.18, ease: [0.22, 1, 0.36, 1] } }}
+                exit={{ opacity: 0, y: -4, scale: 0.97, transition: { duration: 0.12 } }}
+              >
+                {supported === false
+                  ? "Your browser has no speech recognition, so this plays a short demo. Try Chrome, Edge or Safari."
+                  : "Uses your browser’s speech recognition; in Chrome the audio goes to Google to be transcribed. Rylow’s own voice input runs on your machine."}
+              </motion.p>
+            )}
+          </AnimatePresence>
+        </div>
         <div className="font-mono text-[15px] max-sm:text-[13px]">
-          {/* What was sent, as the CLI echoes a prompt. */}
+          {/* The last prompt sent, as the CLI echoes it; a new one lifts the old one out. */}
           <div className="voice-history" aria-live="polite">
-            {sent.map((m, i) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: an append-only list of three
-              <p key={`${i}-${m}`} className="voice-sent">
-                <span className="text-ink-3">&gt;</span> {m}
-              </p>
-            ))}
+            <AnimatePresence mode="popLayout" initial={false}>
+              {sent && (
+                <motion.p
+                  key={sent.id}
+                  className="voice-sent"
+                  initial={{ opacity: 0, y: 14, filter: "blur(4px)" }}
+                  animate={{ opacity: 1, y: 0, filter: "blur(0px)", transition: { duration: 0.4, ease: [0.22, 1, 0.36, 1] } }}
+                  exit={{ opacity: 0, y: -12, filter: "blur(4px)", transition: { duration: 0.22, ease: [0.4, 0, 1, 1] } }}
+                >
+                  <span className="text-ink-3">&gt;</span> {sent.text}
+                </motion.p>
+              )}
+            </AnimatePresence>
           </div>
 
           <div className="flex h-7 items-center gap-4 text-[13px]" aria-live="polite">
@@ -339,11 +379,7 @@ export function VoiceSection() {
           >
             Space
           </button>
-          <span className="max-w-md text-[12.5px] leading-relaxed text-ink-3">
-            {supported === false
-              ? "Your browser has no speech recognition, so this plays a short demo. Try Chrome, Edge or Safari."
-              : "Uses your browser’s speech recognition; in Chrome the audio goes to Google to be transcribed. Rylow’s own voice input runs on your machine."}
-          </span>
+
         </div>
       </div>
     </section>

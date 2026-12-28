@@ -1014,3 +1014,136 @@ html.theme-fade *::after {
   min-height: 0;
   overflow: hidden;
 }
+.voice-history {
+  min-height: 1.6em;
+}
+.voice-info {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 2;
+}
+.voice-info-btn {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  font: 600 12px/1 var(--font-geist-mono);
+  font-style: italic;
+  color: var(--ink-3);
+  box-shadow: 0 0 0 1px var(--line-strong);
+  transition: color 150ms ease, box-shadow 150ms ease;
+}
+.voice-info-btn:hover,
+.voice-info-btn[aria-expanded="true"] {
+  color: var(--ink);
+  box-shadow: 0 0 0 1px var(--ink-3);
+}
+.voice-info-note {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 18rem;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ink-2);
+  background: var(--bg-raised);
+  box-shadow: 0 0 0 1px var(--line-strong), 0 12px 30px -10px rgb(0 0 0 / 0.35);
+  transform-origin: top right;
+}
+.install-lead {
+  padding: 14px 16px 2px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--ink-2);
+}
+.downloads-card {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 16px 18px;
+  border-radius: 16px;
+  background: var(--bg-raised);
+  box-shadow: 0 0 0 1px var(--line), var(--shadow-raised);
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 500ms var(--ease-out), transform 500ms var(--ease-out);
+}
+.downloads-card[data-show="true"] {
+  opacity: 1;
+  transform: none;
+}
+@media (min-width: 768px) {
+  .hero-row {
+    grid-template-columns: minmax(0, 34rem) minmax(0, 1fr) !important;
+    align-items: stretch !important;
+  }
+}
+/* Scripts and CI diagram. */
+.dg-light {
+  fill: var(--line-strong);
+}
+.dg-dim {
+  fill: var(--ink-3);
+}
+.dg-str {
+  fill: var(--teal);
+}
+.dg-key {
+  fill: var(--violet);
+}
+.dg-ok {
+  fill: var(--teal);
+  font-weight: 600;
+}
+.dg-pipe {
+  animation-duration: 1600ms;
+  animation-delay: 1500ms;
+}
+.dg-stop {
+  fill: var(--bg);
+  stroke: var(--line-strong);
+  stroke-width: 1.5;
+  animation: dg-stop 300ms var(--ease-out) both;
+  animation-delay: calc(1500ms + var(--k, 0) * 530ms);
+}
+.dg-stop-end {
+  animation-name: dg-stop-end;
+}
+.dg-tick {
+  fill: none;
+  stroke: var(--bg);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: dg-draw 300ms var(--ease-out) 3200ms both;
+}
+.dg-run {
+  animation: dg-travel 1600ms var(--ease-in-out) 1500ms both;
+}
+@keyframes dg-stop {
+  to {
+    fill: var(--violet);
+    stroke: var(--violet);
+  }
+}
+@keyframes dg-stop-end {
+  to {
+    fill: var(--teal);
+    stroke: var(--teal);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dg-stop,
+  .dg-tick,
+  .dg-run,
+  .dg-pipe {
+    animation: none !important;
+  }
+}

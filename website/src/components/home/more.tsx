@@ -83,23 +83,55 @@ function Sessions() {
 }
 
 function Headless() {
-  const lines = [
-    { t: '$ rylow run --json "fix the failing test"', c: "dg-cmd" },
-    { t: '{"type":"session.started", ...}', c: "dg-json" },
-    { t: '{"type":"tool.completed", ...}', c: "dg-json" },
-    { t: '{"type":"run.result","data":{"status":"success","exitCode":0}}', c: "dg-json dg-json-on" },
+  // A CI job: rylow run streams JSON events (real type names), its run.result ends the run, and the
+  // exit code is what the pipeline reads.
+  const events = [
+    { type: "session.started", rest: ", ...}" },
+    { type: "tool.completed", rest: ", ...}" },
+    { type: "tool.completed", rest: ", ...}" },
   ];
+  const nodes = [
+    { x: 70, label: "git push" },
+    { x: 200, label: "rylow run" },
+    { x: 330, label: "run.result" },
+    { x: 450, label: "exit 0" },
+  ];
+  const track = "M70 248 H450";
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="dg">
-      <rect x="24" y="36" width="472" height="176" rx="12" className="dg-box" />
-      {lines.map((l, i) => (
-        <text key={l.t} x="44" y={74 + i * 34} className={`dg-mono ${l.c} dg-type`} style={{ "--k": i } as React.CSSProperties}>
-          {l.t}
+      <rect x="20" y="10" width="480" height="168" rx="12" className="dg-box" />
+      <path d="M20 34 H500" className="dg-line" />
+      {[0, 1, 2].map((i) => (
+        <circle key={i} cx={36 + i * 13} cy="22" r="4" className="dg-light" />
+      ))}
+      <text x="260" y="26" textAnchor="middle" className="dg-label">ci · rylow run</text>
+      <text x="36" y="60" className="dg-mono dg-cmd dg-type" style={{ "--k": 0 } as React.CSSProperties}>
+        <tspan className="dg-dim">$ </tspan>rylow run --json --yes <tspan className="dg-str">"fix the failing test"</tspan>
+      </text>
+      {events.map((e, i) => (
+        <text key={e.type + i} x="36" y={88 + i * 21} className="dg-mono dg-json dg-type" style={{ "--k": i + 1 } as React.CSSProperties}>
+          {'{"type":"'}
+          <tspan className="dg-key">{e.type}</tspan>
+          {'"'}
+          {e.rest}
         </text>
       ))}
-      <path d="M260 212 V250" className="dg-draw dg-accent dg-late" pathLength={1} />
-      <rect x="200" y="250" width="120" height="34" rx="9" className="dg-box dg-box-on dg-fade dg-late" />
-      <text x="260" y="272" textAnchor="middle" className="dg-title dg-fade dg-late">exit 0 · CI ✓</text>
+      <text x="36" y="160" className="dg-mono dg-json dg-type" style={{ "--k": 4 } as React.CSSProperties}>
+        {'{"type":"'}
+        <tspan className="dg-ok">run.result</tspan>
+        {'","data":{"status":"success","exitCode":0}}'}
+      </text>
+
+      <path d={track} className="dg-line" />
+      <path d={track} className="dg-draw dg-accent dg-pipe" pathLength={1} />
+      {nodes.map((n, i) => (
+        <g key={n.label} style={{ "--k": i } as React.CSSProperties}>
+          <circle cx={n.x} cy="248" r="8" className={`dg-stop ${i === nodes.length - 1 ? "dg-stop-end" : ""}`} />
+          <text x={n.x} y="276" textAnchor="middle" className="dg-label">{n.label}</text>
+        </g>
+      ))}
+      <path d="M446 248 l3 3 l6 -7" className="dg-tick" pathLength={1} />
+      <circle r="4" className="dg-dot dg-run" style={{ offsetPath: `path("${track}")` }} />
     </svg>
   );
 }
