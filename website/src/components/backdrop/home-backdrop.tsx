@@ -5,6 +5,7 @@ import { Backdrop, onThemeChange, readPalette } from "./backdrop";
 import type { HeroPainterId, HeroPointer } from "./hero-painters";
 
 const HEROES = [
+  { id: "world", name: "World" },
   { id: "landscape", name: "Night valley" },
   { id: "agents", name: "Agent grid" },
   { id: "prompts", name: "Prompt matrix" },
@@ -14,7 +15,7 @@ const HEROES = [
 type HeroId = (typeof HEROES)[number]["id"];
 const KEY = "rylow:hero";
 /** Until the owner picks one. */
-const DEFAULT: HeroId = "landscape";
+const DEFAULT: HeroId = "world";
 
 /**
  * The hero's ground. Picks a variant from ?hero=, then this browser's last choice, then the
@@ -40,7 +41,9 @@ export function HomeBackdrop() {
   if (!hero) return null;
   return (
     <>
-      {hero === "blockwork" ? (
+      {hero === "world" ? (
+        <WorldBackdrop />
+      ) : hero === "blockwork" ? (
         <BlockworkBackdrop />
       ) : hero === "landscape" ? (
         <LandscapeBackdrop />
@@ -57,6 +60,127 @@ export function HomeBackdrop() {
         </div>
       )}
     </>
+  );
+}
+
+// What each chapter of the page asks of the world, and how much of a veil the copy needs.
+const CHAPTERS: Record<string, { aurora: number; flies: number; dawn: number; veil: number }> = {
+  dusk: { aurora: 0, flies: 0, dawn: 0, veil: 0.18 },
+  night: { aurora: 0, flies: 0, dawn: 0, veil: 0.5 },
+  stage: { aurora: 0, flies: 0, dawn: 0, veil: 0 },
+  aurora: { aurora: 1, flies: 0, dawn: 0, veil: 0.35 },
+  flies: { aurora: 0.25, flies: 1, dawn: 0, veil: 0.4 },
+  dawn: { aurora: 0, flies: 0, dawn: 1, veil: 0.12 },
+};
+
+/**
+ * The world (see world/world-shader.ts): the whole home page is one journey down a valley over
+ * one night's work. The scroll moves the camera; the chapter in view sets the sky (aurora for
+ * voice, fireflies for sub-agents, sunrise at the close) and a soft veil under reading-heavy
+ * sections. The session stage and the footer show this world instead of their own landscapes.
+ * Loaded at idle; without WebGL2 the page keeps its own landscapes; reduced motion draws still
+ * frames as you scroll.
+ */
+function WorldBackdrop() {
+  const host = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const veilRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = host.current;
+    const canvas = canvasRef.current;
+    const veil = veilRef.current;
+    if (!el || !canvas || !veil) return;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let disposed = false;
+    let cleanup = () => {};
+    const start = async () => {
+      const { createWorld } = await import("@/components/world/world-shader");
+      if (disposed) return;
+      const world = createWorld(canvas, window.innerWidth < 640 ? 3 : 4);
+      if (!world) return;
+      const pal = readPalette();
+      world.setDay(!pal.dark, true);
+      world.setViolet(pal.violet);
+      let isDay = !pal.dark;
+      document.documentElement.dataset.world = "on";
+      let raf = 0;
+      let dirty = true;
+      const t0 = performance.now();
+      const chapter = () => {
+        const mid = window.innerHeight * 0.5;
+        let name = "dusk";
+        for (const s of document.querySelectorAll<HTMLElement>("[data-world]")) {
+          if (s.offsetHeight === 0) continue;
+          const r = s.getBoundingClientRect();
+          if (r.top <= mid && r.bottom >= mid) name = s.classList.contains("session-wrap") ? "stage" : (s.dataset.world ?? name);
+        }
+        return CHAPTERS[name] ?? CHAPTERS.dusk;
+      };
+      const onScroll = () => {
+        const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+        const c = chapter();
+        world.set({ progress: Math.min(1, window.scrollY / max), aurora: c.aurora, flies: c.flies, dawn: c.dawn });
+        // Daylight is brighter behind the copy: a little more veil (never over the stage).
+        veil.style.opacity = String(c.veil > 0 ? Math.min(0.85, c.veil + (isDay ? 0.2 : 0)) : 0);
+        dirty = true;
+      };
+      const loop = (now: number) => {
+        raf = requestAnimationFrame(loop);
+        if (document.hidden) return;
+        // Reduced motion: still frames, redrawn only when the scroll or theme changes.
+        if (reduce && !dirty) return;
+        dirty = false;
+        world.frame(reduce ? 30000 + (window.scrollY % 1) : now - t0);
+      };
+      const onMove = (e: PointerEvent) => {
+        if (e.pointerType !== "mouse" || reduce) return;
+        world.setPointer(e.clientX / window.innerWidth - 0.5, 0.5 - e.clientY / window.innerHeight);
+      };
+      const onResize = () => {
+        world.resize();
+        onScroll();
+      };
+      const offTheme = onThemeChange(() =>
+        requestAnimationFrame(() => {
+          const pl = readPalette();
+          world.setDay(!pl.dark, reduce);
+          world.setViolet(pl.violet);
+          isDay = !pl.dark;
+          onScroll();
+          dirty = true;
+        }),
+      );
+      onScroll();
+      el.dataset.ready = "true";
+      raf = requestAnimationFrame(loop);
+      window.addEventListener("scroll", onScroll, { passive: true });
+      window.addEventListener("pointermove", onMove, { passive: true });
+      window.addEventListener("resize", onResize);
+      cleanup = () => {
+        cancelAnimationFrame(raf);
+        window.removeEventListener("scroll", onScroll);
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("resize", onResize);
+        offTheme();
+        world.dispose();
+        delete document.documentElement.dataset.world;
+      };
+    };
+    const idle = (cb: () => void) =>
+      typeof window.requestIdleCallback === "function" ? window.requestIdleCallback(cb, { timeout: 1000 }) : setTimeout(cb, 250);
+    idle(() => {
+      start().catch((err) => console.warn("world: failed to start, keeping the page's own landscapes", err));
+    });
+    return () => {
+      disposed = true;
+      cleanup();
+    };
+  }, []);
+  return (
+    <div ref={host} className="hero-backdrop world-host" aria-hidden="true">
+      <canvas ref={canvasRef} className="blocks-canvas world-canvas" />
+      <div ref={veilRef} className="world-veil" />
+    </div>
   );
 }
 

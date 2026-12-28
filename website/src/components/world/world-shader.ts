@@ -100,7 +100,7 @@ void main() {
     vec3 p = ro + rd * t;
     float h = p.y - terrainAt(p.xz, t < 60.0);
     if (h < 0.002 * t) { hit = true; break; }
-    t += max(0.45 * h, 0.02 * t);
+    t += max(0.38 * h, 0.012 * t);
     if (t > 240.0) break;
   }
 
@@ -116,7 +116,7 @@ void main() {
     // Water mirrors the sky, darker by day so it never blows out.
     col = skyColor(rr, L, night, dawn) * mix(0.42, 0.55, night);
     // A glitter path toward the light, fading with distance (no zebra on small far patches).
-    col += mix(vec3(1.0, 0.9, 0.7), vec3(0.85, 0.85, 1.0), night) * pow(max(dot(rr, L), 0.0), 60.0) * (0.6 + ripple) * 0.8 * exp(-tw * 0.012) * mix(0.5, 1.0, night);
+    col += mix(vec3(1.0, 0.9, 0.7), vec3(0.85, 0.85, 1.0), night) * pow(max(dot(rr, L), 0.0), 60.0) * (0.6 + ripple) * 0.8 * exp(-tw * 0.012) * mix(0.5, 1.0, night) * (1.0 - dawn * 0.75);
     t = tw;
   } else if (hit) {
     vec3 p = ro + rd * t;
@@ -139,7 +139,8 @@ void main() {
   }
 
   // Atmosphere: distance fog toward the horizon colour, plus a low valley mist.
-  float fog = 1.0 - exp(-t * mix(0.006, 0.009, night));
+  // Day haze is thicker than night fog: the valley falls away into pale air behind the copy.
+  float fog = 1.0 - exp(-t * mix(0.013, 0.009, night));
   vec3 fogCol = skyColor(normalize(vec3(rd.x, 0.02, rd.z)), L, night, dawn);
   col = mix(col, fogCol, (hit || water) ? fog : 0.0);
   float mist = exp(-max(0.0, (ro + rd * min(t, 200.0)).y - WATER) * 0.35) * smoothstep(20.0, 80.0, t);

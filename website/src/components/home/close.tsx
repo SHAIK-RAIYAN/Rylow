@@ -1,4 +1,4 @@
-import { BlocksWordmark } from "@/components/blocks/blocks-wordmark";
+import { PixelWordmarkPrint } from "@/components/brand/logo";
 import { IconArrowUpRight, IconGitHub, IconNpm } from "@/components/icons";
 import { CopyButton } from "@/components/install/copy-button";
 import { Reveal, Words } from "@/components/motion/reveal";
@@ -10,9 +10,9 @@ import { site } from "@/lib/site";
  */
 export function Close() {
   return (
-    <section aria-labelledby="close" className="pt-36 max-sm:pt-24">
+    <section data-world="dawn" aria-labelledby="close" className="pt-36 max-sm:pt-24">
       <Reveal className="px-host" margin="-20% 0px">
-        <BlocksWordmark />
+        <PixelWordmarkPrint className="h-auto w-full text-ink" />
       </Reveal>
       <div className="mt-14 grid items-end gap-x-12 gap-y-8 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <Reveal as="h2" id="close" className="reveal-words text-headline leading-[1.05] font-semibold tracking-[-0.02em] text-ink max-sm:text-[2rem]">

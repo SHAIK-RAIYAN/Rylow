@@ -80,7 +80,8 @@ export function Footer() {
 
       {/* The landscape, faded into the page at its top edge. */}
       <div
-        className="relative h-[clamp(240px,34vw,460px)] w-full"
+        data-world="dawn"
+        className="footer-landscape relative h-[clamp(240px,34vw,460px)] w-full"
         style={{
           maskImage: "linear-gradient(to bottom, transparent, #000 30%)",
           WebkitMaskImage: "linear-gradient(to bottom, transparent, #000 30%)",

@@ -257,7 +257,7 @@ export function VoiceSection() {
 
   const isListening = phase === "listening";
   return (
-    <section aria-labelledby="voice" className="py-28 max-sm:py-20">
+    <section data-world="aurora" aria-labelledby="voice" className="py-28 max-sm:py-20">
       <SectionHead id="voice" title="Or just say it.">
         Hold <kbd className="rounded-md border border-line-strong px-1.5 py-0.5 font-mono text-[0.85em] text-ink">Space</kbd>{" "}
         and talk. Your words land in the prompt, and{" "}

@@ -355,13 +355,13 @@ export function Session() {
   // once instead of after hydration; JS only drives the stage where the stage is shown.
   return (
     <>
-      <div className="session-list-only">
+      <div data-world="night" className="session-list-only">
         <SessionList steps={data?.STEPS ?? null} />
       </div>
-      <section aria-label="Rylow, one task from start to finish" className="session-wrap" ref={wrap}>
+      <section data-world="night" aria-label="Rylow, one task from start to finish" className="session-wrap" ref={wrap}>
         <div className="session-stage">
           <div className="session-ground" ref={ground}>
-            <Landscape className="absolute inset-0" />
+            <Landscape className="session-landscape absolute inset-0" />
             <div ref={copy} className="session-copy" style={{ opacity: 0, visibility: "hidden" }}>
               <ol className="session-steps" aria-label="Steps">
                 {STEPS.map((x, i) => (

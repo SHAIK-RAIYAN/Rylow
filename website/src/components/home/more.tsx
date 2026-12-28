@@ -195,7 +195,7 @@ export function MoreSection() {
 
   const f = FEATURES[on];
   return (
-    <section ref={root} aria-labelledby="more" className="pt-36 max-sm:pt-24" onPointerLeave={() => setHeld(false)}>
+    <section ref={root} data-world="flies" aria-labelledby="more" className="pt-36 max-sm:pt-24" onPointerLeave={() => setHeld(false)}>
       <Reveal as="h2" className="reveal-words text-headline leading-[1.05] font-semibold tracking-[-0.02em] text-ink max-sm:text-[2rem]">
         <span id="more" className="relative -top-24 block" aria-hidden="true" />
         <Words text="There when you need more." />

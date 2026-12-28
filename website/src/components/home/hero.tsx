@@ -9,7 +9,7 @@ import { Words } from "@/components/motion/reveal";
  */
 export function Hero() {
   return (
-    <section aria-labelledby="hero-title" className="relative z-10 container-page pt-24 max-md:pt-16">
+    <section data-world="dusk" aria-labelledby="hero-title" className="relative z-10 container-page pt-24 max-md:pt-16">
       <h1 className="hero-title hero-load" id="hero-title">
         <Words text="Tell your terminal" />
         <br />
