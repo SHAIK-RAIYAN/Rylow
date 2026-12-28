@@ -136,7 +136,7 @@ html {
 body {
   background: var(--bg);
   color: var(--ink);
-  font-family: var(--font-sans);
+  font-family: var(--font-geist-sans);
   font-feature-settings: "ss01", "cv11";
 }
 
@@ -270,6 +270,77 @@ html.lenis body {
     transform: none;
     filter: none;
     transition: opacity 300ms ease;
+  }
+}
+
+/* ---------- voice demo ---------- */
+.voice-panel {
+  background: var(--bg-raised);
+  box-shadow: 0 0 0 1px var(--line), var(--shadow-raised);
+}
+.voice-composer {
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--violet) 55%, transparent);
+}
+/* The key cap: pressed state sinks 2px and loses its lower edge, like a real key. */
+.voice-key {
+  min-width: 11rem;
+  height: 44px;
+  padding: 0 20px;
+  border-radius: 10px;
+  font: 500 14px/1 var(--font-geist-mono);
+  color: var(--ink);
+  background: var(--bg);
+  box-shadow: 0 0 0 1px var(--line-strong), 0 3px 0 0 var(--line-strong);
+  transition: transform 120ms var(--ease-out), box-shadow 120ms var(--ease-out), background-color 150ms ease;
+  touch-action: none;
+}
+.voice-key:hover {
+  background: var(--bg-hover);
+}
+.voice-key[data-pressed="true"] {
+  transform: translateY(2px);
+  box-shadow: 0 0 0 1px var(--violet), 0 1px 0 0 var(--line-strong);
+}
+.voice-caret {
+  display: inline-block;
+  width: 0.55em;
+  height: 1.1em;
+  margin-left: 2px;
+  vertical-align: -0.18em;
+  background: var(--violet);
+  animation: caret 1.06s steps(2, jump-none) infinite;
+}
+@keyframes caret {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+.voice-final {
+  animation: voice-firm 400ms var(--ease-out) both;
+}
+@keyframes voice-firm {
+  from { opacity: 0.4; filter: blur(2px); }
+}
+/* transitions.dev 15 shimmer text: a highlight band sweeps the muted label. */
+.voice-shimmer {
+  background: linear-gradient(90deg, var(--ink-3) 0%, var(--ink) 45%, var(--ink-3) 90%) 0 0 / 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmer 1.2s linear infinite;
+}
+@keyframes shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-caret,
+  .voice-shimmer,
+  .voice-final {
+    animation: none;
+  }
+  .voice-shimmer {
+    color: var(--ink-2);
+    background: none;
   }
 }
 

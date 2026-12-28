@@ -46,7 +46,7 @@
   background: transparent;
   height: 26px;
   padding: 0 10px;
-  font: 500 13px/1 var(--font-sans);
+  font: 500 13px/1 var(--font-geist-sans);
   color: var(--ink-3);
   cursor: pointer;
   border-radius: 7px;
@@ -148,7 +148,7 @@
   display: inline-flex;
   align-items: center;
   overflow: hidden;
-  font: 500 12px/1 var(--font-sans);
+  font: 500 12px/1 var(--font-geist-sans);
   white-space: nowrap;
   pointer-events: none;
   background: var(--ink);
