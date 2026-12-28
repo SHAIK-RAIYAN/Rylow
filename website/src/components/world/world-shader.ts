@@ -330,7 +330,10 @@ export async function createWorld(canvas: HTMLCanvasElement, pixel: number): Pro
       gl.bindVertexArray(vao);
       // A canvas created before layout settled (1 x 1) is sized as soon as it has a box.
       if (canvas.width <= 1 && canvas.clientWidth > 1) resize();
-      const dt = last < 0 ? 0.016 : Math.min(0.1, (t - last) / 1000);
+      // Time can step backwards (the first still is drawn at 30 s, the animation then starts
+      // from the real clock). A negative step would make the easing explode to Infinity and
+      // the uniforms NaN, which draws a black world, so the step never goes below zero.
+      const dt = last < 0 ? 0.016 : Math.max(0, Math.min(0.1, (t - last) / 1000));
       last = t;
       const k = (rate: number) => 1 - Math.exp(-dt * rate);
       cur.progress += (to.progress - cur.progress) * k(6);
@@ -340,6 +343,14 @@ export async function createWorld(canvas: HTMLCanvasElement, pixel: number): Pro
       day.cur += (day.to - day.cur) * k(4.5);
       ptr.cx += (ptr.x - ptr.cx) * k(2.5);
       ptr.cy += (ptr.y - ptr.cy) * k(2.5);
+      // A value that is not a number never survives a frame: it snaps to its target.
+      for (const key of ["progress", "aurora", "flies", "dawn"] as const) {
+        if (!Number.isFinite(cur[key])) cur[key] = to[key];
+      }
+      if (!Number.isFinite(ptr.cx) || !Number.isFinite(ptr.cy)) {
+        ptr.cx = ptr.x;
+        ptr.cy = ptr.y;
+      }
       gl.uniform1f(U.time, t / 1000);
       gl.uniform1f(U.prog, cur.progress);
       gl.uniform1f(U.aurora, cur.aurora);
