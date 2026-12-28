@@ -90,10 +90,10 @@ export function ModelsSection() {
       </div>
 
       <div className="relative mt-6">
-        <MacWindow title="api — rylow">
+        {/* These captures exist in Rylow's dark theme only, so the window stays dark in both site themes. */}
+        <MacWindow title="api — rylow" className="mac-window-dark">
           <div className="term-fit">
-            <Screen frame={frame} theme="dark" className="only-dark" fromRow={11} />
-            <Screen frame={frame} theme="dark" className="only-light" fromRow={11} />
+            <Screen frame={frame} theme="dark" fromRow={11} />
           </div>
         </MacWindow>
         {/* Annotation: a leader from the note down to the model in the status line. */}
