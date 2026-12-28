@@ -3,15 +3,17 @@
 import { useEffect, useState } from "react";
 
 /**
- * "On this page": the page's h2s, with the one being read marked. A heading counts as read
- * once it passes the top third of the viewport; the last heading wins at the bottom of the page.
+ * "On this page": the page's h2s, with the one being read marked. It is pinned beside the article
+ * (self-start, so the grid does not stretch it and sticky has room to work). A heading becomes
+ * current once it rises above the middle of the screen (45%); at the bottom of the page the last one
+ * wins.
  */
 export function Toc({ sections }: { sections: { id: string; title: string }[] }) {
   const [active, setActive] = useState<string | undefined>(sections[0]?.id);
 
   useEffect(() => {
     const update = () => {
-      const line = window.innerHeight / 3;
+      const line = window.innerHeight * 0.45;
       let current: string | undefined = sections[0]?.id;
       for (const s of sections) {
         const el = document.getElementById(s.id);
@@ -33,7 +35,7 @@ export function Toc({ sections }: { sections: { id: string; title: string }[] })
 
   if (sections.length < 2) return null;
   return (
-    <nav aria-label="On this page" className="sticky top-[72px] hidden xl:block">
+    <nav aria-label="On this page" className="sticky top-[88px] hidden self-start xl:block">
       <p className="text-[12.5px] font-medium text-ink-3">On this page</p>
       <ul className="mt-3 flex flex-col border-l border-line">
         {sections.map((s) => (

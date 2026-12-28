@@ -95,7 +95,7 @@ export const DOCS: DocPage[] = [
     title: "MCP servers",
     summary: "Add tools from MCP servers.",
     group: "Go further",
-    sections: sec("Add a server", "Trust and pins"),
+    sections: sec("Add a server", "Trust"),
   },
   {
     slug: "headless",
