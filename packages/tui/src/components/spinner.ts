@@ -62,6 +62,8 @@ export interface SpinnerLineProps {
   pausedFor?: string | undefined;
   /** Hint after the time, default "esc to interrupt"; "" for none. */
   hint?: string | undefined;
+  /** Leave the elapsed time out (the label carries its own countdown, as a retry does). */
+  hideTime?: boolean | undefined;
 }
 
 /**
@@ -129,7 +131,7 @@ export function renderSpinnerLine(props: SpinnerLineProps, ctx: RenderCtx): Line
   const build = (withTime: boolean, withHint: boolean): Line => [
     ...(glyph ? [{ text: `${glyph} `, style: "spinner" }] : []),
     ...labelSpans,
-    ...(withTime ? [{ text: ` ${time}`, style: "text.subtle" }] : []),
+    ...(withTime && !props.hideTime ? [{ text: ` ${time}`, style: "text.subtle" }] : []),
     ...(withHint && hint ? [{ text: ` ${dot} ${hint}`, style: "text.subtle" }] : []),
   ];
   for (const [t, h] of [

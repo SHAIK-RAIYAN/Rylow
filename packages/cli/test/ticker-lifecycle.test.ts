@@ -287,6 +287,29 @@ describe("lifecycle line (P12-T05)", () => {
     expect(line(s, 1000)).toContain("⏸ Waiting for approval");
   });
 
+  it("a retry counts down live as the row's only timer (UX5-S03)", () => {
+    const clock = { t: 0 };
+    const s = makeState(clock);
+    clock.t = 10_000;
+    reduceEvent(
+      s,
+      ev("provider.retry", {
+        attempt: 1,
+        maxAttempts: 5,
+        delayMs: 4000,
+        reason: "rate_limited",
+        label: "Retrying in 4s (rate limited)",
+      }),
+      rctx,
+    );
+    expect(line(s, 10_000)).toBe("  ✶ Retrying in 4s (rate limited)… · esc to interrupt");
+    expect(line(s, 11_200)).toBe("  ✶ Retrying in 3s (rate limited)… · esc to interrupt");
+    expect(line(s, 14_100)).toBe("  ✶ Retrying (rate limited)… · esc to interrupt");
+    // The next event clears the status; the elapsed timer comes back.
+    reduceEvent(s, ev("reasoning.delta", { reasoningDelta: "hmm" }), rctx);
+    expect(line(s, 15_000)).toMatch(/\d+s · esc to interrupt$/);
+  });
+
   it("sits above the status line and shows no '[streaming...]' tag", () => {
     const s = makeState({ t: 0 });
     const live = buildFrame(s, rctx).live.map((l) => l.map((x) => x.text).join(""));
