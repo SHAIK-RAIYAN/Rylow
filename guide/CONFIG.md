@@ -146,14 +146,19 @@ Generated from the settings schema (`npm run gen:guide`). Nested keys are writte
 | `lsp.maxDiagnosticsPerFile` | integer | `20` |
 | `lsp.idleShutdownMs` | integer | `600000` |
 | `providers` | object | `{}` |
-| `network.connectTimeoutMs` | integer | `30000` |
+| `network.connectTimeoutMs` | integer |  |
 | `network.firstChunkTimeoutMs` | integer |  |
-| `network.idleTimeoutMs` | integer | `120000` |
+| `network.idleTimeoutMs` | integer |  |
 | `network.requestTimeoutMs` | integer |  |
 | `cache.anthropicTtl` | "5m" \| "1h" | `"5m"` |
 | `update.checkOnStartup` | boolean | `true` |
 | `telemetry.enabled` | boolean | `false` |
 <!-- END GENERATED:settings -->
+
+Note: the `network.*` timeouts are unset by default, so each provider keeps its own: hosted APIs
+wait up to 120 s for the first data and stop after 120 s of silence; local engines (Ollama,
+llama.cpp, vLLM, LM Studio, Jan) wait up to 10 minutes for the first data while a model loads.
+A value you set applies to every provider.
 
 Note: the `shell.*` settings are accepted but not read by any code yet (KI-032).
 
