@@ -1,13 +1,17 @@
+import * as fs from "node:fs";
 import * as path from "node:path";
 import type { RegisteredTool, ToolRegistry } from "@rylow/core";
 import { LspManager, type LspServerConfig } from "@rylow/integrations";
 import type { Settings } from "@rylow/protocol";
 import { wrapIntegrationTool } from "./integration-tool.js";
+import { isOnPath } from "./vcs-tools.js";
 
 export interface LspToolsOptions {
   registry: ToolRegistry;
   settings: Settings;
   workspaceRoot: string;
+  /** Environment whose PATH is searched for the language servers (default process.env). */
+  env?: NodeJS.ProcessEnv | undefined;
   /** Test seam: scripted language-server transport instead of spawning a process. */
   spawnClientFn?:
     | ((
@@ -51,6 +55,12 @@ export function registerLspTools(opts: LspToolsOptions): LspManager | undefined 
     settings: settings.lsp,
     ...(opts.spawnClientFn ? { spawnClientFn: opts.spawnClientFn } : {}),
   });
+  // No language server installed: the lsp_* tools could only fail, and their schemas would be
+  // sent with every request for nothing. They appear once one is on PATH.
+  const env = opts.env ?? process.env;
+  const available = (command: string) =>
+    path.isAbsolute(command) ? fs.existsSync(command) : isOnPath(command, env);
+  if (!opts.spawnClientFn && !manager.hasAvailableServer(available)) return undefined;
 
   const tools = manager.createTools();
   for (const t of [

@@ -106,6 +106,14 @@ export class LspManager {
       });
   }
 
+  /** True when some configured server's command is available (`isAvailable` checks one). */
+  hasAvailableServer(isAvailable: (command: string) => boolean): boolean {
+    return Object.values(this.settings.servers).some((c) => {
+      const command = c.command[0];
+      return command !== undefined && isAvailable(command);
+    });
+  }
+
   registerClient(serverName: string, client: LspClient): void {
     this.clients.set(serverName, client);
     this.dropWhenDead(serverName, client);

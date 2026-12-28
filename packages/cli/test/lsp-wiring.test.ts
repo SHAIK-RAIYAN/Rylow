@@ -105,6 +105,21 @@ describe("LSP wiring (P09-T04)", () => {
     await built.dispose();
   });
 
+  it("no language server installed: no lsp tools sent to the model (CLI-R06)", async () => {
+    // env {} has no PATH, so none of the default servers is found; no test transport either.
+    const none = await build(settings());
+    expect(none.registry.has("lsp_diagnostics")).toBe(false);
+    await none.dispose();
+    // A server whose command exists (absolute path) brings them back.
+    const one = await build(
+      settings({
+        servers: { fake: { command: [process.execPath], extensions: [".zz"], rootMarkers: [] } },
+      }),
+    );
+    expect(one.registry.has("lsp_diagnostics")).toBe(true);
+    await one.dispose();
+  });
+
   it("lsp_diagnostics starts the server lazily once and returns parsed diagnostics", async () => {
     await fs.writeFile(path.join(dir, "a.ts"), "const x: string = 1;\nconst unused = 2;\n");
     const counter = { spawns: 0 };

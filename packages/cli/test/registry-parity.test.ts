@@ -21,14 +21,20 @@ describe("interactive and headless expose the same tools (P09-T07)", () => {
     await fs.mkdir(home, { recursive: true });
     await fs.mkdir(ws, { recursive: true });
     const script = await createFakeMcpServerScript(path.join(root, "fake-mcp.mjs"));
-    // Fake MCP server (stdio), web at defaults (keyless search on), LSP on (never spawned here:
-    // it starts lazily and this test makes no lsp_* call and no edits).
+    // Fake MCP server (stdio), web at defaults (keyless search on), LSP on with a server whose
+    // command exists (node; never spawned here: servers start lazily and this test makes no
+    // lsp_* call and no edits). The lsp_* tools only appear when a server is installed.
     await fs.writeFile(
       path.join(home, "settings.json"),
       JSON.stringify({
         mcp: { servers: { fake: { type: "stdio", command: process.execPath, args: [script] } } },
         web: { enabled: true },
-        lsp: { enabled: true },
+        lsp: {
+          enabled: true,
+          servers: {
+            fake: { command: [process.execPath, "--stdio"], extensions: [".zz"], rootMarkers: [] },
+          },
+        },
       }),
     );
     process.env.RYLOW_HOME = home;
