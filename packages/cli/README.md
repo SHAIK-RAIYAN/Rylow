@@ -23,6 +23,10 @@ risky, and `/undo` puts your files back. No account, no telemetry.
 
 > **Alpha.** Expect rough edges.
 
+<a href="https://rylow.vercel.app/video/quickstart-1080.mp4"><img src="https://raw.githubusercontent.com/SHAIK-RAIYAN/Rylow/main/assets/rylow-quickstart.webp" alt="Quick start: install Rylow, run it in a project, ask for a fix, approve the edit, tests pass" width="720" /></a>
+
+<sub>Quick start, 38 s. Click to watch it in full.</sub>
+
 ## Install
 
 Node.js 22.19 or newer, on Windows, macOS or Linux.
