@@ -1,7 +1,20 @@
 {
   "name": "@rylow-ai/cli",
   "version": "0.1.0-alpha.4",
-  "description": "Rylow — a terminal-native, multi-provider AI coding agent",
+  "description": "The AI coding agent for your terminal. Any model: free, local, or your own key.",
+  "keywords": [
+    "ai",
+    "coding-agent",
+    "cli",
+    "terminal",
+    "llm",
+    "ollama",
+    "openrouter",
+    "agent",
+    "tui",
+    "mcp"
+  ],
+  "author": "Shaik Raiyan",
   "license": "AGPL-3.0-only",
   "type": "module",
   "bin": {
@@ -10,6 +23,7 @@
   "files": [
     "dist/**/*.mjs",
     "dist/**/*.wasm",
+    "assets/rylow-banner.webp",
     "README.md",
     "LICENSE"
   ],
@@ -27,7 +41,7 @@
     "url": "git+https://github.com/SHAIK-RAIYAN/Rylow.git",
     "directory": "packages/cli"
   },
-  "homepage": "https://github.com/SHAIK-RAIYAN/Rylow#readme",
+  "homepage": "https://shaik-raiyan.github.io/Rylow/",
   "bugs": {
     "url": "https://github.com/SHAIK-RAIYAN/Rylow/issues"
   },
