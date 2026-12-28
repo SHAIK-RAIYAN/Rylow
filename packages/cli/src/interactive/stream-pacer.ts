@@ -7,8 +7,8 @@
  * small. Once the backlog reaches 8 lines or its oldest text is 120 ms old the
  * pacer catches up (everything at once) and stays in catch-up until the backlog
  * is at most 2 lines and at most 40 ms old. Text is never held longer than
- * 250 ms, and a half-written line is shown once it is 60 ms old. At the end of
- * the stream `flush()` returns everything.
+ * 250 ms, and a half-written line is shown on the next tick: nothing waits for
+ * a newline. At the end of the stream `flush()` returns everything.
  */
 
 export const PACER_CATCHUP_LINES = 8;
@@ -16,7 +16,6 @@ export const PACER_CATCHUP_AGE_MS = 120;
 export const PACER_EXIT_LINES = 2;
 export const PACER_EXIT_AGE_MS = 40;
 export const PACER_MAX_LAG_MS = 250;
-export const PACER_PARTIAL_MS = 60;
 
 interface Chunk {
   text: string;
@@ -91,8 +90,8 @@ export class StreamPacer {
     const joined = this.chunks.map((c) => c.text).join("");
     const nl = joined.indexOf("\n");
     if (nl >= 0) return this.take(joined, nl + 1);
-    // A half-written line: show it once it is old enough, not word by word.
-    return age >= PACER_PARTIAL_MS ? this.drain() : "";
+    // A half-written line: show what has arrived so far.
+    return this.drain();
   }
 
   /** Removes `n` leading characters of `joined` from the queue and returns them. */

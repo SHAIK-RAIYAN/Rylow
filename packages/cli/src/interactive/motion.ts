@@ -293,6 +293,10 @@ export class MotionDriver {
 
   private ensurePacing(): void {
     if (this.clock.has("stream")) return;
+    // The first text after a pause shows at once; the clock paces what follows (and stops
+    // itself on a tick with nothing left).
+    const now = this.pacer.release(this.clock.now());
+    if (now) this.emitDelta(now);
     const ms = this.profile.pacing === "coalesce" ? this.profile.coalesceMs : 33;
     this.clock.start({
       id: "stream",
