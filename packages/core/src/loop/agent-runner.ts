@@ -634,11 +634,24 @@ async function runAgentTurns(input: RunInput, deps: RunnerDeps): Promise<RunOutc
       return { ...c, name, args: schema ? coerceToolArgs(schema, c.args) : c.args };
     });
 
+    // Arguments the tool's schema rejects are refused before policy and approval, so the
+    // user is never asked to approve a call that can only fail. The executor still
+    // validates again (and applies schema defaults) before running anything.
+    const schemaRefusal = (call: { name: string; args: unknown }) => {
+      const parsed = deps.toolRegistry.get(call.name)?.contract.inputSchema.safeParse(call.args);
+      if (!parsed || parsed.success) return undefined;
+      const issues = parsed.error.issues
+        .map((iss) => `${iss.path.join(".") || "root"}: ${iss.message}`)
+        .join("; ");
+      return { code: "TOOL_INVALID_INPUT", error: `Invalid input for ${call.name}: ${issues}` };
+    };
+
     for (const call of calls) {
-      const refusal = rejected.get(call.id);
+      const refusal = rejected.get(call.id) ?? schemaRefusal(call);
       if (refusal !== undefined) {
         order.push(call.id);
-        if (refusal.code === "TOOL_ARGS_INVALID") mistakes += 1;
+        if (refusal.code === "TOOL_ARGS_INVALID" || refusal.code === "TOOL_INVALID_INPUT")
+          mistakes += 1;
         await settle(call.id, () =>
           emitEvent("tool.failed", {
             callId: call.id,

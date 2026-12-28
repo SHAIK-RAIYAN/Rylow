@@ -84,42 +84,42 @@ Generated from the autocomplete registry (`npm run gen:guide`).
 <!-- BEGIN GENERATED:slash-commands -->
 | Command | Arguments | What it does |
 | --- | --- | --- |
-| `/help` | `[topic]` | Show help and keyboard shortcuts |
+| `/help` | `[topic]` | Help and keyboard shortcuts |
 | `/model` | `[id]` | Choose the AI model |
-| `/mode` | `[mode]` | Choose when Rylow asks before acting |
-| `/theme` | `[name]` | Change colors: 21 themes, dark and light |
-| `/new` |  | Start a new chat (same as /clear) |
-| `/clear` |  | Same as /new |
+| `/mode` | `[mode]` | When Rylow asks before acting |
+| `/connect` | `[provider]` | Add a provider: free, key or local |
+| `/voice` | `[subcmd]` | Talk instead of typing |
+| `/undo` | `[list]` | Restore files Rylow changed |
+| `/diff` |  | Your uncommitted changes |
 | `/resume` | `[id]` | Continue an earlier chat |
-| `/undo` | `[list]` | Restore files changed by Rylow |
-| `/diff` |  | Show your uncommitted changes |
-| `/status` |  | Show model, mode, folder and context use |
-| `/cost` |  | Show what this chat has cost |
+| `/new` |  | Start a new chat |
 | `/compact` | `[focus]` | Shorten the chat to free up space |
-| `/init` |  | Create an AGENTS.md for this project |
-| `/connect` | `[provider]` | Connect a provider: free, key or local |
-| `/login` | `[provider]` | Same as /connect |
-| `/logout` | `[provider]` | Remove a saved API key |
-| `/effort` | `[level]` | Set how hard the model thinks |
-| `/export` | `[file]` | Save this chat as a Markdown file |
-| `/copy` |  | Copy the last answer |
-| `/context` |  | Show how full the context is |
-| `/memory` | `[subcmd]` | View or edit what Rylow remembers |
+| `/theme` | `[name]` | 21 themes, dark and light |
+| `/settings` | `[search]` | All settings |
+| `/effort` | `[level]` | How hard the model thinks |
+| `/status` |  | Model, mode, folder and context |
+| `/context` |  | How full the context is |
+| `/cost` |  | What this chat has cost |
+| `/init` |  | Write an AGENTS.md for this project |
 | `/recall` | `<query>` | Search earlier parts of this chat |
-| `/sessions` |  | List recent chats in this folder |
-| `/tasks` |  | Show the current plan and changed files |
-| `/todo` |  | Same as /tasks |
-| `/agents` | `[cancel <id>]` | Show helper agents, or stop one |
-| `/git` |  | Show branch, changes and recent commits |
+| `/memory` | `[subcmd]` | What Rylow remembers |
+| `/sessions` |  | Recent chats in this folder |
+| `/tasks` |  | The current plan and changed files |
+| `/agents` | `[cancel <id>]` | Helper agents, or stop one |
+| `/git` |  | Branch, changes and recent commits |
 | `/review` | `[flags]` | Have AI models review your changes |
 | `/skills` | `[subcmd]` | List, load or block skills |
-| `/mcp` | `[subcmd]` | Manage connected tool servers |
-| `/settings` | `[search]` | Change settings |
-| `/voice` | `[subcmd]` | Talk instead of typing |
+| `/mcp` | `[subcmd]` | Connected tool servers |
+| `/export` | `[file]` | Save this chat as Markdown |
+| `/copy` |  | Copy the last answer |
 | `/platform` |  | Choose a provider and its model |
-| `/provider` |  | Same as /platform |
+| `/logout` | `[provider]` | Remove a saved API key |
 | `/setup` |  | Run the first-time setup again |
 | `/quit` |  | Exit Rylow |
+| `/clear` |  | Same as /new |
+| `/login` | `[provider]` | Same as /connect |
+| `/todo` |  | Same as /tasks |
+| `/provider` |  | Same as /platform |
 | `/exit` |  | Same as /quit |
 <!-- END GENERATED:slash-commands -->
 

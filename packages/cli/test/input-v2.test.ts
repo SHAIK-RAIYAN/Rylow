@@ -686,7 +686,15 @@ describe("approval card keys (UX2-INT-03)", () => {
     running = new InteractiveApp({
       workspaceRoot: dir,
       modelClient: new ScriptedClient([
-        { toolCalls: [{ id: "s1", name: "shell", args: { command: "npm test" } }] },
+        {
+          toolCalls: [
+            {
+              id: "s1",
+              name: "shell",
+              args: { command: "npm test", description: "Run the tests" },
+            },
+          ],
+        },
         { text: "ok" },
       ]),
       model: "mock/echo",

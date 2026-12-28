@@ -109,6 +109,54 @@ describe("loop hardening", () => {
     expect(failed && failed.type === "tool.failed" && failed.data.code).toBe("TOOL_INVALID_INPUT");
   });
 
+  it("invalid arguments are refused before the user is asked to approve (UX5-S02)", async () => {
+    let ran = 0;
+    registry.register({
+      contract: defineToolContract({
+        name: "edit_thing",
+        description: "x",
+        inputSchema: z.object({ path: z.string(), edits: z.array(z.string()) }),
+        outputSchema: z.unknown(),
+        risk: "R1",
+        concurrencySafe: false,
+      }),
+      execute: async () => {
+        ran += 1;
+        return { ok: true, data: "ok" };
+      },
+    });
+    const client = new ScriptedClient([
+      { toolCalls: [{ id: "c1", name: "edit_thing", args: { path: "a.ts" } }] },
+      { toolCalls: [{ id: "c2", name: "edit_thing", args: { path: "a.ts", edits: ["x"] } }] },
+      { text: "done" },
+    ]);
+    const asked: string[] = [];
+    const session = await newSession();
+    const outcome = await runAgent(
+      {
+        prompt: "go",
+        projectRoot: tempDir,
+        session,
+        model: "mock/model",
+        mode: "ask",
+        onApprovalRequest: async (req) => {
+          asked.push(req.callId);
+          return { decision: "approve_once" };
+        },
+      },
+      { modelClient: client, toolRegistry: registry },
+    );
+    expect(outcome.status).toBe("done");
+    // Only the valid call reached the approval prompt, and only it ran.
+    expect(asked).toEqual(["c2"]);
+    expect(ran).toBe(1);
+    const failed = session.getEvents().find((e) => e.type === "tool.failed");
+    expect(failed?.type === "tool.failed" && failed.data.callId).toBe("c1");
+    expect(failed?.type === "tool.failed" && failed.data.code).toBe("TOOL_INVALID_INPUT");
+    expect(failed?.type === "tool.failed" && failed.data.error).toContain("edits");
+    expect(toolPairErrors(session)).toEqual([]);
+  });
+
   it("a throwing onEvent sink does not abort the run", async () => {
     const client = new ScriptedClient([{ text: "hello there" }]);
     const session = await newSession();

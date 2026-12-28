@@ -178,10 +178,12 @@ describe("Prompt 5 — Slash Commands, Selectors, and Help", () => {
         expect(selector).toBeDefined();
         expect(selector?.title).toBe("Model");
 
-        // Verify current model is highlighted with ★ in badge
-        const currentItem = selector?.items.find((i) => i.id === app.getState().status.model);
-        if (currentItem) {
-          expect(currentItem.badge).toContain("current");
+        // The current model is marked, and the cursor starts on it.
+        const items = selector?.items ?? [];
+        const at = items.findIndex((i) => i.id === app.getState().status.model);
+        if (at >= 0) {
+          expect(items[at]?.current).toBe(true);
+          expect(selector?.selectedIndex).toBe(at);
         }
 
         // Close with escape

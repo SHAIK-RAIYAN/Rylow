@@ -322,20 +322,15 @@ export const toolCardComponent: Component<ToolCardProps> = {
       : "";
     const timeCols = time ? stringWidth(time) + 2 : 0;
 
+    // Awaiting approval shows only the paused glyph: the approval dialog below asks the
+    // question and the working row says "Waiting for approval", so the card does not repeat it.
     const left: Line = [
       { text: `${glyph} `, style: glyphStyle },
       { text: toolVerb(props.name), style: "tool.name" },
     ];
-    const tail: Line = [];
-    if (props.state === "awaiting-approval") {
-      tail.push(
-        { text: " · ", style: "text.subtle" },
-        { text: "waiting for approval", style: "tool.approval" },
-      );
-    }
     const arg = argText(props);
     const scanCols = bar ? SCANNER_CELLS + 1 : 0;
-    const fixed = lineWidth(left) + lineWidth(tail) + timeCols + scanCols + (arg ? 1 : 0);
+    const fixed = lineWidth(left) + timeCols + scanCols + (arg ? 1 : 0);
     const argRoom = Math.max(0, total - fixed);
     let argShown = "";
     if (arg && argRoom >= 4) {
@@ -347,7 +342,6 @@ export const toolCardComponent: Component<ToolCardProps> = {
     }
     const header: Line = [...left];
     if (argShown) header.push({ text: ` ${argShown}`, style: "tool.args" });
-    header.push(...tail);
     if (bar) header.push({ text: " " }, ...scannerSpans(ctx.fx?.scanStep ?? 0, ascii));
     if (time) {
       const gap = Math.max(1, total - lineWidth(header) - stringWidth(time));

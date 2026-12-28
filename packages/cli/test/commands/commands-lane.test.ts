@@ -5,7 +5,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { Orchestrator, ProjectMemoryManager, SessionStore } from "@rylow/core";
 import { generateEventId, type RylowEvent, rylowEventSchema } from "@rylow/protocol";
-import { DEFAULT_SLASH_COMMANDS } from "@rylow/tui";
+import { DEFAULT_SLASH_COMMANDS, getFilteredSuggestions } from "@rylow/tui";
 import { describe, expect, it, vi } from "vitest";
 import { renderTranscriptMarkdown } from "../../src/interactive/commands/misc.js";
 import { matchSessionRef, sessionLabel } from "../../src/interactive/commands/session.js";
@@ -49,21 +49,19 @@ async function ev(session: SessionStore, type: string, data: Record<string, unkn
 
 describe("slash registry (UX spec)", () => {
   it("lists the most used commands first, with short plain descriptions", () => {
-    expect(DEFAULT_SLASH_COMMANDS.slice(0, 14).map((c) => c.command)).toEqual([
+    expect(DEFAULT_SLASH_COMMANDS.slice(0, 12).map((c) => c.command)).toEqual([
       "/help",
       "/model",
       "/mode",
-      "/theme",
-      "/new",
-      "/clear",
-      "/resume",
+      "/connect",
+      "/voice",
       "/undo",
       "/diff",
-      "/status",
-      "/cost",
+      "/resume",
+      "/new",
       "/compact",
-      "/init",
-      "/connect",
+      "/theme",
+      "/settings",
     ]);
     for (const c of DEFAULT_SLASH_COMMANDS) {
       expect(c.description.length, c.command).toBeLessThanOrEqual(50);
@@ -744,9 +742,14 @@ describe("review follow-ups (L4b)", () => {
     expect(matchSessionRef(rows, "1111")).toEqual({ id: "ses_ABCD1111" });
   });
 
-  it("/clear sits right after /new in the command list", () => {
-    const names = DEFAULT_SLASH_COMMANDS.map((c) => c.command);
-    expect(names.indexOf("/clear")).toBe(names.indexOf("/new") + 1);
+  it("aliases such as /clear stay out of the bare / list but are found once typed (UX5-D01)", () => {
+    const bare = getFilteredSuggestions("/").map((c) => c.command);
+    for (const alias of ["/clear", "/login", "/todo", "/provider", "/exit"]) {
+      expect(bare).not.toContain(alias);
+    }
+    expect(bare).toContain("/new");
+    expect(getFilteredSuggestions("/cl").map((c) => c.command)).toContain("/clear");
+    expect(getFilteredSuggestions("/clear")[0]?.command).toBe("/clear");
   });
 
   it("/recall --around keeps the numbered list and drops it after a chat switch", async () => {

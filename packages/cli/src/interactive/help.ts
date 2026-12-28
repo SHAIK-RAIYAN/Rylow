@@ -369,25 +369,29 @@ export function shortcutsPanelRows(width: number, opts: { voice?: boolean } = {}
     ["Ctrl+O", "expand tool output"],
     ["Ctrl+C", "clear, then exit"],
   ];
-  if (opts.voice) {
-    // Two voice keys in; two of the least needed out, so the panel stays eight rows.
-    const drop = new Set(["Alt+B/F", "PgUp/PgDn"]);
-    const rest = items.filter(([k]) => !drop.has(k));
-    const first = ["/", "@", "!"].map((k) => rest.find(([n]) => n === k) as [string, string]);
-    const tail = rest.filter(
-      ([k]) => !["/", "@", "!", "Shift+Enter", "Ctrl+R", "Shift+drag"].includes(k),
-    );
-    const pick = (k: string) => rest.find(([n]) => n === k) as [string, string];
-    items = [
-      ...first,
-      ["Hold Space", "talk"],
-      ["Ctrl+Space", "voice on/off"],
-      pick("Shift+Enter"),
-      pick("Ctrl+R"),
-      pick("Shift+drag"),
-      ...tail,
-    ];
-  }
+  // Voice comes right after the prefixes, so even the narrow one-column panel shows it: the two
+  // voice keys when voice is on, or /voice when it is off (so it can be found). The least
+  // needed keys make room, and the panel stays eight rows.
+  const voiceRows: [string, string][] = opts.voice
+    ? [
+        ["Hold Space", "talk"],
+        ["Ctrl+Space", "voice on/off"],
+      ]
+    : [["/voice", "talk instead of typing"]];
+  const drop = new Set(opts.voice ? ["Alt+B/F", "PgUp/PgDn"] : ["Alt+B/F"]);
+  const rest = items.filter(([k]) => !drop.has(k));
+  const pick = (k: string) => rest.find(([n]) => n === k) as [string, string];
+  const early = ["/", "@", "!", "Shift+Enter", "Ctrl+R", "Shift+drag"];
+  items = [
+    pick("/"),
+    pick("@"),
+    pick("!"),
+    ...voiceRows,
+    pick("Shift+Enter"),
+    pick("Ctrl+R"),
+    pick("Shift+drag"),
+    ...rest.filter(([k]) => !early.includes(k)),
+  ];
   const cell = ([k, d]: [string, string]) => `${k.padEnd(11)} ${d}`;
   const half = Math.ceil(items.length / 2);
   const colWidth = Math.max(...items.map((i) => stringWidth(cell(i)))) + 2;

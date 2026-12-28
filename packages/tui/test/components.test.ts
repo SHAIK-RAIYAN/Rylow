@@ -144,7 +144,7 @@ describe("TUI Core Components (M1-T17)", () => {
       );
       const text = linesToString(lines);
       expect(text).toContain("⏸ Delete dist/bundle.js");
-      expect(text).toContain("waiting for approval");
+      expect(text).not.toContain("waiting for approval");
       // No internal risk codes on screen.
       expect(text).not.toContain("R3");
       expect(text).toContain("y yes");
@@ -477,9 +477,20 @@ describe("TUI Core Components (M1-T17)", () => {
       const lines = autocompleteComponent.render(state, makeCtx(80));
       const text = linesToString(lines);
 
-      expect(text).toContain("Suggestions");
+      expect(text).toContain("Commands");
       expect(text).toContain("/model");
-      expect(text).toContain("Tab Complete");
+      expect(text).toContain("Tab complete");
+    });
+
+    it("shows up to 10 commands and says how many more there are (UX5-D01)", () => {
+      const items = getFilteredSuggestions("/");
+      const lines = autocompleteComponent.render(
+        { prefix: "/", items, selectedIndex: 0 },
+        makeCtx(80),
+      );
+      const text = linesToString(lines);
+      expect(text).toContain("/voice");
+      expect(text).toContain(`↓ ${items.length - 10} more`);
     });
 
     it("handles arrow navigation and Tab completion", () => {

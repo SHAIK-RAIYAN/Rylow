@@ -457,13 +457,11 @@ export async function handleModelCommand(
           // "catppuccin" and "mocha" are the same theme as "catppuccin-mocha"; dark and light are Rylow's.
           const canon = getBuiltInTheme(currentRaw)?.name ?? currentRaw;
           const current = THEME_ALIASES[canon] ?? canon;
-          const here = (id: string): string | undefined =>
-            current === id ? "★ current" : undefined;
           // Grouped Dark / Light, each with a swatch of its own colors on its own background.
           const themeItems: SelectorItem<string>[] = themePickerEntries().map((e) => ({
             id: e.id,
             label: e.label,
-            badge: here(e.id),
+            current: current === e.id,
             description: e.description,
             group: e.group,
             swatch: e.swatch,
@@ -472,7 +470,7 @@ export async function handleModelCommand(
             themeItems.push({
               id: custom,
               label: custom,
-              badge: here(custom),
+              current: current === custom,
               description: "Your own theme",
               group: "Custom",
             });
@@ -605,10 +603,7 @@ export async function handleModelCommand(
           // Only the levels this model supports; the catalog maps each to a native value.
           const effortItems = effortPickerItems(currentModel).map((item) => ({
             ...item,
-            badge:
-              item.id === state.status.effort
-                ? ["★ current", item.badge].filter(Boolean).join(" · ")
-                : item.badge,
+            current: item.id === state.status.effort,
           }));
 
           const picked = await state.openSelector(
@@ -767,7 +762,7 @@ export async function handleModelCommand(
           modes.map((m) => ({
             id: m,
             label: m,
-            badge: m === state.mode ? "★ current" : undefined,
+            current: m === state.mode,
             description: MODE_DESCRIPTIONS[m],
           })),
         );

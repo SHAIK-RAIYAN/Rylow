@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  PACER_MAX_LAG_MS,
-  PACER_PARTIAL_MS,
-  StreamPacer,
-} from "../src/interactive/stream-pacer.js";
+import { PACER_MAX_LAG_MS, StreamPacer } from "../src/interactive/stream-pacer.js";
 
 describe("StreamPacer (UX2-M03)", () => {
   it("shows one whole line per tick while the backlog is small", () => {
@@ -15,12 +11,13 @@ describe("StreamPacer (UX2-M03)", () => {
     expect(p.pending).toBe(false);
   });
 
-  it("holds a half-written line until it is old enough, then shows it whole", () => {
+  it("shows a half-written line on the next tick instead of waiting for its end", () => {
     const p = new StreamPacer();
     p.push("Hello wor", 0);
+    expect(p.release(1)).toBe("Hello wor");
     p.push("ld and more", 20);
-    expect(p.release(30)).toBe("");
-    expect(p.release(PACER_PARTIAL_MS)).toBe("Hello world and more");
+    expect(p.release(21)).toBe("ld and more");
+    expect(p.pending).toBe(false);
   });
 
   it("catches up at 8 backlog lines and flushes everything", () => {

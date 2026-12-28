@@ -287,7 +287,7 @@ describe("motion budgets (UX2-M06)", () => {
     expect(a.motion.clock.has("stream")).toBe(false);
   });
 
-  it("reduced motion coalesces streamed text instead of pacing it", async () => {
+  it("reduced motion shows the first text at once and coalesces the rest", async () => {
     const { a } = await make({}, { ui: { motion: "reduced" } });
     beginTurn(a);
     const applied: string[] = [];
@@ -300,9 +300,32 @@ describe("motion budgets (UX2-M06)", () => {
         apply,
       );
     }
-    expect(applied).toEqual([]);
+    // The first chunk is never held; what follows arrives in one coalesced update.
+    expect(applied).toEqual(["a"]);
     await advance(40, 10);
-    expect(applied).toEqual(["abc"]);
+    expect(applied).toEqual(["a", "bc"]);
+  });
+
+  it("the first streamed text shows at once, not on the next tick (UX5-P02)", async () => {
+    const { a } = await make();
+    beginTurn(a);
+    const applied: string[] = [];
+    const apply = (e: RylowEvent) => {
+      if (e.type === "assistant.delta") applied.push(e.data.textDelta);
+    };
+    a.motion.route(
+      { type: "assistant.delta", data: { textDelta: "Hel" } } as unknown as RylowEvent,
+      apply,
+    );
+    expect(applied).toEqual(["Hel"]);
+    a.motion.route(
+      { type: "assistant.delta", data: { textDelta: "lo" } } as unknown as RylowEvent,
+      apply,
+    );
+    // Later text is paced: it arrives on the next tick, half-written line or not.
+    expect(applied).toEqual(["Hel"]);
+    await advance(40, 10);
+    expect(applied).toEqual(["Hel", "lo"]);
   });
 
   it("a non-delta event flushes pending text first, keeping order", async () => {

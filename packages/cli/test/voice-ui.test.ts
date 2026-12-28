@@ -194,6 +194,15 @@ describe("help lists the voice keys only when voice is on", () => {
     }
   });
 
+  it("with voice off the panel points to /voice, so the feature can be found (UX5-D03)", () => {
+    for (const w of [40, 80, 160]) {
+      const rows = shortcutsPanelRows(w);
+      expect(rows.length).toBeLessThanOrEqual(8);
+      expect(rows.join("\n")).toContain("/voice");
+      expect(shortcutsPanelRows(w, { voice: true }).join("\n")).not.toContain("/voice");
+    }
+  });
+
   it("/help keys, /help all and the short help add Hold Space and Ctrl+Space when asked", () => {
     const keys = HELP_TOPICS.keys;
     if (!keys) throw new Error("keys topic");

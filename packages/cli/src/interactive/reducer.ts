@@ -277,8 +277,14 @@ export function lifecycleLine(
     label = `Running ${cards.length} tools`;
   } else if (state.currentAssistantStreaming) {
     label = "Working";
+  } else if (state.retry && state.lifecycleStatus === state.retry.label) {
+    // "Retrying in 3s (rate limited)" counts down to "Retrying (rate limited)". The countdown is
+    // the row's only timer: the turn's elapsed time would be a second, unrelated number.
+    const left = Math.ceil((state.retry.startedAt + state.retry.delayMs - now) / 1000);
+    label = state.retry.label.replace(/ in \d+s/, left > 0 ? ` in ${left}s` : "");
+    return row({ label: label.replace(/[.…\s]+$/, ""), elapsedMs, hideTime: true });
   } else if (state.lifecycleStatus) {
-    // "Retrying in 4s (rate limited)": the row adds its own ellipsis.
+    // A status from the run, the row adds its own ellipsis.
     label = state.lifecycleStatus.replace(/[.…\s]+$/, "");
   } else {
     label = "Thinking";
