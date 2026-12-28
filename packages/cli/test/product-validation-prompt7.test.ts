@@ -499,6 +499,10 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
       try {
         const { io } = createMockIo();
         let wasAborted = false;
+        let streaming: (() => void) | undefined;
+        const started = new Promise<void>((resolve) => {
+          streaming = resolve;
+        });
 
         const slowClient: ModelClient = {
           async *stream(_req, signal) {
@@ -509,6 +513,7 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
                 return;
               }
               yield { type: "text.delta", text: `streaming ${i}` };
+              streaming?.();
               await new Promise((r) => setTimeout(r, 40));
             }
           },
@@ -524,7 +529,9 @@ describe("PROMPT 7 — Visual Polish and Product Validation", () => {
         await app.init();
 
         const turnPromise = app.runTurn("Stream something long");
-        await new Promise((r) => setTimeout(r, 50));
+        // Ctrl+C once the stream is running: a fixed 50 ms wait could land before the turn
+        // reached the model on a slow Windows runner, so the stream never saw the abort.
+        await started;
 
         app.handleInput({
           type: "key",
