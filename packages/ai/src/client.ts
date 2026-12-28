@@ -62,11 +62,11 @@ export interface HttpModelClientOptions {
    */
   modelId?: string | undefined;
   onFallback?: ((fromFamily: string, toFamily: string, reason: string) => void) | undefined;
-  /** Max wait for response headers (default 30s; settings network.connectTimeoutMs). */
+  /** Max wait for response headers (default 120s hosted; settings network.connectTimeoutMs). */
   connectTimeoutMs?: number | undefined;
-  /** Max wait for first body chunk after headers (default 30s hosted / 120s local). */
+  /** Max wait for first body chunk after headers (default 120s hosted, 10 min local). */
   firstChunkTimeoutMs?: number | undefined;
-  /** Max silence between stream chunks (default 120s; settings network.idleTimeoutMs). */
+  /** Max silence between stream chunks (default 120s hosted, 5 min local; network.idleTimeoutMs). */
   idleTimeoutMs?: number | undefined;
   /** Optional overall request deadline covering headers + stream. */
   requestTimeoutMs?: number | undefined;
@@ -391,7 +391,7 @@ export interface AutoModelClientOptions {
   fetchFn?: typeof fetch | undefined;
   /** Max wait for response headers (default 30s). */
   connectTimeoutMs?: number | undefined;
-  /** Max wait for first body chunk after headers (default 30s hosted / 120s local). */
+  /** Max wait for first body chunk after headers (default 120s hosted, 10 min local). */
   firstChunkTimeoutMs?: number | undefined;
   /** Max silence between stream chunks (default 120s). */
   idleTimeoutMs?: number | undefined;

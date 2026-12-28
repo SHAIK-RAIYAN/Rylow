@@ -174,6 +174,24 @@ describe("HTTP retry and timeouts (P06-T02)", () => {
     await check;
   });
 
+  it("default limits let a hosted model think for 45s before its headers (CLI-R01)", async () => {
+    // Hosted APIs often send headers only with the first token; a thinking model can be
+    // silent that long without being unreachable.
+    const fetchFn: typeof fetch = () =>
+      new Promise<Response>((resolve) =>
+        setTimeout(() => {
+          async function* body(): AsyncIterable<string> {
+            yield okSse;
+          }
+          resolve({ ok: true, status: 200, headers: new Headers(), body: body() } as never);
+        }, 45_000),
+      );
+    const done = drain(client(fetchFn).stream(req));
+    await vi.advanceTimersByTimeAsync(45_000);
+    const events = await done;
+    expect(events.some((e) => e.type === "end")).toBe(true);
+  });
+
   it("a caller abort is not reported as a timeout", async () => {
     const ac = new AbortController();
     const fetchFn: typeof fetch = (_url, init) =>
@@ -226,7 +244,7 @@ describe("first-chunk, inter-chunk, total timeouts and retry cap", () => {
     vi.useRealTimers();
   });
 
-  it("aborts a hosted response that sends headers then stalls before the first chunk at 30s (not 120s)", async () => {
+  it("aborts a hosted response that sends headers then stalls before the first chunk at 120s (CLI-R01)", async () => {
     const fetchFn: typeof fetch = async () => {
       const body = {
         [Symbol.asyncIterator]() {
@@ -240,7 +258,7 @@ describe("first-chunk, inter-chunk, total timeouts and retry cap", () => {
       code: "PROVIDER_STREAM_IDLE",
       retryable: true,
     });
-    await vi.advanceTimersByTimeAsync(29_999);
+    await vi.advanceTimersByTimeAsync(119_999);
     await vi.advanceTimersByTimeAsync(1);
     await check;
   });
@@ -285,7 +303,7 @@ describe("first-chunk, inter-chunk, total timeouts and retry cap", () => {
     expect(events.some((e) => e.type === "end")).toBe(true);
   });
 
-  it("caps timeout stall retries at 2 before falling back or failing", async () => {
+  it("caps timeout stall retries at 1 before falling back or failing (CLI-R01)", async () => {
     let calls = 0;
     const fetchFn: typeof fetch = async () => {
       calls++;
@@ -311,7 +329,7 @@ describe("first-chunk, inter-chunk, total timeouts and retry cap", () => {
     const check = expect(done).rejects.toMatchObject({ code: "PROVIDER_STREAM_IDLE" });
     await vi.advanceTimersByTimeAsync(2000);
     await check;
-    expect(calls).toBe(3); // 1 initial attempt + 2 timeout retries
-    expect(perf.summary().counters.retryCount).toBe(2);
+    expect(calls).toBe(2); // 1 initial attempt + 1 timeout retry
+    expect(perf.summary().counters.retryCount).toBe(1);
   });
 });

@@ -33,6 +33,7 @@ type Category =
   | "rate"
   | "credits"
   | "network"
+  | "slow"
   | "server"
   | "model"
   | "tools"
@@ -105,6 +106,14 @@ function categoryFromStructure(err: unknown, facts: Facts): Category | undefined
   if (/^BUDGET_/.test(code) || cls === "budget") return "budget";
   if (code === "PROVIDER_MODEL_NOT_FOUND") return "model";
   if (facts.status !== undefined && facts.status >= 500) return "server";
+  // Reached the provider, but no data in time: slow (a thinking model, a busy free tier), not offline.
+  const causeMessage = String((err as { cause?: { message?: unknown } }).cause?.message ?? "");
+  if (
+    code === "PROVIDER_STREAM_IDLE" ||
+    (/^PROVIDER_(RETRYABLE|TIMEOUT)/.test(code) && /timeout/i.test(causeMessage))
+  ) {
+    return "slow";
+  }
   if (/^PROVIDER_(NETWORK|TIMEOUT|RETRYABLE|STREAM_IDLE|STREAM_TRUNCATED)/.test(code)) {
     return "network";
   }
@@ -257,6 +266,16 @@ export function classifyInteractiveError(
         message: `${bareModel(ctx.model)} cannot call tools, so it cannot edit files or run commands.`,
         what: `Model '${model}' does not support tool calling.`,
         next: ['Run /model and pick one without a "no tools" mark'],
+      };
+    case "slow":
+      return {
+        ...base,
+        title: "No answer in time",
+        message: `${name} did not answer in time, even after one more try.`,
+        what: `'${provider}' was reached but sent no data before the timeout.`,
+        next: local
+          ? ["A large model may still be loading: send it again", "Or run /model to switch"]
+          : ["Send it again, or lower /effort for a faster answer", "Or run /model to switch"],
       };
     case "network":
     case "server": {

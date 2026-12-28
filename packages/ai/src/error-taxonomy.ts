@@ -563,7 +563,7 @@ export interface FallbackRoutingConfig {
   fallback?: string[] | undefined;
   allowedProviders?: string[] | undefined;
   maxRetries?: number | undefined;
-  /** Max retries specifically for connection/stream timeout stalls (default 2). */
+  /** Max retries specifically for connection/stream timeout stalls (default 1). */
   maxTimeoutRetries?: number | undefined;
   /** Max times one request may be restarted after failing mid-stream (default 2). */
   maxMidStreamRetries?: number | undefined;
@@ -721,7 +721,8 @@ export async function* streamWithRetryAndFallback(
   const allowedProviders = routing?.allowedProviders ? new Set(routing.allowedProviders) : null;
   const allowCostIncrease = routing?.allowCostIncrease === true;
   const maxRetries = routing?.maxRetries ?? 5;
-  const maxTimeoutRetries = routing?.maxTimeoutRetries ?? 2;
+  // A timeout already waited minutes; one more try is enough before telling the user.
+  const maxTimeoutRetries = routing?.maxTimeoutRetries ?? 1;
   const maxMidStreamRetries = routing?.maxMidStreamRetries ?? 2;
 
   let lastError: RylowError | undefined;

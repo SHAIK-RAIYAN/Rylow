@@ -545,19 +545,20 @@ export const settingsSchema = z.object({
     )
     .default({}),
 
-  // Provider HTTP timeouts
+  // Provider HTTP timeouts. Unset, each provider gets its own default (hosted APIs 120s, local
+  // engines minutes, see @rylow/ai http-guard); a value here applies to every provider.
   network: z
     .object({
       // Max wait for response headers after sending a model request.
-      connectTimeoutMs: z.number().int().positive().default(30000),
-      // Max wait for the first response body chunk after headers (optional override).
+      connectTimeoutMs: z.number().int().positive().optional(),
+      // Max wait for the first response body chunk after headers.
       firstChunkTimeoutMs: z.number().int().positive().optional(),
       // Max silence between streamed chunks before the request is aborted.
-      idleTimeoutMs: z.number().int().positive().default(120000),
+      idleTimeoutMs: z.number().int().positive().optional(),
       // Optional overall request deadline covering headers + full stream.
       requestTimeoutMs: z.number().int().positive().optional(),
     })
-    .default({ connectTimeoutMs: 30000, idleTimeoutMs: 120000 }),
+    .default({}),
 
   // Prompt caching
   cache: z

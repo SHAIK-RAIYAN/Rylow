@@ -1548,14 +1548,10 @@
       }
     },
     "network": {
-      "default": {
-        "connectTimeoutMs": 30000,
-        "idleTimeoutMs": 120000
-      },
+      "default": {},
       "type": "object",
       "properties": {
         "connectTimeoutMs": {
-          "default": 30000,
           "type": "integer",
           "exclusiveMinimum": 0,
           "maximum": 9007199254740991
@@ -1566,7 +1562,6 @@
           "maximum": 9007199254740991
         },
         "idleTimeoutMs": {
-          "default": 120000,
           "type": "integer",
           "exclusiveMinimum": 0,
           "maximum": 9007199254740991
@@ -1577,10 +1572,6 @@
           "maximum": 9007199254740991
         }
       },
-      "required": [
-        "connectTimeoutMs",
-        "idleTimeoutMs"
-      ],
       "additionalProperties": false
     },
     "cache": {
