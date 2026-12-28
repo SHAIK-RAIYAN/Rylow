@@ -146,3 +146,11 @@
     transition-property: opacity;
   }
 }
+
+/* Footer crop: the moon and sun sit lower so they stay in the visible sky band. */
+.landscape[data-variant="footer"] .ls-moon {
+  transform: translate(1470px, calc(440px + var(--ls-moon-y)));
+}
+.landscape[data-variant="footer"] .ls-sun {
+  transform: translate(1080px, calc(410px + var(--ls-sun-y)));
+}

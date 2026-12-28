@@ -19,12 +19,13 @@ export function Landscape({
   className?: string;
 }) {
   const id = useId().replace(/:/g, "");
-  const viewBox = variant === "footer" ? `0 300 ${VIEW.w} 600` : `0 0 ${VIEW.w} ${VIEW.h}`;
+  const viewBox = variant === "footer" ? `0 230 ${VIEW.w} 670` : `0 0 ${VIEW.w} ${VIEW.h}`;
   return (
     <svg
       viewBox={viewBox}
       preserveAspectRatio="xMidYMax slice"
       className={`landscape ${className}`}
+      data-variant={variant}
       data-keep-transition
       aria-hidden="true"
       focusable="false"
