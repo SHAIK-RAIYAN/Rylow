@@ -82,8 +82,9 @@ const smoothstep = (a: number, b: number, x: number) => {
 
 /**
  * The mark's pixels as a quiet grid. Soft patches of slightly brighter pixels drift very slowly
- * (noise, no direction), a few single pixels breathe in and out, and the pointer is followed by
- * an eased lens that lifts and tints the pixels under it. No lines, no sweeps.
+ * (noise, no direction), a few single pixels breathe in and out, now and then one pixel glows up
+ * with a soft violet halo and fades back, and the pointer is followed by an eased lens that lifts
+ * and tints the pixels under it. No lines, no sweeps.
  */
 function pixels(ctx: CanvasRenderingContext2D, w: number, h: number, p: Palette, pointer: Pointer): Frame {
   const noise = makeNoise(5);
@@ -107,9 +108,26 @@ function pixels(ctx: CanvasRenderingContext2D, w: number, h: number, p: Palette,
   const base = p.dark ? 0.05 : 0.045;
   // The lens trails the pointer and fades in and out instead of snapping.
   const lens = { x: pointer.x, y: pointer.y, k: 0 };
+  // Glows: a pixel lights up (~0.9s), holds, and fades (~2s). At most a handful at once, spread
+  // out so two never bloom side by side.
+  const glows: { x: number; y: number; born: number; life: number }[] = [];
+  const MAX_GLOWS = w < 640 ? 3 : 5;
+  let lastT = -1;
+  const glowLevel = (u: number) => smoothstep(0, 0.3, u) * (1 - smoothstep(0.45, 1, u));
   return (t) => {
     ctx.clearRect(0, 0, w, h);
     const ts = t / 1000;
+    const dt = lastT < 0 ? 0 : Math.min(0.1, ts - lastT);
+    lastT = ts;
+    for (let g = glows.length - 1; g >= 0; g--) if (ts - glows[g].born > glows[g].life) glows.splice(g, 1);
+    // About one new glow every 0.8s while there is room.
+    if (glows.length < MAX_GLOWS && Math.random() < dt * 1.25) {
+      const gx = ox + Math.floor(Math.random() * cols) * gap;
+      const gy = oy + Math.floor(Math.random() * rows) * gap;
+      if (glows.every((o) => Math.hypot(o.x - gx, o.y - gy) > gap * 6)) {
+        glows.push({ x: gx, y: gy, born: ts, life: 2.6 + Math.random() * 1.6 });
+      }
+    }
     lens.x += (pointer.x - lens.x) * 0.14;
     lens.y += (pointer.y - lens.y) * 0.14;
     lens.k += ((pointer.on ? 1 : 0) - lens.k) * 0.08;
@@ -137,6 +155,19 @@ function pixels(ctx: CanvasRenderingContext2D, w: number, h: number, p: Palette,
         }
         ctx.fillRect(px - size / 2, py - size / 2, size, size);
       }
+    }
+    for (const g of glows) {
+      const e = glowLevel((ts - g.born) / g.life);
+      if (e < 0.01) continue;
+      const halo = 18 + e * 10;
+      const grad = ctx.createRadialGradient(g.x, g.y, 0, g.x, g.y, halo);
+      grad.addColorStop(0, `rgba(${vr},${vg},${vb},${(e * (p.dark ? 0.32 : 0.42)).toFixed(3)})`);
+      grad.addColorStop(1, `rgba(${vr},${vg},${vb},0)`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(g.x - halo, g.y - halo, halo * 2, halo * 2);
+      const size = 1.6 + e * 1.8;
+      ctx.fillStyle = `rgba(${vr},${vg},${vb},${Math.min(1, base + e * 0.85).toFixed(3)})`;
+      ctx.fillRect(g.x - size / 2, g.y - size / 2, size, size);
     }
   };
 }
