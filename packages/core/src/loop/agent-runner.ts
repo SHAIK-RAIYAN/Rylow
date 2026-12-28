@@ -102,9 +102,14 @@ function describeBadJson(raw: string): string {
   }
 }
 
-/** Short digest of a tool result, so the guard tells "same call, same answer" from progress. */
+/**
+ * Short digest of a tool result, so the guard tells "same call, same answer" from progress.
+ * Timings ("exit 0 | 387ms") are left out: the same command with the same output is the same
+ * answer however long it took, and a timing that differs every run hid every repeat.
+ */
 function resultKey(result: { content: string }): string {
-  return crypto.createHash("sha1").update(result.content).digest("hex").slice(0, 12);
+  const stable = result.content.replace(/\b\d+(?:\.\d+)?\s?(?:ms|s)\b/g, "#");
+  return crypto.createHash("sha1").update(stable).digest("hex").slice(0, 12);
 }
 
 /**
@@ -895,9 +900,10 @@ async function runAgentTurns(input: RunInput, deps: RunnerDeps): Promise<RunOutc
                 resultKey(result),
               );
           if (result.ok && !result.cancelled) {
-            const call = scheduledCalls.find((c) => c.callId === result.callId);
+            // Progress is an answer not seen before in this run. The same output again is not
+            // progress, whatever the call's risk level (a repeated command used to count).
             const key = `${result.name}#${resultKey(result)}`;
-            if ((call && call.risk !== "R0") || !seenResults.has(key)) progress = true;
+            if (!seenResults.has(key)) progress = true;
             seenResults.add(key);
           }
           if (guard.calmStreak >= 8) loopStrikes = 0;
