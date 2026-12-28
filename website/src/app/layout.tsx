@@ -12,6 +12,7 @@ import { Footer } from "@/components/layout/footer";
 import { Navbar } from "@/components/layout/navbar";
 import { SmoothScroll } from "@/components/motion/smooth-scroll";
 import { CommandPaletteHost } from "@/components/palette/palette-host";
+import { JsonLd } from "@/components/seo/json-ld";
 import { ThemeScript } from "@/components/theme/theme-script";
 import { site } from "@/lib/site";
 
@@ -66,6 +67,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     >
       <head>
         <ThemeScript />
+        <JsonLd />
       </head>
       <body className="relative isolate min-h-dvh">
         <a

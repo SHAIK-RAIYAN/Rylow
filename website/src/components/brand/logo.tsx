@@ -30,7 +30,7 @@ export function Logo({ className = "" }: { className?: string }) {
 }
 
 // "RYLOW." in the mark's own pixel letters (4-unit pixels, 5 rows), for display moments.
-const LETTERS =
+export const LETTERS =
   "M0 0h16v4h-16zM0 4h4v4h-4zM12 4h4v4h-4zM0 8h16v4h-16zM0 12h4v4h-4zM8 12h4v4h-4zM0 16h4v4h-4zM8 16h8v4h-8z" +
   "M20 0h4v4h-4zM36 0h4v4h-4zM20 4h8v4h-8zM32 4h8v4h-8zM24 8h12v4h-12zM28 12h4v4h-4zM28 16h4v4h-4z" +
   "M44 0h4v4h-4zM44 4h4v4h-4zM44 8h4v4h-4zM44 12h4v4h-4zM44 16h16v4h-16z" +
