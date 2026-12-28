@@ -43,41 +43,103 @@ function onThemeChange(cb: () => void): () => void {
 }
 
 type Frame = (t: number) => void;
-type Painter = (ctx: CanvasRenderingContext2D, w: number, h: number, p: Palette, pointer: { x: number; y: number; on: boolean }) => Frame;
+type Pointer = { x: number; y: number; on: boolean };
 
-/** The mark's pixel grid: a slow diagonal wave runs through it, the pointer lifts a lens. */
-const pixels: Painter = (ctx, w, h, p, pointer) => {
-  const gap = w < 640 ? 20 : 24;
+/** Smooth 3D value noise in [0, 1]: slow, soft drift with no visible direction. */
+function makeNoise(seed = 7) {
+  const perm = new Uint8Array(512);
+  let s = seed;
+  for (let i = 0; i < 256; i++) perm[i] = i;
+  for (let i = 255; i > 0; i--) {
+    s = (s * 16807) % 2147483647;
+    const j = s % (i + 1);
+    [perm[i], perm[j]] = [perm[j], perm[i]];
+  }
+  for (let i = 0; i < 256; i++) perm[i + 256] = perm[i];
+  const h = (x: number, y: number, z: number) => perm[perm[perm[x & 255] + (y & 255)] + (z & 255)] / 255;
+  const f = (t: number) => t * t * (3 - 2 * t);
+  const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+  return (x: number, y: number, z: number) => {
+    const xi = Math.floor(x);
+    const yi = Math.floor(y);
+    const zi = Math.floor(z);
+    const u = f(x - xi);
+    const v = f(y - yi);
+    const w = f(z - zi);
+    const c = (dx: number, dy: number, dz: number) => h(xi + dx, yi + dy, zi + dz);
+    return lerp(
+      lerp(lerp(c(0, 0, 0), c(1, 0, 0), u), lerp(c(0, 1, 0), c(1, 1, 0), u), v),
+      lerp(lerp(c(0, 0, 1), c(1, 0, 1), u), lerp(c(0, 1, 1), c(1, 1, 1), u), v),
+      w,
+    );
+  };
+}
+
+const smoothstep = (a: number, b: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+/**
+ * The mark's pixels as a quiet grid. Soft patches of slightly brighter pixels drift very slowly
+ * (noise, no direction), a few single pixels breathe in and out, and the pointer is followed by
+ * an eased lens that lifts and tints the pixels under it. No lines, no sweeps.
+ */
+function pixels(ctx: CanvasRenderingContext2D, w: number, h: number, p: Palette, pointer: Pointer): Frame {
+  const noise = makeNoise(5);
+  const gap = w < 640 ? 22 : 26;
   const cols = Math.ceil(w / gap) + 1;
   const rows = Math.ceil(h / gap) + 1;
-  const phase = new Float32Array(cols * rows).map((_, i) => ((i * 2654435761) % 1000) / 1000);
+  const ox = (w - (cols - 1) * gap) / 2;
+  const oy = (h - (rows - 1) * gap) / 2;
+  // Per pixel: a phase and a speed for its breathing; only ~1 in 9 breathes at all.
+  const n = cols * rows;
+  const phase = new Float32Array(n);
+  const breathes = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    const r = Math.sin(i * 12.9898) * 43758.5453;
+    const f = r - Math.floor(r);
+    phase[i] = f * Math.PI * 2;
+    breathes[i] = f > 0.89 ? 1 : 0;
+  }
   const [ir, ig, ib] = p.ink;
   const [vr, vg, vb] = p.violet;
-  const base = p.dark ? 0.07 : 0.06;
+  const base = p.dark ? 0.05 : 0.045;
+  // The lens trails the pointer and fades in and out instead of snapping.
+  const lens = { x: pointer.x, y: pointer.y, k: 0 };
   return (t) => {
     ctx.clearRect(0, 0, w, h);
     const ts = t / 1000;
+    lens.x += (pointer.x - lens.x) * 0.14;
+    lens.y += (pointer.y - lens.y) * 0.14;
+    lens.k += ((pointer.on ? 1 : 0) - lens.k) * 0.08;
+    const R = 170;
     for (let y = 0; y < rows; y++) {
       for (let x = 0; x < cols; x++) {
-        const px = x * gap + gap / 2;
-        const py = y * gap + gap / 2;
-        // A thin diagonal band sweeping down and right, like a ripple through the logo pixels.
-        const band = Math.max(0, Math.sin((px + py) * 0.006 - ts * 0.55)) ** 14;
-        const blink = Math.max(0, Math.sin(ts * 0.9 + phase[y * cols + x] * 40)) ** 40;
-        let lens = 0;
-        if (pointer.on) {
-          const d = Math.hypot(px - pointer.x, py - pointer.y);
-          lens = Math.max(0, 1 - d / 180) ** 2;
+        const i = y * cols + x;
+        const px = ox + x * gap;
+        const py = oy + y * gap;
+        const cloud = smoothstep(0.55, 0.85, noise(px * 0.0032, py * 0.0032, ts * 0.045));
+        const breath = breathes[i] ? (0.5 - 0.5 * Math.cos(ts * 0.5 + phase[i])) ** 3 : 0;
+        let k = 0;
+        if (lens.k > 0.01) {
+          const d = Math.hypot(px - lens.x, py - lens.y);
+          if (d < R) k = smoothstep(R, 0, d) * lens.k;
         }
-        const a = base + band * 0.22 + blink * 0.18 + lens * 0.5;
-        const size = 2 + lens * 3 + band * 1;
-        const violet = lens > 0.25 || (band > 0.6 && phase[y * cols + x] > 0.7);
-        ctx.fillStyle = violet ? `rgba(${vr},${vg},${vb},${Math.min(1, a * 1.4)})` : `rgba(${ir},${ig},${ib},${a})`;
+        const a = base + cloud * 0.07 + breath * 0.12 + k * 0.4;
+        const size = 1.6 + k * 1.6;
+        if (k > 0.02) {
+          // Ink to violet across the lens.
+          const m = Math.min(1, k * 1.3);
+          ctx.fillStyle = `rgba(${Math.round(ir + (vr - ir) * m)},${Math.round(ig + (vg - ig) * m)},${Math.round(ib + (vb - ib) * m)},${a.toFixed(3)})`;
+        } else {
+          ctx.fillStyle = `rgba(${ir},${ig},${ib},${a.toFixed(3)})`;
+        }
         ctx.fillRect(px - size / 2, py - size / 2, size, size);
       }
     }
   };
-};
+}
 
 function PixelCanvas() {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -87,10 +149,9 @@ function PixelCanvas() {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const pointer = { x: 0, y: 0, on: false };
+    const pointer: Pointer = { x: window.innerWidth / 2, y: window.innerHeight / 3, on: false };
     let frame: Frame = () => {};
     let raf = 0;
-    let last = 0;
     let visible = !document.hidden;
     const t0 = performance.now();
 
@@ -102,22 +163,20 @@ function PixelCanvas() {
       canvas.height = Math.round(h * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       frame = pixels(ctx, w, h, readPalette(), pointer);
-      frame(reduce ? 4000 : performance.now() - t0);
+      frame(reduce ? 20000 : performance.now() - t0);
     };
-    // 30 fps is plenty for a background, and halves the work.
+    // Every frame, so the lens glides; the drift itself is slow enough to cost little.
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
       // Hidden tab, or faded out by the host (scrolled past the hero): skip the frame.
-      if (!visible || now - last < 33 || canvas.closest("[data-off='true']")) return;
-      last = now;
+      if (!visible || canvas.closest("[data-off='true']")) return;
       frame(now - t0);
     };
     const onMove = (e: PointerEvent) => {
-      if (e.pointerType !== "mouse") return;
+      if (e.pointerType !== "mouse" || reduce) return;
       pointer.x = e.clientX;
       pointer.y = e.clientY;
       pointer.on = true;
-      if (reduce) frame(4000);
     };
     const onLeave = () => {
       pointer.on = false;
