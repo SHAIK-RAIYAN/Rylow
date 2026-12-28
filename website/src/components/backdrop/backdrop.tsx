@@ -110,7 +110,7 @@ function pixels(ctx: CanvasRenderingContext2D, w: number, h: number, p: Palette,
   // Pixels that appear: one brightens (~0.8s), holds, and fades (~1.5s). Several at once, spread
   // out so two never light up side by side.
   const glows: { x: number; y: number; born: number; life: number }[] = [];
-  const MAX_GLOWS = w < 640 ? 6 : 14;
+  const MAX_GLOWS = w < 640 ? 20 : 60;
   let lastT = -1;
   const glowLevel = (u: number) => smoothstep(0, 0.3, u) * (1 - smoothstep(0.45, 1, u));
   return (t) => {
@@ -119,11 +119,11 @@ function pixels(ctx: CanvasRenderingContext2D, w: number, h: number, p: Palette,
     const dt = lastT < 0 ? 0 : Math.min(0.1, ts - lastT);
     lastT = ts;
     for (let g = glows.length - 1; g >= 0; g--) if (ts - glows[g].born > glows[g].life) glows.splice(g, 1);
-    // About four a second while there is room.
-    if (glows.length < MAX_GLOWS && Math.random() < dt * 4) {
+    // About twenty a second while there is room.
+    if (glows.length < MAX_GLOWS && Math.random() < dt * 20) {
       const gx = ox + Math.floor(Math.random() * cols) * gap;
       const gy = oy + Math.floor(Math.random() * rows) * gap;
-      if (glows.every((o) => Math.hypot(o.x - gx, o.y - gy) > gap * 3)) {
+      if (glows.every((o) => Math.hypot(o.x - gx, o.y - gy) > gap * 1.5)) {
         glows.push({ x: gx, y: gy, born: ts, life: 2 + Math.random() * 1.4 });
       }
     }
@@ -159,8 +159,8 @@ function pixels(ctx: CanvasRenderingContext2D, w: number, h: number, p: Palette,
       const e = glowLevel((ts - g.born) / g.life);
       if (e < 0.01) continue;
       // A plain pixel, just brighter: the same ink as the grid.
-      const size = 1.6 + e * 0.6;
-      ctx.fillStyle = `rgba(${ir},${ig},${ib},${(base + e * (p.dark ? 0.42 : 0.38)).toFixed(3)})`;
+      const size = 1.6 + e * 1;
+      ctx.fillStyle = `rgba(${ir},${ig},${ib},${(base + e * (p.dark ? 0.7 : 0.55)).toFixed(3)})`;
       ctx.fillRect(g.x - size / 2, g.y - size / 2, size, size);
     }
   };
