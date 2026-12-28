@@ -44,11 +44,11 @@ export default function About() {
   return (
     <Page className="container-page pt-20 pb-32 max-sm:pt-12">
       <Reveal as="h1" className="reveal-words max-w-3xl text-display font-semibold tracking-[-0.02em] text-ink max-sm:text-[2.5rem]">
-        <Words text="A coding agent you can trust with your code." />
+        <Words text="A coding agent that you own and trust." />
       </Reveal>
       <Reveal as="p" className="reveal mt-6 max-w-xl text-lead text-ink-2 max-sm:text-body" delay={200}>
-        Rylow started with a simple question: what if an AI agent in your terminal asked before it acted,
-        worked with <span className="text-ink">any model</span>, and was <span className="text-ink">open to read</span>?
+        Rylow works with <span className="text-ink">any model</span> you choose, free, local or your own key, and every
+        line of it is <span className="text-ink">open to read</span>. No account, no lock-in: it runs where you run it.
       </Reveal>
 
       <section aria-labelledby="beliefs" className="mt-24">
@@ -63,21 +63,13 @@ export default function About() {
         </ul>
       </section>
 
-      <section aria-labelledby="who" className="mt-24 grid gap-10 sm:grid-cols-2">
+      <section aria-labelledby="who" className="mt-24 max-w-2xl">
         <div>
           <h2 id="who" className="text-[13px] font-medium text-ink-3">Who makes it</h2>
           <p className="mt-4 text-[15.5px] leading-relaxed text-ink-2">
             Rylow is made by <span className="text-ink">{site.author}</span>, in the open on{" "}
             <Ext href={site.repo}>GitHub</Ext>. Issues and pull requests are welcome, and{" "}
             <Ext href={`${site.repo}/blob/main/CONTRIBUTING.md`}>the contributing guide</Ext> says how to start.
-          </p>
-        </div>
-        <div>
-          <h2 className="text-[13px] font-medium text-ink-3">How this site was made</h2>
-          <p className="mt-4 text-[15.5px] leading-relaxed text-ink-2">
-            Every terminal on this site is <span className="text-ink">real Rylow output</span>, captured from the CLI
-            and drawn in the browser, not a screenshot or a mock-up. Built with Next.js, GSAP, Motion and Tailwind, set
-            in Geist.
           </p>
         </div>
       </section>
