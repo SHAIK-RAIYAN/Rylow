@@ -228,28 +228,44 @@ export interface World {
   dispose(): void;
 }
 
-function compile(gl: WebGL2RenderingContext, type: number, src: string) {
-  const s = gl.createShader(type);
-  if (!s) throw new Error("createShader failed");
-  gl.shaderSource(s, src);
-  gl.compileShader(s);
-  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) ?? "compile failed");
-  return s;
-}
-
-/** Null when WebGL2 or the shader is unavailable. `pixel` is the CSS size of one world pixel. */
-export function createWorld(canvas: HTMLCanvasElement, pixel: number): World | null {
+/**
+ * Null when WebGL2 is unavailable, the GPU is emulated in software (SwiftShader, llvmpipe: the
+ * raymarch would run on the CPU and block the page), or the shader fails. The caller then keeps
+ * the page's own illustrated landscapes. The shader compiles in parallel where the browser
+ * supports it (KHR_parallel_shader_compile), so the page is never blocked waiting for it.
+ * `pixel` is the CSS size of one world pixel.
+ */
+export async function createWorld(canvas: HTMLCanvasElement, pixel: number): Promise<World | null> {
   const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, powerPreference: "low-power" });
   if (!gl) return null;
+  const info = gl.getExtension("WEBGL_debug_renderer_info");
+  const renderer = String(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
+  if (/swiftshader|llvmpipe|software|basic render/i.test(renderer)) {
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    return null;
+  }
   let prog: WebGLProgram;
   try {
     prog = gl.createProgram() as WebGLProgram;
-    gl.attachShader(prog, compile(gl, gl.VERTEX_SHADER, VERT));
-    gl.attachShader(prog, compile(gl, gl.FRAGMENT_SHADER, FRAG));
+    const vs = gl.createShader(gl.VERTEX_SHADER) as WebGLShader;
+    const fs = gl.createShader(gl.FRAGMENT_SHADER) as WebGLShader;
+    gl.shaderSource(vs, VERT);
+    gl.shaderSource(fs, FRAG);
+    gl.compileShader(vs);
+    gl.compileShader(fs);
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
     gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog) ?? "link failed");
+    const par = gl.getExtension("KHR_parallel_shader_compile");
+    if (par) {
+      // Poll without blocking until the driver has finished.
+      while (!gl.getProgramParameter(prog, par.COMPLETION_STATUS_KHR)) await new Promise((r) => setTimeout(r, 16));
+    }
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      throw new Error(gl.getShaderInfoLog(fs) || gl.getProgramInfoLog(prog) || "link failed");
+    }
   } catch (err) {
-    console.warn("world: shader failed, keeping the fallback", err);
+    console.warn("world: shader failed, keeping the page's own landscapes", err);
     return null;
   }
   gl.useProgram(prog);
@@ -267,9 +283,7 @@ export function createWorld(canvas: HTMLCanvasElement, pixel: number): World | n
     aurora: u("uAurora"), flies: u("uFlies"), dawn: u("uDawn"), violet: u("uViolet"),
   };
   gl.uniform3f(U.violet, 0.6, 0.48, 1);
-  const info = gl.getExtension("WEBGL_debug_renderer_info");
-  const renderer = String(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
-  const software = /swiftshader|llvmpipe|software|basic render/i.test(renderer);
+  const software = false;
   // Targets and eased values: chapters blend, the camera glides.
   const to: WorldState = { progress: 0, aurora: 0, flies: 0, dawn: 0 };
   const cur: WorldState = { ...to };

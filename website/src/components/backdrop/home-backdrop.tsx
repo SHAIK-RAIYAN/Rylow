@@ -97,7 +97,7 @@ function WorldBackdrop() {
       const { createWorld } = await import("@/components/world/world-shader");
       if (disposed) return;
       let px = 4;
-      const world = createWorld(canvas, px);
+      const world = await createWorld(canvas, px);
       if (!world) return;
       // Stills only (one frame per scroll stop) for reduced motion and software-emulated GPUs.
       const stills = reduce || world.software;
