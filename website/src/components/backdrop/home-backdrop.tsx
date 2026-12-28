@@ -2,6 +2,247 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Backdrop, onThemeChange, readPalette } from "./backdrop";
+import type { HeroPainterId, HeroPointer } from "./hero-painters";
+
+const HEROES = [
+  { id: "landscape", name: "Night valley" },
+  { id: "agents", name: "Agent grid" },
+  { id: "prompts", name: "Prompt matrix" },
+  { id: "repo", name: "Repo map" },
+  { id: "blockwork", name: "Blockwork (backup)" },
+] as const;
+type HeroId = (typeof HEROES)[number]["id"];
+const KEY = "rylow:hero";
+/** Until the owner picks one. */
+const DEFAULT: HeroId = "landscape";
+
+/**
+ * The hero's ground. Picks a variant from ?hero=, then this browser's last choice, then the
+ * default; in development a switcher sits bottom-left to compare them.
+ */
+export function HomeBackdrop() {
+  const [hero, setHero] = useState<HeroId | null>(null);
+  useEffect(() => {
+    const ids = HEROES.map((h) => h.id) as string[];
+    let saved: string | null = null;
+    try {
+      saved = localStorage.getItem(KEY);
+    } catch {}
+    const q = new URLSearchParams(window.location.search).get("hero");
+    setHero(([q, saved].find((v) => v && ids.includes(v)) as HeroId | undefined) ?? DEFAULT);
+  }, []);
+  const choose = (id: HeroId) => {
+    setHero(id);
+    try {
+      localStorage.setItem(KEY, id);
+    } catch {}
+  };
+  if (!hero) return null;
+  return (
+    <>
+      {hero === "blockwork" ? (
+        <BlockworkBackdrop />
+      ) : hero === "landscape" ? (
+        <LandscapeBackdrop />
+      ) : (
+        <PainterBackdrop key={hero} painter={hero} />
+      )}
+      {process.env.NODE_ENV === "development" && (
+        <div className="backdrop-switch" role="group" aria-label="Hero background">
+          {HEROES.map((h, i) => (
+            <button key={h.id} type="button" aria-pressed={h.id === hero} onClick={() => choose(h.id)}>
+              {i + 1} · {h.name}
+            </button>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+/**
+ * The night valley (see landscape-shader.ts): a pixel-art landscape in one shader. Night in the dark
+ * theme, morning in the light one, with a sunrise between them; the light leans toward the pointer.
+ * Loaded at idle; without WebGL2 the 2D pixel field stands in; reduced motion holds one frame.
+ */
+function LandscapeBackdrop() {
+  const host = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [fallback, setFallback] = useState(false);
+  useEffect(() => {
+    const el = host.current;
+    const canvas = canvasRef.current;
+    if (!el || !canvas) return;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let disposed = false;
+    let cleanup = () => {};
+    const start = async () => {
+      const { createLandscape } = await import("./landscape-shader");
+      if (disposed) return;
+      const pixel = window.innerWidth < 640 ? 3 : 4;
+      const ls = createLandscape(canvas, pixel);
+      if (!ls) {
+        setFallback(true);
+        return;
+      }
+      const pal = readPalette();
+      ls.setDark(pal.dark, true);
+      ls.setViolet(pal.violet);
+      let raf = 0;
+      let left = heroLeft();
+      const t0 = performance.now();
+      const draw = (now: number) => ls.frame(reduce ? 9000 : now - t0);
+      const loop = (now: number) => {
+        raf = requestAnimationFrame(loop);
+        if (document.hidden || left <= 0.001) return;
+        draw(now);
+      };
+      const onScroll = () => {
+        left = heroLeft();
+        el.style.opacity = String(Math.min(1, left * 3));
+        if (reduce) draw(performance.now());
+      };
+      const onMove = (e: PointerEvent) => {
+        if (e.pointerType !== "mouse" || reduce) return;
+        ls.setPointer(e.clientX / window.innerWidth, 1 - e.clientY / window.innerHeight);
+      };
+      const onLeave = () => ls.setPointer(null);
+      const onResize = () => {
+        ls.resize();
+        if (reduce) draw(performance.now());
+      };
+      const offTheme = onThemeChange(() =>
+        requestAnimationFrame(() => {
+          const pl = readPalette();
+          ls.setDark(pl.dark, reduce);
+          ls.setViolet(pl.violet);
+          if (reduce) draw(performance.now());
+        }),
+      );
+      onScroll();
+      draw(performance.now());
+      el.dataset.ready = "true";
+      if (!reduce) raf = requestAnimationFrame(loop);
+      window.addEventListener("scroll", onScroll, { passive: true });
+      window.addEventListener("pointermove", onMove, { passive: true });
+      document.documentElement.addEventListener("pointerleave", onLeave);
+      window.addEventListener("resize", onResize);
+      cleanup = () => {
+        cancelAnimationFrame(raf);
+        window.removeEventListener("scroll", onScroll);
+        window.removeEventListener("pointermove", onMove);
+        document.documentElement.removeEventListener("pointerleave", onLeave);
+        window.removeEventListener("resize", onResize);
+        offTheme();
+        ls.dispose();
+      };
+    };
+    const idle = (cb: () => void) =>
+      typeof window.requestIdleCallback === "function" ? window.requestIdleCallback(cb, { timeout: 1200 }) : setTimeout(cb, 300);
+    idle(() => {
+      start().catch((err) => {
+        console.warn("landscape: failed to start, using the fallback", err);
+        if (!disposed) setFallback(true);
+      });
+    });
+    return () => {
+      disposed = true;
+      cleanup();
+    };
+  }, []);
+  return (
+    <div ref={host} className="hero-backdrop" aria-hidden="true">
+      {fallback ? <Backdrop /> : <canvas ref={canvasRef} className="blocks-canvas landscape-canvas" />}
+    </div>
+  );
+}
+
+/** A 2D hero (agents, prompts, repo): one canvas, 60 fps while visible, a still frame under reduced motion. */
+function PainterBackdrop({ painter }: { painter: HeroPainterId }) {
+  const host = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const el = host.current;
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext("2d");
+    if (!el || !canvas || !ctx) return;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const ptr: HeroPointer = { x: -999, y: -999, on: false, clicks: [] };
+    let frame = (_t: number) => {};
+    let raf = 0;
+    let disposed = false;
+    let left = heroLeft();
+    const t0 = performance.now();
+    const setup = async () => {
+      const { HERO_PAINTERS } = await import("./hero-painters");
+      if (disposed) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      frame = HERO_PAINTERS[painter](ctx, w, h, readPalette(), ptr);
+      frame(reduce ? 6000 : performance.now() - t0);
+      el.dataset.ready = "true";
+    };
+    const loop = (now: number) => {
+      raf = requestAnimationFrame(loop);
+      if (document.hidden || left <= 0.001) return;
+      frame(now - t0);
+    };
+    const onScroll = () => {
+      left = heroLeft();
+      el.style.opacity = String(Math.min(1, left * 3));
+    };
+    const onMove = (e: PointerEvent) => {
+      if (e.pointerType !== "mouse") return;
+      ptr.x = e.clientX;
+      ptr.y = e.clientY;
+      ptr.on = true;
+    };
+    const onLeave = () => {
+      ptr.on = false;
+    };
+    // Clicks on empty hero space (not on links, buttons or text) reach the painter.
+    const onClick = (e: MouseEvent) => {
+      const t = e.target as HTMLElement;
+      if (left < 0.5 || t.closest("a,button,input,textarea,pre,code,[role=button],h1,p,nav")) return;
+      ptr.clicks.push({ x: e.clientX, y: e.clientY });
+    };
+    let resizeT = 0;
+    const onResize = () => {
+      clearTimeout(resizeT);
+      resizeT = window.setTimeout(setup, 150);
+    };
+    onScroll();
+    setup().then(() => {
+      if (!reduce && !disposed) raf = requestAnimationFrame(loop);
+    });
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("pointermove", onMove, { passive: true });
+    window.addEventListener("click", onClick);
+    document.documentElement.addEventListener("pointerleave", onLeave);
+    window.addEventListener("resize", onResize);
+    const offTheme = onThemeChange(() => requestAnimationFrame(() => void setup()));
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(raf);
+      clearTimeout(resizeT);
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("click", onClick);
+      document.documentElement.removeEventListener("pointerleave", onLeave);
+      window.removeEventListener("resize", onResize);
+      offTheme();
+    };
+  }, [painter]);
+  return (
+    <div ref={host} className="hero-backdrop" aria-hidden="true">
+      <canvas ref={canvasRef} className="blocks-canvas" />
+    </div>
+  );
+}
 
 const clamp = (v: number) => Math.min(1, Math.max(0, v));
 const smooth = (a: number, b: number, x: number) => {
@@ -36,7 +277,7 @@ function heroLeft(): number {
  * back into the sky; scrolling back builds it again. WebGL2 is loaded at idle after first paint;
  * without it (or if it fails) the 2D pixel field stands in. Reduced motion: one still frame.
  */
-export function HomeBackdrop() {
+function BlockworkBackdrop() {
   const host = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [fallback, setFallback] = useState(false);
