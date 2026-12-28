@@ -146,7 +146,6 @@ function Window({ shot, cam, note, typed }: { shot: Shot; cam: Step["cam"]; note
           <span className="mac-light bg-[#febc2e]" />
           <span className="mac-light bg-[#28c840]" />
         </span>
-        <span className="mac-title">api — rylow — 92×30</span>
       </div>
       <div className="term-fit session-body">
         {/* The clip sits inside the body's padding, so a zoomed screen never shows in that band. */}
