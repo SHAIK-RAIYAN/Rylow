@@ -42,14 +42,14 @@ export type Step = {
 };
 
 const pair = (d: Frame, l?: Frame): Shot => ({ dark: d, light: l });
-const themeShots: Shot[] = SHOWN_THEMES.map((t) => ({ dark: tf[t.id], ground: { bg: t.bg, fg: t.fg }, forceDark: true }));
+const themeShots: Shot[] = SHOWN_THEMES.map((t) => ({ dark: padAboveInput(tf[t.id]), ground: { bg: t.bg, fg: t.fg }, forceDark: true }));
 const MODEL_NOTES = {
   free: { find: "qwen/qwen3-coder:free", text: "free", side: "left" },
   local: { find: "qwen3-coder:30b", text: "on your machine", side: "left" },
   key: { find: "claude-sonnet-4-5", text: "your key", side: "left" },
 } as const;
 /**
- * The model captures are 22 rows; every other step is 30. Rylow (fullscreen) pins the input to the
+ * The model (22 rows) and theme (24 rows) captures are shorter than the 30-row window. Rylow (fullscreen) pins the input to the
  * bottom of the terminal, so the missing rows go above the input box, as blank lines, not below it.
  */
 function padAboveInput(f: Frame, rows = 30): Frame {
