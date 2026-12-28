@@ -1382,3 +1382,22 @@ html.theme-fade *::after {
 @media (prefers-reduced-motion: reduce) {
   .blocks-canvas { transition: none; }
 }
+
+/* The close's wordmark in blocks: the canvas bleeds above and below the SVG's box so blocks have
+   room to fly; the SVG keeps the layout, the accessible name and the fallback. */
+.blocks-wordmark {
+  position: relative;
+}
+.blocks-wordmark-canvas {
+  position: absolute;
+  left: -9%;
+  right: -9%;
+  top: -70%;
+  bottom: -70%;
+  width: 118%;
+  height: 240%;
+  pointer-events: none;
+}
+.blocks-wordmark[data-live="true"] .blocks-wordmark-svg {
+  visibility: hidden;
+}

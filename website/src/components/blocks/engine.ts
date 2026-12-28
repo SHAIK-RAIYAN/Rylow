@@ -23,6 +23,10 @@ export interface BlockSet {
   swell: number;
   /** How many blocks light up on their own (0 none, ~0.14 a few). */
   blink: number;
+  /** Ink strength of solid (kind 2) blocks: 0 keeps them quiet, ~0.9 prints them in full ink. */
+  solid?: number;
+  /** How far the pointer lens lifts blocks (default 0.85; lettering wants less). */
+  lensLift?: number;
   camera: { eye: Vec3; target: Vec3; fov: number };
 }
 
@@ -62,6 +66,7 @@ uniform float uSize;
 uniform float uLift;
 uniform float uSwell;
 uniform float uBlink;
+uniform float uLensLift;
 out vec3 vNormal;
 out float vDepth;
 out float vHot;
@@ -86,7 +91,7 @@ void main() {
   vec2 s = c.xy / c.w;
   vec2 dv = (s - uPointer) * vec2(uAspect, 1.0);
   float k = exp(-dot(dv, dv) / 0.03) * uLens * e;
-  p.y += k * 0.85;
+  p.y += k * uLensLift;
 
   // Blocks that light up and fade on their own: each has its own slow cycle.
   float ph = hash(seed * 91.7 + 3.1);
@@ -121,6 +126,7 @@ uniform vec3 uBg;
 uniform vec3 uViolet;
 uniform vec2 uFog;
 uniform vec2 uStrength;
+uniform float uSolid;
 out vec4 outColor;
 
 void main() {
@@ -128,9 +134,11 @@ void main() {
   float diff = max(dot(vNormal, L), 0.0);
   // Tops catch the light, sides fall off: the blocks read as solid at low contrast.
   float shade = 0.28 + 0.72 * diff;
+  // Solid blocks are lit from the front as well, so lettering reads in full ink.
+  shade = mix(shade, 0.62 + 0.38 * max(diff, vNormal.z), vSolid);
   float amount = mix(uStrength.x, uStrength.y, vLit) * shade;
   // The mark is the subject: a firmer ink than the field.
-  amount = mix(amount, mix(uStrength.x * 2.6, uStrength.y, vLit) * shade, vSolid);
+  amount = mix(amount, mix(max(uStrength.x * 2.6, uSolid), max(uStrength.y, uSolid), vLit) * shade, vSolid);
   vec3 col = mix(uBg, uInk, amount);
   float violet = step(0.5, vKind) * (1.0 - vSolid);
   col = mix(col, uViolet, violet * (0.55 + 0.45 * diff));
@@ -251,7 +259,10 @@ export function createBlocks(canvas: HTMLCanvasElement, set: BlockSet, palette: 
     vp: u("uVP"), morph: u("uMorph"), time: u("uTime"), pointer: u("uPointer"), lens: u("uLens"),
     aspect: u("uAspect"), size: u("uSize"), lift: u("uLift"), swell: u("uSwell"), blink: u("uBlink"),
     ink: u("uInk"), bg: u("uBg"), violet: u("uViolet"), fog: u("uFog"), strength: u("uStrength"),
+    solid: u("uSolid"), lensLift: u("uLensLift"),
   };
+  gl.uniform1f(U.solid, set.solid ?? 0);
+  gl.uniform1f(U.lensLift, set.lensLift ?? 0.85);
   gl.uniform1f(U.size, set.size);
   gl.uniform1f(U.lift, set.lift);
   gl.uniform1f(U.swell, set.swell);

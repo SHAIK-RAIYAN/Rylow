@@ -106,7 +106,7 @@ export function wordmarkScene(): BlockSet {
       const rad = 10 + r() * 14;
       from.set([tx * 1.6 + Math.cos(a) * rad, ty + (r() - 0.3) * 16, tz + Math.sin(a) * rad - 6], i * 3);
       const dot = "dot" in c;
-      meta.set([dot ? 0.999 : Math.min(0.95, (c.x / 28) * 0.75 + r() * 0.2), dot ? 1 : 0], i * 2);
+      meta.set([dot ? 0.999 : Math.min(0.95, (c.x / 28) * 0.75 + r() * 0.2), dot ? 1 : 2], i * 2);
       i++;
     }
   }
@@ -118,7 +118,9 @@ export function wordmarkScene(): BlockSet {
     size: 0.94,
     lift: 2.4,
     swell: 0,
-    blink: 0.06,
-    camera: { eye: [0, 1.2, 30], target: [0, 0, -0.5], fov: 30 },
+    blink: 0.05,
+    solid: 0.94,
+    lensLift: 0.22,
+    camera: { eye: [0, 3.2, 21], target: [0, 0, -0.5], fov: 30 },
   };
 }
