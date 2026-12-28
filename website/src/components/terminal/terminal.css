@@ -198,7 +198,7 @@
   position: absolute;
   inset-inline: 0;
   text-align: center;
-  font: 500 12.5px/1 var(--font-geist-sans);
+  font: 500 12.5px/1 var(--font-geist-mono);
   letter-spacing: -0.01em;
   color: var(--mw-title);
   pointer-events: none;

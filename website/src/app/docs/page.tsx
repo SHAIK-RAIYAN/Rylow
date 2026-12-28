@@ -12,7 +12,7 @@ export const metadata: Metadata = {
 export default function DocsIndex() {
   return (
     <Page className="min-w-0 pt-6 md:pt-0">
-      <h1 className="text-[2.25rem] leading-tight font-semibold tracking-[-0.03em] text-ink">Docs</h1>
+      <h1 className="text-[2.25rem] leading-tight font-semibold tracking-[-0.02em] text-ink">Docs</h1>
       <p className="mt-3 max-w-xl text-lead text-ink-2 max-sm:text-body">
         Everything Rylow does, in short pages. New here? Start with <Link href={docHref("install")} className="text-ink underline decoration-line-strong underline-offset-[3px] hover:decoration-ink">Install</Link>.
       </p>

@@ -45,3 +45,33 @@ export function PixelWordmark({ className = "", title = "Rylow" }: { className?:
     </svg>
   );
 }
+
+// The wordmark as single 4 x 4 pixels, parsed from LETTERS ("Mx yhWv4h-Wz" rectangles).
+const PIXELS = [...LETTERS.matchAll(/M(\d+) (\d+)h(\d+)v(\d+)/g)].flatMap(([, x, y, w]) =>
+  Array.from({ length: Number(w) / 4 }, (_, k) => ({ x: Number(x) + k * 4, y: Number(y) })),
+);
+
+/**
+ * "RYLOW." printed pixel by pixel when it comes into view: each 4 x 4 pixel pops in, left to
+ * right with a slight diagonal, like the CLI printing its banner; the violet dot lands last.
+ * Wrap it in a Reveal (its data-in starts the animation); reduced motion just fades it in.
+ */
+export function PixelWordmarkPrint({ className = "", title = "Rylow" }: { className?: string; title?: string }) {
+  return (
+    <svg viewBox="0 0 112 20" className={`px-print ${className}`} shapeRendering="crispEdges" role="img" aria-label={title}>
+      {PIXELS.map((p) => (
+        <rect
+          key={`${p.x}-${p.y}`}
+          x={p.x}
+          y={p.y}
+          // A hair of overlap: at non-integer scales neighbouring pixels would show seams.
+          width="4.08"
+          height="4.08"
+          fill="currentColor"
+          style={{ "--x": p.x, "--y": p.y } as React.CSSProperties}
+        />
+      ))}
+      <rect className="px-dot" x="108" y="16" width="4" height="4" fill="var(--violet)" style={{ "--x": 112, "--y": 16 } as React.CSSProperties} />
+    </svg>
+  );
+}

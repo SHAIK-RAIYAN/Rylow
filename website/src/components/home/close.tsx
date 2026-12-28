@@ -1,4 +1,4 @@
-import { PixelWordmark } from "@/components/brand/logo";
+import { PixelWordmarkPrint } from "@/components/brand/logo";
 import { IconArrowUpRight, IconGitHub } from "@/components/icons";
 import { CopyButton } from "@/components/install/copy-button";
 import { Reveal } from "@/components/motion/reveal";
@@ -11,11 +11,11 @@ import { site } from "@/lib/site";
 export function Close() {
   return (
     <section aria-labelledby="close" className="pt-36 max-sm:pt-24">
-      <Reveal className="reveal">
-        <PixelWordmark className="h-auto w-full text-ink" />
+      <Reveal className="px-host" margin="-20% 0px">
+        <PixelWordmarkPrint className="h-auto w-full text-ink" />
       </Reveal>
       <div className="mt-14 grid items-end gap-x-12 gap-y-8 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-        <h2 id="close" className="text-headline leading-[1.05] font-semibold tracking-[-0.035em] text-ink max-sm:text-[2rem]">
+        <h2 id="close" className="text-headline leading-[1.05] font-semibold tracking-[-0.02em] text-ink max-sm:text-[2rem]">
           Open a terminal. <span className="text-ink-3">Type</span> <code className="font-mono text-[0.88em]">rylow</code>
           <span className="text-ink-3">.</span>
         </h2>

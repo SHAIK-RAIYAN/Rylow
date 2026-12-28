@@ -1,20 +1,30 @@
-// Before `next build`: fetch last week's npm downloads so the static page ships a real number.
-// The browser refreshes it live (src/lib/use-downloads.ts). On failure the file records null and
-// the page hides the line until the live fetch succeeds; no number is ever invented.
+// Before `next build`: fetch the package's real npm numbers so the static page ships them:
+// last week's downloads and every day since the package was created (for the curve). The browser
+// refreshes both live (src/lib/use-downloads.ts). On failure the values are null and the page hides
+// them until the live fetch succeeds; no number is ever invented.
 import { writeFile } from "node:fs/promises";
 
 const PKG = "@rylow-ai/cli";
+const get = async (url) => {
+  const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+  if (!res.ok) throw new Error(`${res.status} ${url}`);
+  return res.json();
+};
 let weekly = null;
 let range = null;
+let daily = null;
 try {
-  const res = await fetch(`https://api.npmjs.org/downloads/point/last-week/${PKG}`, { signal: AbortSignal.timeout(8000) });
-  if (res.ok) {
-    const d = await res.json();
-    if (typeof d.downloads === "number") {
-      weekly = d.downloads;
-      range = `${d.start}..${d.end}`;
-    }
+  const w = await get(`https://api.npmjs.org/downloads/point/last-week/${PKG}`);
+  if (typeof w.downloads === "number") {
+    weekly = w.downloads;
+    range = `${w.start}..${w.end}`;
   }
-} catch {}
-await writeFile(new URL("../src/data/stats.json", import.meta.url), `${JSON.stringify({ weekly, range }, null, 2)}\n`);
-console.log(`stats: weekly downloads ${weekly ?? "unavailable"}${range ? ` (${range})` : ""}`);
+  const meta = await get(`https://registry.npmjs.org/${PKG}`);
+  const since = meta.time.created.slice(0, 10);
+  const d = await get(`https://api.npmjs.org/downloads/range/${since}:${w.end}/${PKG}`);
+  daily = d.downloads.map((x) => [x.day, x.downloads]);
+} catch (e) {
+  console.warn(`stats: ${e.message}`);
+}
+await writeFile(new URL("../src/data/stats.json", import.meta.url), `${JSON.stringify({ weekly, range, daily })}\n`);
+console.log(`stats: weekly ${weekly ?? "unavailable"}${range ? ` (${range})` : ""}, ${daily ? `${daily.length} days` : "no daily data"}`);

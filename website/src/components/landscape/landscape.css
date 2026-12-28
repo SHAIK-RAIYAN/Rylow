@@ -28,6 +28,9 @@
   --ls-window: #c8d4cf;
   --ls-glow-window: oklch(0.85 0.14 75 / 0);
   --ls-stars: 0;
+  --ls-rim: rgb(255 255 255 / 0.32);
+  --ls-mist: rgb(255 255 255 / 0.22);
+  --ls-crater: rgb(0 0 0 / 0);
   --ls-sun-y: 0px;
   --ls-moon-y: 260px;
   --ls-sun-o: 1;
@@ -54,6 +57,9 @@
   --ls-window: #f2b84b;
   --ls-glow-window: oklch(0.8 0.15 75 / 0.16);
   --ls-stars: 1;
+  --ls-rim: rgb(196 181 253 / 0.2);
+  --ls-mist: rgb(139 128 214 / 0.09);
+  --ls-crater: rgb(120 110 90 / 0.28);
   --ls-sun-y: 300px;
   --ls-moon-y: 0px;
   --ls-sun-o: 0;
@@ -153,4 +159,40 @@
 }
 .landscape[data-variant="footer"] .ls-sun {
   transform: translate(1080px, calc(410px + var(--ls-sun-y)));
+}
+
+/* ---- polish: rim light, haze, craters, depth ---- */
+.ls-rim {
+  fill: none;
+  stroke: var(--ls-rim);
+  stroke-width: 1.25;
+  vector-effect: non-scaling-stroke;
+  transition: stroke 1.2s ease;
+}
+.ls-mist-edge {
+  stop-color: var(--ls-mist);
+  stop-opacity: 0;
+}
+.ls-mist-core {
+  stop-color: var(--ls-mist);
+  transition: stop-color 1.2s ease;
+}
+.ls-crater {
+  fill: var(--ls-crater);
+  transition: fill 1.2s ease;
+}
+/* Depth: while the session stage pushes in, near ranges move more than far ones (--ls-par goes
+   from 1 under the hero to 0 once the stage sticks). Only that scroll moves them; nothing idles. */
+.ls-layer {
+  transform: translate3d(0, calc(var(--ls-par, 0) * var(--ls-depth, 0px)), 0);
+}
+.ls-layer-0 { --ls-depth: 6px; }
+.ls-layer-1 { --ls-depth: 14px; }
+.ls-layer-2 { --ls-depth: 24px; }
+.ls-layer-3 { --ls-depth: 36px; }
+.ls-layer-4 { --ls-depth: 50px; }
+@media (prefers-reduced-motion: reduce) {
+  .ls-layer {
+    transform: none;
+  }
 }

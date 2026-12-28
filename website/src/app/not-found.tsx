@@ -12,7 +12,7 @@ export default function NotFound() {
         <span className="text-ink-3">$</span> <span className="text-ink">open</span> {"<this page>"}
       </p>
       <p className="mt-2 font-mono text-[14px] text-rose">✗ No such page.</p>
-      <h1 className="mt-10 text-headline leading-[1.05] font-semibold tracking-[-0.035em] text-ink max-sm:text-[2rem]">
+      <h1 className="mt-10 text-headline leading-[1.05] font-semibold tracking-[-0.02em] text-ink max-sm:text-[2rem]">
         That page isn’t here. <span className="text-ink-3">The rest of the site is.</span>
       </h1>
       <div className="mt-10 flex flex-wrap gap-3">

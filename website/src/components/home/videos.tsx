@@ -95,7 +95,7 @@ export function Videos() {
   return (
     <section aria-labelledby="videos" className="pt-36 max-sm:pt-24">
       <div className="flex flex-wrap items-end justify-between gap-6">
-        <Reveal as="h2" className="reveal-words text-headline leading-[1.05] font-semibold tracking-[-0.035em] text-ink max-sm:text-[2rem]">
+        <Reveal as="h2" className="reveal-words text-headline leading-[1.05] font-semibold tracking-[-0.02em] text-ink max-sm:text-[2rem]">
           <span id="videos" className="relative -top-24 block" aria-hidden="true" />
           <Words text="Watch it work." />
         </Reveal>
@@ -159,9 +159,6 @@ export function Videos() {
           <span className="tabular font-mono text-[12px] text-white/70">{film.length}</span>
         </div>
       </div>
-      <p className="mt-3 text-[12.5px] text-ink-3">
-        {film.title}. Real Rylow, recorded in the terminal; the model is a scripted demo.
-      </p>
     </section>
   );
 }

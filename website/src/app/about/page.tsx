@@ -43,7 +43,7 @@ function Ext({ href, children }: { href: string; children: ReactNode }) {
 export default function About() {
   return (
     <Page className="container-page pt-20 pb-32 max-sm:pt-12">
-      <Reveal as="h1" className="reveal-words max-w-3xl text-display font-semibold tracking-[-0.035em] text-ink max-sm:text-[2.5rem]">
+      <Reveal as="h1" className="reveal-words max-w-3xl text-display font-semibold tracking-[-0.02em] text-ink max-sm:text-[2.5rem]">
         <Words text="A coding agent you can trust with your code." />
       </Reveal>
       <Reveal as="p" className="reveal mt-6 max-w-xl text-lead text-ink-2 max-sm:text-body" delay={200}>

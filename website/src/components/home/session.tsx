@@ -1,6 +1,7 @@
 "use client";
 
 import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import { Landscape } from "@/components/landscape/landscape";
 import { type Frame, Screen, TERMINAL_THEME } from "@/components/terminal/screen";
 import first from "@/data/frames/session-first.json";
@@ -35,6 +36,38 @@ function anchor(frame: Frame, find: string) {
 }
 
 const clamp = (v: number, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+
+/**
+ * A step's caption: words blur in one after another (the muted half follows the ink half); on the
+ * next step the whole line lifts and blurs out while the new one arrives in its place.
+ */
+function CaptionLine({ title, muted }: { title: string; muted: string }) {
+  const words = [...title.split(" ").map((w) => ({ w, m: false })), ...muted.split(" ").map((w) => ({ w, m: true }))];
+  return (
+    <motion.span
+      className="session-title-line"
+      initial="hidden"
+      animate="shown"
+      exit={{ opacity: 0, y: -10, filter: "blur(6px)", transition: { duration: 0.22, ease: [0.4, 0, 1, 1] } }}
+      variants={{ shown: { transition: { staggerChildren: 0.035 } } }}
+    >
+      {words.map(({ w, m }, i) => (
+        <motion.span
+          // biome-ignore lint/suspicious/noArrayIndexKey: words of one fixed line
+          key={i}
+          className={m ? "text-ink-3" : undefined}
+          style={{ display: "inline-block", marginRight: "0.25em" }}
+          variants={{
+            hidden: { opacity: 0, y: 8, filter: "blur(6px)" },
+            shown: { opacity: 1, y: 0, filter: "blur(0px)", transition: { duration: 0.45, ease: [0.22, 1, 0.36, 1] } },
+          }}
+        >
+          {w}
+        </motion.span>
+      ))}
+    </motion.span>
+  );
+}
 
 /** The window: macOS chrome, a real screen at 92 × 30 cells, a camera that frames the step. */
 function Window({ shot, cam, note, typed }: { shot: Shot; cam: Step["cam"]; note?: Note; typed: number | null }) {
@@ -136,6 +169,7 @@ export function Session() {
   const wrap = useRef<HTMLDivElement>(null);
   const push = useRef<HTMLDivElement>(null);
   const caption = useRef<HTMLDivElement>(null);
+  const ground = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ i: 0, sub: 0 });
   const [typed, setTyped] = useState<number | null>(0);
   const [mode, setMode] = useState<"stage" | "list" | null>(null);
@@ -210,6 +244,7 @@ export function Session() {
       const s0 = Number(getComputedStyle(el).getPropertyValue("--s0")) || 0.6;
       if (push.current) push.current.style.transform = `scale(${s0 + (1 - s0) * intro})`;
       if (caption.current) caption.current.style.opacity = String(clamp(intro * 4 - 3));
+      if (ground.current) ground.current.style.setProperty("--ls-par", String(1 - intro));
       const d = dataRef.current;
       if (!d) return;
       const next = d.locate(p);
@@ -257,9 +292,9 @@ export function Session() {
         <div className="container-page flex h-full flex-col">
           <div ref={caption} className="session-caption" style={{ opacity: 0 }}>
             <h2 className="session-title" aria-live="polite">
-              <span key={step.id} className="session-title-in">
-                {step.title} <span className="text-ink-3">{step.muted}</span>
-              </span>
+              <AnimatePresence mode="popLayout" initial={false}>
+                <CaptionLine key={step.id} title={step.title} muted={step.muted} />
+              </AnimatePresence>
             </h2>
             <ol className="session-rail" aria-label="Steps">
               {STEPS.map((s, i) => (
@@ -269,7 +304,7 @@ export function Session() {
               ))}
             </ol>
           </div>
-          <div className="session-ground">
+          <div className="session-ground" ref={ground}>
             <Landscape className="absolute inset-0" />
             {theme && (
               <p className="session-theme-name" key={theme.id}>

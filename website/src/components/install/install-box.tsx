@@ -4,13 +4,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { SubtleNumber } from "@/components/motion/subtle-number";
 import { TextSwap } from "@/components/motion/text-swap";
 import { type InstallId, installCommands, site } from "@/lib/site";
-import { useWeeklyDownloads } from "@/lib/use-downloads";
+import { useDownloads } from "@/lib/use-downloads";
+import { DownloadCurve } from "./download-curve";
 import { CopyButton } from "./copy-button";
 import { Tabs } from "./tabs";
 import "./install.css";
 
 const STORE = "rylow:install";
-const BUILT = "rylow:install-built";
 
 type Part = { name: string; x: number; y: number; w: number; h: number; delay: number };
 
@@ -42,8 +42,9 @@ function Command({ command }: { command: string }) {
 /**
  * The install command, the best-looking box on the page (owner brief K3/K4). Package-manager
  * tabs slide (transitions.dev 16), the command swaps with a blur (04), the copy button turns
- * into a check (53). On first view of a visit the box is "built live": dashed outlines with
- * their measured px sizes draw in, then the parts fill in and the scaffolding fades.
+ * into a check (53). On every load the box is "built live" in about two seconds: its outline grows
+ * diagonally from the top-left corner, each part's dashed outline draws with its measured px size,
+ * then the surface fills and the parts appear one after another.
  */
 export function InstallBox({ compact = false, build = true }: { compact?: boolean; build?: boolean }) {
   const [id, setId] = useState<InstallId>("npm");
@@ -51,7 +52,7 @@ export function InstallBox({ compact = false, build = true }: { compact?: boolea
   const box = useRef<HTMLDivElement>(null);
   const [phase, setPhase] = useState<"idle" | "draft" | "fill" | "done">(build ? "idle" : "done");
   const [parts, setParts] = useState<Part[]>([]);
-  const { count, live } = useWeeklyDownloads();
+  const { weekly: count, daily, live } = useDownloads();
 
   // Remember the visitor's package manager.
   useEffect(() => {
@@ -71,7 +72,7 @@ export function InstallBox({ compact = false, build = true }: { compact?: boolea
     const root = box.current;
     if (!root) return;
     const r = root.getBoundingClientRect();
-    const order = ["box", "tabs", "hint", "command", "copy"];
+    const order = ["tabs", "hint", "command", "copy"];
     const found: Part[] = [];
     for (const el of [root, ...root.querySelectorAll<HTMLElement>("[data-part]")]) {
       const name = el === root ? "box" : (el.dataset.part ?? "");
@@ -82,30 +83,24 @@ export function InstallBox({ compact = false, build = true }: { compact?: boolea
         y: b.top - r.top,
         w: b.width,
         h: b.height,
-        delay: Math.max(0, order.indexOf(name)) * 110,
+        // The box first (it grows from its corner), then each part 110 ms apart.
+        delay: name === "box" ? 0 : 450 + Math.max(0, order.indexOf(name)) * 110,
       });
     }
     setParts(found);
     setPhase("draft");
-    const t1 = window.setTimeout(() => setPhase("fill"), 1000);
-    const t2 = window.setTimeout(() => setPhase("done"), 1900);
-    try {
-      sessionStorage.setItem(BUILT, "1");
-    } catch {}
+    const t1 = window.setTimeout(() => setPhase("fill"), 1100);
+    const t2 = window.setTimeout(() => setPhase("done"), 2000);
     return () => {
       clearTimeout(t1);
       clearTimeout(t2);
     };
   }, []);
 
-  // Build once per visit, when the box first scrolls into view. Reduced motion: never.
+  // Build on every load, when the box is in view. Reduced motion: never.
   useEffect(() => {
     if (!build) return;
-    let seen = false;
-    try {
-      seen = sessionStorage.getItem(BUILT) === "1";
-    } catch {}
-    if (seen || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
       setPhase("done");
       return;
     }
@@ -116,8 +111,8 @@ export function InstallBox({ compact = false, build = true }: { compact?: boolea
       ([e]) => {
         if (!e.isIntersecting) return;
         io.disconnect();
-        // Let fonts settle so the measured sizes are the real ones.
-        document.fonts.ready.then(() => {
+        // Let fonts settle so the measured sizes are the real ones, but never wait over 250 ms.
+        Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 250))]).then(() => {
           cancel = run();
         });
       },
@@ -199,7 +194,7 @@ export function InstallBox({ compact = false, build = true }: { compact?: boolea
       </div>
 
       {!compact && (
-        <div className="install-meta mt-3 flex items-center justify-between px-1 text-[13px] text-ink-3" data-phase={phase}>
+        <div className="install-meta mt-3 flex min-h-8 items-center justify-between gap-4 px-1 text-[13px] text-ink-3" data-phase={phase}>
           {/* Real npm numbers only (build time, then live); with neither, the line stays empty. */}
           {count !== null ? (
             <p className="flex items-center gap-2" title={live ? "Live from the npm registry" : "From the npm registry at build time"}>
@@ -211,16 +206,7 @@ export function InstallBox({ compact = false, build = true }: { compact?: boolea
           ) : (
             <span />
           )}
-          {build && (
-            <button
-              type="button"
-              onClick={() => run()}
-              className="group pressable rounded-md px-1.5 py-0.5 text-ink-3 transition-colors duration-150 hover:text-ink-2"
-              title="Watch the box get built again"
-            >
-              Rebuild
-            </button>
-          )}
+          {daily && daily.length > 1 && <DownloadCurve daily={daily} show={phase === "done"} />}
         </div>
       )}
     </div>

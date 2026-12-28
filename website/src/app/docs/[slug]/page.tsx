@@ -38,7 +38,7 @@ export default async function DocPage({ params }: { params: Promise<{ slug: stri
       <article className="min-w-0 max-w-[42rem]">
         <header>
           <p className="text-[13px] text-ink-3">{doc.group}</p>
-          <h1 className="mt-2 text-[2.25rem] leading-tight font-semibold tracking-[-0.03em] text-ink">{doc.title}</h1>
+          <h1 className="mt-2 text-[2.25rem] leading-tight font-semibold tracking-[-0.02em] text-ink">{doc.title}</h1>
           <p className="mt-3 text-lead text-ink-2 max-sm:text-body">{doc.summary}</p>
         </header>
         <div className="prose-docs mt-10">

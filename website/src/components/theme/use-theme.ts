@@ -40,13 +40,33 @@ function apply(theme: Theme) {
   for (const l of listeners) l();
 }
 
+/**
+ * A chosen switch fades: the whole page cross-fades over about a second (View Transitions API).
+ * Without the API the colours themselves transition for a second; reduced motion switches at once.
+ */
+function fadeTo(theme: Theme) {
+  const root = document.documentElement;
+  const doc = document as Document & { startViewTransition?: (cb: () => void) => { finished: Promise<void> } };
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return apply(theme);
+  if (typeof doc.startViewTransition === "function") {
+    root.classList.add("theme-vt");
+    const vt = doc.startViewTransition(() => apply(theme));
+    vt.finished.finally(() => root.classList.remove("theme-vt"));
+    return;
+  }
+  root.classList.add("theme-fade");
+  root.dataset.theme = theme;
+  for (const l of listeners) l();
+  window.setTimeout(() => root.classList.remove("theme-fade"), 1100);
+}
+
 export function useTheme() {
   const theme = useSyncExternalStore(subscribe, current, () => "dark" as Theme);
   const setTheme = useCallback((next: Theme) => {
     try {
       localStorage.setItem("theme", next);
     } catch {}
-    apply(next);
+    fadeTo(next);
   }, []);
   const toggle = useCallback(() => setTheme(current() === "dark" ? "light" : "dark"), [setTheme]);
   return { theme, setTheme, toggle };

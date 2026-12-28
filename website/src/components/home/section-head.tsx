@@ -19,7 +19,7 @@ export function SectionHead({
 }) {
   return (
     <div className={`max-w-2xl ${className}`}>
-      <Reveal as="h2" className="reveal-words text-headline font-semibold tracking-[-0.03em] text-ink max-sm:text-[2rem]">
+      <Reveal as="h2" className="reveal-words text-headline font-semibold tracking-[-0.02em] text-ink max-sm:text-[2rem]">
         <span id={id} className="relative -top-24 block" aria-hidden="true" />
         <Words text={title} />
       </Reveal>

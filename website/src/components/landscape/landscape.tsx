@@ -6,6 +6,14 @@ import "./landscape.css";
 const PINE = "M0 -40L-6 -26H-3L-9 -14H-5L-12 0H12L5 -14H9L3 -26H6Z";
 
 
+// Haze between ranges: a soft band resting on the top of ridges 1 to 4 (tops at ~472/562/676/768).
+const MIST = [
+  { before: 1, y: 430, h: 150 },
+  { before: 2, y: 525, h: 130 },
+  { before: 3, y: 640, h: 120 },
+  { before: 4, y: 735, h: 110 },
+];
+
 // Still stars are drawn as one path per brightness level (four levels) instead of a circle each,
 // so the sky costs four elements, not a hundred and fifty; every ninth star twinkles on its own.
 const TWINKLE = STARS.map((s, i) => ({ s, i })).filter(({ i }) => i % 9 === 0);
@@ -55,6 +63,11 @@ export function Landscape({
           <stop offset="0" className="ls-glow-0" />
           <stop offset="1" className="ls-glow-1" />
         </radialGradient>
+        <linearGradient id={`${id}-mist`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" className="ls-mist-edge" />
+          <stop offset="0.55" className="ls-mist-core" />
+          <stop offset="1" className="ls-mist-edge" />
+        </linearGradient>
         <radialGradient id={`${id}-halo`}>
           <stop offset="0" className="ls-halo-0" />
           <stop offset="1" className="ls-halo-1" />
@@ -98,12 +111,24 @@ export function Landscape({
       </g>
       <g className="ls-moon">
         <circle r="110" fill={`url(#${id}-halo)`} className="ls-moon-halo" />
-        <circle r="26" className="ls-moon-disc" mask={`url(#${id}-crescent)`} />
+        <g mask={`url(#${id}-crescent)`}>
+          <circle r="26" className="ls-moon-disc" />
+          {/* Faint craters, only on the lit part. */}
+          <circle cx="-11" cy="-6" r="4" className="ls-crater" />
+          <circle cx="-7" cy="9" r="2.6" className="ls-crater" />
+          <circle cx="-17" cy="5" r="1.8" className="ls-crater" />
+        </g>
       </g>
 
       {RIDGES.map((d, i) => (
-        <g key={d.slice(0, 24)}>
+        <g key={d.slice(0, 24)} className={`ls-layer ls-layer-${i}`}>
+          {MIST.filter((m) => m.before === i).map((m) => (
+            <rect key={m.y} x="-50" y={m.y} width={VIEW.w + 100} height={m.h} fill={`url(#${id}-mist)`} className="ls-mist" />
+          ))}
           <path d={d} className={`ls-ridge ls-r${i}`} fill={`url(#${id}-rg${i})`} />
+          {/* Rim light along the ridge line (moonlight at night, sunlight by day); the nearest
+              range has none, its lower edge is the frame. */}
+          {i < 4 && <path d={d} className="ls-rim" />}
           {TREES.filter((t) => t.layer === i).map((t) => (
             <path
               key={`${t.x}-${t.h}`}

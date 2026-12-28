@@ -51,13 +51,13 @@ export function Navbar() {
         }}
       >
         <nav className="container-page flex h-14 items-center gap-2" aria-label="Main">
-          <Link href="/" className="pressable -ml-1 mr-auto rounded-lg px-1 py-1 text-ink" aria-label="Rylow home">
+          <Link href="/" className="nav-in pressable -ml-1 mr-auto rounded-lg px-1 py-1 text-ink" aria-label="Rylow home" style={{ "--d": "0ms" } as React.CSSProperties}>
             <Logo />
           </Link>
 
           <ul className="hidden items-center gap-0.5 sm:flex">
-            {links.map((l) => (
-              <li key={l.href} className="relative">
+            {links.map((l, i) => (
+              <li key={l.href} className="nav-in relative" style={{ "--d": `${140 + i * 60}ms` } as React.CSSProperties}>
                 <Link
                   href={l.href}
                   className={`relative block rounded-lg px-3 py-1.5 text-[14px] transition-colors duration-150 hover:text-ink ${active(l.href) ? "text-ink" : "text-ink-2"}`}
@@ -74,7 +74,7 @@ export function Navbar() {
                 </Link>
               </li>
             ))}
-            <li>
+            <li className="nav-in" style={{ "--d": "260ms" } as React.CSSProperties}>
               <a
                 href={site.repo}
                 target="_blank"
@@ -91,8 +91,9 @@ export function Navbar() {
           <button
             type="button"
             onClick={() => openCommandPalette()}
-            className="group pressable ml-1 hidden h-8 items-center gap-2 rounded-lg border border-line bg-bg-raised pl-2.5 pr-1.5 text-[13px] text-ink-3 transition-colors duration-150 hover:border-line-strong hover:text-ink-2 sm:flex"
+            className="nav-in group pressable ml-1 hidden h-8 items-center gap-2 rounded-lg border border-line bg-bg-raised pl-2.5 pr-1.5 text-[13px] text-ink-3 transition-colors duration-150 hover:border-line-strong hover:text-ink-2 sm:flex"
             aria-label="Search the site"
+            style={{ "--d": "380ms" } as React.CSSProperties}
           >
             <IconSearch size={14} />
             <span>Search</span>
@@ -101,11 +102,14 @@ export function Navbar() {
             </kbd>
           </button>
 
-          <ThemeToggle />
+          <span className="nav-in" style={{ "--d": "440ms" } as React.CSSProperties}>
+            <ThemeToggle />
+          </span>
 
           <button
             type="button"
-            className="pressable grid size-8 place-items-center rounded-lg text-ink-2 hover:bg-bg-hover hover:text-ink sm:hidden"
+            className="nav-in pressable grid size-8 place-items-center rounded-lg text-ink-2 hover:bg-bg-hover hover:text-ink sm:hidden"
+            style={{ "--d": "500ms" } as React.CSSProperties}
             onClick={() => setMenuOpen((o) => !o)}
             aria-expanded={menuOpen}
             aria-controls="mobile-menu"
