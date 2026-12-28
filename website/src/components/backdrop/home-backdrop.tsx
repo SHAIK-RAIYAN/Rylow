@@ -152,14 +152,15 @@ function WorldBackdrop() {
         if (last) slow.push(now - last);
         last = now;
         world.frame(now - t0);
-        if (slow.length >= 45) {
-          const p50 = slow.sort((a, b) => a - b)[22];
+        // Only a sustained slowdown (3 s of frames, median under ~16 fps) coarsens the pixels;
+        // a burst of fast scrolling does not. Resizing clears the canvas, so draw again at once.
+        if (slow.length >= 90) {
+          const p50 = slow.sort((a, b) => a - b)[45];
           slow.length = 0;
-          if (p50 > 45) {
-            if (px < 7) {
-              px += 1.5;
-              world.setPixel(px);
-            } else stillsNow = true;
+          if (p50 > 60 && px < 7) {
+            px += 1.5;
+            world.setPixel(px);
+            world.frame(now - t0);
           }
         }
       };
@@ -170,6 +171,8 @@ function WorldBackdrop() {
       const onResize = () => {
         world.resize();
         onScroll();
+        // Resizing clears the canvas: redraw now (stills would otherwise stay blank).
+        world.frame(stillsNow ? 30000 : performance.now() - t0);
       };
       const offTheme = onThemeChange(() =>
         requestAnimationFrame(() => {

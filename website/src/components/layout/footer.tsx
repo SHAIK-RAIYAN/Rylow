@@ -47,7 +47,7 @@ export function Footer() {
   const linkWords = COLUMNS.reduce((n, c) => n + c.title.split(" ").length + c.links.reduce((m, l) => m + l.label.split(" ").length, 0), 0);
   const legal = `© ${new Date().getFullYear()} ${site.author}. Released under the ${site.license}.`;
   return (
-    <footer className="relative mt-24 overflow-hidden">
+    <footer data-world="dawn" className="relative mt-24 overflow-hidden">
       <Reveal className="reveal-words footer-words" margin="-8% 0px">
         <div className="container-page flex flex-col gap-10 pt-16 pb-12 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex flex-col gap-4">

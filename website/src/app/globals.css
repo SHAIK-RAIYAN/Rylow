@@ -1518,8 +1518,17 @@ html[data-world="on"] .session-ground {
 .js .footer-words .w::after {
   display: none;
 }
+/* Over the world the footer has no solid plate: a soft scrim that fades out at its edges lets the
+   dawn show through, and the words carry the same thin halo as the rest of the page. */
 html[data-world="on"] .footer-words {
-  background: linear-gradient(to bottom, var(--bg) 0%, color-mix(in oklab, var(--bg) 88%, transparent) 75%, transparent 100%);
+  background: radial-gradient(ellipse 70% 85% at 50% 45%, color-mix(in oklab, var(--bg) 66%, transparent) 0%, color-mix(in oklab, var(--bg) 32%, transparent) 55%, transparent 80%);
+}
+/* Over the dawn the footer's links and tagline use full ink; only the legal line stays quiet. */
+html[data-world="on"] footer :is(a, p) {
+  color: var(--ink);
+}
+html[data-world="on"] footer :is(a, p, span, h2, h3, li, button) {
+  text-shadow: 0 0 1px var(--bg), 0 0 8px color-mix(in oklab, var(--bg) 75%, transparent);
 }
 /* Copy that sits directly on the world gets a soft halo of the page ground: invisible as
    decoration, enough to keep contrast over bright skies and green valleys. */
