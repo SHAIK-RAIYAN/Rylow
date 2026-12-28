@@ -2,6 +2,7 @@
 
 import { useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
+import { Reveal } from "@/components/motion/reveal";
 
 // Each belief as a 20 x 12 bitmap in the R. mark's own pixel language: # ink, v violet, . empty.
 const COLS = 20;
@@ -88,6 +89,11 @@ export function Beliefs() {
   const [on, setOn] = useState(0);
   const [held, setHeld] = useState(false);
   const [inView, setInView] = useState(false);
+  // The display starts dark and draws its first picture the first time it scrolls into view.
+  const [entered, setEntered] = useState(false);
+  useEffect(() => {
+    if (inView) setEntered(true);
+  }, [inView]);
   const reduce = useReducedMotion();
   const root = useRef<HTMLElement>(null);
   const svg = useRef<SVGSVGElement>(null);
@@ -129,16 +135,16 @@ export function Beliefs() {
     for (const rect of svg.current?.querySelectorAll<SVGRectElement>("rect") ?? []) rect.style.setProperty("--lens", "1");
   };
 
-  const art = ART[BELIEFS[on].id];
+  const art = entered ? ART[BELIEFS[on].id] : [];
   return (
     <section ref={root} aria-labelledby="beliefs" className="mt-24">
-      <h2 id="beliefs" className="text-[13px] font-medium text-ink-3">
+      <Reveal as="h2" id="beliefs" className="reveal text-[13px] font-medium text-ink-3">
         What Rylow believes
-      </h2>
+      </Reveal>
       <div className="beliefs mt-6" onPointerLeave={() => setHeld(false)}>
         <ul className="beliefs-list">
           {BELIEFS.map((b, i) => (
-            <li key={b.id}>
+            <Reveal as="li" key={b.id} className="reveal" delay={100 + i * 90}>
               <button
                 type="button"
                 className="belief"
@@ -163,12 +169,12 @@ export function Beliefs() {
                 </span>
                 {i === on && inView && !held && !reduce && <span key={on} className="belief-progress" />}
               </button>
-            </li>
+            </Reveal>
           ))}
         </ul>
 
-        <div className="beliefs-display" aria-hidden="true">
-          <svg ref={svg} viewBox={`0 0 ${COLS * 4} ${ROWS * 4}`} className="beliefs-svg" onPointerMove={lens} onPointerLeave={clearLens}>
+        <Reveal className="reveal beliefs-display" delay={180}>
+          <svg aria-hidden="true" ref={svg} viewBox={`0 0 ${COLS * 4} ${ROWS * 4}`} className="beliefs-svg" onPointerMove={lens} onPointerLeave={clearLens}>
             {Array.from({ length: ROWS }, (_, y) =>
               Array.from({ length: COLS }, (_, x) => {
                 const c = cell(art, x, y);
@@ -190,7 +196,7 @@ export function Beliefs() {
               }),
             )}
           </svg>
-        </div>
+        </Reveal>
       </div>
     </section>
   );

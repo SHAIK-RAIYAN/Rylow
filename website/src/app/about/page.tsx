@@ -38,29 +38,33 @@ export default function About() {
 
       <section aria-labelledby="who" className="mt-24 max-w-2xl">
         <div>
-          <h2 id="who" className="text-[13px] font-medium text-ink-3">Who makes it</h2>
-          <p className="mt-4 text-[15.5px] leading-relaxed text-ink-2">
+          <Reveal as="h2" id="who" className="reveal text-[13px] font-medium text-ink-3">
+            Who makes it
+          </Reveal>
+          <Reveal as="p" className="reveal mt-4 text-[15.5px] leading-relaxed text-ink-2" delay={120}>
             Rylow is made by <span className="text-ink">{site.author}</span>, in the open on{" "}
             <Ext href={site.repo}>GitHub</Ext>. Issues and pull requests are welcome, and{" "}
             <Ext href={`${site.repo}/blob/main/CONTRIBUTING.md`}>the contributing guide</Ext> says how to start.
-          </p>
+          </Reveal>
         </div>
       </section>
 
       <section aria-labelledby="license" className="mt-24 max-w-2xl">
-        <h2 id="license" className="text-[13px] font-medium text-ink-3">License and credits</h2>
-        <p className="mt-4 text-[15.5px] leading-relaxed text-ink-2">
+        <Reveal as="h2" id="license" className="reveal text-[13px] font-medium text-ink-3">
+          License and credits
+        </Reveal>
+        <Reveal as="p" className="reveal mt-4 text-[15.5px] leading-relaxed text-ink-2" delay={120}>
           Rylow is free software under the <span className="text-ink">{site.license}</span>: use it, study it, change
           it and share it. If you share a changed version, or run one as a service, share its source too.
-        </p>
-        <p className="mt-4 text-[15.5px] leading-relaxed text-ink-2">
+        </Reveal>
+        <Reveal as="p" className="reveal mt-4 text-[15.5px] leading-relaxed text-ink-2" delay={220}>
           Theme colors come from the projects that publish them, such as Catppuccin, Dracula, Nord and Rosé Pine.
           Provider logos are from Simple Icons. Product names and logos belong to their owners.{" "}
           <Link href="/docs/" className="text-ink underline decoration-line-strong underline-offset-[3px] hover:decoration-ink">
             Read the docs
           </Link>
           .
-        </p>
+        </Reveal>
       </section>
     </Page>
   );
