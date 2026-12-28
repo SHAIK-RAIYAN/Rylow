@@ -25,6 +25,12 @@ export function HomeBackdrop() {
   const [hero, setHero] = useState<HeroId | null>(null);
   useEffect(() => {
     const ids = HEROES.map((h) => h.id) as string[];
+    // Variants are for comparing in development; production always shows the default (a choice
+    // saved from the dev switcher must never replace it there).
+    if (process.env.NODE_ENV !== "development") {
+      setHero(DEFAULT);
+      return;
+    }
     let saved: string | null = null;
     try {
       saved = localStorage.getItem(KEY);
@@ -99,6 +105,12 @@ function WorldBackdrop() {
       let px = 4;
       const world = await createWorld(canvas, px);
       if (!world) return;
+      // Torn down while the shader compiled (remount, hot reload): never leave an orphan
+      // drawing into the same canvas as the live world.
+      if (disposed) {
+        world.dispose();
+        return;
+      }
       // Stills only (one frame per scroll stop) for reduced motion and software-emulated GPUs.
       const stills = reduce || world.software;
       const pal = readPalette();
@@ -197,8 +209,12 @@ function WorldBackdrop() {
       window.addEventListener("scroll", onScroll, { passive: true });
       window.addEventListener("pointermove", onMove, { passive: true });
       window.addEventListener("resize", onResize);
+      // The canvas's own box changing (layout settling after a refresh) resizes and redraws.
+      const ro = new ResizeObserver(() => onResize());
+      ro.observe(canvas);
       cleanup = () => {
         cancelAnimationFrame(raf);
+        ro.disconnect();
         window.removeEventListener("scroll", onScroll);
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("resize", onResize);
@@ -209,11 +225,26 @@ function WorldBackdrop() {
     };
     const idle = (cb: () => void) =>
       typeof window.requestIdleCallback === "function" ? window.requestIdleCallback(cb, { timeout: 1000 }) : setTimeout(cb, 250);
-    idle(() => {
+    const run = () => {
       start().catch((err) => console.warn("world: failed to start, keeping the page's own landscapes", err));
-    });
+    };
+    idle(run);
+    // If the GPU drops the context (it can on a refresh under GPU pressure), start again once
+    // the browser gives it back.
+    const onLost = (e: Event) => {
+      e.preventDefault();
+      cleanup();
+      cleanup = () => {};
+    };
+    const onRestored = () => {
+      if (!disposed) run();
+    };
+    canvas.addEventListener("webglcontextlost", onLost);
+    canvas.addEventListener("webglcontextrestored", onRestored);
     return () => {
       disposed = true;
+      canvas.removeEventListener("webglcontextlost", onLost);
+      canvas.removeEventListener("webglcontextrestored", onRestored);
       cleanup();
     };
   }, []);

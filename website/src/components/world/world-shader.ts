@@ -258,8 +258,12 @@ export async function createWorld(canvas: HTMLCanvasElement, pixel: number): Pro
     gl.linkProgram(prog);
     const par = gl.getExtension("KHR_parallel_shader_compile");
     if (par) {
-      // Poll without blocking until the driver has finished.
-      while (!gl.getProgramParameter(prog, par.COMPLETION_STATUS_KHR)) await new Promise((r) => setTimeout(r, 16));
+      // Poll without blocking until the driver has finished (capped: a stuck driver falls
+      // through to the blocking status check below instead of waiting forever).
+      const until = performance.now() + 5000;
+      while (!gl.getProgramParameter(prog, par.COMPLETION_STATUS_KHR) && performance.now() < until) {
+        await new Promise((r) => setTimeout(r, 16));
+      }
     }
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
       throw new Error(gl.getShaderInfoLog(fs) || gl.getProgramInfoLog(prog) || "link failed");
@@ -292,6 +296,7 @@ export async function createWorld(canvas: HTMLCanvasElement, pixel: number): Pro
 
   let px = pixel;
   const resize = () => {
+    gl.useProgram(prog);
     const w = Math.max(1, Math.round(canvas.clientWidth / px));
     const h = Math.max(1, Math.round(canvas.clientHeight / px));
     canvas.width = w;
@@ -323,6 +328,12 @@ export async function createWorld(canvas: HTMLCanvasElement, pixel: number): Pro
     },
     resize,
     frame(t) {
+      if (gl.isContextLost()) return;
+      // Own the GL state every frame: nothing else bound to this context can hijack the draw.
+      gl.useProgram(prog);
+      gl.bindVertexArray(vao);
+      // A canvas created before layout settled (1 x 1) is sized as soon as it has a box.
+      if (canvas.width <= 1 && canvas.clientWidth > 1) resize();
       const dt = last < 0 ? 0.016 : Math.min(0.1, (t - last) / 1000);
       last = t;
       const k = (rate: number) => 1 - Math.exp(-dt * rate);
@@ -343,10 +354,11 @@ export async function createWorld(canvas: HTMLCanvasElement, pixel: number): Pro
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     },
     dispose() {
+      // Free what this world made, but keep the context alive: the same canvas element may be
+      // reused by the next world (a remount keeps the DOM node), and a lost context would stay dead.
       gl.deleteBuffer(buf);
       gl.deleteVertexArray(vao);
       gl.deleteProgram(prog);
-      gl.getExtension("WEBGL_lose_context")?.loseContext();
     },
   };
 }
