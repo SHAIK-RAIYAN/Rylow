@@ -1448,11 +1448,35 @@ html[data-world="on"] footer :is(a, p) {
   color: var(--ink);
 }
 html[data-world="on"] footer :is(a, p, span, h2, h3, li, button) {
-  text-shadow: 0 0 1px var(--bg), 0 0 8px color-mix(in oklab, var(--bg) 75%, transparent);
+  text-shadow: var(--halo);
 }
 /* Copy that sits directly on the world gets a soft halo of the page ground: invisible as
    decoration, enough to keep contrast over bright skies and green valleys. */
-html[data-world="on"] main :is(h1, h2, h3, p, li, a),
-html[data-world="on"] .session-copy {
-  text-shadow: 0 0 1px var(--bg), 0 0 8px color-mix(in oklab, var(--bg) 70%, transparent);
+html[data-world="on"] main :is(h1, h2, h3, p, li, a) {
+  text-shadow: var(--halo);
+}
+/* The session stage's step copy has no halo: it read as an outline around the letters. */
+html[data-world="on"] .session-copy,
+html[data-world="on"] .session-copy * {
+  text-shadow: none;
+}
+/* The halo per theme: on dark, a crisp dark edge plus a glow; on light, only a soft, wide glow,
+   because a crisp white edge around dark text reads as an outline. */
+:root {
+  --halo: 0 0 12px color-mix(in oklab, var(--bg) 55%, transparent);
+}
+[data-theme="dark"] {
+  --halo: 0 0 1px var(--bg), 0 0 8px color-mix(in oklab, var(--bg) 72%, transparent);
+}
+
+/* Over the world the feature stage is glass, not a solid plate: the valley shows through,
+   blurred, so it belongs to the scene in either theme. */
+html[data-world="on"] .more-stage {
+  background: color-mix(in oklab, var(--bg-raised) 58%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(1.15);
+  backdrop-filter: blur(16px) saturate(1.15);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--ink) 12%, transparent);
+}
+html[data-world="on"] .more-stage :is(p, span, a, text) {
+  text-shadow: none;
 }
