@@ -65,7 +65,7 @@ const ROWS = [
   {
     icon: "sessions",
     title: "Sessions",
-    text: "Pick up where you left off with /resume, and search old chats with /recall.",
+    text: "Pick up an earlier chat with /resume, and search back through this one with /recall.",
     href: "/docs/sessions/",
   },
   {
