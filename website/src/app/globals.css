@@ -376,6 +376,75 @@ html.lenis body {
   }
 }
 
+/* ---------- "more" rows and their acting icons ---------- */
+.more-icon {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.more-icon * {
+  transition: transform 350ms var(--ease-out), opacity 250ms var(--ease-out), stroke-dashoffset 400ms var(--ease-out);
+}
+.ic-branch,
+.ic-tip {
+  opacity: 0.35;
+}
+.ic-plug {
+  transform: translateX(-2px);
+}
+.ic-hand {
+  transform-origin: 12px 12px;
+}
+.ic-pipe {
+  stroke-dasharray: 3 3;
+}
+.ic-check {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+}
+.more-row {
+  transition: background-color 200ms ease;
+}
+@media (hover: hover) and (pointer: fine) {
+  .more-row:hover .ic-branch,
+  .more-row:hover .ic-tip {
+    opacity: 1;
+  }
+  .more-row:hover .ic-tip {
+    transform: translateX(1px);
+  }
+  .more-row:hover .ic-plug {
+    transform: translateX(2px);
+  }
+  .more-row:hover .ic-hand {
+    transform: rotate(-120deg);
+  }
+  .more-row:hover .ic-pipe {
+    animation: pipe 600ms linear infinite;
+  }
+  .more-row:hover .ic-check {
+    stroke-dashoffset: 0;
+  }
+}
+.more-row:focus-visible .ic-check {
+  stroke-dashoffset: 0;
+}
+@keyframes pipe {
+  to {
+    stroke-dashoffset: -6;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .more-icon * {
+    transition-duration: 0ms;
+    animation: none !important;
+  }
+}
+
 /* ---------- marquee (constant motion: linear) ---------- */
 .marquee-track {
   animation: marquee 60s linear infinite;

@@ -1,5 +1,7 @@
 import { AsksFirst } from "@/components/home/asks-first";
 import { ModelsSection } from "@/components/home/models";
+import { MoreSection } from "@/components/home/more";
+import { OpenSourceSection } from "@/components/home/open-source";
 import { ProductShot } from "@/components/home/product-shot";
 import { ThemesSection } from "@/components/home/themes";
 import { VoiceSection } from "@/components/home/voice";
@@ -24,6 +26,8 @@ export default function Home() {
       <AsksFirst />
       <VoiceSection />
       <ThemesSection />
+      <MoreSection />
+      <OpenSourceSection />
     </Page>
   );
 }
