@@ -1,0 +1,29 @@
+Talk instead of typing. Your words appear in the prompt, and nothing is sent until you press <Kbd>Enter</Kbd>. English only for now.
+
+## Set it up
+
+Type `/voice`. The first time, Rylow asks before it downloads the speech runtime (about 33 MB) and a speech model (about 450 MB for the standard quality). You can cancel with <Kbd>Esc</Kbd>; the next try picks up where it stopped.
+
+With the default local engine, your voice never leaves your machine.
+
+## Talk
+
+| Do this | What happens |
+| --- | --- |
+| Hold <Kbd>Space</Kbd> for a second | Rylow starts listening. Let go to stop. |
+| <Kbd>Ctrl</Kbd> <Kbd>Space</Kbd> | Start or stop without holding anything |
+| <Kbd>Esc</Kbd> | Throw away what was heard |
+| <Kbd>Ctrl</Kbd> <Kbd>Z</Kbd> within 5 seconds | Put back the words exactly as heard |
+| `/voice status` | See whether voice can start, and what is missing |
+
+A quick tap, or typing a space, never starts listening. While you talk, gray words appear at the cursor and settle when you stop.
+
+If holding Space does nothing in your terminal, use <Kbd>Ctrl</Kbd> <Kbd>Space</Kbd>. Over SSH there is no microphone.
+
+## Developer words
+
+Rylow knows how people say code. "src slash api dot ts" becomes `src/api.ts`. Add your own names and terms in `/settings`, under Voice, in **My words**, so Rylow listens for them.
+
+## Cloud option
+
+Prefer cloud speech? Choose the Deepgram engine in `/settings` and add your own Deepgram key. Audio is then sent to Deepgram. A project's settings file can never turn voice on or pick the cloud engine for you.

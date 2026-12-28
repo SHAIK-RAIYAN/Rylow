@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <script src="assets/term.js"></script>
+    <script src="assets/frames.js"></script>
+    <link rel="stylesheet" href="assets/term.css" />
+    <style>
+      @font-face { font-family: "Geist"; src: url("assets/fonts/Geist-Regular.woff2") format("woff2"); font-weight: 400; }
+      @font-face { font-family: "Geist"; src: url("assets/fonts/Geist-SemiBold.woff2") format("woff2"); font-weight: 600; }
+      @font-face { font-family: "Geist Mono"; src: url("assets/fonts/GeistMono-Regular.woff2") format("woff2"); font-weight: 400; }
+      @font-face { font-family: "Geist Mono"; src: url("assets/fonts/GeistMono-SemiBold.woff2") format("woff2"); font-weight: 600; }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 1920px; height: 1080px; overflow: hidden; background: #09090b; }
+      #root { position: relative; width: 1920px; height: 1080px; overflow: hidden; font-family: "Geist", sans-serif; }
+      .wall { position: absolute; inset: 0; width: 1920px; height: 1080px; object-fit: cover; }
+      #tr-cam { position: absolute; inset: 0; transform-origin: 960px 540px; }
+      .win { position: absolute; left: 304px; top: 150px; width: 1312px; border-radius: 12px; overflow: hidden; background: #0f1117;
+        box-shadow: 0 0 0 1px rgb(255 255 255 / .1), inset 0 1px 0 rgb(255 255 255 / .06), 0 50px 120px -30px rgb(0 0 0 / .75), 0 18px 40px -16px rgb(0 0 0 / .5); }
+      .bar { position: relative; height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 15px; background: rgb(255 255 255 / .05); box-shadow: inset 0 -1px 0 rgb(0 0 0 / .45); }
+      .bar i { width: 13px; height: 13px; border-radius: 50%; display: block; }
+      .bar b { position: absolute; inset: 0; display: grid; place-items: center; font: 500 14px/1 "Geist", sans-serif; color: #9aa0b4; }
+      #tr-body { position: relative; height: 890px; overflow: hidden; }
+      .term { position: absolute; left: 0; top: 0; width: 1312px; padding: 10px 12px; color: #e6e8ee;
+        --term-size: 23.333px; --term-line: 29px; font-family: "Geist Mono", monospace; }
+      .term .term-row { height: 29px; }
+      #tr-mask { position: absolute; top: 793px; height: 29px; background: #0f1117; opacity: 0; }
+      #tr-mask i { position: absolute; left: 0; top: 0; width: 14px; height: 29px; background: #9d7cff; }
+      #tr-wave { position: absolute; left: 40px; top: 688.5999999999999px; width: 1204px; height: 75.4px; overflow: visible; opacity: 0; }
+      #tr-eq { position: absolute; left: 387px; top: 648px; width: 34px; height: 29px; border-radius: 4px; box-shadow: 0 0 0 2px #9d7cff; opacity: 0; }
+      #tr-scrim { position: absolute; left: 0; right: 0; top: 0; height: 250px; opacity: 0; pointer-events: none;
+        background: linear-gradient(rgb(9 9 14 / .94) 0%, rgb(9 9 14 / .86) 52%, rgb(9 9 14 / 0) 100%); }
+      .cap, .line { position: absolute; left: 304px; top: 58px; font: 600 40px/1.1 "Geist", sans-serif; letter-spacing: -0.03em; color: #fafafa; white-space: nowrap; }
+      .cap .m, .line .m { color: #8b90a0; }
+      .cap .w { display: inline-block; }
+      .sw { position: absolute; top: 515px; width: 48px; height: 48px; border-radius: 50%; box-shadow: 0 0 0 1px rgb(255 255 255 / .18); opacity: 0; }
+      #tr-word { position: absolute; left: 680px; top: 490px; width: 560px; height: 100px; }
+      #tr-dot { position: absolute; left: 1220px; top: 570px; width: 20px; height: 20px; background: #9d7cff; opacity: 0; }
+      #tr-cmd { position: absolute; left: 0; right: 0; top: 650px; text-align: center; font: 400 40px/1 "Geist Mono", monospace; color: #fafafa; }
+      #tr-cmd .d { color: #8b90a0; }
+      #tr-cmd .v { color: #9d7cff; }
+      #tr-note { position: absolute; left: 0; right: 0; top: 1030px; text-align: center; font: 400 15px/1 "Geist", sans-serif; color: rgb(139 144 160 / .55); }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="36" data-width="1920" data-height="1080" data-motion-blur="on">
+      <img id="tr-wall" class="wall clip" src="assets/wallpaper-night.png" alt="" data-start="0" data-duration="36" data-track-index="0" />
+      <div id="tr-cam">
+        <div id="tr-win" class="win">
+          <div class="bar"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i><b data-layout-ignore>api — rylow — 92×30</b></div>
+          <div id="tr-body">
+            <div id="tr-term" class="term term-screen" data-layout-ignore></div>
+            <div id="tr-mask"><i></i></div>
+            <svg id="tr-wave" viewBox="0 0 1204 75.4" preserveAspectRatio="none"><path id="tr-wave-path" fill="none" stroke="#e6e8ee" stroke-width="3" stroke-linecap="round" d="" /></svg>
+            <span id="tr-eq"></span>
+          </div>
+        </div>
+      </div>
+      <div id="tr-scrim"></div>
+      <p id="a1" class="cap clip" data-start="1.95" data-duration="1.00" data-track-index="3"><span class="w">One failing test.</span></p>
+      <p id="a2" class="cap clip" data-start="3.15" data-duration="2.80" data-track-index="3"><span class="w">Hold Space and say it.</span></p>
+      <p id="a3" class="cap clip" data-start="8" data-duration="3.85" data-track-index="3"><span class="w">It reads the code first.</span></p>
+      <p id="a4" class="cap clip" data-start="12.2" data-duration="2.70" data-track-index="3"><span class="w">It shows you the change first.</span> <span class="w m">One character.</span></p>
+      <p id="a5" class="cap clip" data-start="16.05" data-duration="1.45" data-track-index="3"><span class="w">Commands ask too.</span></p>
+      <p id="a6" class="cap clip" data-start="17.7" data-duration="1.20" data-track-index="3"><span class="w">All green.</span></p>
+      <p id="a7" class="cap clip" data-start="19.1" data-duration="2.80" data-track-index="3"><span class="w">Changed your mind?</span> <span class="w m">/undo puts it back.</span></p>
+      <p id="tr-themeline" class="line clip" data-start="22" data-duration="5.95" data-track-index="3">Make it yours. <span class="m" id="tr-theme">Catppuccin Mocha</span></p>
+      <p id="tr-modelline" class="line clip" data-start="28" data-duration="1.95" data-track-index="3">Any model. <span class="m" id="tr-model">Free.</span></p>
+      <span id="sw0" class="sw clip" data-start="30" data-duration="1.7" data-track-index="4" style="left:595px;background:linear-gradient(135deg,#1e1e2e 0 52%,#cba6f7 52%)"></span>
+      <span id="sw1" class="sw clip" data-start="30" data-duration="1.7" data-track-index="4" style="left:657px;background:linear-gradient(135deg,#1a1b26 0 52%,#bb9af7 52%)"></span>
+      <span id="sw2" class="sw clip" data-start="30" data-duration="1.7" data-track-index="4" style="left:719px;background:linear-gradient(135deg,#282828 0 52%,#d3869b 52%)"></span>
+      <span id="sw3" class="sw clip" data-start="30" data-duration="1.7" data-track-index="4" style="left:781px;background:linear-gradient(135deg,#2e3440 0 52%,#88c0d0 52%)"></span>
+      <span id="sw4" class="sw clip" data-start="30" data-duration="1.7" data-track-index="4" style="left:843px;background:linear-gradient(135deg,#282a36 0 52%,#bd93f9 52%)"></span>
+      <span id="sw5" class="sw clip" data-start="30" data-duration="1.7" data-track-index="4" style="left:905px;background:linear-gradient(135deg,#191724 0 52%,#c4a7e7 52%)"></span>
+      <span id="sw6" class="sw clip" data-start="30" data-duration="1.7" data-track-index="4" style="left:967px;background:linear-gradient(135deg,#1f1f28 0 52%,#957fb8 52%)"></span>
+      <span id="sw7" class="sw clip" data-start="30" data-duration="1.7" data-track-index="4" style="left:1029px;background:linear-gradient(135deg,#282c34 0 52%,#c678dd 52%)"></span>
+      <span id="sw8" class="sw clip" data-start="30" data-duration="1.7" data-track-index="4" style="left:1091px;background:linear-gradient(135deg,#ffffff 0 52%,#8250df 52%)"></span>
+      <span id="sw9" class="sw clip" data-start="30" data-duration="1.7" data-track-index="4" style="left:1153px;background:linear-gradient(135deg,#eff1f5 0 52%,#8839ef 52%)"></span>
+      <span id="sw10" class="sw clip" data-start="30" data-duration="1.7" data-track-index="4" style="left:1215px;background:linear-gradient(135deg,#fdf6e3 0 52%,#6c71c4 52%)"></span>
+      <span id="sw11" class="sw clip" data-start="30" data-duration="1.7" data-track-index="4" style="left:1277px;background:linear-gradient(135deg,#faf4ed 0 52%,#907aa9 52%)"></span>
+      <div id="tr-end" class="clip" data-start="31.5" data-duration="4.5" data-track-index="5">
+        <svg id="tr-word" viewBox="0 0 112 20" shape-rendering="crispEdges"><path fill="#fafafa" d="M0 0h16v4h-16zM0 4h4v4h-4zM12 4h4v4h-4zM0 8h16v4h-16zM0 12h4v4h-4zM8 12h4v4h-4zM0 16h4v4h-4zM8 16h8v4h-8zM20 0h4v4h-4zM36 0h4v4h-4zM20 4h8v4h-8zM32 4h8v4h-8zM24 8h12v4h-12zM28 12h4v4h-4zM28 16h4v4h-4zM44 0h4v4h-4zM44 4h4v4h-4zM44 8h4v4h-4zM44 12h4v4h-4zM44 16h16v4h-16zM64 0h16v4h-16zM64 4h4v4h-4zM76 4h4v4h-4zM64 8h4v4h-4zM76 8h4v4h-4zM64 12h4v4h-4zM76 12h4v4h-4zM64 16h16v4h-16zM84 0h4v4h-4zM100 0h4v4h-4zM84 4h4v4h-4zM100 4h4v4h-4zM84 8h4v4h-4zM92 8h4v4h-4zM100 8h4v4h-4zM84 12h20v4h-20zM88 16h4v4h-4zM96 16h4v4h-4z"/></svg>
+        <span id="tr-dot"></span>
+        <p id="tr-cmd"><span class="d">$</span> npx <span class="v">@rylow-ai/cli</span></p>
+        <p id="tr-note" data-layout-ignore>Real Rylow interface. Scripted demo model.</p>
+      </div>
+    </div>
+    <script>
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+      const track = window.TRACK;
+      const term = RylowTerm.player(document.getElementById("tr-term"), track);
+      const win = document.getElementById("tr-win");
+      // The screen and its ground are a pure function of film time.
+      const clock = { ms: 0 };
+      tl.fromTo(clock, { ms: 0 }, { ms: 30000, duration: 30, ease: "none", onUpdate: () => {
+        term.at(clock.ms);
+        let bg = "#0f1117";
+        for (const f of track) { if (f.t > clock.ms) break; bg = f.bg; }
+        win.style.background = bg;
+      } }, 0);
+
+      // S1: open close on the failing run, then punch to the summary.
+      tl.set("#tr-cam", { scale: 1.9, x: 380.0, y: 350.6 }, 0);
+      tl.set("#tr-scrim", { opacity: 1 }, 0);
+      tl.to("#tr-cam", { scale: 2.15, x: 430.0, y: -538.6, duration: 0.4, ease: "power3.inOut" }, 1.750);
+      tl.to("#tr-scrim", { opacity: 1, duration: 0.4, ease: "power3.inOut" }, 1.750);
+      // S2: the prompt, close; the wave rises and the words land one by one.
+      tl.set("#tr-cam", { scale: 1.8, x: 360.0, y: -607.5 }, 3.0);
+      tl.set("#tr-mask", { opacity: 1, left: 68, width: 504 }, 3.0);
+      tl.set("#tr-mask", { left: 110, width: 462 }, 3.70);
+      tl.set("#tr-mask", { left: 166, width: 406 }, 3.96);
+      tl.set("#tr-mask", { left: 278, width: 294 }, 4.22);
+      tl.set("#tr-mask", { left: 348, width: 224 }, 4.48);
+      tl.set("#tr-mask", { left: 390, width: 182 }, 4.74);
+      tl.set("#tr-mask", { left: 558, width: 14 }, 5.00);
+      tl.set("#tr-mask", { opacity: 0 }, 6.0);
+      const wave = { a: 0 };
+      const wavePath = document.getElementById("tr-wave-path");
+      const Wd = 1204;
+      const Hd = 75.4;
+      // The CLI's own wave: one Gaussian bump; speaking lifts it. Deterministic in film time.
+      const drawWave = () => {
+        const t = tl.time();
+        const speak = t > 3.55 && t < 5.45 ? 0.55 + 0.4 * Math.abs(Math.sin(t * 9.3)) * (0.6 + 0.4 * Math.sin(t * 2.1)) : 0.4;
+        const amp = wave.a * speak;
+        const c = Wd * (0.5 + 0.02 * Math.sin(t * 0.7));
+        const sg = Wd * 0.11 * (1 + 0.15 * speak);
+        let d = "";
+        for (let i = 0; i <= 120; i++) {
+          const x = (i / 120) * Wd;
+          const y = Hd - 3 - amp * (Hd - 6) * Math.exp(-((x - c) ** 2) / (2 * sg * sg));
+          d += (i ? "L" : "M") + x.toFixed(1) + " " + y.toFixed(1);
+        }
+        wavePath.setAttribute("d", d);
+      };
+      tl.set("#tr-wave", { opacity: 1 }, 3.05);
+      tl.fromTo(wave, { a: 0 }, { a: 1, duration: 0.42, ease: "back.out(1.3)", onUpdate: drawWave }, 3.1);
+      tl.to(wave, { a: 1, duration: 1.8, ease: "none", onUpdate: drawWave }, 3.55);
+      tl.to(wave, { a: 0, duration: 0.25, ease: "power2.inOut", onUpdate: drawWave }, 5.5);
+      tl.to("#tr-wave", { opacity: 0, duration: 0.2, ease: "power2.in" }, 5.8);
+      // S3: pull back to the whole window.
+      tl.to("#tr-cam", { scale: 1, x: 0.0, y: 0.0, duration: 0.7, ease: "power2.inOut" }, 6.050);
+      tl.to("#tr-scrim", { opacity: 0, duration: 0.7, ease: "power2.inOut" }, 6.050);
+      // S4: it reads.
+      tl.to("#tr-cam", { scale: 1.55, x: 310.0, y: -298.4, duration: 0.45, ease: "power3.inOut" }, 8.000);
+      tl.to("#tr-scrim", { opacity: 1, duration: 0.45, ease: "power3.inOut" }, 8.000);
+      tl.to("#tr-cam", { scale: 1.55, x: 310.0, y: -388.3, duration: 0.45, ease: "power3.inOut" }, 10.300);
+      tl.to("#tr-scrim", { opacity: 1, duration: 0.45, ease: "power3.inOut" }, 10.300);
+      // S5: the change, its one character marked.
+      tl.to("#tr-cam", { scale: 2, x: 440.0, y: -675.0, duration: 0.45, ease: "power3.inOut" }, 12.050);
+      tl.to("#tr-scrim", { opacity: 1, duration: 0.45, ease: "power3.inOut" }, 12.050);
+      tl.fromTo("#tr-eq", { opacity: 0, scale: 1.25 }, { opacity: 1, scale: 1, duration: 0.3, ease: "expo.out" }, 12.75);
+      tl.to("#tr-eq", { opacity: 0, duration: 0.2 }, 14.85);
+      tl.to("#tr-cam", { scale: 1, x: 0.0, y: 0.0, duration: 0.5, ease: "power2.inOut" }, 14.950);
+      tl.to("#tr-scrim", { opacity: 0, duration: 0.5, ease: "power2.inOut" }, 14.950);
+      // S6: the command, then the pass.
+      tl.to("#tr-cam", { scale: 2, x: 400.0, y: -559.0, duration: 0.45, ease: "power3.inOut" }, 17.600);
+      tl.to("#tr-scrim", { opacity: 1, duration: 0.45, ease: "power3.inOut" }, 17.600);
+      // S7: /undo.
+      tl.to("#tr-cam", { scale: 1.7, x: 340.0, y: -672.4, duration: 0.45, ease: "power3.inOut" }, 18.950);
+      tl.to("#tr-scrim", { opacity: 1, duration: 0.45, ease: "power3.inOut" }, 18.950);
+      // S8: twelve themes on the beat, then the models.
+      tl.to("#tr-cam", { scale: 1, x: 0.0, y: 0.0, duration: 0.35, ease: "power2.inOut" }, 21.850);
+      tl.to("#tr-scrim", { opacity: 0, duration: 0.35, ease: "power2.inOut" }, 21.850);
+      tl.set("#tr-theme", { textContent: "Catppuccin Mocha" }, 22.00);
+      tl.set("#tr-theme", { textContent: "Tokyo Night" }, 22.50);
+      tl.set("#tr-theme", { textContent: "Gruvbox Dark" }, 23.00);
+      tl.set("#tr-theme", { textContent: "Nord" }, 23.50);
+      tl.set("#tr-theme", { textContent: "Dracula" }, 24.00);
+      tl.set("#tr-theme", { textContent: "Rosé Pine" }, 24.50);
+      tl.set("#tr-theme", { textContent: "Kanagawa Wave" }, 25.00);
+      tl.set("#tr-theme", { textContent: "One Dark" }, 25.50);
+      tl.set("#tr-theme", { textContent: "GitHub Light" }, 26.00);
+      tl.set("#tr-theme", { textContent: "Catppuccin Latte" }, 26.50);
+      tl.set("#tr-theme", { textContent: "Solarized Light" }, 27.00);
+      tl.set("#tr-theme", { textContent: "Rosé Pine Dawn" }, 27.50);
+      tl.fromTo("#tr-themeline", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out" }, 22.0);
+      tl.fromTo("#tr-win", { scale: 1.03 }, { scale: 1, duration: 0.25, ease: "expo.out", immediateRender: false }, 22.00);
+      tl.fromTo("#tr-win", { scale: 1.03 }, { scale: 1, duration: 0.25, ease: "expo.out", immediateRender: false }, 22.50);
+      tl.fromTo("#tr-win", { scale: 1.03 }, { scale: 1, duration: 0.25, ease: "expo.out", immediateRender: false }, 23.00);
+      tl.fromTo("#tr-win", { scale: 1.03 }, { scale: 1, duration: 0.25, ease: "expo.out", immediateRender: false }, 23.50);
+      tl.fromTo("#tr-win", { scale: 1.03 }, { scale: 1, duration: 0.25, ease: "expo.out", immediateRender: false }, 24.00);
+      tl.fromTo("#tr-win", { scale: 1.03 }, { scale: 1, duration: 0.25, ease: "expo.out", immediateRender: false }, 24.50);
+      tl.fromTo("#tr-win", { scale: 1.03 }, { scale: 1, duration: 0.25, ease: "expo.out", immediateRender: false }, 25.00);
+      tl.fromTo("#tr-win", { scale: 1.03 }, { scale: 1, duration: 0.25, ease: "expo.out", immediateRender: false }, 25.50);
+      tl.fromTo("#tr-win", { scale: 1.03 }, { scale: 1, duration: 0.25, ease: "expo.out", immediateRender: false }, 26.00);
+      tl.fromTo("#tr-win", { scale: 1.03 }, { scale: 1, duration: 0.25, ease: "expo.out", immediateRender: false }, 26.50);
+      tl.fromTo("#tr-win", { scale: 1.03 }, { scale: 1, duration: 0.25, ease: "expo.out", immediateRender: false }, 27.00);
+      tl.fromTo("#tr-win", { scale: 1.03 }, { scale: 1, duration: 0.25, ease: "expo.out", immediateRender: false }, 27.50);
+      tl.to("#tr-cam", { scale: 2, x: -440.0, y: -559.0, duration: 0.35, ease: "power3.inOut" }, 28.000);
+      tl.to("#tr-scrim", { opacity: 1, duration: 0.35, ease: "power3.inOut" }, 28.000);
+      tl.set("#tr-model", { textContent: "Free." }, 28.000);
+      tl.set("#tr-model", { textContent: "Local." }, 28.667);
+      tl.set("#tr-model", { textContent: "Your key." }, 29.334);
+      tl.fromTo("#tr-modelline", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out" }, 28.0);
+      // S9: the window leaves; the swatches line up, then slide into one violet dot.
+      tl.to("#tr-cam", { scale: 0.9, opacity: 0, filter: "blur(14px)", duration: 0.35, ease: "power3.in" }, 29.95);
+      tl.to("#tr-scrim", { opacity: 0, duration: 0.3 }, 29.95);
+      tl.fromTo("#sw0", { opacity: 0, scale: 0.6 }, { opacity: 1, scale: 1, duration: 0.35, ease: "expo.out" }, 30.10);
+      tl.to("#sw0", { x: 611.0, y: 41.0, scale: 0.417, borderRadius: "0%", duration: 0.55, ease: "power3.inOut" }, 31.0);
+      tl.fromTo("#sw1", { opacity: 0, scale: 0.6 }, { opacity: 1, scale: 1, duration: 0.35, ease: "expo.out" }, 30.14);
+      tl.to("#sw1", { x: 549.0, y: 41.0, scale: 0.417, borderRadius: "0%", duration: 0.55, ease: "power3.inOut" }, 31.0);
+      tl.fromTo("#sw2", { opacity: 0, scale: 0.6 }, { opacity: 1, scale: 1, duration: 0.35, ease: "expo.out" }, 30.18);
+      tl.to("#sw2", { x: 487.0, y: 41.0, scale: 0.417, borderRadius: "0%", duration: 0.55, ease: "power3.inOut" }, 31.0);
+      tl.fromTo("#sw3", { opacity: 0, scale: 0.6 }, { opacity: 1, scale: 1, duration: 0.35, ease: "expo.out" }, 30.22);
+      tl.to("#sw3", { x: 425.0, y: 41.0, scale: 0.417, borderRadius: "0%", duration: 0.55, ease: "power3.inOut" }, 31.0);
+      tl.fromTo("#sw4", { opacity: 0, scale: 0.6 }, { opacity: 1, scale: 1, duration: 0.35, ease: "expo.out" }, 30.26);
+      tl.to("#sw4", { x: 363.0, y: 41.0, scale: 0.417, borderRadius: "0%", duration: 0.55, ease: "power3.inOut" }, 31.0);
+      tl.fromTo("#sw5", { opacity: 0, scale: 0.6 }, { opacity: 1, scale: 1, duration: 0.35, ease: "expo.out" }, 30.30);
+      tl.to("#sw5", { x: 301.0, y: 41.0, scale: 0.417, borderRadius: "0%", duration: 0.55, ease: "power3.inOut" }, 31.0);
+      tl.fromTo("#sw6", { opacity: 0, scale: 0.6 }, { opacity: 1, scale: 1, duration: 0.35, ease: "expo.out" }, 30.34);
+      tl.to("#sw6", { x: 239.0, y: 41.0, scale: 0.417, borderRadius: "0%", duration: 0.55, ease: "power3.inOut" }, 31.0);
+      tl.fromTo("#sw7", { opacity: 0, scale: 0.6 }, { opacity: 1, scale: 1, duration: 0.35, ease: "expo.out" }, 30.38);
+      tl.to("#sw7", { x: 177.0, y: 41.0, scale: 0.417, borderRadius: "0%", duration: 0.55, ease: "power3.inOut" }, 31.0);
+      tl.fromTo("#sw8", { opacity: 0, scale: 0.6 }, { opacity: 1, scale: 1, duration: 0.35, ease: "expo.out" }, 30.42);
+      tl.to("#sw8", { x: 115.0, y: 41.0, scale: 0.417, borderRadius: "0%", duration: 0.55, ease: "power3.inOut" }, 31.0);
+      tl.fromTo("#sw9", { opacity: 0, scale: 0.6 }, { opacity: 1, scale: 1, duration: 0.35, ease: "expo.out" }, 30.46);
+      tl.to("#sw9", { x: 53.0, y: 41.0, scale: 0.417, borderRadius: "0%", duration: 0.55, ease: "power3.inOut" }, 31.0);
+      tl.fromTo("#sw10", { opacity: 0, scale: 0.6 }, { opacity: 1, scale: 1, duration: 0.35, ease: "expo.out" }, 30.50);
+      tl.to("#sw10", { x: -9.0, y: 41.0, scale: 0.417, borderRadius: "0%", duration: 0.55, ease: "power3.inOut" }, 31.0);
+      tl.fromTo("#sw11", { opacity: 0, scale: 0.6 }, { opacity: 1, scale: 1, duration: 0.35, ease: "expo.out" }, 30.54);
+      tl.to("#sw11", { x: -71.0, y: 41.0, scale: 0.417, borderRadius: "0%", duration: 0.55, ease: "power3.inOut" }, 31.0);
+      tl.to(".sw", { opacity: 0, duration: 0.1 }, 31.55);
+      tl.fromTo("#tr-dot", { opacity: 0 }, { opacity: 1, duration: 0.08 }, 31.5);
+      // S10: the wordmark prints out to its dot, then the command holds.
+      tl.fromTo("#tr-word", { clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0 3.6% 0 0)", duration: 0.5, ease: "none" }, 31.75);
+      tl.fromTo("#tr-cmd", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out" }, 32.7);
+      tl.fromTo("#tr-note", { opacity: 0 }, { opacity: 1, duration: 0.3, ease: "power2.out" }, 33.0);
+      tl.fromTo("#a1 .w", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out", stagger: 0.09 }, 1.95);
+      tl.to("#a1 .w", { opacity: 0, filter: "blur(6px)", duration: 0.14, ease: "power2.in" }, 2.79);
+      tl.fromTo("#a2 .w", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out", stagger: 0.09 }, 3.15);
+      tl.to("#a2 .w", { opacity: 0, filter: "blur(6px)", duration: 0.14, ease: "power2.in" }, 5.79);
+      tl.fromTo("#a3 .w", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out", stagger: 0.09 }, 8);
+      tl.to("#a3 .w", { opacity: 0, filter: "blur(6px)", duration: 0.14, ease: "power2.in" }, 11.69);
+      tl.fromTo("#a4 .w", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out", stagger: 0.09 }, 12.2);
+      tl.to("#a4 .w", { opacity: 0, filter: "blur(6px)", duration: 0.14, ease: "power2.in" }, 14.74);
+      tl.fromTo("#a5 .w", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out", stagger: 0.09 }, 16.05);
+      tl.to("#a5 .w", { opacity: 0, filter: "blur(6px)", duration: 0.14, ease: "power2.in" }, 17.34);
+      tl.fromTo("#a6 .w", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out", stagger: 0.09 }, 17.7);
+      tl.to("#a6 .w", { opacity: 0, filter: "blur(6px)", duration: 0.14, ease: "power2.in" }, 18.74);
+      tl.fromTo("#a7 .w", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out", stagger: 0.09 }, 19.1);
+      tl.to("#a7 .w", { opacity: 0, filter: "blur(6px)", duration: 0.14, ease: "power2.in" }, 21.74);
+      window.__timelines["main"] = tl;
+    </script>
+  </body>
+</html>

@@ -1,0 +1,198 @@
+/* Day (light theme) and night (dark theme) for the landscape. One transition carries the change:
+   colours ease over 1s (with the theme cross-fade), the sun sets behind the range while the moon rises, stars fade in and
+   the cabin window lights. Reduced motion: colours swap with a short fade, nothing travels. */
+
+.landscape {
+  display: block;
+  width: 100%;
+  height: 100%;
+  /* day */
+  --ls-sky-0: #8fbbe8;
+  --ls-sky-1: #cfe3f5;
+  --ls-sky-2: #fbefe2;
+  --ls-glow-0: oklch(0.97 0.05 80 / 0.75);
+  --ls-glow-1: oklch(0.97 0.05 80 / 0);
+  --ls-halo-0: oklch(1 0.06 90 / 0.55);
+  --ls-halo-1: oklch(1 0.06 90 / 0);
+  --ls-sun: #fff4cf;
+  --ls-moon: #f3f0e6;
+  --ls-r0: #a9bdd6;
+  --ls-r1: #8ea8c6;
+  --ls-r2: #7090a6;
+  --ls-r3: #4f6f6a;
+  --ls-r4: #35514a;
+  --ls-tree-3: #3d5b52;
+  --ls-tree-4: #243d36;
+  --ls-cabin: #2a3c38;
+  --ls-roof: #1c2a27;
+  --ls-window: #c8d4cf;
+  --ls-glow-window: oklch(0.85 0.14 75 / 0);
+  --ls-stars: 0;
+  --ls-rim: rgb(255 255 255 / 0.32);
+  --ls-mist: rgb(255 255 255 / 0.22);
+  --ls-crater: rgb(0 0 0 / 0);
+  --ls-sun-y: 0px;
+  --ls-moon-y: 260px;
+  --ls-sun-o: 1;
+  --ls-moon-o: 0;
+}
+
+[data-theme="dark"] .landscape {
+  --ls-sky-0: #04050c;
+  --ls-sky-1: #12142a;
+  --ls-sky-2: #2b2550;
+  --ls-glow-0: oklch(0.55 0.16 295 / 0.45);
+  --ls-glow-1: oklch(0.55 0.16 295 / 0);
+  --ls-halo-0: oklch(0.95 0.02 260 / 0.22);
+  --ls-halo-1: oklch(0.95 0.02 260 / 0);
+  --ls-r0: #272548;
+  --ls-r1: #1d1c39;
+  --ls-r2: #16152b;
+  --ls-r3: #0f0f1d;
+  --ls-r4: #0a0a13;
+  --ls-tree-3: #0c0c18;
+  --ls-tree-4: #07070e;
+  --ls-cabin: #181828;
+  --ls-roof: #10101c;
+  --ls-window: #f2b84b;
+  --ls-glow-window: oklch(0.8 0.15 75 / 0.16);
+  --ls-stars: 1;
+  --ls-rim: rgb(196 181 253 / 0.2);
+  --ls-mist: rgb(139 128 214 / 0.09);
+  --ls-crater: rgb(120 110 90 / 0.28);
+  --ls-sun-y: 300px;
+  --ls-moon-y: 0px;
+  --ls-sun-o: 0;
+  --ls-moon-o: 1;
+}
+
+.landscape stop {
+  transition: stop-color 1000ms var(--ease-in-out);
+}
+.ls-sky-0 { stop-color: var(--ls-sky-0); }
+.ls-sky-1 { stop-color: var(--ls-sky-1); }
+.ls-sky-2 { stop-color: var(--ls-sky-2); }
+.ls-glow-0 { stop-color: var(--ls-glow-0); }
+.ls-glow-1 { stop-color: var(--ls-glow-1); }
+.ls-halo-0 { stop-color: var(--ls-halo-0); }
+.ls-halo-1 { stop-color: var(--ls-halo-1); }
+
+.ls-ridge,
+.ls-tree,
+.ls-cabin *,
+.ls-sun-disc,
+.ls-moon-disc {
+  transition: fill 1000ms var(--ease-in-out);
+}
+/* Each ridge is lighter at its crest (haze, one light from the sky) and full colour below. */
+.ls-rg0-top { stop-color: color-mix(in oklab, var(--ls-r0) 72%, var(--ls-sky-2)); }
+.ls-rg1-top { stop-color: color-mix(in oklab, var(--ls-r1) 78%, var(--ls-sky-2)); }
+.ls-rg2-top { stop-color: color-mix(in oklab, var(--ls-r2) 84%, var(--ls-sky-2)); }
+.ls-rg3-top { stop-color: color-mix(in oklab, var(--ls-r3) 90%, var(--ls-sky-2)); }
+.ls-rg4-top { stop-color: color-mix(in oklab, var(--ls-r4) 94%, var(--ls-sky-2)); }
+.ls-rg0-bot { stop-color: var(--ls-r0); }
+.ls-rg1-bot { stop-color: var(--ls-r1); }
+.ls-rg2-bot { stop-color: var(--ls-r2); }
+.ls-rg3-bot { stop-color: var(--ls-r3); }
+.ls-rg4-bot { stop-color: var(--ls-r4); }
+.ls-tree-3 { fill: var(--ls-tree-3); }
+.ls-tree-4 { fill: var(--ls-tree-4); }
+.ls-cabin-body { fill: var(--ls-cabin); }
+.ls-cabin-roof { fill: none; stroke: var(--ls-roof); stroke-width: 4; stroke-linejoin: round; transition: stroke 1000ms var(--ease-in-out); }
+.ls-door { fill: var(--ls-roof); }
+.ls-window { fill: var(--ls-window); }
+.ls-window-glow { fill: var(--ls-glow-window); transition: fill 600ms var(--ease-in-out) 400ms; }
+
+.ls-stars {
+  fill: #fff;
+  opacity: var(--ls-stars);
+  transition: opacity 750ms var(--ease-in-out) 250ms;
+}
+
+.ls-sun {
+  transform: translate(1080px, calc(250px + var(--ls-sun-y)));
+  opacity: var(--ls-sun-o);
+  transition: transform 1000ms var(--ease-in-out), opacity 900ms var(--ease-in-out);
+}
+.ls-sun-disc { fill: var(--ls-sun); }
+.ls-moon {
+  transform: translate(420px, calc(170px + var(--ls-moon-y)));
+  opacity: var(--ls-moon-o);
+  transition: transform 1000ms var(--ease-in-out), opacity 900ms var(--ease-in-out);
+}
+.ls-moon-disc { fill: var(--ls-moon); }
+
+/* A few stars breathe; the rest hold still. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-theme="dark"] .ls-twinkle {
+    animation: ls-twinkle 4.2s ease-in-out infinite;
+  }
+}
+@keyframes ls-twinkle {
+  0%, 100% { opacity: 0.25; }
+  50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landscape stop,
+  .ls-ridge,
+  .ls-tree,
+  .ls-cabin *,
+  .ls-sun-disc,
+  .ls-moon-disc,
+  .ls-stars,
+  .ls-sun,
+  .ls-moon,
+  .ls-window-glow {
+    transition-duration: 200ms;
+    transition-delay: 0ms;
+  }
+  .ls-sun,
+  .ls-moon {
+    transition-property: opacity;
+  }
+}
+
+/* Footer crop: the moon and sun sit lower so they stay in the visible sky band. */
+.landscape[data-variant="footer"] .ls-moon {
+  transform: translate(1470px, calc(440px + var(--ls-moon-y)));
+}
+.landscape[data-variant="footer"] .ls-sun {
+  transform: translate(1080px, calc(410px + var(--ls-sun-y)));
+}
+
+/* ---- polish: rim light, haze, craters, depth ---- */
+.ls-rim {
+  fill: none;
+  stroke: var(--ls-rim);
+  stroke-width: 1.25;
+  vector-effect: non-scaling-stroke;
+  transition: stroke 1s var(--ease-in-out);
+}
+.ls-mist-edge {
+  stop-color: var(--ls-mist);
+  stop-opacity: 0;
+}
+.ls-mist-core {
+  stop-color: var(--ls-mist);
+  transition: stop-color 1s var(--ease-in-out);
+}
+.ls-crater {
+  fill: var(--ls-crater);
+  transition: fill 1s var(--ease-in-out);
+}
+/* Depth: while the session stage pushes in, near ranges move more than far ones (--ls-par goes
+   from 1 under the hero to 0 once the stage sticks). Only that scroll moves them; nothing idles. */
+.ls-layer {
+  transform: translate3d(0, calc(var(--ls-par, 0) * var(--ls-depth, 0px)), 0);
+}
+.ls-layer-0 { --ls-depth: 6px; }
+.ls-layer-1 { --ls-depth: 14px; }
+.ls-layer-2 { --ls-depth: 24px; }
+.ls-layer-3 { --ls-depth: 36px; }
+.ls-layer-4 { --ls-depth: 50px; }
+@media (prefers-reduced-motion: reduce) {
+  .ls-layer {
+    transform: none;
+  }
+}

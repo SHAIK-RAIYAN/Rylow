@@ -1,0 +1,218 @@
+/* Character grid for captured Rylow frames. Every cell is 1ch wide and 1.25em tall. Box and
+   block characters are drawn with CSS on their cell (lines meet across rows, block letters have
+   no gaps); other non-ASCII glyphs are centred in a fixed cell so fallback fonts never shift. */
+.term-screen {
+  --term-line: round(calc(var(--term-size, 13px) * 1.25), 1px);
+  --term-stroke: max(1px, 0.075em);
+  font-family: var(--font-term, var(--font-geist-mono)), ui-monospace, monospace;
+  font-size: var(--term-size, 13px);
+  line-height: var(--term-line);
+  white-space: pre;
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
+  letter-spacing: 0;
+}
+.term-row {
+  height: var(--term-line);
+  overflow: hidden;
+}
+
+.tc {
+  display: inline-block;
+  position: relative;
+  width: 1ch;
+  height: var(--term-line);
+  vertical-align: top;
+  text-align: center;
+  overflow: visible;
+}
+
+/* ---- block elements: filled with the cell's colour ---- */
+.tc-d.full {
+  background: currentColor;
+}
+.tc-d.top {
+  background: linear-gradient(currentColor 0 50%, transparent 50%);
+}
+.tc-d.bot {
+  background: linear-gradient(transparent 50%, currentColor 50%);
+}
+.tc-d.left {
+  background: linear-gradient(to right, currentColor 0 50%, transparent 50%);
+}
+.tc-d.right {
+  background: linear-gradient(to right, transparent 50%, currentColor 50%);
+}
+
+/* ---- box drawing: strokes on pseudo elements, centred in the cell ---- */
+.tc-d.h::before,
+.tc-d.v::after,
+.tc-d.vr::before,
+.tc-d.vl::before,
+.tc-d.hd::after,
+.tc-d.hu::after {
+  content: "";
+  position: absolute;
+  background: currentColor;
+}
+.tc-d.h::before {
+  left: 0;
+  right: 0;
+  top: calc(50% - var(--term-stroke) / 2);
+  height: var(--term-stroke);
+}
+.tc-d.v::after {
+  top: 0;
+  bottom: 0;
+  left: calc(50% - var(--term-stroke) / 2);
+  width: var(--term-stroke);
+}
+.tc-d.vr::before {
+  left: 50%;
+  right: 0;
+  top: calc(50% - var(--term-stroke) / 2);
+  height: var(--term-stroke);
+}
+.tc-d.vl::before {
+  left: 0;
+  right: 50%;
+  top: calc(50% - var(--term-stroke) / 2);
+  height: var(--term-stroke);
+}
+.tc-d.hd::after {
+  top: 50%;
+  bottom: 0;
+  left: calc(50% - var(--term-stroke) / 2);
+  width: var(--term-stroke);
+}
+.tc-d.hu::after {
+  top: 0;
+  bottom: 50%;
+  left: calc(50% - var(--term-stroke) / 2);
+  width: var(--term-stroke);
+}
+
+/* Corners: one quarter-box with two borders; rounded unless .sq. */
+.tc-d.tl::before,
+.tc-d.tr::before,
+.tc-d.bl::before,
+.tc-d.br::before,
+.tc-d.elbow::before {
+  content: "";
+  position: absolute;
+  border: 0 solid currentColor;
+  box-sizing: border-box;
+}
+.tc-d.tl::before {
+  left: calc(50% - var(--term-stroke) / 2);
+  top: calc(50% - var(--term-stroke) / 2);
+  right: 0;
+  bottom: 0;
+  border-left-width: var(--term-stroke);
+  border-top-width: var(--term-stroke);
+  border-top-left-radius: 0.45em;
+}
+.tc-d.tr::before {
+  right: calc(50% - var(--term-stroke) / 2);
+  top: calc(50% - var(--term-stroke) / 2);
+  left: 0;
+  bottom: 0;
+  border-right-width: var(--term-stroke);
+  border-top-width: var(--term-stroke);
+  border-top-right-radius: 0.45em;
+}
+.tc-d.bl::before {
+  left: calc(50% - var(--term-stroke) / 2);
+  bottom: calc(50% - var(--term-stroke) / 2);
+  right: 0;
+  top: 0;
+  border-left-width: var(--term-stroke);
+  border-bottom-width: var(--term-stroke);
+  border-bottom-left-radius: 0.45em;
+}
+.tc-d.br::before {
+  right: calc(50% - var(--term-stroke) / 2);
+  bottom: calc(50% - var(--term-stroke) / 2);
+  left: 0;
+  top: 0;
+  border-right-width: var(--term-stroke);
+  border-bottom-width: var(--term-stroke);
+  border-bottom-right-radius: 0.45em;
+}
+.tc-d.sq::before {
+  border-radius: 0 !important;
+}
+/* ⎿: the tool-result elbow, a short corner in the upper half of the cell. */
+.tc-d.elbow::before {
+  left: calc(50% - var(--term-stroke) / 2);
+  top: 0;
+  right: 15%;
+  bottom: 45%;
+  border-left-width: var(--term-stroke);
+  border-bottom-width: var(--term-stroke);
+}
+
+/* ---- macOS window ---- */
+.mac-window {
+  --mw-ground: #f9fafc;
+  --mw-bar: #ececf0;
+  --mw-bar-line: rgb(0 0 0 / 0.1);
+  --mw-title: #6b7080;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--mw-ground);
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 0.12),
+    0 30px 70px -10px rgb(0 0 0 / 0.3),
+    0 10px 24px -8px rgb(0 0 0 / 0.18);
+}
+/* Dark-only captures keep a dark window in the light site theme (softer shadow there). */
+[data-theme="dark"] .mac-window,
+.mac-window.mac-window-dark {
+  --mw-ground: #0f1117;
+  --mw-bar: #1b1d26;
+  --mw-bar-line: rgb(0 0 0 / 0.6);
+  --mw-title: #9aa0b4;
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 0.1),
+    0 0 0 0.5px rgb(0 0 0 / 0.9),
+    0 30px 70px -10px rgb(0 0 0 / 0.65),
+    0 10px 24px -8px rgb(0 0 0 / 0.5);
+}
+.mac-titlebar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 13px;
+  background: var(--mw-bar);
+  box-shadow: inset 0 -1px 0 var(--mw-bar-line);
+}
+.mac-light {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 0.25);
+}
+.mac-title {
+  position: absolute;
+  inset-inline: 0;
+  text-align: center;
+  font: 500 12.5px/1 var(--font-geist-mono);
+  letter-spacing: -0.01em;
+  color: var(--mw-title);
+  pointer-events: none;
+}
+
+/* A captured screen that fills its container: font size from the container width so all
+   columns fit (Geist Mono advance is 0.6em). Phones get a readable floor and crop the right. */
+.term-fit {
+  container-type: inline-size;
+  padding: 10px 12px 12px;
+}
+.term-fit > * {
+  /* Whole-pixel cells: every column lands on an exact pixel, so vertical box lines align. */
+  --term-cell: max(5px, round(down, calc(100cqw / var(--term-cols, 92)), 1px));
+  --term-size: calc(var(--term-cell) / 0.6);
+  --term-line: round(calc(var(--term-size) * 1.25), 1px);
+}

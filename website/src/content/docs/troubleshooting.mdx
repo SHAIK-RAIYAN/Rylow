@@ -1,0 +1,25 @@
+## rylow doctor
+
+Start here. It checks your terminal and sandbox, and says what is missing.
+
+```bash
+rylow doctor
+rylow auth status          # which keys are set, and where from
+rylow provider test <id>   # can Rylow reach this provider?
+```
+
+## Common problems
+
+| Problem | Fix |
+| --- | --- |
+| Setup starts every time | No model is saved yet. Run `/setup`. |
+| `Missing Key` for a provider | Run `rylow auth login <id>` or set its environment variable. |
+| Ollama is "Not running" | Start `ollama serve`. |
+| Tool calls do nothing with llama.cpp | Start `llama-server` with `--jinja`. |
+| A project's MCP server never starts | Approve it with `/mcp approve <name>`. |
+| Commands ask every time | That is `ask` mode. Try `/mode auto-edit`, or save an allow rule. |
+| Odd colors or broken boxes | Try `--ascii`, or the `mono` theme. |
+| Scrollback looks empty | Rylow is fullscreen. Use `--no-alt-screen` to keep your scrollback. |
+| Settings are ignored | Look for a warning at start: the file is not valid JSON. |
+
+Still stuck? [Open an issue](https://github.com/SHAIK-RAIYAN/Rylow/issues) with the output of `rylow --version` and `rylow doctor --json`, with keys removed.

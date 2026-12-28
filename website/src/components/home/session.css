@@ -1,0 +1,268 @@
+/* The session stage (home). Sticky, natively scrolled; the wrapper's height is the scroll the
+   steps take. --s0 is the window's scale under the hero, read by the scroll handler. */
+.session-wrap {
+  --s0: 0.62;
+  position: relative;
+  height: 900svh;
+  /* The box starts 24px under the hero (stage padding 80px minus this pull). */
+  margin-top: -56px;
+  pointer-events: none;
+}
+.session-stage {
+  pointer-events: auto;
+  position: sticky;
+  top: 0;
+  height: 100svh;
+  /* cqw = the page width without the scrollbar, the same width the script measures. */
+  container-type: inline-size;
+}
+/* The box: full width under the navbar and always inside the screen; JS clips it in to the
+   page's width when it is not expanded. */
+.session-ground {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  top: 80px;
+  bottom: 16px;
+  overflow: hidden;
+  border-radius: 20px;
+  isolation: isolate;
+  /* From the first paint the box is clipped to the page's content width (as JS keeps it until
+     the stage expands), so it never flashes full width while the page loads. */
+  --cw: calc(min(1024px, 100cqw) - 48px);
+  clip-path: inset(0 calc((100cqw - 32px - var(--cw)) / 2) round 20px);
+}
+@media (max-width: 640px) {
+  .session-ground {
+    --cw: calc(min(1024px, 100cqw) - 32px);
+  }
+}
+.session-push {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 56%;
+  transform-origin: 0 0;
+  will-change: transform;
+  /* Hidden until the script has placed it, then it fades in where it belongs. */
+  opacity: 0;
+  transition: opacity 400ms var(--ease-out);
+}
+.session-push[data-placed="true"] {
+  opacity: 1;
+}
+/* The step copy on the left of the expanded box. */
+.session-copy {
+  position: absolute;
+  left: 5%;
+  top: 0;
+  bottom: 0;
+  width: 31%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 28px;
+  z-index: 1;
+  will-change: opacity, transform;
+}
+.session-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.session-step {
+  position: relative;
+  padding: 3px 0 3px 16px;
+  font-size: 12.5px;
+  color: color-mix(in oklab, var(--ink) 45%, transparent);
+  transition: color 250ms ease;
+  cursor: pointer;
+}
+.session-step::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin-top: -3px;
+  border-radius: 50%;
+  background: var(--violet);
+  transform: scale(0);
+  transition: transform 300ms var(--ease-out);
+}
+.session-step:hover {
+  color: var(--ink);
+}
+.session-step[aria-current="step"] {
+  color: var(--ink);
+}
+.session-step[aria-current="step"]::before {
+  transform: scale(1);
+}
+.session-title {
+  position: relative;
+  font-size: clamp(1.4rem, 2.1vw, 2rem);
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+.session-theme-name {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.session-window {
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 0.18),
+    inset 0 1px 0 rgb(255 255 255 / 0.08),
+    0 40px 90px -20px rgb(0 0 0 / 0.55),
+    0 12px 30px -10px rgb(0 0 0 / 0.35);
+}
+.session-body {
+  overflow: hidden;
+}
+.session-cam {
+  position: relative;
+  transform-origin: 0 0;
+  transition: transform 750ms var(--ease-in-out);
+}
+.session-screen {
+  position: relative;
+  min-height: calc(var(--term-line) * 30);
+  transition: background-color 200ms ease;
+}
+.session-typing {
+  position: absolute;
+  height: var(--term-line);
+}
+.session-cursor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--term-cell);
+  height: var(--term-line);
+  background: var(--violet);
+}
+.session-note {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--term-line);
+  font: 500 12px/1 var(--font-geist-mono);
+  color: var(--violet);
+  white-space: nowrap;
+  animation: session-note-in 500ms 350ms var(--ease-out) both;
+}
+.session-note-line {
+  width: 28px;
+  height: 1px;
+  background: currentColor;
+  opacity: 0.7;
+}
+.session-note-line::before {
+  content: "";
+  display: block;
+  width: 5px;
+  height: 5px;
+  margin: -2px 0 0 -2px;
+  border-radius: 50%;
+  background: currentColor;
+}
+@keyframes session-note-in {
+  from {
+    opacity: 0;
+    transform: translateX(-6px);
+  }
+}
+
+/* Compact list (phones, reduced motion). */
+.session-crop {
+  overflow: hidden;
+  border-radius: 12px;
+  background: #f9fafc;
+  box-shadow: 0 0 0 1px var(--line);
+}
+[data-theme="dark"] .session-crop,
+.session-crop.session-crop-dark {
+  background: #0f1117;
+}
+.session-crop > * {
+  --term-cols: 46;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .session-cam,
+  .session-title-in,
+  .session-note {
+    transition: none;
+    animation: none;
+  }
+}
+/* A note to the left of what it names (right-aligned text such as the status line's model). */
+.session-note-left {
+  flex-direction: row-reverse;
+  transform: translateX(-100%);
+  animation-name: session-note-in-left;
+}
+.session-note-left .session-note-line::before {
+  margin-left: auto;
+  margin-right: -2px;
+}
+@keyframes session-note-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(calc(-100% + 6px));
+  }
+}
+.session-clip {
+  overflow: hidden;
+}
+
+/* Which layout: the stage on wide, tall screens with motion; the list everywhere else. The same
+   query as the component's matchMedia, so markup and behaviour always agree. */
+.session-list-only {
+  display: none;
+}
+@media (max-width: 767px), (max-height: 619px), (prefers-reduced-motion: reduce) {
+  .session-wrap {
+    display: none;
+  }
+  .session-list-only {
+    display: block;
+  }
+}
+
+.session-title-line {
+  display: block;
+}
+
+/* A new frame cross-fades over the last one instead of snapping. */
+.session-frame {
+  position: absolute;
+  inset: 0;
+}
+.session-frame-in {
+  animation: session-frame-in 380ms var(--ease-out) both;
+}
+@keyframes session-frame-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .session-frame-in {
+    animation: none;
+  }
+}
+/* Legibility over the landscape: a soft halo in the page colour behind the copy, no plate. */
+.session-copy {
+  text-shadow:
+    0 0 2px var(--bg),
+    0 0 14px var(--bg),
+    0 0 28px color-mix(in oklab, var(--bg) 70%, transparent);
+}
+.session-copy .text-ink-3 {
+  color: var(--ink-2);
+}
