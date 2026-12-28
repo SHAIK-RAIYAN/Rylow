@@ -1,0 +1,28 @@
+## Where settings live
+
+Most people never open a settings file: `/settings` changes everything from inside Rylow, and you can just ask ("use the light theme"). Rylow shows each change and applies it after you approve.
+
+Settings files, from lowest to highest priority:
+
+1. Your settings: `~/.rylow/settings.json`
+2. The project's settings: `.rylow/settings.json`
+3. Your settings for this project only: `.rylow/settings.local.json`
+4. Environment variables such as `RYLOW_MODEL`, then command-line flags
+
+Files may contain comments. A broken file is skipped with a warning. Project instructions for the model go in `AGENTS.md`; `/init` writes a starter.
+
+## Common settings
+
+| Setting | What it does | Default |
+| --- | --- | --- |
+| `model.main` | The model to use | none |
+| `permissions.mode` | When to ask first | `ask` |
+| `ui.theme` | The theme | `auto` |
+| `ui.screen` | `fullscreen`, or `inline` to keep your scrollback | `fullscreen` |
+| `ui.motion` | `full`, `reduced` or `off` | `full` |
+| `context.compactAt` | How full a chat gets before it is shortened | `0.8` |
+| `checks.verifyAfterEdit` | Run type checks and tests after edits | `true` |
+| `voice.enabled` | Voice input | `false` |
+| `update.checkOnStartup` | Look for a new version on start | `true` |
+
+The full list, with every allowed value, is in [CONFIG.md](https://github.com/SHAIK-RAIYAN/Rylow/blob/main/guide/CONFIG.md).

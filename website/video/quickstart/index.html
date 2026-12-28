@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <script src="assets/term.js"></script>
+    <script src="assets/frames.js"></script>
+    <link rel="stylesheet" href="assets/term.css" />
+    <style>
+      
+@font-face { font-family: "Geist"; src: url("assets/fonts/Geist-Regular.woff2") format("woff2"); font-weight: 400; }
+@font-face { font-family: "Geist"; src: url("assets/fonts/Geist-SemiBold.woff2") format("woff2"); font-weight: 600; }
+@font-face { font-family: "Geist Mono"; src: url("assets/fonts/GeistMono-Regular.woff2") format("woff2"); font-weight: 400; }
+@font-face { font-family: "Geist Mono"; src: url("assets/fonts/GeistMono-SemiBold.woff2") format("woff2"); font-weight: 600; }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 1920px; height: 1080px; overflow: hidden; background: #09090b; }
+      #root { position: relative; width: 1920px; height: 1080px; overflow: hidden; font-family: "Geist", sans-serif; }
+      .wall { position: absolute; inset: 0; width: 1920px; height: 1080px; object-fit: cover; }
+      #qs-cam { position: absolute; inset: 0; transform-origin: 960px 540px; }
+      .win { position: absolute; left: 304px; top: 150px; width: 1312px; border-radius: 12px; overflow: hidden; background: #0f1117;
+        box-shadow: 0 0 0 1px rgb(255 255 255 / .1), inset 0 1px 0 rgb(255 255 255 / .06), 0 50px 120px -30px rgb(0 0 0 / .75), 0 18px 40px -16px rgb(0 0 0 / .5); }
+      .bar { position: relative; height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 15px; background: #1b1d26; box-shadow: inset 0 -1px 0 rgb(0 0 0 / .6); }
+      .bar i { width: 13px; height: 13px; border-radius: 50%; display: block; }
+      .bar b { position: absolute; inset: 0; display: grid; place-items: center; font: 500 14px/1 "Geist", sans-serif; color: #9aa0b4; }
+      #qs-body { position: relative; height: 738px; overflow: hidden; }
+      #qs-site { position: absolute; left: 0; top: 0; width: 1312px; height: 738px; object-fit: cover; }
+      .term { position: absolute; left: 0; top: 0; width: 1312px; padding: 10px 12px; color: #e6e8ee;
+        --term-size: 23.333px; --term-line: 29px; font-family: "Geist Mono", monospace; }
+      .term .term-row { height: 29px; }
+      #qs-shell, #qs-tui { opacity: 0; visibility: hidden; }
+      .term-screen-like { font-family: "Geist Mono", monospace; }
+      #qs-scrim { position: absolute; left: 0; right: 0; top: 0; height: 250px; opacity: 0; pointer-events: none;
+        background: linear-gradient(rgb(9 9 14 / .94) 0%, rgb(9 9 14 / .86) 52%, rgb(9 9 14 / 0) 100%); }
+      .cap { position: absolute; left: 304px; top: 58px; font: 600 40px/1.1 "Geist", sans-serif; letter-spacing: -0.03em; color: #fafafa; white-space: nowrap; }
+      .cap .m { color: #8b90a0; }
+      .cap .w { display: inline-block; }
+      #qs-end { position: absolute; inset: 0; display: grid; place-items: center; }
+      #qs-end .lock { display: flex; align-items: center; gap: 34px; }
+      #qs-mark { width: 128px; height: 128px; }
+      #qs-word { width: 560px; height: 100px; }
+      #qs-cmd { position: absolute; left: 0; right: 0; top: 650px; text-align: center; font: 400 40px/1 "Geist Mono", monospace; color: #fafafa; }
+      #qs-cmd .d { color: #8b90a0; }
+      #qs-cmd .v { color: #9d7cff; }
+      #qs-note { position: absolute; left: 0; right: 0; top: 1030px; text-align: center; font: 400 15px/1 "Geist", sans-serif; color: rgb(139 144 160 / .55); }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="38.431" data-width="1920" data-height="1080" data-motion-blur="on">
+      <img id="qs-wall" class="wall clip" src="assets/wallpaper-night.png" alt="" data-start="0" data-duration="38.431" data-track-index="0" />
+      <div id="qs-cam">
+        <div id="qs-win" class="win">
+          <div class="bar"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i><b id="qs-title" data-layout-ignore>Rylow — The AI coding agent for your terminal</b></div>
+          <div id="qs-body">
+            <video id="qs-site" class="clip" src="assets/site.mp4" data-start="0" data-duration="9.481" data-media-start="0.298" data-track-index="2" muted playsinline></video>
+            <div id="qs-shell" class="term term-screen" data-layout-ignore></div>
+            <div id="qs-tui" class="term term-screen" data-layout-ignore></div>
+          </div>
+        </div>
+      </div>
+      <div id="qs-scrim"></div>
+      <p id="c1" class="cap clip" data-start="0.350" data-duration="3.122" data-track-index="3"><span class="w">Start on the site.</span> <span class="w m">Everything begins with one command.</span></p>
+      <p id="c2" class="cap clip" data-start="3.672" data-duration="3.549" data-track-index="3"><span class="w">Pick your package manager.</span> <span class="w m">npm, pnpm, yarn, bun or npx.</span></p>
+      <p id="c3" class="cap clip" data-start="7.371" data-duration="2.260" data-track-index="3"><span class="w">Copy the command.</span></p>
+      <p id="c4" class="cap clip" data-start="10.181" data-duration="3.886" data-track-index="3"><span class="w">Paste it in a terminal.</span> <span class="w m">npm installs Rylow in seconds.</span></p>
+      <p id="c5" class="cap clip" data-start="14.267" data-duration="2.375" data-track-index="3"><span class="w">Then run rylow.</span></p>
+      <p id="c6" class="cap clip" data-start="16.742" data-duration="4.166" data-track-index="3"><span class="w">Ask in plain words.</span></p>
+      <p id="c7" class="cap clip" data-start="21.008" data-duration="1.380" data-track-index="3"><span class="w">It reads the code first.</span></p>
+      <p id="c8" class="cap clip" data-start="22.488" data-duration="3.028" data-track-index="3"><span class="w">Approve the edit.</span> <span class="w m">You see the exact change.</span></p>
+      <p id="c9" class="cap clip" data-start="25.616" data-duration="4.651" data-track-index="3"><span class="w">Approve the test run.</span> <span class="w m">It shows what will run, and where.</span></p>
+      <p id="c10" class="cap clip" data-start="30.367" data-duration="3.514" data-track-index="3"><span class="w">Done.</span> <span class="w m">All 12 tests pass.</span></p>
+      <div id="qs-end" class="clip" data-start="34.031" data-duration="4.400" data-track-index="4">
+        <div class="lock">
+          <svg id="qs-word" viewBox="0 0 112 20" shape-rendering="crispEdges"><path fill="#fafafa" d="M0 0h16v4h-16zM0 4h4v4h-4zM12 4h4v4h-4zM0 8h16v4h-16zM0 12h4v4h-4zM8 12h4v4h-4zM0 16h4v4h-4zM8 16h8v4h-8zM20 0h4v4h-4zM36 0h4v4h-4zM20 4h8v4h-8zM32 4h8v4h-8zM24 8h12v4h-12zM28 12h4v4h-4zM28 16h4v4h-4zM44 0h4v4h-4zM44 4h4v4h-4zM44 8h4v4h-4zM44 12h4v4h-4zM44 16h16v4h-16zM64 0h16v4h-16zM64 4h4v4h-4zM76 4h4v4h-4zM64 8h4v4h-4zM76 8h4v4h-4zM64 12h4v4h-4zM76 12h4v4h-4zM64 16h16v4h-16zM84 0h4v4h-4zM100 0h4v4h-4zM84 4h4v4h-4zM100 4h4v4h-4zM84 8h4v4h-4zM92 8h4v4h-4zM100 8h4v4h-4zM84 12h20v4h-20zM88 16h4v4h-4zM96 16h4v4h-4z"/><path fill="#9d7cff" d="M108 16h4v4h-4z"/></svg>
+        </div>
+        <p id="qs-cmd"><span class="d">$</span> npm install -g <span class="v">@rylow-ai/cli</span></p>
+        <p id="qs-note" data-layout-ignore>Real Rylow interface. Scripted demo model.</p>
+      </div>
+    </div>
+    <script>
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+      const shell = RylowTerm.player(document.getElementById("qs-shell"), window.SHELL);
+      const tui = RylowTerm.player(document.getElementById("qs-tui"), window.SESSION);
+      // The terminals redraw from timeline time only, so any seek shows the same frame.
+      const sp = { ms: 0 };
+      const tp = { ms: 0 };
+      tl.fromTo(sp, { ms: 0 }, { ms: 5061, duration: 5.061, ease: "none", onUpdate: () => shell.at(sp.ms), onStart: () => shell.at(0) }, 10.081);
+      tl.fromTo(tp, { ms: 0 }, { ms: 16289, duration: 16.289, ease: "none", onUpdate: () => tui.at(tp.ms), onStart: () => tui.at(0) }, 15.142);
+
+      // Open: the window rises into place.
+      tl.fromTo("#qs-win", { y: 40, opacity: 0 }, { y: 0, opacity: 1, duration: 0.6, ease: "expo.out" }, 0);
+      // Site: punch in on the install box while the manager is picked and the command copied.
+      tl.to("#qs-cam", { scale: 1.9, x: 280.4, y: 153.3, duration: 0.6, ease: "power3.inOut" }, 3.222);
+      tl.to("#qs-scrim", { opacity: 1, duration: 0.6, ease: "power3.inOut" }, 3.222);
+      tl.to("#qs-cam", { scale: 1, x: 0.0, y: 0.0, duration: 0.5, ease: "power2.inOut" }, 8.831);
+      tl.to("#qs-scrim", { opacity: 0, duration: 0.5, ease: "power2.inOut" }, 8.831);
+      // The browser becomes the terminal: the page blurs away, the window grows to the terminal's height.
+      tl.to("#qs-site", { opacity: 0, filter: "blur(10px)", duration: 0.25, ease: "power2.in" }, 9.201);
+      tl.to("#qs-body", { height: 890, duration: 0.5, ease: "power3.inOut" }, 9.381);
+      tl.set("#qs-title", { textContent: "api — rylow — 92×30" }, 9.681);
+      tl.fromTo("#qs-shell", { autoAlpha: 0, filter: "blur(6px)" }, { autoAlpha: 1, filter: "blur(0px)", duration: 0.25, ease: "power4.out" }, 9.831);
+      tl.set("#qs-shell", { autoAlpha: 0 }, 15.142);
+      tl.set("#qs-tui", { autoAlpha: 1 }, 15.142);
+      // Rylow: the camera goes where the session is.
+      tl.to("#qs-cam", { scale: 1.45, x: 0.0, y: -489.4, duration: 0.55, ease: "power3.inOut" }, 16.592);
+      tl.to("#qs-scrim", { opacity: 1, duration: 0.55, ease: "power3.inOut" }, 16.592);
+      tl.to("#qs-cam", { scale: 1, x: 0.0, y: 0.0, duration: 0.6, ease: "power2.inOut" }, 20.908);
+      tl.to("#qs-scrim", { opacity: 0, duration: 0.6, ease: "power2.inOut" }, 20.908);
+      tl.to("#qs-cam", { scale: 1.4, x: 0.0, y: -472.5, duration: 0.55, ease: "power3.inOut" }, 22.538);
+      tl.to("#qs-scrim", { opacity: 1, duration: 0.55, ease: "power3.inOut" }, 22.538);
+      tl.to("#qs-cam", { scale: 1.4, x: 0.0, y: -513.1, duration: 0.55, ease: "power3.inOut" }, 25.666);
+      tl.to("#qs-scrim", { opacity: 1, duration: 0.55, ease: "power3.inOut" }, 25.666);
+      tl.to("#qs-cam", { scale: 1.42, x: 0.0, y: -396.9, duration: 0.55, ease: "power3.inOut" }, 30.417);
+      tl.to("#qs-scrim", { opacity: 1, duration: 0.55, ease: "power3.inOut" }, 30.417);
+      tl.to("#qs-cam", { scale: 1, x: 0.0, y: 0.0, duration: 0.5, ease: "power2.inOut" }, 31.544);
+      tl.to("#qs-scrim", { opacity: 0, duration: 0.5, ease: "power2.inOut" }, 31.544);
+      // End: the window leaves, the mark is printed row by row, the command holds.
+      tl.to("#qs-cam", { scale: 0.92, opacity: 0, filter: "blur(12px)", duration: 0.35, ease: "power3.in" }, 33.681);
+      // The wordmark prints left to right, as the CLI reveals its own (300 ms in the TUI).
+      tl.fromTo("#qs-word", { clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0 0% 0 0)", duration: 0.5, ease: "none" }, 34.231);
+      tl.fromTo("#qs-cmd", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out" }, 35.081);
+      tl.fromTo("#qs-note", { opacity: 0 }, { opacity: 1, duration: 0.3, ease: "power2.out" }, 35.331);
+      tl.fromTo("#c1 .w", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out", stagger: 0.09 }, 0.350);
+      tl.to("#c1 .w", { opacity: 0, filter: "blur(6px)", duration: 0.14, ease: "power2.in" }, 3.312);
+      tl.fromTo("#c2 .w", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out", stagger: 0.09 }, 3.672);
+      tl.to("#c2 .w", { opacity: 0, filter: "blur(6px)", duration: 0.14, ease: "power2.in" }, 7.061);
+      tl.fromTo("#c3 .w", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out", stagger: 0.09 }, 7.371);
+      tl.to("#c3 .w", { opacity: 0, filter: "blur(6px)", duration: 0.14, ease: "power2.in" }, 9.471);
+      tl.fromTo("#c4 .w", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out", stagger: 0.09 }, 10.181);
+      tl.to("#c4 .w", { opacity: 0, filter: "blur(6px)", duration: 0.14, ease: "power2.in" }, 13.907);
+      tl.fromTo("#c5 .w", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out", stagger: 0.09 }, 14.267);
+      tl.to("#c5 .w", { opacity: 0, filter: "blur(6px)", duration: 0.14, ease: "power2.in" }, 16.482);
+      tl.fromTo("#c6 .w", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out", stagger: 0.09 }, 16.742);
+      tl.to("#c6 .w", { opacity: 0, filter: "blur(6px)", duration: 0.14, ease: "power2.in" }, 20.748);
+      tl.fromTo("#c7 .w", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out", stagger: 0.09 }, 21.008);
+      tl.to("#c7 .w", { opacity: 0, filter: "blur(6px)", duration: 0.14, ease: "power2.in" }, 22.228);
+      tl.fromTo("#c8 .w", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out", stagger: 0.09 }, 22.488);
+      tl.to("#c8 .w", { opacity: 0, filter: "blur(6px)", duration: 0.14, ease: "power2.in" }, 25.356);
+      tl.fromTo("#c9 .w", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out", stagger: 0.09 }, 25.616);
+      tl.to("#c9 .w", { opacity: 0, filter: "blur(6px)", duration: 0.14, ease: "power2.in" }, 30.107);
+      tl.fromTo("#c10 .w", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out", stagger: 0.09 }, 30.367);
+      tl.to("#c10 .w", { opacity: 0, filter: "blur(6px)", duration: 0.14, ease: "power2.in" }, 33.721);
+      window.__timelines["main"] = tl;
+    </script>
+  </body>
+</html>

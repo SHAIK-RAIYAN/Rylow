@@ -1,0 +1,40 @@
+## Pick a theme
+
+Type `/theme`. The list is grouped into dark and light, and the screen changes as you move through it. <Kbd>Esc</Kbd> puts your old theme back. The default, `auto`, asks your terminal for its background and picks Rylow's dark or light theme to match.
+
+<Shot name="theme-picker" fromRow={6} rows={24} />
+
+## All themes
+
+| Dark | Light |
+| --- | --- |
+| `dark`, `oled`, `high-contrast` | `light` |
+| `tokyo-night`, `nord`, `dracula` | `solarized-light` |
+| `catppuccin-mocha`, `rose-pine`, `one-dark` | `catppuccin-latte` |
+| `gruvbox-dark`, `solarized-dark`, `github-dark` | `gruvbox-light`, `rose-pine-dawn` |
+| `kanagawa-wave`, `everforest-dark` | `github-light` |
+
+There is also `mono`, with no color at all. Short names work too: `mocha`, `latte`, `gruvbox`, `kanagawa`.
+
+Every text color in every theme reads clearly against its background (WCAG AA), even when your terminal shows only 256 colors.
+
+## Your own theme
+
+Change a few colors on top of any theme in your settings:
+
+```json
+{ "ui": { "theme": "nord", "colors": { "accent": "#ff8800" } } }
+```
+
+Or make a whole theme: put a JSON file in `~/.rylow/themes/`.
+
+```json
+{
+  "name": "my-theme",
+  "extends": "rylow-dark",
+  "appearance": "dark",
+  "palette": { "accent": "#ff8800" }
+}
+```
+
+Then pick it with `/theme my-theme`.
