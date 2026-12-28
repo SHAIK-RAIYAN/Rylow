@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { IconArrowUpRight } from "@/components/icons";
+import { Beliefs } from "@/components/about/beliefs";
 import { Page } from "@/components/motion/page";
 import { Reveal, Words } from "@/components/motion/reveal";
 import { site } from "@/lib/site";
@@ -12,24 +13,6 @@ export const metadata: Metadata = {
   alternates: { canonical: "/about/" },
 };
 
-const BELIEFS = [
-  {
-    title: "You stay in charge.",
-    text: "Rylow shows every edit and command before it runs, and /undo puts your files back.",
-  },
-  {
-    title: "Any model, no lock-in.",
-    text: "Free, local or your own key. Switch mid-chat. Small models get extra help to stay on track.",
-  },
-  {
-    title: "Your code stays yours.",
-    text: "No account and no usage data. With a local model, nothing leaves your machine.",
-  },
-  {
-    title: "Honest about what works.",
-    text: "Rylow is in alpha. What has and has not been tested is written down, in the open.",
-  },
-];
 
 function Ext({ href, children }: { href: string; children: ReactNode }) {
   return (
@@ -51,17 +34,7 @@ export default function About() {
         line of it is <span className="text-ink">open to read</span>. No account, no lock-in: it runs where you run it.
       </Reveal>
 
-      <section aria-labelledby="beliefs" className="mt-24">
-        <h2 id="beliefs" className="text-[13px] font-medium text-ink-3">What Rylow believes</h2>
-        <ul className="mt-4 border-t border-line">
-          {BELIEFS.map((b, i) => (
-            <Reveal as="li" key={b.title} className="reveal grid gap-x-8 gap-y-1 border-b border-line py-6 sm:grid-cols-[16rem_1fr]" delay={i * 70}>
-              <span className="text-[17px] font-medium text-ink">{b.title}</span>
-              <span className="text-[15.5px] text-ink-2">{b.text}</span>
-            </Reveal>
-          ))}
-        </ul>
-      </section>
+      <Beliefs />
 
       <section aria-labelledby="who" className="mt-24 max-w-2xl">
         <div>

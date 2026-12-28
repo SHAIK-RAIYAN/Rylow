@@ -13,7 +13,7 @@ export function LogoMark({ className = "", title }: { className?: string; title?
       aria-label={title}
       aria-hidden={title ? undefined : true}
     >
-      <path fill="currentColor" fillRule="evenodd" d={R} />
+      <path className="logo-r" fill="currentColor" fillRule="evenodd" d={R} />
       <path className="logo-dot" fill="var(--violet)" d={DOT} />
     </svg>
   );

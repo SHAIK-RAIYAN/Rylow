@@ -1190,3 +1190,146 @@ html.theme-fade *::after {
     animation: hero-fade-only 300ms ease backwards;
   }
 }
+
+/* ---------- the navbar logo, printed on load ----------
+   The R prints left to right in its own four pixel columns, then the violet cursor pixel drops
+   into place with a small bounce, like a prompt coming up. */
+.js .nav-in .logo-r {
+  animation: logo-print 600ms steps(4, end) 150ms backwards;
+}
+.js .nav-in .logo-dot {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: logo-dot 520ms cubic-bezier(0.34, 1.56, 0.64, 1) 760ms backwards;
+}
+@keyframes logo-print {
+  from {
+    clip-path: inset(0 75% 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+@keyframes logo-dot {
+  from {
+    opacity: 0;
+    transform: translateY(-14px) scale(0.6);
+  }
+  60% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .js .nav-in .logo-r,
+  .js .nav-in .logo-dot {
+    animation: hero-fade-only 300ms ease backwards;
+  }
+}
+
+/* ---------- about: beliefs as a pixel display ---------- */
+.beliefs {
+  display: grid;
+  gap: 28px;
+}
+@media (min-width: 900px) {
+  .beliefs {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+    align-items: center;
+  }
+}
+.beliefs-list {
+  display: flex;
+  flex-direction: column;
+}
+.belief {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 16px 0 18px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+}
+.belief-title {
+  display: block;
+  font-size: clamp(1.15rem, 1.8vw, 1.5rem);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--ink-3);
+  transition: color 250ms ease;
+}
+.belief[data-on="true"] .belief-title,
+.belief:hover .belief-title {
+  color: var(--ink);
+}
+.belief-text {
+  display: grid;
+  grid-template-rows: 0fr;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--ink-2);
+  opacity: 0;
+  transition: grid-template-rows 360ms var(--ease-out), opacity 260ms ease, margin-top 360ms var(--ease-out);
+}
+.belief[data-on="true"] .belief-text {
+  grid-template-rows: 1fr;
+  margin-top: 8px;
+  opacity: 1;
+}
+.belief-clip {
+  min-height: 0;
+  overflow: hidden;
+}
+.belief-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  background: var(--violet);
+  transform-origin: left;
+  animation: more-progress 4200ms linear both;
+}
+.beliefs-display {
+  padding: clamp(16px, 3vw, 32px);
+  border-radius: 22px;
+  background: var(--bg-raised);
+  box-shadow: 0 0 0 1px var(--line), var(--shadow-raised);
+}
+.beliefs-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  touch-action: none;
+}
+/* Each pixel eases to its new state on a diagonal ripple (--d); the lens scales it (--lens). */
+.px {
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scale(var(--lens, 1));
+  fill: var(--ink);
+  transition:
+    fill 380ms var(--ease-out) var(--d),
+    opacity 380ms var(--ease-out) var(--d),
+    transform 220ms var(--ease-out);
+}
+.px[data-s="off"] {
+  opacity: 0;
+  transform: scale(calc(var(--lens, 1) * 0.3));
+  transition:
+    fill 380ms var(--ease-out) var(--d),
+    opacity 300ms var(--ease-out) var(--d),
+    transform 380ms var(--ease-out) var(--d);
+}
+.px[data-s="violet"] {
+  fill: var(--violet);
+}
+@media (prefers-reduced-motion: reduce) {
+  .px,
+  .px[data-s="off"] {
+    transition: opacity 200ms ease;
+  }
+  .belief-progress {
+    display: none;
+  }
+}
