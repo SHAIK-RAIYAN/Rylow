@@ -9,7 +9,7 @@
     "@rylow/protocol": "*",
     "diff": "8.0.2",
     "highlight.js": "11.11.1",
-    "marked": "17.0.6"
+    "marked": "18.4.4"
   },
   "devDependencies": {
     "@xterm/headless": "5.5.0"
